@@ -4,7 +4,7 @@ import posixpath
 import re
 
 from . import canon, snapshot
-from .introspect import CONTROLS, ROOT, controls
+from .introspect import CONTROLS, ROOT, block, controls
 from .settings import Scope, SettingsError, folder, valid_path
 
 PLAN = "tdl.plan/1"
@@ -59,6 +59,8 @@ def writable(param, style, driver):
     mode, text = driver.get("mode"), driver.get("expr")
     if style in ("Pulse", "Header"):
         raise Denied("E610", "`%s` is an event; events are never sent by a plan" % param)
+    if style == "Sequence" and mode != "default":
+        raise Denied("E302", "`%s` counts the numbered blocks, which is done for you; write only the blocks" % param)
     if mode == "export":
         raise Denied("E702", "TouchDesigner has no parameter assignment for a channel export (`%s`); read the channel in an expression" % param)
     if mode not in ("constant", "default", "expression", "bind"):
@@ -316,6 +318,9 @@ class Applier:
                     raise Denied("E702", "the controls of %s are a list or nothing" % everyone[i])
                 return logical
             info = shape(i)["params"].get(field)
+            later = None if info else block(shape(i)["sequences"], field)
+            if later:
+                info = shape(i)["params"].get(later[2])
             if info is None:
                 raise Denied("E302", "%s has no parameter %s in this TouchDesigner" % (everyone[i], field))
             v = self._physical(logical, everyone, everyone[i])
@@ -389,13 +394,19 @@ class Applier:
             elif kind == "DeleteNode":
                 if "delete:" + i not in plan["approvals"] or obj["name"] != o["name"]:
                     raise Denied("E731", "deleting %s is not approved" % i)
-                if obj["consumers"] != [] or obj.get("opaque"):
+                if obj["consumers"] != [] or set(obj.get("opaque") or {}) - {"docked"} or len(self._along(view, obj)) != len((obj.get("opaque") or {}).get("docked", [])):
                     raise Denied("E731", "%s has users or contents that this host cannot account for" % i)
                 work.append((o, {}))
             else:
                 work.append((o, {}))
+        for o in ops:
+            if o["kind"] in ("CreateNode", "SetInput"):
+                have, need = sum(w is not None for w in inputs[everyone[o["id"]]]), shape(o["id"])["min_inputs"]
+                if have < need:
+                    raise Denied("E320", "%s needs at least %d input(s), the plan gives it %d" % (everyone[o["id"]], need, have))
         gone = {o["name"] for o in ops if o["kind"] == "DeleteNode"}
-        left = {n for n in view.objects if n not in gone} | {o["name"] for o in created.values()}
+        along = {n for o in ops if o["kind"] == "DeleteNode" for n in self._along(view, view.owned[o["id"]])}
+        left = {n for n in view.objects if n not in gone and n not in along} | {o["name"] for o in created.values()}
         for n in left:
             while folder(n):
                 n = folder(n)
@@ -411,6 +422,13 @@ class Applier:
             if i not in final or not isinstance(fields, dict):
                 raise Denied("E701", "the promised result names %s, which will not exist" % i)
         return {"scope": scope, "view": view, "work": work, "now": now, "final": final, "renamed": renamed}
+
+    @staticmethod
+    def _along(view, obj):
+        """Operators that TouchDesigner docked at this one and removes together with it."""
+        home = folder(obj["name"])
+        names = [(home + "/" if home else "") + d for d in (obj.get("opaque") or {}).get("docked", [])]
+        return [n for n in names if n in view.objects and view.objects[n]["logical_id"] is None]
 
     @staticmethod
     def _no_cycles(inputs):

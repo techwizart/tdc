@@ -1,0 +1,7 @@
+(module @NAME@)
+
+(defpatch main []
+  (let [; Picture. Replace this with your own.
+        noise (td/noiseTOP :id "noise")
+        out (td/nullTOP :id "out1" :inputs [noise])]
+    (outputs :image out)))

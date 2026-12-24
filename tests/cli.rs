@@ -50,6 +50,30 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
+#[test]
+fn schema_show_is_short_and_takes_several_classes() {
+    let d = demo();
+    let r = tdl(d.path(), &["schema", "show", "lagCHOP", "constantCHOP", "glslTOP"]);
+    assert_eq!((r.code, r.err.as_str()), (0, ""));
+    for want in [
+        "lagCHOP  1 to ",
+        "  lag1 lag2          float  unit: lagunit\n",
+        "numbered: const0..., const1..., as many as needed",
+        "glslTOP  0 to 3 inputs\n",
+        "  + common (described with --all): autoexportroot ",
+    ] {
+        assert!(r.out.contains(want), "{want:?} is missing in\n{}", r.out);
+    }
+    assert!(!r.out.contains("  timeslice "));
+    assert!(tdl(d.path(), &["schema", "show", "lagCHOP", "--all"]).out.contains("  timeslice          true/false\n"));
+    // One wrong name does not hide the others.
+    let r = tdl(d.path(), &["schema", "show", "noizeTOP", "nullTOP"]);
+    assert_eq!(r.code, 0);
+    assert!(r.out.contains("noizeTOP  is not in the catalog; did you mean noiseTOP?") && r.out.contains("\nnullTOP"), "{}", r.out);
+    let r = tdl(d.path(), &["schema", "show", "noizeTOP"]);
+    assert_eq!((r.code, r.json()["diagnostics"][0]["code"].as_str().unwrap().to_string()), (1, "E301".into()));
+}
+
 fn demo() -> tempfile::TempDir {
     let d = tempfile::tempdir().unwrap();
     copy_dir(&root().join("examples/project"), d.path());

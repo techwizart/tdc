@@ -26,7 +26,7 @@ struct Cli {
     command: Cmd,
 }
 
-#[derive(Args)]
+#[derive(Args, Clone)]
 struct Common {
     /// Directory that holds tdl.toml. Default: the nearest parent directory that has one
     #[arg(long, global = true)]
@@ -73,10 +73,18 @@ enum Emit {
     Origins,
     /// What the optimizer did and left alone. Needs O1
     Optimization,
+    /// Operators and wires in every network, busiest first
+    Shape,
 }
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Make a project directory with a first program, instructions for agents and their skill. In an existing project: bring the skill up to date
+    New {
+        dir: PathBuf,
+        /// Address that the bridge printed. Not needed in an existing project
+        url: Option<String>,
+    },
     /// Type-check a program and list what stays unresolved
     Check { file: Option<PathBuf> },
     /// Compile to a native graph or a document. Never connects to a host
@@ -169,6 +177,20 @@ enum Cmd {
         /// Repeat an earlier request instead of making a new one
         #[arg(long)]
         request_id: Option<String>,
+    },
+    /// Plan, apply and sort in one step. Sends nothing if an approval or a decision is missing, and says which
+    Send {
+        /// Approval that an earlier `send` asked for, for example state:main/lag1. Repeat for more
+        #[arg(long)]
+        approve: Vec<String>,
+        /// Only say what would change
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Ask the host about every operator: errors, warnings, images without a source, and what moves. Takes a few seconds and cooks the operators
+    Verify {
+        /// Images to compare at two moments. Default: the outputs of the program
+        outputs: Vec<String>,
     },
     /// Requests, base and overrides of the target
     Status,
@@ -307,12 +329,26 @@ enum CookCmd {
 
 #[derive(Subcommand)]
 enum SchemaCmd {
+    /// Short list of the parameters, menus and inputs of one or more classes, as text
+    Show {
+        #[arg(required = true)]
+        classes: Vec<String>,
+        /// Also describe the parameters of the page that nearly every operator has
+        #[arg(long)]
+        all: bool,
+    },
     /// Show a class, or one parameter with its evidence
     Inspect {
         class: String,
         param: Option<String>,
         #[arg(long)]
         json: bool,
+    },
+    /// Find classes by a part of their name, or by a parameter with that name
+    Find {
+        word: String,
+        /// Only one family, such as CHOP
+        family: Option<String>,
     },
     /// List the catalogs that can be selected
     List,
@@ -615,6 +651,7 @@ fn run(cli: Cli) -> Res<Output> {
     let c = &cli.common;
     let pretty = |v: &Value| serde_json::to_string_pretty(v).expect("serializable") + "\n";
     Ok(Output::Json(match cli.command {
+        Cmd::New { dir, url } => tdl::create::create(&dir, url.as_deref(), c.schemas.as_deref())?,
         Cmd::Check { file } => {
             let x = Ctx::new(c, file.as_deref())?;
             let (name, text) = x.p.source(file.as_deref())?;
@@ -625,7 +662,7 @@ fn run(cli: Cli) -> Res<Output> {
             let mut diags = n.graph.blockers.clone();
             diags.extend(l.warnings.iter().cloned());
             let r = Readiness::of(&n, &x.p.target);
-            json!({"ok": true, "module": l.program.module, "patch": l.program.patch, "bindings": l.program.bindings.len(), "states": l.program.states.len(),
+            json!({"ok": true, "can_be_sent": n.graph.blockers.is_empty(), "module": l.program.module, "patch": l.program.patch, "bindings": l.program.bindings.len(), "states": l.program.states.len(),
                 "readiness": r, "unresolved": r.unresolved, "diagnostics": diags, "inputs": x.p.inputs(&l.files)})
         }
         Cmd::Build { file, emit, out } => {
@@ -635,6 +672,7 @@ fn run(cli: Cli) -> Res<Output> {
                 Some(Emit::Logical) => pretty(&x.p.logical(&name, &text, &x.patch)?.program.canonical()),
                 Some(Emit::Anf) => x.p.logical(&name, &text, &x.patch)?.program.listing() + "\n",
                 Some(Emit::Native) => pretty(&json!(x.native(file.as_deref())?.graph)),
+                Some(Emit::Shape) => pretty(&tdl::verify::shape(&x.native(file.as_deref())?.graph)),
                 Some(Emit::Origins) => pretty(&json!(x.native(file.as_deref())?.origins)),
                 Some(Emit::Optimization) => {
                     let r = x.native(file.as_deref())?.logical.optimization;
@@ -701,6 +739,13 @@ fn run(cli: Cli) -> Res<Output> {
             }
             json!({"ok": true, "model": "tdl CPU reference, not TouchDesigner", "frames": rows})
         }
+        Cmd::Schema { command: SchemaCmd::Show { classes, all } } => {
+            let (text, good) = tdl::show::show(&Ctx::new(c, None)?.p.target, &classes, all);
+            if !good && classes.len() == 1 {
+                return err("E301", text.trim());
+            }
+            return Ok(Output::Raw(text));
+        }
         Cmd::Schema { command } => schema(c, command)?,
         Cmd::Snapshot { out } => {
             let x = Ctx::new(c, None)?;
@@ -747,6 +792,18 @@ fn run(cli: Cli) -> Res<Output> {
                 return err(
                     "E702",
                     format!("{c} is a component with operators; the bridge needs version 2.3 for it: run install.install()"),
+                );
+            }
+            let later = |n: &tdl::graph::Node| {
+                let class = x.p.target.catalog.classes.get(&n.class)?;
+                n.params.keys().find(|k| class.params.block(k).is_some()).map(|k| format!("{}.{k}", n.name))
+            };
+            if host.as_ref().is_some_and(|h| !h.capabilities.blocks)
+                && let Some(p) = n.graph.nodes.iter().find_map(later)
+            {
+                return err(
+                    "E702",
+                    format!("{p} is a later block of a numbered list; the bridge needs version 2.7 for it: run install.install()"),
                 );
             }
             let mut base = if live.synthetic_identity { None } else { Store::read_base(&x.p.session_dir())? };
@@ -802,7 +859,7 @@ fn run(cli: Cli) -> Res<Output> {
                 mutations: i.mutations,
                 root: i.root.clone(),
                 policy: x.p.manifest.policy.level.name().into(),
-                request_id: id.unwrap_or_else(request_id),
+                request_id: id.clone().unwrap_or_else(request_id),
             };
             if a.revision.as_ref() != Some(&ch.plan.base_revision) || a.plan_hash != ch.plan_hash {
                 return err("E710", "the reviewed revision or hash does not belong to this change file");
@@ -812,10 +869,21 @@ fn run(cli: Cli) -> Res<Output> {
                 finish(&x, &store)?;
                 return Ok(Output::Json(json!({"ok": true, "outcome": "nothing to do", "operations": 0})));
             }
-            eprintln!("request {}", a.request_id);
+            // Whoever gave the number knows it. `send` keeps it in the journal, where `recover` finds it.
+            if id.is_none() {
+                eprintln!("request {}", a.request_id);
+            }
             let r = apply(&mut x.p.connect()?, &mut store, &ch, &a, &x.p.target)?;
             finish(&x, &store)?;
             json!({"ok": true, "receipt": r})
+        }
+        Cmd::Send { approve, dry_run } => return send(c, approve, dry_run),
+        Cmd::Verify { outputs } => {
+            let plan = Cmd::Plan { file: None, against: None, out: None, approve: vec![], decide: vec![], embody: false };
+            let same = matches!(run(Cli { common: c.clone(), command: plan })?, Output::Json(v) if v["operations"] == json!([]));
+            let x = Ctx::new(c, None)?;
+            let v = tdl::verify::verify(&x.p, &x.native(None)?, &outputs, same)?;
+            return Ok(if v["ok"] == json!(true) { Output::Json(v) } else { Output::Failed(v, 1) });
         }
         Cmd::Status => {
             let x = Ctx::new(c, None)?;
@@ -935,6 +1003,60 @@ fn run(cli: Cli) -> Res<Output> {
     }))
 }
 
+/// The usual way from an edited program to the host. Every step is the command of the same name.
+fn send(c: &Common, approve: Vec<String>, dry_run: bool) -> Res<Output> {
+    let step = |command: Cmd| run(Cli { common: c.clone(), command });
+    let dir = Ctx::new(c, None)?.p.session_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| Diagnostic::error("E801", format!("cannot write to {}: {e}", dir.display())))?;
+    let change = dir.join("send.json");
+    let _ = std::fs::remove_file(&change);
+    let plan = Cmd::Plan { file: None, against: None, out: Some(change.clone()), approve, decide: vec![], embody: false };
+    let p = match step(plan)? {
+        Output::Json(v) => v,
+        Output::Failed(mut v, code) => {
+            v["sent"] = json!(false);
+            let all = v["conflicts"].as_array().cloned().unwrap_or_default();
+            let class: Vec<&str> = all.iter().filter(|c| c["field"] == "class").filter_map(|c| c["id"].as_str()).collect();
+            v["next"] = if class.is_empty() {
+                json!("both sides changed; decide with `tdl sync resolve ADDRESS source|live`, then send again")
+            } else {
+                json!(format!(
+                    "an operator cannot become another class. Give {} a new :id in the program; the old one is then deleted, which needs an approval",
+                    class.join(", ")
+                ))
+            };
+            return Ok(Output::Failed(v, code));
+        }
+        o => return Ok(o),
+    };
+    let mut v = json!({"ok": true, "sent": false, "changes": p["changes"], "notes": p["notes"]});
+    let missing: Vec<&str> = p["approvals_missing"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    if !missing.is_empty() {
+        v["ok"] = json!(false);
+        v["approvals_missing"] = json!(missing);
+        let all: Vec<String> = missing.iter().map(|a| format!("--approve '{a}'")).collect();
+        v["next"] = json!(format!("nothing was sent. `state:` starts an operator again, `delete:` removes it: tdl send {}", all.join(" ")));
+        return Ok(Output::Failed(v, exit_code("E730")));
+    }
+    if dry_run {
+        return Ok(Output::Json(v));
+    }
+    let text = |k: &str| p[k].as_str().unwrap_or_default().to_string();
+    let apply =
+        Cmd::Apply { change, expect_revision: text("base_revision"), expect_plan: Some(text("plan_hash")), request_id: Some(request_id()) };
+    match step(apply)? {
+        Output::Json(r) => v["outcome"] = r.get("outcome").or(r["receipt"].get("outcome")).cloned().unwrap_or(json!("applied")),
+        o => return Ok(o),
+    }
+    v["sent"] = json!(p["operations"].as_array().is_some_and(|o| !o.is_empty()));
+    if ["create", "delete", "rename", "wire"].iter().any(|k| p["changes"][*k] != 0)
+        && let Output::Json(l) = step(Cmd::Layout { dry_run: false })?
+    {
+        v["layout"] = json!({"moved": l["moved"], "notes": l["notes"]});
+    }
+    Ok(Output::Json(v))
+}
+
 /// Keeps the Git copy of the overrides equal to the confirmed base and drops used decisions.
 fn finish(x: &Ctx, s: &Store) -> Res<()> {
     if let Some(b) = &s.base
@@ -1049,6 +1171,20 @@ fn learn(c: &Common, names: Vec<String>, list: bool) -> Res<Value> {
 
 fn schema(c: &Common, cmd: SchemaCmd) -> Res<Value> {
     Ok(match cmd {
+        SchemaCmd::Show { .. } => unreachable!("prints text and is handled earlier"),
+        SchemaCmd::Find { word, family } => {
+            let t = Ctx::new(c, None)?.p.target;
+            let (word, family) = (word.to_lowercase(), family.map(|f| f.to_uppercase()));
+            let hit = |s: &str| s.to_lowercase().contains(&word);
+            let of = t.catalog.classes.iter().filter(|(_, k)| family.as_ref().is_none_or(|f| k.family == *f));
+            let (named, rest): (Vec<_>, Vec<_>) = of.partition(|(n, _)| hit(n));
+            let by: BTreeMap<&String, Vec<&String>> = rest
+                .iter()
+                .map(|(n, k)| (*n, k.params.keys().filter(|p| hit(p)).collect::<Vec<_>>()))
+                .filter(|r| !r.1.is_empty())
+                .collect();
+            json!({"ok": true, "classes": named.iter().map(|r| r.0).collect::<Vec<_>>(), "with_parameter": by})
+        }
         SchemaCmd::List => {
             let r = tdl::project::registry(c.schemas.as_deref(), &here(c))?;
             let rows = r.keys()?.into_iter().map(|k| {

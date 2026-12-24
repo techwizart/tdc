@@ -1,11 +1,11 @@
 # TouchDesigner bridge: setup and use
 
-`tdl` on the Linux laptop talks to a small component inside TouchDesigner on the Windows machine: plain HTTP, one port, no login, no
-settings file, no extra program. TouchDesigner keeps running when the laptop is away.
+`tdl` talks to a small component inside TouchDesigner, usually on another computer: plain HTTP, one port, no login, no
+settings file, no extra program. TouchDesigner keeps running when the other computer is away.
 
 **Who can use it.** The bridge accepts any operator, any expression and any file path, so **whoever reaches the port can run code on the
 Windows machine**. Nothing is encrypted. Use it only in a home network that you trust, keep the firewall rule of section 1 limited to the
-laptop, and switch the token on (appendix A) if other people or devices share the network.
+computer with `tdl`, and switch the token on (appendix A) if other people or devices share the network.
 
 ## 1. Once on Windows
 
@@ -19,7 +19,7 @@ laptop, and switch the token on (appendix A) if other people or devices share th
    ```
 
    It prints the address, for example `http://192.168.1.100:9876/mcp`. Save the project to keep the bridge.
-3. Firewall, PowerShell as administrator. The first address is the laptop, the second is this machine:
+3. Firewall, PowerShell as administrator. The first address is the computer with `tdl`, the second is this machine. Not needed when both are the same:
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File C:\tdl\bridge\windows\firewall.ps1 -Action Create -Laptop 192.168.1.101 -Address 192.168.1.100 -Port 9876
@@ -45,56 +45,63 @@ The component `/tdl_bridge` has a page **Bridge**. A change takes effect at once
 in any place outside the managed component. To build a component of your own around it, keep the DATs (`src_*`, `boot`, `callbacks`,
 `watch`) and add custom parameters with the names above; a parameter that is missing has its default. The values may be expressions.
 
-## 2. Once on Linux
+## 2. Once on the computer with `tdl`
+
+Get `tdl` as described in the [README](../README.md).
+
+Make a project with the address that the bridge printed:
 
 ```sh
-cargo build --release --locked
-export PATH="$PWD/target/release:$PATH"
+tdl new my-visuals http://192.168.1.100:9876/mcp
 ```
 
-Copy `examples/touchdesigner`, and in its `tdl.toml` set `url` to the printed address. For a project of your own also put in a new `id`
-(`uuidgen`) and the `root`, the component that holds the graph. It does not have to exist: the first `apply` creates it.
+Its component `/project1/my_visuals` does not have to exist: the first `tdl send` creates it. Another place: change `root` in `tdl.toml` before that. Use the
+printed address also when `tdl` and TouchDesigner run on the same computer, because the bridge listens only there, not on `127.0.0.1`.
+
+**Use the bridge that comes with your `tdl`.** With an older one `tdl` says what is missing. `install.install()` is also the update.
 
 ## 3. First run
 
 ```sh
-tdl --project examples/touchdesigner doctor     # every check names its repair
-scripts/bridge-smoke.sh                         # creates three operators, 0.5 then 0.75, replay, lost reply; needs an empty component
+cd my-visuals
+tdl doctor      # every check names its repair
+tdl send
+tdl verify
 ```
 
-`scripts/windows-conformance.py` runs a longer check with about ten manual actions and writes `conformance-report.json`;
+For work on the bridge itself: `scripts/bridge-smoke.sh` creates three operators in an empty component, repeats a request and loses a reply. `scripts/windows-conformance.py` runs a longer check with about ten manual actions and writes `conformance-report.json`;
 `--visual --project examples/audio-visual` sends a small audio-like visual.
 
 ## 4. Every day
 
-TouchDesigner starts the bridge with the project. On Linux, in the project directory:
+TouchDesigner starts the bridge with the project. In the project directory:
 
 ```sh
 tdl doctor
 tdl check
-tdl plan --out change.json                       # read `operations`, `approvals_missing`, `readiness.reasons`
-rev=$(jq -r .plan.base_revision change.json); hash=$(jq -r .plan_hash change.json)
-tdl apply change.json --expect-revision "$rev" --expect-plan "$hash"
-tdl plan                                         # `operations` is empty now
+tdl send --dry-run                               # what would change
+tdl send                                         # `tdl plan` and `tdl apply` do the same in two steps, with a file to review in between
+tdl verify                                       # errors, warnings, lines of shaders that do not compile, what moves and what stands still
 tdl observe result1 --samples 4
 ```
 
-`tdl layout` sorts the operators of the project in the network editor and writes notes: one box per paragraph of the patch and one per large
+`tdl send` also sorts the network when operators or wires changed. `tdl layout` sorts the operators of the project in the network editor and writes notes: one box per paragraph of the patch and one per large
 instance, such as a leg. The text comes from the comments in the source: the first sentence is the title. It moves only operators of this
-project, and only when you run it; `tdl layout --dry-run` prints the result. Dragging a box moves what is in it. New operators get
+project; `tdl layout --dry-run` prints the result. Dragging a box moves what is in it. New operators get
 their sorted place when they are created.
 
 Edits made by hand in TouchDesigner:
 
 | Situation | Command |
 |---|---|
-| Take them over as overrides | `tdl sync pull`, then plan and apply |
+| Take them over as overrides | `tdl sync pull`, then `tdl send` |
 | Program and hand changed the same field: `plan` exits with 3 and names `ID#FIELD` | `tdl sync resolve 'main/scale1#par.gain' live` or `source` or `pin` |
+| Change the class of an operator | Not possible. Give the new one another `:id`; the old one is deleted, which needs an approval |
 | Give a field back to the program | `tdl sync release main/scale1 gain` |
 | Move the value into the source text | `tdl sync write-back main/scale1 gain` |
-| Remove an operator that the program no longer has | `tdl plan --approve delete:main/NAME --out change.json`, then apply |
-| No answer after `apply` (exit 5, E720) | `tdl recover`. Never repeat the apply first |
-| All operators are gone: deleted by hand, or the project was not saved | `tdl plan` and apply; everything is created again |
+| Remove an operator that the program no longer has | `tdl send` names the approval, then `tdl send --approve delete:main/NAME` |
+| No answer after `send` or `apply` (exit 5, E720) | `tdl recover`. Never send again first |
+| All operators are gone: deleted by hand, or the project was not saved | `tdl send`; everything is created again |
 | TouchDesigner or the project was reopened | `tdl doctor` shows the new session. Look at the network, then `tdl sync adopt --confirm-session SESSION` |
 
 Taking over operators that you built by hand is explicit. In the Textport: `install.adopt_preview()`, then

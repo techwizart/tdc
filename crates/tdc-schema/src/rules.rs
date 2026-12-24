@@ -238,7 +238,7 @@ pub(crate) fn check(a: &crate::schema::Adapters, c: &Catalog) -> Result<(), Stri
         let what = format!("model of {name}");
         m.vocabulary().map_err(|e| format!("{what}: {e}"))?;
         let cls = class(&what, name)?;
-        if let Some(p) = m.params().unwrap_or_default().iter().find(|p| !cls.params.contains_key(**p)) {
+        if let Some(p) = m.params().unwrap_or_default().iter().find(|p| !cls.params.contains_key(p)) {
             return Err(format!("{what} names unknown parameter {p}"));
         }
         if m.has_memory() && !k.stateful {

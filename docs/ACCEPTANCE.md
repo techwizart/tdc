@@ -47,5 +47,5 @@ the check ran against the simulated host; it says nothing about TouchDesigner or
 | F39 | A6 | conflicting unordered external effects | offline |
 | F40 | A4 | two for binders same numeric keys | offline |
 
-F28 stays open until `docs/WINDOWS_RUNBOOK.md` has been carried out. The test
+F28 stays open until `scripts/windows-conformance.py` has been carried out. The test
 `scalar_sanity_for_the_stage_example` computes 0.5 and 0.75 in the CPU model. It does not count as F28.

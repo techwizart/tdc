@@ -22,6 +22,18 @@ fn atoms(out: &mut Vec<Dep>, to: usize, a: &[Atom]) {
     }
 }
 
+/// What the value of a parameter reads.
+fn drives(add: &mut impl FnMut(VId, bool), v: &PVal, late: bool) {
+    match v {
+        PVal::Set(Atom::Val(v)) => add(*v, false),
+        PVal::Ref(v) => add(*v, late),
+        PVal::Bind { target, .. } => add(*target, false),
+        PVal::TdExpr { reads, .. } => reads.iter().for_each(|r| add(r.1, false)),
+        PVal::PyExpr { reads, .. } => reads.iter().for_each(|r| add(r.0, false)),
+        _ => {}
+    }
+}
+
 /// Every dependency of the program. Only certified time crossings are marked as delayed.
 pub fn dependencies(p: &Program, t: &Target) -> Vec<Dep> {
     let mut d = vec![];
@@ -46,19 +58,12 @@ pub fn dependencies(p: &Program, t: &Target) -> Vec<Dep> {
                 x.after.iter().for_each(|v| add(*v, false));
                 let late = t.adapters.classes.get(&x.class).map(|c| c.delayed_params.as_slice()).unwrap_or(&[]);
                 for (k, v, _) in &x.params {
-                    match v {
-                        PVal::Set(Atom::Val(v)) => add(*v, false),
-                        PVal::Ref(v) => add(*v, late.contains(k)),
-                        PVal::Bind { target, .. } => add(*target, false),
-                        PVal::TdExpr { reads, .. } => reads.iter().for_each(|r| add(r.1, false)),
-                        PVal::PyExpr { reads, .. } => reads.iter().for_each(|r| add(r.0, false)),
-                        _ => {}
-                    }
+                    drives(&mut add, v, late.contains(k));
                 }
             }
             Rhs::Foreign { inputs, uniforms, .. } => {
                 inputs.iter().for_each(|i| add(i.node, false));
-                uniforms.iter().for_each(|u| atoms(&mut d, b.id, &u.1));
+                uniforms.iter().flat_map(|u| &u.1).for_each(|v| drives(&mut add, v, false));
             }
             Rhs::Region { init, body, cond, yields, .. } => {
                 let mut inner = vec![];
@@ -142,6 +147,22 @@ pub fn validate(p: &Program, t: &Target, strict: bool) -> Res<Certificate> {
                 "{}: the inputs of external operator {name:?} are not known, so a cycle through it cannot be excluded",
                 b.path
             ));
+        }
+        let wires = match &b.rhs {
+            Rhs::Native(x) => Some((x.class.as_str(), x.inputs.len(), x.inputs.iter().flatten().count())),
+            Rhs::Foreign { contract, inputs, .. } => p.externs.get(contract).map(|e| (e.operator.as_str(), inputs.len(), inputs.len())),
+            _ => None,
+        };
+        if let Some((class, slots, filled)) = wires
+            && let Some((least, most, evidence)) = t.takes(class)
+            && (filled < least || slots > most)
+        {
+            let (m, want, found) = if filled < least {
+                (format!("{class} needs at least {least} wire(s), found {filled}"), least, filled)
+            } else {
+                (format!("{class} accepts at most {most} wires, found {slots}"), most, slots)
+            };
+            return Err(Diagnostic::error("E320", m).at(&b.origin.span).path(&b.path).types(want, found).contract(evidence));
         }
         let Rhs::Native(x) = &b.rhs else { continue };
         for (k, v, _) in &x.params {

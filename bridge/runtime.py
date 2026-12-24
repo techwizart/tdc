@@ -113,7 +113,7 @@ class Runtime:
             "build": facts["build"],
             "platform": facts["platform"],
             "modeled": facts["modeled"],
-            "capabilities": {"conditional_write": True, "object_identity": True, "status": True, "components": True, "component_wires": True},
+            "capabilities": {"conditional_write": True, "object_identity": True, "status": True, "components": True, "component_wires": True, "blocks": True},
             "bridge": {
                 "version": VERSION, "authentication": "token" if self.settings.token_env else "none", "listen": self.listener.authority,
                 "dispatcher": self.dispatcher.health(), "limits": self.settings.limits,
@@ -152,7 +152,7 @@ class Runtime:
     def _observe(self, a):
         s = self._scope(a)
         names, samples = a["names"], a.get("samples", 0)
-        if not 1 <= len(names) <= 16 or not all(isinstance(n, str) and settings.valid_path(n) for n in names) or not 0 <= samples <= 64:
+        if not 1 <= len(names) <= 16 or not all(isinstance(n, str) and (n == introspect.ROOT or settings.valid_path(n)) for n in names) or not 0 <= samples <= 64:
             raise protocol.ToolError("name 1 to 16 operators and at most 64 samples")
 
         def work():

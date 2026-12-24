@@ -633,14 +633,21 @@ fn uniforms_match_the_contract_in_both_directions() {
 
 #[test]
 fn f16_a_uniform_without_a_binding_rule_is_refused() {
-    // Only one binding of glslTOP is described by the adapter.
-    let two = interface(
+    // Several uniforms of glslTOP use the later blocks of the same list.
+    let two = ok(interface(
         "[TOP]",
         "{:uA F32 :uB F32}",
         ":uA 1.0 :uB 2.0",
         "uniform float uA; uniform float uB; void main() { float x = uA + uB; }",
-    );
-    assert_eq!(code(two), "E621");
+    ));
+    assert_eq!(two.node("main/g").unwrap().params["vec1name"], Driver::Constant { value: json!("uB") });
+    assert_eq!(two.node("main/g").unwrap().params["vec1valuex"], Driver::Constant { value: json!(2.0) });
+    // The list ends somewhere.
+    let many = |f: &dyn Fn(usize) -> String| (0..33).map(f).collect::<String>();
+    let code_of =
+        format!("{} void main() {{ float x = {} 0.0; }}", many(&|i| format!("uniform float u{i};")), many(&|i| format!("u{i} +")));
+    let all = interface("[TOP]", &format!("{{{}}}", many(&|i| format!(":u{i} F32 "))), &many(&|i| format!(":u{i} 1.0 ")), &code_of);
+    assert_eq!(code(all), "E621");
     // glslMAT has no rule at all; without uniforms the same contract builds.
     let mat = |u: &str, args: &str| {
         let text = format!(

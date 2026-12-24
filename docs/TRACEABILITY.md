@@ -1,7 +1,7 @@
 # Stage A traceability
 
 Evidence kinds. **T** test in this repository. **O** independent oracle or generated evidence. **K** bounded Kani result.
-**V** general Verus theorem. **M** modeled on the simulated host. **L** live check pending ([runbook](WINDOWS_RUNBOOK.md)).
+**V** general Verus theorem. **M** modeled on the simulated host. **L** live check pending.
 Assumption sources: *schema* (Windows catalog; the macOS catalog is a regression fixture), *adapter* (`schemas/adapters/stage-a.json`), *model* (this repository's simulator). No entry
 relies on a live observation. Tests are written `suite::name` and run with `cargo test --test suite name`; a test checks
 that every name in this file exists. Proof IDs are explained in [VERIFICATION.md](VERIFICATION.md).
@@ -140,7 +140,7 @@ Everything in this table is M: it ran against the simulated host over MCP messag
 
 ## Excluded
 
-Section 10 is covered below. Live items are listed in the runbook.
+Section 10 is covered below. Live items are marked with **L**.
 
 ## Bridge for TouchDesigner (task text "plain HTTP bridge")
 

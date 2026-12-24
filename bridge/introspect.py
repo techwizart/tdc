@@ -90,6 +90,15 @@ def reads(name):
     return {"XY": "XYZW", "XYZ": "XYZW", "UV": "UVW", "RGB": "RGBA"}.get(name, name)
 
 
+def block(sequences, name):
+    """A parameter of a later block of a numbered sequence: (sequence, index, the same parameter in the first block), or None."""
+    for s in sequences:
+        m = re.fullmatch(r"([1-9][0-9]{0,2})(\D\w*)?", name[len(s):]) if name.startswith(s) else None
+        if m:
+            return s, int(m[1]), "%s0%s" % (s, m[2] or "")
+    return None
+
+
 def _close(a, b):
     """True when `b` is `a` after storage as a single precision number."""
     try:
@@ -265,6 +274,11 @@ class Host:
             return name
         return posixpath.relpath(root.path + "/" + name, up)
 
+    def rests(self, p):
+        """Whether one parameter holds its default. `isDefault` speaks for a whole group, such as the three numbers of a color."""
+        constant = self.modes().CONSTANT
+        return p.mode == constant and (p.isDefault or getattr(p, "defaultMode", constant) == constant and p.val == p.default)
+
     def driver(self, root, p, assigned=None):
         """Host form of a parameter. Reads what was authored; evaluates nothing."""
         mode = self.modes()
@@ -359,7 +373,7 @@ class Host:
                 continue
             if p.isPulse or p.isMomentary or p.style in ("Header",) or p.name == VIEW and p.name not in assigned:
                 continue
-            if p.mode == self.modes().CONSTANT and p.isDefault and p.name not in assigned:
+            if p.name not in assigned and self.rests(p):
                 continue
             params[p.name] = self.driver(root, p, assigned)
         v = {
@@ -427,7 +441,8 @@ class Host:
             if o.isCOMP:
                 stack.extend(o.children)
             me = o.path[len(base):] if o.path.startswith(base) else None
-            if me in owned:
+            # What TouchDesigner docks at an operator of the program comes and goes with it.
+            if me in owned or o.dock is not None and self._local(root, o.dock) in owned:
                 continue
             for n in self._mentions(o, root, names):
                 if me is None or not (me + "/").startswith(n + "/"):
@@ -492,11 +507,37 @@ class Host:
         pulse = p.isPulse or p.isMomentary
         return {"style": "Pulse" if pulse else style, "kind": kind, "menu": list(p.menuNames or []) if kind == "menu" else None, "read_only": bool(p.readOnly)}
 
+    @staticmethod
+    def _sequences(o):
+        return [p.name for p in o.pars("*") if p.style == "Sequence" and not p.isCustom]
+
+    def _grow(self, o, b):
+        """Makes the block `b`. The number of blocks from before is kept in the record."""
+        q, r = getattr(o.seq, b[0]), self.record(o)
+        r.setdefault("blocks", {}).setdefault(b[0], q.numBlocks)
+        o.store(KEY, r)
+        q.numBlocks = b[1] + 1
+
+    def _shrink(self, o, name):
+        """Takes away the last blocks that `_grow` made and that hold nothing any more."""
+        b, r = block(self._sequences(o), name), self.record(o)
+        least = (r.get("blocks") or {}).get(b[0]) if b else None
+        if least is None:
+            return
+        q = getattr(o.seq, b[0])
+        while q.numBlocks > least:
+            last = [p for p in o.pars(b[0] + "*") if (block([b[0]], p.name) or (0, 0))[1] == q.numBlocks - 1]
+            if any(p.name in r["assigned"] or not self.rests(p) for p in last):
+                break
+            q.numBlocks -= 1
+
     def _shape(self, o):
         return {
             "params": {p.name: self._param(p) for p in o.pars("*")},
+            "sequences": self._sequences(o),
             "family": o.family,
             "max_inputs": o.maxInputs if not o.isCOMP else len(o.inputConnectors),
+            "min_inputs": 0 if o.isCOMP else int(o.minInputs),
             "outputs": len(o.outputConnectors),
             "inside": self._inside(o) if o.isCOMP else None,
         }
@@ -733,6 +774,13 @@ class Host:
         if param == CONTROLS:
             self._set_controls(o, driver["value"] if driver["mode"] == "constant" else None, name == ROOT)
             return driver
+        later = block(self._sequences(o), param)
+        # TouchDesigner answers for parameters of blocks that do not exist yet, so the blocks are counted.
+        if later and getattr(o.seq, later[0]).numBlocks <= later[1]:
+            if driver["mode"] == "default":
+                self._assign(o, param, None)
+                return driver
+            self._grow(o, later)
         p, mode = o.par[param], self.modes()
         if p is None:
             raise HostError("%s has no parameter %s" % (name, param))
@@ -758,8 +806,9 @@ class Host:
             raise HostError("cannot write the mode %s" % driver["mode"])
         self._assign(o, param, note)
         if driver["mode"] == "default":
-            if not p.isDefault:
+            if not p.isDefault and not self.rests(p):
                 raise HostError("%s.%s did not return to its default" % (name, param))
+            self._shrink(o, param)
             return driver
         got = self.driver(self.root(scope), p, self.record(o)["assigned"])
         if got["mode"] != driver["mode"] or got != driver and not (driver["mode"] == "constant" and got["value"] == driver["value"]):
@@ -919,6 +968,14 @@ class Host:
             "warnings": str(o.warnings() or "")[:4000],
             "cook": {"total": o.totalCooks, "frame": o.cookAbsFrame, "cpu_ms": o.cpuCookTime, "forced": bool(cook)},
         }
+        made = ((self.record(o) or {}).get("controls") or {}).get("names", ()) if o.isCOMP else ()
+        if made:
+            # Where the controls stand now, which no plan ever compares.
+            v["controls"] = {p.name: self.driver(self.root(scope), p) for p in o.customPars if p.name in made and not (p.isPulse or p.isMomentary or p.style == "Header")}
+        # Operators with shaders say here which line is wrong. Their warning only says that something is.
+        compiled = getattr(o, "compileResult", None)
+        if compiled and (v["errors"] or v["warnings"]):
+            v["compile"] = str(compiled)[:4000]
         q = self.td.passive(o)
         if o.isCHOP and samples:
             n = min(q.numSamples, samples)

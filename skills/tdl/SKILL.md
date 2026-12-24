@@ -1,176 +1,208 @@
 ---
 name: tdl
-description: Write and run tdl, the typed Lisp for TouchDesigner (.tdl files, tdl.toml, the `tdl` command). Use when creating or changing TouchDesigner networks from code, building visuals, CHOP/TOP/POP/SOP/COMP operators, animation or audio-reactive patches, sending a program to a running TouchDesigner, reading live values, or explaining tdl errors.
+description: Write and run tdl, the typed Lisp for TouchDesigner (.tdl files, tdl.toml, the `tdl` command). Use for any work on a TouchDesigner network from code, such as building, changing, reviewing or repairing it, wiring operators, custom parameters, images, sound, geometry, data, devices and control, sending a program to a running TouchDesigner, reading live values, or explaining tdl errors.
 ---
 
 # tdl: TouchDesigner networks as a typed Lisp
 
-A program describes operators, parameters and wires. `tdl` compiles it, compares it with the running TouchDesigner and sends the difference over
-HTTP to a small bridge there. Compiler and docs are in the tdc repository; this file is
-`skills/tdl/SKILL.md` there, so follow the link of this skill (`readlink -f`) to find it. A complete example: `examples/rings` there.
+A program describes operators, parameters and wires. `tdl` compiles it, compares it with the running TouchDesigner, and sends the difference through a small
+bridge there. TouchDesigner may run on another computer.
 
-## Work in this order
+This text is complete. All checks are commands of `tdl`, the same on Linux, macOS and Windows; `tdl --help` and `tdl COMMAND --help` have every option. The answers
+are JSON: read them whole. Do not add or search other directories for the compiler or for examples. If something is missing, ask the user.
 
-1. Read the project's `tdl.toml` (which component it owns: `root`), its `README.md` and `src/main.tdl`.
-2. Look up operators. Never guess a class or parameter name:
-   `tdl schema inspect noiseTOP` (all parameters), `tdl schema inspect noiseTOP type` (one, with its menu).
-3. Edit, then `tdl check` until `"ok": true`, and `tdl build --emit native | jq .blockers` until it is empty: `check` alone can be ok while something
-   blocks the build. `W312` only means that the catalog knows little about something.
-4. `tdl plan --out change.json`: read `changes`, `operations`, `approvals_missing`, `conflicts`. Tell the user what will change.
-5. Send only when the user asked for it. If the project has a `send.sh`, use it (`--dry` shows only). Otherwise:
-   `tdl apply change.json --expect-revision BASE_REVISION --expect-plan PLAN_HASH` (both are in the plan), then `tdl layout`.
-6. Prove it: `tdl plan` is empty, `tdl observe NAME --cook` has no `errors`, and for images `tdl observe out1 --cook --preview /tmp/p.jpg`, then
-   look at the picture.
+## 1. Understand the task
 
-## Language
+- Read `tdl.toml` (`root` is the component that this project owns), `README.md`, `src/main.tdl`, and `tdl plan` for the state of the network.
+- Say in two to six points **how one will recognize that the task is done**, in terms of what can be observed: what a person sees or hears, which value arrives
+  where, how fast, what happens at the edges (no input, a missing file, silence). Tell the user, then start. Ask only what you cannot find out and what changes the
+  result, such as which device or file is the source.
+- Small change: change only that. New work: decide the parts and what flows between them before writing operators.
+
+## 2. Choose the means by what the result needs
+
+| Family | For |
+|---|---|
+| CHOP | numbers over time: control, animation, audio, devices, timing, logic |
+| TOP | images: flat graphics, video, mixing, filters. A GLSL TOP for anything calculated per pixel (section 6) |
+| POP | geometry on the graphics card: many points or copies, particles, deformation. SOP: the same on the processor, small or needed elsewhere |
+| MAT, COMP | surfaces, scenes, panels, structure |
+| DAT | text, tables, protocols, web, scripts |
+
+Prefer the operator that was made for the job over a chain that imitates it: `tdl schema find WORD [FAMILY]` searches
+names of operators and parameters, `tdl schema show CLASS CLASS ...` describes them. If the first means does
+not reach the points of section 1, change the means instead of adding corrections. A plugin is an operator too: `tdl schema learn --list` shows what is installed,
+`tdl schema learn` makes it usable; keep `custom-operators.json` with the project.
+
+## 3. Work in small steps
+
+1. Look up every class, parameter and menu before you write it, never from memory. All that you expect to need in one call: `tdl schema show noiseTOP levelTOP lagCHOP`.
+   `tdl schema inspect CLASS PARAMETER` has more about a single one.
+2. Build the core first until it is right, then add the next part. What the user named in the request is part of the core: connect the real source (a file, a
+   device, a signal) early. A fixed value in its place is only for a first try. Never finish with one without saying so.
+   **What follows a signal must be right without the signal first.** Then let each signal move it within limits: a base plus an amount, with `min` and `max`. Before
+   you choose the amount, look at the real range of the signal, `tdl observe NAME --cook` several times, at quiet and at strong moments.
+3. `tdl check` until it says `"ok": true` and `"can_be_sent": true`. Warnings `W312` only mean that the catalog knows little.
+4. `tdl send` when the user asked for a result in TouchDesigner: it plans, sends and sorts, and says what happened. `tdl send --dry-run` only says what would
+   change; tell the user. If the project has a script of its own for sending, use that.
+5. **Read the answer of every `send`; never hide it** or cut it short. `"sent": false` means that the network is still the old one, and so is every
+   image and value you look at. If an approval is missing, `next` has the complete command.
+6. Verify (section 7), improve the weakest point, repeat.
+
+## 4. Language
 
 ```lisp
 (module demo)
 
-; A pulse of a given speed. This comment becomes the note in the network.
-(define-syntax pulse
+; A number that follows other signals. The channel has the name of the operator.
+(define-syntax value
   (syntax-rules ()
-    ((_ speed)
-     (component
-       (let [wave (td/lfoCHOP :id "wave" :wavetype "sin" :frequency speed)
-             size (td/mathCHOP :id "size" :inputs [wave] :gain 0.5 :postoff 1.0)]
-         {:size size :raw wave})))))
+    ((_ name reads body) (td/constantCHOP :id name :const0name name :const0value (td-expr F32 :reads reads :body body)))))
 
 (defpatch main []
-  (let [; Motion. An empty line starts a new note.
-        beat (pulse 0.5)
+  (component [speed (slider 0.5 0.0 2.0) amount (slider 0.3 0.0 1.0)]
+    (let [; Motion. The first sentence is the title of a note in the network, the rest its text.
+          motion (component
+            (let [wave (td/lfoCHOP :id "wave" :wavetype "sin" :frequency speed)
+                  size (value "size" {:w (ref wave)} (+ 0.2 (* 0.1 (channel :w 0))))
+                  turn (value "turn" {:w (ref wave)} (* 90.0 (channel :w 0)))]
+              (td/mergeCHOP :id "all" :inputs [size turn])))
 
-        ; Picture. The size of the circle follows the beat.
-        circle (td/circleTOP :id "circle" :radiusx (td-expr F32 :reads {:s (ref (get beat :size))} :body (* 0.2 (channel :s 0))))
-        out (td/nullTOP :id "out1" :inputs [circle])]
-    (outputs :image out)))
+          ; Picture. Reads the channels by name.
+          shape (td/rectangleTOP :id "shape" :sizeunit "fraction"
+                  :sizex (td-expr F32 :reads {:m (ref motion)} :body (+ amount (channel :m "size")))
+                  :rotate (td-expr F32 :reads {:m (ref motion)} :body (channel :m "turn")))
+          out (td/nullTOP :id "out1" :inputs [shape])]
+      (outputs :image out))))
 ```
 
-- `(td/CLASS :id "name" :inputs [a b] :param value ...)`. Names of classes and parameters are those of TouchDesigner's Python API.
-  Give every operator an `:id`; it keeps its identity through edits.
-- Numbers for float parameters need a point: `1.0`. Menus are text: `"sin"`. Switches: `true`, `false`.
-- A size or position that follows a signal needs its unit set too, else E313: `:radiusunit "fraction"`. When the catalog lists no values for a menu,
-  look at a similar operator, say that it is an assumption, and check it with `tdl observe` after sending.
-- `let` names are visible only to later ones. `[...]` pairs, `;` comments.
-- A parameter that follows a signal: `(channel chop 0)`, or `(td-expr F32 :reads {:x (ref op)} :body ...)`. The body takes only literals,
-  `(channel :x 0)`, `+ - * /`, `abs`, `min`, `max`. Put anything else into operators, such as a Function CHOP.
-- A parameter that names an operator: `(ref op)`. An operator made by hand in the same component: `(external "name" td/CLASS)`.
-- Plugins (custom operators, such as Essentia): `tdl schema learn --list` shows what is installed, `tdl schema learn` saves it in
-  `custom-operators.json`; then `tdl schema inspect theirCHOP` and `(td/theirCHOP ...)` work as usual. Their parameter names start with a capital.
-  Commit `custom-operators.json`. Who opens or sends the project needs the plugin too. The help is in the node: `tdl observe NAME --cook` shows its
-  warnings, which often say what it needs.
-- Essentia (plugin EssentiaTD, https://github.com/DarienBrito/EssentiaTD, version 2): every analyzer takes the mono sound itself:
-  `EssentiarhythmCHOP` (beat, bpm; with `:Enabledrums true` also `low mid high kick perc hat`), `EssentiatonalCHOP` (pitch, key),
-  `EssentiaspectralCHOP`, `EssentialoudnessCHOP`. `EssentiaspectrumCHOP` is only for drawing. (In version 1 it had to stand in front of the others.)
-  A drum hit is 1 for one frame: hold it with a Lag CHOP, `:lag1 0.0 :lag2 0.3`. Pick one channel with a Select CHOP, `:chops (ref x) :channames "kick"`.
-- `(component expr)` puts operators into a box named after its `let` name. Its last value is the output; a record gives several. In and Out
-  operators and the wires between boxes are made by the compiler. Make one per part a person would look at.
-- Controls for people: `(component [speed (slider 0.5 0.0 2.0) glow (toggle true) look (choice "a" ["a" "b"]) note (text "x") tint (color 1.0 0.4 0.2)] expr)`
-  makes custom parameters on the component. Inside, use the name directly, `:frequency speed`, or in a body without `:reads`,
-  `(td-expr F32 :body (* 2.0 speed (get tint :r)))`. Where a person moved a control it stays there; the program sets only start value and range.
-  All kinds: `slider toggle button hold choice combo text file save-file folder pick color rgba xy xyz xyzw uv uvw wh`; `(pick CHOP)` takes an operator for
-  parameters such as `:chops source`. Group more than about eight with `:page "Sound"` and `:header "Drums"` between them. Options after the values:
-  `:help "..." :label "..." :line true :enable a-toggle :clamp false`, for several numbers `:min :max`. An action is a `(hold)` (on while pressed) or a `(button)` (a pulse), not a toggle.
-- An output connector of the whole project component: an own `(td/outTOP :id "image_out" :inputs [out])`.
-- Repetition: a macro (`define-syntax`), called once per instance with its own `let` name. `defn` is for typed functions of values.
-- Another file: `src/lib/shapes.tdl` starts with `(module lib.shapes)`; use it with `(use lib.shapes :as s)` and `(s/name ...)`.
-- Ids inside a component or macro without `_` give nicer names. In the network an operator is called `box/name`.
+- `(td/CLASS :id "name" :inputs [a b] :param value ...)` with the names of TouchDesigner's Python API. `:id` is the identity of the operator through edits.
+  An operator never changes its class: give the new one another `:id`.
+- Float parameters need a point, `1.0`. Menus are text, switches `true` and `false`. A parameter with a unit menu needs the unit too when it follows a signal (E313).
+- `let` names are visible to later ones only. A name hides a macro of the same name.
+- Following a signal: `(channel chop 0)` for the first channel, otherwise `(td-expr F32 :reads {:x (ref op)} :body ...)`. The body takes numbers,
+  `(channel :x "name")`, `+ - * /`, `abs`, `min`, `max`. Everything else is a job for operators.
+- `(ref op)` names an operator in a parameter. `(port op 1)` is another output, `(none)` an empty input.
+- `(component expr)` puts what `expr` makes into a box with the `let` name. It gives its last value, or several as a record, `{:a a :b b}`, read with `(get box :a)`.
+- Several values in one operator: numbered parameters go on as far as needed, `:const0name "x" :const0value a :const1name "y" :const1value b`. The number of blocks
+  is set for you.
+- Repetition: a macro, used once per instance with its own `let` name. Its inner operators must be names of a `let` in the macro, with plain ids; the last one gets no
+  id. This makes `low_filter` and `low`, `high_filter` and `high`. No `_` in the names at the use:
 
-The full language: `docs/USAGE.md` in tdc. More examples: `examples/` there.
+  ```lisp
+  (define-syntax band
+    (syntax-rules ()
+      ((_ source kind hz)
+       (let [filter (td/audiofilterCHOP :id "filter" :inputs [source] :filter kind :units "frequency" :cutofffrequency hz)]
+         (td/analyzeCHOP :function "rmspower" :inputs [filter])))))
+  ; in the patch: low (band sound "lowpass" 150.0)  high (band sound "highpass" 4000.0)
+  ```
+- Another file: `src/lib/shapes.tdl` begins with `(module lib.shapes)`; `(use lib.shapes :as s)`, then `(s/name ...)`.
 
-## Design the network for people
+**Controls** are custom parameters for people: `(component [name (kind ...) ...] expr)`. Written directly as the content of `defpatch` they appear on the project
+component itself. Inside, the name is the live value, on a parameter or in a `td-expr` without `:reads`. A macro cannot see it, so pass it as an argument.
 
-A person opens it, follows the picture from left to right and turns knobs. Decide the boxes and what flows between them **before** writing operators.
-The usual mistake of generated programs is one operator and one wire per number. Instead:
+- Kinds: `(slider start min max)`, whole numbers for steps; `(toggle true)`; `(button)` pulse; `(hold)` on while pressed; `(choice "a" ["a" "b"])`; `(combo ...)`;
+  `(text "")`; `(file "")`; `(save-file)`; `(folder)`; `(pick CHOP)` an operator; `(color r g b)`, `(rgba ...)`, `(xy ...)`, `(xyz ...)`, `(xyzw ...)`, `(uv ...)`,
+  `(uvw ...)`, `(wh ...)`, read with `(get name :r)`.
+- Options: `:label "" :help "" :line true :locked true :enable a-toggle :clamp false`, for several numbers `:min :max`.
+- The program owns the list, the range and the start value. A control that nobody has moved follows a new start value; one that a person has moved stays there.
+  `tdl observe .` shows the positions now, `tdl observe BOX` those of a box.
+- `:page` and `:header` stand between the controls, not inside one: `[:page "Sound" gain (slider 1.0 0.0 4.0) :page "Look" size (slider 0.3 0.0 1.0)]`.
 
-1. **One wire per connection, with named channels.** A box gives one CHOP with everything about its subject, not a record of ten CHOPs: `sound` gives
-   `kick low mid hat`, `body` gives `tx ty tz speed`. Collect them with one Merge CHOP as the last operator and read them by name:
-   `(td-expr F32 :reads {:s (ref sound)} :body (* 0.5 (channel :s "kick")))`. Do not split them again with Select CHOPs. Use a record only for
-   different kinds of data, such as a picture and a CHOP.
-2. **Knobs are controls, never operators.** Not constants, merges and selects. Boxes inside the component read its controls without any wire, so put
-   `(component [speed (slider ...) ...] ...)` around the boxes that use them. A knob for one box belongs to that box.
-   Never make a box that only holds knobs and hands each one on as a Constant CHOP: that brings all the wires back. Knobs of the whole
-   project belong on the project component itself: write the component directly as the content of the patch,
-   `(defpatch main [] (component [speed (slider 0.5 0.0 2.0)] (let [...] (outputs :image out))))`. This adds no box; the page Controls appears on `root`.
-   Macros cannot see these names, so pass them as arguments, one by one or as a record `{:speed speed}` read with `(get knobs :speed)`.
-3. **Three numbers that belong together are one operator.** `tx ty tz` in one CHOP go through one Math, Lag or Speed CHOP at once.
-4. **A formula is one `td-expr`,** not a chain of Math CHOPs. For many items keep the values as samples or points and use one operator for all of them;
-   work on points belongs in POPs.
-5. **Five to nine boxes per network, in the order of the signal,** such as sound > motion > shape > picture. At most about four inputs per box. More
-   inputs mean that the border is in the wrong place: move the operators to the box that owns the data, or join two boxes. No box for three operators.
-6. **Pass on, do not spread.** If six boxes need the same signal, let it travel with the data that they get anyway.
+## 5. Networks that people can read
+
+Someone opens it, follows it from left to right and turns knobs. Generated programs tend to use one operator and one wire per number. Instead:
+
+1. **One wire per connection, with named channels.** Collect what belongs together with one Merge CHOP and read it by name. Records only for different kinds of data.
+2. **Knobs are controls,** never constants with wires, and never a box that only hands knobs on.
+3. **Values that belong together go through one operator:** `tx ty tz` in one Math or Lag CHOP; many items as samples or points, not as many operators.
+4. **One formula is one `td-expr`.** A long formula over many samples belongs in CHOPs or POPs.
+5. **Five to nine boxes per network, in the order of the signal,** each with a clear subject, few inputs, and about 30 operators at most. Many inputs mean that the
+   border is in the wrong place. A box takes what it needs; no wire that carries everything through all boxes.
+6. **Names and comments say what something is for.** The comments become notes in the network.
+7. **It has to run in real time.** What changes cooks every frame; 60 fps leave 16.7 ms for everything. Large images, many samples and many operators cost most.
+   Work at the smallest size that is good enough, and measure instead of guessing.
+
+`tdl build --emit shape` counts operators and wires per network. More than about one and a half wires per operator at the top, or more than about six inputs at a box:
+redesign before sending. Do not restructure an existing network without asking; operators that move are made again and lose their state.
+
+### Wires
+
+- A wire is a name in `:inputs`. Connect, move and remove by editing the list. The operators and their state stay.
+- Any two operators of the program can be connected, also across boxes: return the value from one box and use it in the other. The compiler makes In and Out operators.
+- One family only (E320); use a converting operator otherwise. An operator may need a number of inputs (E320 says how many).
+- A loop needs a delay (E410) made for it, such as a Feedback TOP. It takes the start as a wire **and** the end of the loop as a parameter:
+  `(rec [[last TOP] (td/feedbackTOP :id "last" :inputs [start] :top (ref mixed)) [mixed TOP] (td/compositeTOP :id "mixed" :operand "over" :inputs [start last])] mixed)`
+- Made by hand in the same component: `(external "name" TOP)` as an input. Elsewhere in the TouchDesigner project: not by wire, but by path in a Select operator,
+  `:top (ref (external "/project1/other" TOP))`. `tdl` never changes the inputs of operators outside the program; give the component an output, `(td/outTOP ...)`.
+
+## 6. Code: shaders and scripts
+
+Use code when operators do not reach the goal, not to avoid looking for one. Code stays in a file of the project and is declared; the compiler makes the operator and
+its Text DAT. That a Text DAT has no text parameter does not mean that code cannot be sent.
+
+Limits of a pixel shader: **at most 3 inputs**, all TOPs; up to 32 uniforms of type `F32` or `(Vec 2 F32)` to `(Vec 4 F32)`. A uniform takes a number, a signal, a
+control or a `td-expr`, so knobs and channels go in directly. Only many values at once, such as a spectrum, go in as an image, with a CHOP to TOP.
 
 ```lisp
-show (component [speed (slider 0.5 0.0 2.0) size (slider 0.3 0.1 0.5)]
-  (let [; Sound. One wire with the channels kick and low.
-        sound (component
-          (let [beat (td/lfoCHOP :id "beat" :wavetype "sin" :frequency speed)
-                kick (value "kick" {:b (ref beat)} (max 0.0 (channel :b 0)))
-                low (value "low" {:b (ref beat)} (* 0.5 (channel :b 0)))]
-            (td/mergeCHOP :id "all" :inputs [kick low])))
-
-        ; Shape. Reads the channels by name; the knob needs no wire.
-        shape (component
-          (let [r (td-expr F32 :reads {:s (ref sound)} :body (+ size (* 0.1 (channel :s "kick")) (* 0.05 (channel :s "low"))))]
-            (td/circleTOP :id "disc" :radiusunit "fraction" :radiusx r :radiusy r)))]
-    shape))
+(module coded)
+(extern shade :kind :glsl-pixel :operator :glslTOP :asset "shaders/shade.frag" :inputs [TOP] :outputs [TOP]
+  :uniforms {:uTime F32 :uAmount F32 :uTint (Vec 3 F32)}
+  :alpha :opaque :color-space :linear :resolution :input0 :reason "calculated per pixel")
+(defpatch main []
+  (component [amount (slider 0.5 0.0 1.0) tint (color 1.0 0.5 0.2)]
+    (let [; The first input decides the size of the image.
+          size (td/constantTOP :id "size" :outputresolution "custom" :resolutionw 1280 :resolutionh 720)
+          one (td/constantCHOP :id "one" :const0name "t" :const0value 1.0)
+          clock (td/speedCHOP :id "clock" :inputs [one])
+          image (shade size :id "image" :uTime (channel clock 0) :uAmount amount :uTint [(get tint :r) (get tint :g) (get tint :b)])]
+      (outputs :image image))))
 ```
 
-`value` is a macro for a Constant CHOP whose channel has the name of the operator:
-`((_ name reads body) (td/constantCHOP :id name :const0name name :const0value (td-expr F32 :reads reads :body body)))`.
+- In the shader: `uniform float uTime;` for each uniform, `out vec4 fragColor;`, `vUV.st`, `texture(sTD2DInputs[0], vUV.st)`, the size `uTDOutputInfo.res.zw`, and
+  `fragColor = TDOutputSwizzle(color);`. Pixels of a data image: `texelFetch(sTD2DInputs[1], ivec2(i, 0), 0)`.
+- A clock that counts seconds is a Speed CHOP **with an input** of 1, as above. Without the input it stands still.
+- TouchDesigner compiles the shader, and `tdl verify` names each error with file and line. Start with a small shader that works, and grow it in steps. After a change
+  the first image is black for a moment, so look again after two or three seconds.
+- Other kinds: `:glsl-compute`, `:glsl-material` (no uniforms yet), `:python-callback` for Script operators, with `:entry "onCook"`. They compile, but nobody has tried
+  them in TouchDesigner: start with a minimal file. Execute DATs (`:python-events`) cannot be sent yet.
 
-Before sending, run `scripts/graph-shape.sh` of the tdc repository in the project. More wires than about one and a half per operator at the top, or a box with
-more than about six inputs, means: redesign first. In an existing project do not restructure without asking; every operator that moves is made again and loses its state.
+## 7. Verify, and say what you verified
 
-## Wires: connect, move, remove
+Compiled, sent, without errors, and right are four different things.
 
-There is no command for a single wire. A wire is a name in `:inputs`; edit the source, look at the plan (`SetInput`), send.
+1. **Right after the first send, and after every larger change: `tdl verify`.** It asks **every** operator, takes some seconds and says:
+   - `errors` and `warnings`, with the lines of a shader that does not compile; `small_images`: images that probably have no source;
+   - `network_is_the_program`: false means that something was not sent;
+   - `outputs`, whether the image `moves`; `signals` that `move`, `stand_still` or are `only_zero`. Constants stand still rightly. A clock or an image that should move
+     and does not, or a source that is only zero, is the first thing to repair, before any work on the look.
+   Do not say "no errors" after looking at a few operators.
+2. Go through the points of section 1, one by one, with the means that shows it:
+   - values: `tdl observe NAME --cook --samples 4`, several times, with input and without it. A value that never moves is a finding. A signal that lasts one frame is
+     missed by eyes and by samples; hold it with a Lag CHOP.
+   - images: `tdl observe out1 --cook --preview .tdl/look.jpg`, up to 1280x720, and open the file. The preview has the size of the operator. Look at several moments, compare
+     with the points, improve the weakest one, and look again. Numbers about brightness do not tell whether an image is right.
+   - time: `tdl observe` gives the last CPU time of an operator. Frame rate and graphics card show only in the Performance Monitor of TouchDesigner (Alt+Y).
+3. **The real source first.** Look early whether it delivers anything. If it is silent or empty, tell the user at once, not only at the end, and go on with a test
+   signal of known size (a sine or a pulse between 0 and 1; no random walk, which grows without limit). A value that is far too large can stay in a feedback loop
+   as infinity: limit what goes into one. Remove the test signal afterwards.
+4. **What you cannot perceive or reach, say so early and ask the user:** an image without a tool that opens images, sound in the room, devices, the frame rate.
 
-- Connect: `(td/levelTOP :id "b" :inputs [a])`. Move or remove: change the list. The operators stay the same objects and keep their state.
-- Several inputs in order `[a b]`; an empty slot `(none)`, only where the operator allows it; another output of an operator `(port a 1)`.
-- Any two operators of the program can be connected, also through boxes: return the value from one component (`{:x x}`), use it in the other. In and Out
-  operators and connectors are made by the compiler. Never write them for this.
-- Only the same family fits (E320). To cross families use a converting operator, such as a CHOP to TOP. A loop needs a delay, such as a Feedback TOP (E410).
-- An operator made by hand in the project component: `(external "movie1" TOP)` works as an input. One elsewhere in the TouchDesigner project cannot be wired,
-  because wires stay inside one network. Read it by path: `(td/selectTOP :id "in" :top (ref (external "/project1/movie1" TOP)))`.
-- `tdl` never changes the inputs of operators that are not in the program. To feed one of them, give the project component an output (`td/outTOP`) and let the
-  person connect it.
-- A wire that a person changed by hand stays. If the program changes the same slot it is a conflict: ask, then `tdl sync resolve ADDRESS source|live`.
+At the end report which points are reached, which are not, and which nobody has checked.
 
-## When something is in the way
+## 8. When something is in the way
 
-- Solve the request in the project first. If the language seems to lack something, say so and ask; do not change the tdc repository on the side.
-- `E712`, or conflicts on every component right after the bridge was updated or TouchDesigner was opened again: a new session, not real conflicts. Compare
-  that the operators are still there, then `tdl sync adopt --confirm-session SESSION` (the id is in `tdl snapshot`).
-- A name in `let` or a control hides a macro of the same name ("cannot be called", E210). Rename one of them.
-- `E313`: set the unit parameter too, for example `:lagunit "seconds"` beside a `:lag2` that follows a signal.
-- Say what was checked and how: compiled, sent, read back, or looked at. A clean plan does not show that the picture is right.
+- Solve the task in the project. If the language lacks something, say so and ask. Do not change the compiler on the side.
+- `tdl doctor` names what is wrong with the connection. `tdl explain CODE` explains an error.
+- Conflicts on every component, or `E712`, after the bridge or TouchDesigner was started again: a new session, not real conflicts. Check that the operators are still
+  there, then `tdl sync adopt --confirm-session SESSION` (the id is in the answer of `tdl snapshot --out .tdl/live.json`).
+- Changes made by hand in TouchDesigner are kept. Changed on both sides is a conflict: ask, then `tdl sync resolve ADDRESS source|live`.
+- After a lost reply (exit 5) `tdl recover` first. Never send again blindly.
 
-## Live
+## 9. Rules
 
-- `tdl doctor` names what is wrong with the connection. `tdl observe clock l1/femur --samples 4` reads values, errors and cook time (16 names at most).
-  `--cook` cooks once; that moves an oscillator forward, and nothing cooks unless something asks for it.
-- `tdl repl`: expressions, definitions, `:look NAME`. `tdl snapshot --out live.json` has everything.
-- Changes made by hand are kept. A field changed on both sides is a conflict: ask the user, then `tdl sync resolve ADDRESS source|live`.
-- After a lost reply (exit 5) run `tdl recover` first. Never send again blindly.
-
-## New project
-
-`scripts/new-project.sh DIR [URL]` in the tdc repository makes `tdl.toml` with its own `id` and `root`, the catalog, a first `src/main.tdl` and a link
-to this skill in `.agents/skills`. The component `/project1/NAME` is created by the first apply. One root per project.
-
-## Rules
-
-- Do not touch components of other projects. Test ideas in a project with its own `id` and `root`, and remove it afterwards.
-- Deletions and resets need `--approve TOKEN` from the plan. Name them to the user first; edits made by hand inside are lost.
-- The user commits, not you. Fewer operators are not proof of speed: measure (`tdl observe` gives cook times).
-- Changing tdl itself is another job: read `docs/ARCHITECTURE.md`, and run the tests and `scripts/bridge-test.sh`.
-
-## Facts that were measured in TouchDesigner
-
-- Tube POP: `radx` is the bottom, `rady` the top. A Math CHOP rounds once after gain and offset.
-- Many equal shapes: one shape, a CHOP to POP with a point per copy, and a Copy POP. Much cheaper than one Transform POP per shape.
-- Joints: Null COMPs with `:parentxformsrc "specify" :parentobject (ref parent)`. Object CHOP `:compute "transform"` reads where they are; with
-  `:nameformat "target"` its channels are called `joint:tx`.
-- One LFO as the clock of everything. Separate oscillators drift apart, each counts from its own creation.
-- Render Simple TOP draws a POP without camera, light and geometry COMP.
+- The component `root` belongs to this project; everything else in TouchDesigner belongs to the user. Try ideas in a project with its own `id` and `root`.
+- Deletions (`delete:`) and resets (`state:`) need an approval: `tdl send --approve TOKEN`, with the tokens that `send` names. Name them to the user first; work done by hand inside is lost.
+- The user commits.
+- A new project: `tdl new DIR URL`, run by the user. `tdl new .` in a project brings this text up to date. One root per project.

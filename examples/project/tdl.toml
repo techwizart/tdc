@@ -5,7 +5,7 @@ main = "src/main.tdl"
 
 [target.stage]
 root = "/project1/tdl_sandbox"
-# Allows writes to the host below. Keep this off for real projects until the runbook has passed.
+# Allows writes to the host below. Keep this off until you want to send something.
 mutations = true
 
 [target.stage.host]

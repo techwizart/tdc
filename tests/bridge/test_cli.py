@@ -1,6 +1,7 @@
 """End to end: the real `tdl` program, the real HTTP listener and dispatcher, a stand-in for the TouchDesigner API."""
 import json
 import os
+import shutil
 import threading
 import time
 import unittest
@@ -161,6 +162,184 @@ class Components(Rig):
         self.plan()
         self.fails(3, "made by hand", *self.apply_args())
         self.assertEqual(box.par.Own.val, 7.0)
+
+    def test_an_operator_without_the_wire_it_needs_is_found(self):
+        loop = """(let [p (td/constantTOP :id "p") r (rec [[t TOP] (td/feedbackTOP :id "t" %s :top (ref m)) [m TOP] (td/compositeTOP :id "m" :inputs [p t] :operand "add")] m)]
+                  (outputs :r r))"""
+        self.source(loop % "")
+        self.fails(1, "feedbackTOP needs at least 1 wire(s), found 0", "check")
+        # Without the list the program looks right, and the host refuses it before anything changes.
+        schemas = os.path.join(self.tmp, "schemas")
+        shutil.copytree(self.env["TDL_SCHEMAS"], schemas)
+        os.remove(os.path.join(schemas, "ports.json"))
+        self.env["TDL_SCHEMAS"] = schemas
+        self.plan()
+        self.fails(1, "needs at least 1 input(s)", *self.apply_args())
+        self.assertEqual(self.inside(), [])
+        self.source(loop % ":inputs [p]")
+        self.sync()
+        self.settled()
+
+    def test_numbered_parameters_grow_and_shrink_with_the_program(self):
+        body = '(let [k (td/constantCHOP :id "k" %s)] (outputs :v k))'
+        row = lambda *v: " ".join(':const%dname "%s" :const%dvalue %s' % (i, n, i, x) for i, (n, x) in enumerate(v))  # noqa: E731
+        now = lambda: [(self.op("k").par["const%dname" % i].val, self.op("k").par["const%dvalue" % i].val) for i in range(self.op("k").seq.const.numBlocks)]  # noqa: E731
+        self.source(body % row(("a", 1.0), ("b", 2.0), ("c", 3.0)))
+        self.sync()
+        self.assertEqual(now(), [("a", 1.0), ("b", 2.0), ("c", 3.0)])
+        self.settled()
+        self.source(body % row(("a", 1.0)))
+        self.sync()
+        self.assertEqual(now(), [("a", 1.0)])
+        self.settled()
+        self.source(body % row(("a", 1.0), ("d", 4.0)))
+        self.sync()
+        self.assertEqual(now(), [("a", 1.0), ("d", 4.0)])
+        self.settled()
+        # Blocks that a person adds stay.
+        self.op("k").seq.const.numBlocks = 3
+        self.op("k").par.const2value.val = 9.0
+        self.source(body % row(("a", 5.0)))
+        self.sync()
+        self.assertEqual([x for _, x in now()], [5.0, 0.0, 9.0])
+        self.source(body % ":const 2")
+        self.assertIn("which is done for you", json.dumps(self.ok("check")))
+        self.fails(1, "which is done for you", "send")
+        self.source('(component [n (slider 3 1 8) on (toggle true)] (let [k (td/constantCHOP :id "k" :const0value n) s (td/switchCHOP :id "s" :inputs [k k] :index on)] (outputs :v s)))')
+        self.ok("check")
+        self.source(body % ':const1size 2.0')
+        self.fails(1, "E302", "check")
+
+    SHADER = """(module stage)
+(extern shade :kind :glsl-pixel :operator :glslTOP :asset "shade.frag" :inputs [TOP] :outputs [TOP] :uniforms {:uSpeed F32 :uSteps F32 :uTint (Vec 3 F32) :uTime F32}
+  :alpha :opaque :color-space :linear :resolution :input0 :reason "test")
+(defpatch main []
+  (component [speed (slider 0.5 0.0 2.0) steps (slider 3 1 8) tint (color 1.0 0.4 0.2)]
+    (let [size (td/constantTOP :id "size") clock (td/constantCHOP :id "clock" :const0value 0.5)
+          box (component (shade size :id "look" :uSpeed speed :uSteps steps :uTint [(get tint :r) (get tint :g) 0.0] :uTime (channel clock 0)))]
+      (outputs :v box))))
+"""
+
+    def test_controls_drive_a_shader_directly_and_the_shader_can_go(self):
+        with open(os.path.join(self.dir, "shade.frag"), "w") as f:
+            f.write("uniform float uSpeed; uniform float uSteps; uniform vec3 uTint; uniform float uTime; out vec4 c;\nvoid main() { c = vec4(uTint * uSpeed * uSteps, uTime); }\n")
+        with open(os.path.join(self.dir, "src", "main.tdl"), "w") as f:
+            f.write(self.SHADER)
+        v = self.ok("send")
+        self.assertEqual((v["sent"], v["changes"]["delete"]), (True, 0))
+        self.settled()
+        look = self.op("box/look")
+        self.assertEqual([look.par["vec%dname" % i].val for i in range(look.seq.vec.numBlocks)], ["uSpeed", "uSteps", "uTint", "uTime"])
+        self.assertIn("par.Steps", look.par.vec1valuex.expr)
+        self.assertIn("par.Speed", look.par.vec0valuex.expr)
+        self.assertIn("par.Tintg", look.par.vec2valuey.expr)
+        self.assertEqual(look.par.vec2valuez.val, 0.0)
+        self.assertEqual(len(look.docked), 2)
+        # One uniform less: the others move up, and the parts of a color return to their defaults one by one.
+        with open(os.path.join(self.dir, "shade.frag"), "w") as f:
+            f.write("uniform float uSpeed; uniform vec3 uTint; uniform float uTime; out vec4 c;\nvoid main() { c = vec4(uTint * uSpeed, uTime); }\n")
+        with open(os.path.join(self.dir, "src", "main.tdl"), "w") as f:
+            f.write(self.SHADER.replace(" :uSteps F32", "").replace(" :uSteps steps", ""))
+        self.ok("send")
+        self.assertEqual([look.par["vec%dname" % i].val for i in range(look.seq.vec.numBlocks)], ["uSpeed", "uTint", "uTime"])
+        self.settled()
+        # The box with the shader goes, together with what TouchDesigner docked there. Nothing is sent before that is approved.
+        self.source('(let [size (td/constantTOP :id "size")] (outputs :v size))')
+        writes = self.writes()
+        v = self.fails(3, "delete:main/box/@/look", "send")
+        self.assertEqual((v["sent"], self.writes()), (False, writes))
+        self.ok("send", *[x for a in v["approvals_missing"] for x in ("--approve", a)])
+        self.assertEqual([o.name for o in self.inside()], ["size"])
+        self.settled()
+
+    def test_a_shader_with_too_many_inputs_is_found(self):
+        text = """(module stage)
+(extern shade :kind :glsl-pixel :operator :glslTOP :asset "shade.frag" :inputs [%s] :outputs [TOP] :uniforms {} :alpha :opaque :color-space :linear
+  :resolution :input0 :reason "test")
+(defpatch main [] (let [size (td/constantTOP :id "size")] (outputs :v (shade %s :id "look"))))
+"""
+        with open(os.path.join(self.dir, "shade.frag"), "w") as f:
+            f.write("out vec4 c;\nvoid main() { c = vec4(1.0); }\n")
+        for n in (4, 3):
+            with open(os.path.join(self.dir, "src", "main.tdl"), "w") as f:
+                f.write(text % (" ".join(["TOP"] * n), " ".join(["size"] * n)))
+            self.fails(1, "glslTOP accepts at most 3 wires, found 4", "check") if n == 4 else self.ok("check")
+
+    def test_verify_names_what_is_wrong_and_what_stands_still(self):
+        self.fails(2, "send it first", "verify")
+        with open(os.path.join(self.dir, "shade.frag"), "w") as f:
+            f.write("uniform float uSpeed; uniform float uSteps; uniform vec3 uTint; uniform float uTime; out vec4 c;\nvoid main() { c = vec4(uTint * uSpeed * uSteps, uTime); }\n")
+        with open(os.path.join(self.dir, "src", "main.tdl"), "w") as f:
+            f.write(self.SHADER)
+        self.ok("send")
+        v = self.ok("verify", "box/look")
+        self.assertEqual((v["network_is_the_program"], v["errors"], v["warnings"], v["small_images"]), (True, [], [], []))
+        self.assertEqual((v["signals"], v["outputs"][0]["moves"]), ({"move": [], "stand_still": ["clock"], "only_zero": []}, False))
+        look = self.op("box/look")
+        look.warnings = lambda recurse=False: "Warning: the shader has compile errors"
+        look.compileResult = "Pixel Shader Compile Results:\nERROR: %s:2: 'nope' : undeclared identifier\n" % self.op("box/look_code").path
+        look.width = look.height = 128
+        self.op("clock").par.const0value.val = 0.0
+        v = self.fails(1, "nope", "verify", "box/look")
+        self.assertEqual(v["warnings"][0]["compiler"], ["ERROR: shade.frag:2: 'nope' : undeclared identifier"])
+        self.assertEqual((v["small_images"][0]["name"], v["signals"]["only_zero"], v["network_is_the_program"]), ("box/look", ["clock"], True))
+
+    def test_a_new_project_can_be_sent_at_once(self):
+        at = os.path.join(self.tmp, "my first-project")
+        self.fails(2, "address that the bridge printed", "new", at)
+        self.assertFalse(os.path.exists(at))
+        v = self.ok("new", at, self.url)
+        self.assertEqual(v["component"], "/project1/my_first_project")
+        self.assertIn("tdl.toml", v["written"])
+        skill = os.path.join(at, ".agents", "skills", "tdl", "SKILL.md")
+        with open(skill, "a") as f:
+            f.write("old")
+        self.edit_new = os.path.join(at, "src", "main.tdl")
+        with open(self.edit_new, "a") as f:
+            f.write("; mine\n")
+        # Again: only the skill is brought up to date.
+        self.assertEqual(self.ok("new", at)["written"], [".agents/skills/tdl/SKILL.md"])
+        with open(self.edit_new) as f:
+            self.assertTrue(f.read().endswith("; mine\n"))
+        with open(skill) as f:
+            self.assertFalse(f.read().endswith("old"))
+        self.dir = at
+        self.assertEqual(self.ok("check")["can_be_sent"], True)
+        found = self.ok("schema", "find", "NOISE", "top")
+        self.assertIn("noiseTOP", found["classes"])
+        self.assertNotIn("noiseCHOP", found["classes"])
+        self.assertEqual(json.loads(json.dumps(self.ok("build")))["ok"], True)
+
+    def test_the_positions_of_controls_can_be_read(self):
+        self.source('(component [speed (slider 0.5 0.0 2.0) look (choice "a" ["a" "b"])] (let [a (td/constantCHOP :id "a" :const0value speed)] (outputs :a a)))')
+        self.ok("send")
+        self.op().par.Speed.val = 1.5
+        v = self.ok("observe", ".")["operators"][0]
+        self.assertEqual({k: x["value"] for k, x in v["controls"].items()}, {"Speed": 1.5, "Look": "a"})
+        self.source('(component [speed (slider 0.5 0.0 2.0 :page "Sound")] (let [a (td/constantCHOP :id "a" :const0value speed)] (outputs :a a)))')
+        self.fails(1, "stands between the controls", "check")
+
+    def test_another_class_needs_another_id(self):
+        body = '(let [k (td/constantCHOP :id "k") m (td/%s :id "%s" :inputs [k])] (outputs :m m))'
+        self.source(body % ("mathCHOP", "m"))
+        self.ok("send")
+        self.source(body % ("nullCHOP", "m"))
+        self.assertIn("Give main/m a new :id", self.fails(3, "class", "send")["next"])
+        self.source(body % ("nullCHOP", "n"))
+        self.ok("send", "--approve", "delete:main/m")
+        self.assertEqual(sorted(o.name for o in self.inside()), ["k", "n"])
+
+    def test_send_says_what_happened(self):
+        self.source('(let [k (td/constantCHOP :id "k" :const0value 1.0)] (outputs :v k))')
+        v = self.ok("send", "--dry-run")
+        self.assertEqual((v["sent"], v["changes"]["create"], self.inside()), (False, 1, []))
+        v = self.ok("send")
+        self.assertEqual((v["sent"], v["outcome"], self.stderr), (True, "confirmed", ""))
+        self.assertEqual(self.ok("send")["sent"], False)
+        self.op("k").par.const0value.val = 5.0
+        self.source('(let [k (td/constantCHOP :id "k" :const0value 2.0)] (outputs :v k))')
+        self.assertEqual(self.fails(3, "main/k", "send")["sent"], False)
+        self.assertEqual(self.op("k").par.const0value.val, 5.0)
 
     def test_every_kind_of_control(self):
         text = """:page "Sound" gain (slider 1.0 0.0 3.0 :clamp false :help "Loudness") track (file "music.wav") :header "More" where (folder) save (save-file "x.toe")

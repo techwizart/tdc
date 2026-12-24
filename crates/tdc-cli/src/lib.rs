@@ -11,9 +11,12 @@ pub use tdc_sync::{client, import, journal, mcp, plan, sync, writeback};
 pub use tdc_syntax::{diag, expand, syntax};
 pub use tdc_types::{scalar, types};
 
+pub mod create;
 pub mod hosts;
 pub mod layout;
 pub mod lsp;
 pub mod project;
 pub mod readiness;
 pub mod repl;
+pub mod show;
+pub mod verify;

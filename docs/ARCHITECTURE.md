@@ -88,7 +88,7 @@ never rejects a document; `tdxn::validate` lists what stayed open.
 These give a diagnostic or an `unresolved` entry. None is replaced by generated code.
 
 - No native lowering: `iterate` (E451), scalar `state` cells, `python-events` callbacks (E460). They type-check, and the first two simulate.
-- One uniform per `glslTOP` has a binding rule; `glslMAT` has none (E621).
+- Up to 32 uniforms per `glslTOP` have a binding rule; `glslMAT` has none (E621).
 - Included shader files are checked, but their transfer to a host stays unresolved.
 - The simulator does not model multi-sample signals, resampling by mean or secondary outputs. It evaluates the demanded part anew every
   tick and has no dirty tracking.
@@ -116,8 +116,9 @@ before wires, and connects components at the very end, because a change of the c
 
 ## Not claimed
 
-Cook order and timing, state retention, export and bind behavior, shader compilation, callback behavior, Windows compatibility and atomicity
-inside a host are unobserved. The simulated host implements the contract the client needs; it is not a model of an existing server.
+Cook order and timing, state retention, export and bind behavior, callback behavior and atomicity inside a host are not proved. What was seen in
+TouchDesigner 2025.33230 through the bridge is built into its stand-in, `tests/bridge/fake_td.py`; other builds and macOS were not tried. The simulated host implements the
+contract the client needs; it is not a model of an existing server.
 
 ## Bridge
 
@@ -132,6 +133,11 @@ queue; the main thread takes it from there, once per frame and from a wall-clock
 - **Created on demand.** A missing component reads as an empty one with the handle `new`; the first plan creates it with all parents.
 - **Layout.** `tdc-cli/src/layout.rs` places blocks from left to right by their dependencies, and operators inside a block the same way. Notes
   are Annotate components with the utility flag, so snapshots and plans do not see them.
+- **Numbered parameters.** The catalog lists the first block of a sequence; `Params::block` in `tdc-schema/src/schema.rs` derives the others. TouchDesigner
+  changes the number of blocks only through `numBlocks`, so the bridge adds blocks when a plan sets one and takes away those that it added itself.
+- **Inputs of an operator.** `schemas/ports.json` holds the smallest and largest number, measured in a running TouchDesigner with `tools/schema/ports.py`. It
+  finds mistakes before sending; the bridge checks again.
+- **Docked operators.** What TouchDesigner docks at an operator, such as the help texts of a shader, is deleted with it and does not count as a user of it.
 - **Inputs at once.** A plan names one input slot at a time. The host writes the last state of an operator in one step, because operators with
   any number of inputs cannot hold the gaps in between.
 - **Identity.** A managed operator carries a tag and a storage entry with its number in this session. A copy or a replacement has another

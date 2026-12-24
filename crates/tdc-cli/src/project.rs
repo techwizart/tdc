@@ -255,6 +255,14 @@ fn with_custom(dir: &Path, t: Target) -> Res<Target> {
     crate::custom::Custom::parse(&read_file(&p)?)?.extend(t)
 }
 
+/// Adds what is known about the inputs of operators, if the schema directory has it. Projects with their own catalog files use it too.
+fn with_ports(schemas: Option<&Path>, dir: &Path, t: Target) -> Res<Target> {
+    match registry(schemas, dir).ok().map(|r| r.dir.join("ports.json")).filter(|p| p.is_file()) {
+        Some(p) => Ok(t.with_ports(tdc_schema::schema::Ports::parse(&read_file(&p)?)?)),
+        None => Ok(t),
+    }
+}
+
 /// A file named in the manifest is relative to the project. A key stays as it is.
 fn own(dir: &Path, v: &Option<PathBuf>) -> Option<PathBuf> {
     v.as_ref().map(|p| if is_path(&p.to_string_lossy()) { dir.join(p) } else { p.clone() })
@@ -317,6 +325,7 @@ impl Project {
         let pick = |flag: &Option<PathBuf>, v: &Option<PathBuf>| flag.clone().or_else(|| own(&dir, v));
         let (catalog, adapters) = (pick(&o.catalog, &info.catalog), pick(&o.adapters, &info.adapters));
         let target = with_custom(&dir, load_target(o.schemas.as_deref(), &dir, catalog.as_deref(), adapters.as_deref())?)?;
+        let target = with_ports(o.schemas.as_deref(), &dir, target)?;
         let roots = Roots { base: dir.clone(), dirs: manifest.project.modules.clone() };
         let p = Project { dir, manifest, name, target, roots, schemas: o.schemas.clone(), decisions: Decisions::new() };
         if !o.ignore_lock {

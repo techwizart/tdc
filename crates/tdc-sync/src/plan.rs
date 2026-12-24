@@ -243,11 +243,13 @@ pub fn build(r: &Request) -> Res<Plan> {
         p.notes.push("the snapshot is partial; absent operators were not treated as deleted".into());
     }
     let (mut creates, mut renames, mut params, mut contents, mut inputs, mut deletes) = (vec![], vec![], vec![], vec![], vec![], vec![]);
+    let along: BTreeSet<String> = r.deletes.iter().filter_map(|id| live.by_id(id)).flat_map(|o| companions(live, o)).collect();
     for id in r.deletes {
         let Some(o) = live.by_id(id) else { continue };
-        authorize_removal(live, o, id, g, t)?;
+        authorize_removal(live, o, id, g, t, &along)?;
         let inside = format!("{}/", o.name);
-        if let Some(x) = live.objects.iter().find(|x| x.name.starts_with(&inside) && !r.deletes.contains(&ids[&x.name])) {
+        let stays = |x: &&Object| x.name.starts_with(&inside) && !r.deletes.contains(&ids[&x.name]) && !along.contains(&x.name);
+        if let Some(x) = live.objects.iter().find(stays) {
             return Err(Diagnostic::error("E731", format!("{} still contains {}", o.name, x.name)).path(id));
         }
         p.preconditions.insert(id.clone(), precondition(o));
@@ -418,7 +420,14 @@ fn precondition(o: &Object) -> Precondition {
     Precondition { name: o.name.clone(), class: o.class.clone(), handle: o.handle.clone(), owner: o.owner.clone() }
 }
 
-fn authorize_removal(live: &Snapshot, o: &Object, id: &str, g: &Graph, t: &Target) -> Res<()> {
+/// Operators that the host docked at `o` on its own and that disappear together with it, such as the help texts of a shader.
+fn companions(live: &Snapshot, o: &Object) -> Vec<String> {
+    let home = o.name.rsplit_once('/').map_or(String::new(), |(h, _)| format!("{h}/"));
+    let docked = o.opaque["docked"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|d| format!("{home}{d}"));
+    docked.filter(|n| live.object(n).is_some_and(|x| x.logical_id.is_none())).collect()
+}
+
+fn authorize_removal(live: &Snapshot, o: &Object, id: &str, g: &Graph, t: &Target, along: &BTreeSet<String>) -> Res<()> {
     let deny = |m: String| Err(Diagnostic::error("E731", m).path(id));
     if o.owner.as_deref() != Some(owner_tag(&live.project).as_str()) {
         return deny(format!("ownership of {} is not confirmed", o.name));
@@ -428,13 +437,17 @@ fn authorize_removal(live: &Snapshot, o: &Object, id: &str, g: &Graph, t: &Targe
         Some(c) if !c.is_empty() => return deny(format!("{} is still used by {}", o.name, c.join(", "))),
         _ => {}
     }
-    if !o.opaque.is_null() || !t.catalog.classes.contains_key(&o.class) {
+    let known = o.opaque.is_null()
+        || o.opaque.as_object().is_some_and(|m| m.len() == 1)
+            && o.opaque["docked"].as_array().is_some_and(|d| d.len() == companions(live, o).len());
+    if !known || !t.catalog.classes.contains_key(&o.class) {
         return deny(format!("{} holds data that this version cannot interpret", o.name));
     }
     let user = live.objects.iter().find(|x| {
         let managed =
             x.logical_id.as_ref().is_some_and(|i| g.node(i).is_some()) && live.by_id(x.logical_id.as_deref().unwrap_or_default()).is_some();
         !managed
+            && !along.contains(&x.name)
             && x.name != o.name
             && live.by_id(x.logical_id.as_deref().unwrap_or_default()).is_none()
             && mentions(x, &o.name, &live.root)

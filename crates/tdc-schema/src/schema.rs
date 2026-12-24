@@ -65,6 +65,71 @@ pub struct Param {
     pub conflicts: Vec<String>,
 }
 
+/// Parameters of a class. A catalog lists only the first block of a numbered sequence, such as `const0value`; the others are declared the
+/// same way, so `get` and `contains_key` also know `const1value`, `const2value` and so on.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Params(BTreeMap<String, Param>);
+
+/// One parameter of a later block of a sequence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Block {
+    pub sequence: String,
+    pub index: u32,
+    /// The same parameter in the first block.
+    pub first: String,
+}
+
+impl Params {
+    pub const SEQUENCE: &str = "ParSequence";
+    pub fn get(&self, name: &str) -> Option<&Param> {
+        self.0.get(name).or_else(|| self.0.get(&self.block(name)?.first))
+    }
+    pub fn contains_key(&self, name: &str) -> bool {
+        self.get(name).is_some()
+    }
+    /// The later block that `name` belongs to. `None` for everything that the catalog lists itself.
+    pub fn block(&self, name: &str) -> Option<Block> {
+        if self.0.contains_key(name) {
+            return None;
+        }
+        self.0.iter().filter(|(_, p)| p.ty == Self::SEQUENCE).find_map(|(s, _)| {
+            let rest = name.strip_prefix(s.as_str())?;
+            let digits = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+            let index = rest[..digits].parse().ok().filter(|_| digits <= 3 && !rest.starts_with('0'))?;
+            let first = format!("{s}0{}", &rest[digits..]);
+            self.0.contains_key(&first).then(|| Block { sequence: s.clone(), index, first })
+        })
+    }
+}
+
+impl std::ops::Deref for Params {
+    type Target = BTreeMap<String, Param>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Params {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl<'a> IntoIterator for &'a Params {
+    type Item = (&'a String, &'a Param);
+    type IntoIter = std::collections::btree_map::Iter<'a, String, Param>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl FromIterator<(String, Param)> for Params {
+    fn from_iter<I: IntoIterator<Item = (String, Param)>>(i: I) -> Params {
+        Params(i.into_iter().collect())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Class {
     pub family: String,
@@ -77,7 +142,7 @@ pub struct Class {
     pub input_indices_hint: Vec<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_inputs_hint: Option<u32>,
-    pub params: BTreeMap<String, Param>,
+    pub params: Params,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub groups: BTreeMap<String, Vec<String>>,
 }
@@ -142,7 +207,7 @@ impl Catalog {
                     groups.insert(g.clone(), members);
                 }
             }
-            let mut params = BTreeMap::new();
+            let mut params = Params::default();
             let Some(raw_params) = op["params"].as_object() else { return bad(format!("class {name} has no parameter table")) };
             for (p, x) in raw_params {
                 let Some(ty) = opt_str(x, "type") else { return bad(format!("{name}.{p} has no type")) };
@@ -259,7 +324,7 @@ impl Catalog {
                 }
             }
             for (g, members) in &c.groups {
-                if let Some(m) = members.iter().find(|m| !c.params.contains_key(*m)) {
+                if let Some(m) = members.iter().find(|m| !c.params.contains_key(m)) {
                     return bad(format!("{name} group {g} names missing parameter {m}"));
                 }
             }
@@ -555,6 +620,29 @@ pub struct TargetData {
 pub struct Target {
     data: TargetData,
     digest: std::sync::OnceLock<String>,
+    ports: Ports,
+}
+
+/// Smallest and largest number of inputs per class, as a running host states them. Not part of the fingerprint: it only finds mistakes earlier
+/// that the host would refuse anyway.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ports {
+    pub format: String,
+    pub build: String,
+    pub evidence: String,
+    pub classes: BTreeMap<String, [u32; 2]>,
+}
+
+impl Ports {
+    pub const FORMAT: &str = "tdl.ports/1";
+    pub fn parse(text: &str) -> Res<Ports> {
+        let p: Ports = serde_json::from_str(text).map_err(|e| Diagnostic::error("E401", format!("invalid list of inputs: {e}")))?;
+        if p.format != Self::FORMAT {
+            return Err(Diagnostic::error("E401", format!("unsupported format `{}` of the list of inputs", p.format)));
+        }
+        Ok(p)
+    }
 }
 
 impl std::ops::Deref for Target {
@@ -567,7 +655,14 @@ impl std::ops::Deref for Target {
 impl Target {
     pub fn new(catalog: Catalog, adapters: Adapters) -> Res<Target> {
         adapters.check_against(&catalog)?;
-        Ok(Target { data: TargetData { catalog, adapters }, digest: Default::default() })
+        Ok(Target { data: TargetData { catalog, adapters }, digest: Default::default(), ports: Ports::default() })
+    }
+    pub fn with_ports(self, ports: Ports) -> Target {
+        Target { ports, ..self }
+    }
+    /// Smallest and largest number of wires that the host takes, and who says so.
+    pub fn takes(&self, class: &str) -> Option<(usize, usize, &str)> {
+        self.ports.classes.get(class).map(|p| (p[0] as usize, p[1] as usize, self.ports.evidence.as_str()))
     }
     pub fn load(catalog: &Path, adapters: &Path) -> Res<Target> {
         Self::new(Catalog::load(catalog)?, Adapters::load(adapters)?)
