@@ -3,6 +3,7 @@
 pub mod builtins;
 pub mod check;
 pub mod compiler;
+pub mod controls;
 pub mod elab;
 pub mod foreign;
 pub mod native;

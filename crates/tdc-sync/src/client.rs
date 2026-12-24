@@ -567,6 +567,7 @@ fn targets(p: &Plan, live: &Snapshot, t: &Target, pool: &mut Interner) -> Vec<Ta
 fn in_scope(p: &Plan, a: &Approval) -> bool {
     p.root == a.root
         && p.operations.iter().all(|o| match o {
+            Operation::CreateNode { id, name, .. } if tdc_ir::graph::is_root(id) => name == tdc_ir::graph::ROOT_NAME,
             Operation::CreateNode { name, .. } | Operation::RenameNode { after: name, .. } => tdc_ir::graph::valid_path(name),
             _ => true,
         })

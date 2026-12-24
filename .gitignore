@@ -14,3 +14,5 @@ __pycache__/
 # Personal projects and plans
 /local/
 change.json
+# Local link to skills/tdl, for agents that work in this repository
+/.agents/

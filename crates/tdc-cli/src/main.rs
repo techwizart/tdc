@@ -737,7 +737,7 @@ fn run(cli: Cli) -> Res<Output> {
             // New operators get their place in the sorted network at once.
             if let Some(l) = x.layout(&n, file.as_deref())? {
                 for node in &mut n.graph.nodes {
-                    node.position = l.positions[&node.id];
+                    node.position = l.positions.get(&node.id).copied().unwrap_or(node.position);
                 }
             }
             let (live, host) = x.observe(against.as_deref(), Some(&n.graph))?;

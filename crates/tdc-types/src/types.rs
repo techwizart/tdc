@@ -288,8 +288,8 @@ pub enum Kind {
     },
     /// Intentional duplication with its own key.
     Clone(Box<Expr>, Box<Expr>),
-    /// Everything made inside stands in a component of its own.
-    Component(Box<Expr>),
+    /// Everything made inside stands in a component of its own, which may have controls.
+    Component(Vec<Control>, Box<Expr>),
     TdExpr {
         reads: Vec<(String, Expr)>,
         body: PyAst,
@@ -299,6 +299,22 @@ pub enum Kind {
         reads: Vec<Expr>,
         reason: String,
     },
+}
+
+/// A custom parameter of a component, moved by a person.
+#[derive(Clone, Debug)]
+pub struct Control {
+    /// Name in the program.
+    pub binder: String,
+    /// Name of the parameter, for a color without the last letter.
+    pub name: String,
+    pub label: String,
+    pub kind: &'static str,
+    pub args: Vec<Expr>,
+    /// Checked options such as `help`, as the host gets them.
+    pub options: Vec<(String, serde_json::Value)>,
+    pub page: Option<String>,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug)]

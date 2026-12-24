@@ -153,6 +153,67 @@ values cost more than one operator with many channels.
 Components may contain components. Moving an operator into or out of a component makes a new operator. TDXN export does not cover components
 (E460), and the bridge needs version 2.3. Rename a component in the program, not in TouchDesigner.
 
+**Controls.** A component can have custom parameters, for people who play with it in TouchDesigner:
+
+```lisp
+ring (component [speed (slider 0.5 0.0 2.0)      ; start min max; whole numbers make steps
+                 glow (toggle true)
+                 look (choice "add" ["add" "over"])
+                 title (text "hello")
+                 tint (color 1.0 0.4 0.2)]
+       (let [wave (td/lfoCHOP :id "wave" :frequency speed)
+             size (td/mathCHOP :id "size" :inputs [wave] :gain (td-expr F32 :body (* 2.0 speed (get tint :r))))]
+         size))
+```
+
+They appear on the page **Controls** of the component, or on the pages that you name. Inside it their names stand for the live value: directly on a parameter, or in the body of
+a `td-expr`, where they need no `:reads`. A color has the parts `:r`, `:g` and `:b`. The parameter is called `Speed`, and `Maxsize` for `max-size`.
+Ordinary arithmetic outside a `td-expr` does not take them.
+
+| Form | In TouchDesigner | Value |
+|---|---|---|
+| `(slider 0.5 0.0 2.0)`, `(slider 3 1 8)` | Float, Int | number |
+| `(toggle true)`, `(button)`, `(hold)` | Toggle, Pulse, Momentary | 0 or 1; `button` for one frame, `hold` while it is pressed |
+| `(choice "a" ["a" "b"])`, `(combo "a" ["a" "b"])` | Menu, StrMenu; the second takes any text | text |
+| `(text "x")`, `(file "x.wav")`, `(save-file)`, `(folder)` | Str, File, FileSave, Folder | text |
+| `(pick CHOP)`, `(pick TOP "/project1/movie")` | an operator to drag in: OP, CHOP, TOP, SOP, POP, DAT, COMP, MAT, Object, PanelCOMP, TOPMulti | for parameters that name an operator, such as `:chops source` |
+| `(color r g b)`, `(rgba r g b a)` | RGB, RGBA | record with `:r :g :b :a` |
+| `(xy ..)`, `(xyz ..)`, `(xyzw ..)`, `(uv ..)`, `(uvw ..)`, `(wh ..)` | the same names | record with one number per letter |
+
+After the values may stand `:label "Text"`, `:help "Text"`, `:line true` (a line above), `:locked true` (only code can change it), `:enable glow` (active only
+while the toggle `glow`, which stands before it, is on), `:clamp false` (a slider may leave its range), and `:min` `:max` for several numbers. Between the
+controls `:page "Look"` starts a page and `:header "Colors"` writes a title:
+
+```lisp
+(component [:page "Sound"
+            gain (slider 1.0 0.0 3.0 :clamp false)
+            track (file "music.wav" :help "Any sound file")
+            :page "Look" :header "Light"
+            glow (toggle true)
+            tint (color 1.0 0.4 0.2 :enable glow)]
+  expr)
+```
+
+Not possible: Sequence and Python parameters. Add those by hand on a page of your own; `tdl` keeps them.
+
+**On the project component.** Written directly as the content of the patch, `component` means the component of the whole project, the `root` of
+`tdl.toml`. It adds no box and moves no operator:
+
+```lisp
+(defpatch main []
+  (component [speed (slider 0.5 0.0 2.0)]
+    (let [wave (td/lfoCHOP :id "wave" :frequency speed)]
+      (outputs :wave wave))))
+```
+
+A parameter of the same name and kind that somebody made there by hand is taken over with its value; one of another kind is refused before anything
+changes. Taking all controls away again needs `--approve delete:main/@`. This needs bridge version 2.6.
+
+The program owns the list: which controls there are, their order, start value, range and choices. **The position belongs to you.** It is never compared,
+never a conflict and never overwritten; only a control that still rests at its start value follows a new start value. Renaming a control or changing
+its kind makes a new one. `tdl` does not know the positions, so a copy made from the source starts at the start values. A parameter that you add by
+hand is kept. The bridge needs version 2.5.
+
 **Custom operators.** `tdl schema learn` asks the running TouchDesigner for all plugins that are installed there, and writes their parameters, menus,
 defaults and inputs to `custom-operators.json` beside `tdl.toml`. From then on `(td/theirCHOP :id "x" :inputs [a] :Theirparam 1.0)` works like a
 built-in operator, with checks and suggestions. The file belongs to the project; commit it. Run the command again after an update of a plugin or of

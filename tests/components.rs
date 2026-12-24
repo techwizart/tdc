@@ -158,3 +158,102 @@ fn a_component_needs_a_name() {
     let r = native_with("(module t)\n(defpatch main []\n (component (outputs :v 0.0)))", Level::References, &[], BTreeMap::new());
     assert!(["E103", "E210"].contains(&code(r).as_str()));
 }
+
+const PANEL: &str = r#"(module t)
+(defpatch main []
+  (let [s (td/constantCHOP :id "s")
+        box (component [speed (slider 0.5 0.0 2.0) max-size (slider 3 1 8) glow (toggle true) look (choice "add" ["add" "sub"]) tint (color 1.0 0.4 0.2)]
+              (let [a (td/constantCHOP :id "a" :const0value speed)
+                    b (td/constantCHOP :id "b" :const0value (td-expr F32 :body (* 2.0 (+ speed (get tint :g)))))
+                    inner (component (td/mathCHOP :id "m" :inputs [a s] :chopop look :gain (td-expr F32 :reads {:a (ref a)} :body (* speed (channel :a 0)))))]
+                {:inner inner :b b}))]
+    (outputs :v (get box :inner) :b (get box :b))))"#;
+
+#[test]
+fn controls_belong_to_their_component_and_are_read_by_name() {
+    let g = build(PANEL);
+    let Driver::Constant { value } = &named(&g, "box").params[tdl::graph::CONTROLS] else { panic!("no controls") };
+    let list: serde_json::Value = serde_json::from_str(value.as_str().unwrap()).unwrap();
+    assert_eq!(
+        list,
+        serde_json::json!([
+            {"name": "Speed", "label": "Speed", "kind": "float", "default": 0.5, "min": 0.0, "max": 2.0},
+            {"name": "Maxsize", "label": "Max size", "kind": "int", "default": 3, "min": 1, "max": 8},
+            {"name": "Glow", "label": "Glow", "kind": "toggle", "default": true},
+            {"name": "Look", "label": "Look", "kind": "choice", "default": "add", "choices": ["add", "sub"]},
+            {"name": "Tint", "label": "Tint", "kind": "color", "default": [1.0, 0.4, 0.2]}
+        ])
+    );
+    let expr = |n: &str, p: &str| match &named(&g, n).params[p] {
+        Driver::Expression { expr, .. } => expr.clone(),
+        d => panic!("{d:?}"),
+    };
+    assert_eq!(expr("box/a", "const0value"), "op('../box').par.Speed");
+    assert_eq!(expr("box/b", "const0value"), "(2.0 * (op('../box').par.Speed + op('../box').par.Tintg))");
+    assert_eq!(expr("box/inner/m", "chopop"), "op('../../box').par.Look");
+    assert_eq!(expr("box/inner/m", "gain"), "(op('../../box').par.Speed * op('in_box_a')[0])");
+    assert_eq!(g.nodes.iter().filter(|n| n.name == "box").count(), 1);
+    let mut w = World::new(&g);
+    assert!(ok(w.sync(&g, &Decisions::new())).operations.is_empty());
+}
+
+#[test]
+fn controls_that_cannot_work_are_refused() {
+    let code = |controls: &str| {
+        let t = format!("(module t) (defpatch main [] (let [b (component [{controls}] (td/constantCHOP :id \"a\"))] (outputs :v b)))");
+        native_with(&t, Level::References, &[], BTreeMap::new()).err().map(|d| d.code.to_string())
+    };
+    assert_eq!(code("a (slider 0.5 0.0 1.0)"), None);
+    for (bad, want) in [
+        ("a (slider 3.0 0.0 1.0)", "E211"),
+        ("a (slider 0.0 1.0 1.0)", "E211"),
+        ("a (knob 1.0)", "E211"),
+        ("a 1.0", "E211"),
+        ("a (choice \"x\" [\"y\"])", "E211"),
+        ("a (toggle 1)", "E210"),
+        ("a-b (toggle true) ab (toggle true)", "E202"),
+        ("tint (color 1.0 1.0 1.0) tintr (toggle true)", "E202"),
+        ("a? (toggle true)", "E202"),
+        ("a (button 1.0)", "E211"),
+        ("a (xyz 1.0 2.0)", "E211"),
+        ("a (xyz 1.0 2.0 3.0 :min 2.0 :max 1.0)", "E211"),
+        ("a (pick NOP)", "E211"),
+        ("a (slider 0.5 0.0 1.0 :color 1)", "E211"),
+        ("a (slider 0.5 0.0 1.0 :enable b) b (toggle true)", "E211"),
+        (":page \"\" a (toggle true)", "E211"),
+        (":page 1 a (toggle true)", "E211"),
+        (":tab \"x\" a (toggle true)", "E211"),
+        (":header \"x\" :header \"x\"", "E202"),
+    ] {
+        assert_eq!(code(bad).as_deref(), Some(want), "{bad}");
+    }
+}
+
+#[test]
+fn a_macro_can_make_components_with_controls() {
+    let g = build(
+        r#"(module t)
+(define-syntax ring (syntax-rules () ((_ start) (component [size (slider start 0.0 1.0)] (td/constantCHOP :id "c" :const0value size)))))
+(defpatch main [] (let [a (ring 0.2) b (ring 0.7)] (outputs :a a :b b)))"#,
+    );
+    let text = |n: &str| serde_json::to_string(&named(&g, n).params[tdl::graph::CONTROLS]).unwrap();
+    assert!(text("a").contains("0.2") && text("b").contains("0.7"));
+}
+
+#[test]
+fn the_project_component_can_have_controls() {
+    let body = |v: &str| {
+        format!(
+            "(let [a (td/constantCHOP :id \"a\" :const0value {v}) b (component (td/constantCHOP :id \"c\" :const0value {v}))] (outputs :a a :b b))"
+        )
+    };
+    let plain = build(&format!("(module t) (defpatch main [] {})", body("0.5")));
+    let g = build(&format!("(module t) (defpatch main [] (component [speed (slider 0.5 0.0 2.0)] {}))", body("speed")));
+    let ids = |g: &Graph| g.nodes.iter().map(|n| n.id.clone()).filter(|i| i != "main/@").collect::<Vec<_>>();
+    assert_eq!(ids(&g), ids(&plain));
+    assert_eq!(named(&g, ".").id, "main/@");
+    let expr = |n: &str| serde_json::to_string(&named(&g, n).params["const0value"]).unwrap();
+    assert!(expr("a").contains("\"parent().par.Speed\"") && expr("b/c").contains("\"parent(2).par.Speed\""));
+    let mut w = World::new(&g);
+    assert!(ok(w.sync(&g, &Decisions::new())).operations.is_empty());
+}

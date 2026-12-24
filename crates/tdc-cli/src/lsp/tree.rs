@@ -182,7 +182,7 @@ pub struct Local<'t> {
 fn pairs<'t>(text: &'t str, v: &'t Item) -> Vec<Local<'t>> {
     let named = |n: &'t Item| if n.shape == Shape::Vector { n.items.first() } else { Some(n) };
     let one = |p: &'t [Item]| {
-        let n = named(&p[0]).filter(|n| n.shape == Shape::Atom)?;
+        let n = named(&p[0]).filter(|n| n.shape == Shape::Atom && !n.text(text).starts_with(':'))?;
         Some(Local { name: n.text(text), at: n.span(), form: p.get(1) })
     };
     v.items.chunks(2).filter_map(one).collect()
@@ -193,7 +193,7 @@ pub fn binds<'t>(text: &'t str, f: &'t Item) -> Vec<Local<'t>> {
     let word = |n: &'t Item| Local { name: n.text(text), at: n.span(), form: None };
     let vector = |i: usize| f.items.get(i).filter(|v| v.shape == Shape::Vector);
     match f.head(text) {
-        Some("let" | "rec" | "iterate") => vector(1).map_or(vec![], |v| pairs(text, v)),
+        Some("let" | "rec" | "iterate" | "component") => vector(1).map_or(vec![], |v| pairs(text, v)),
         Some("fn") => vector(1).map_or(vec![], |v| v.items.iter().filter(|x| x.shape == Shape::Atom).map(word).collect()),
         Some("for") => vector(1).and_then(|v| v.items.first()).map(word).into_iter().collect(),
         Some("defn" | "defpatch") => vector(2)
@@ -247,7 +247,11 @@ pub fn settle<'t>(text: &'t str, defs: &[Def<'t>], env: &mut Vec<Local<'t>>, x: 
             env.extend(binds(text, x));
             settle(text, defs, env, x.items.last()?, depth + 1)
         }
-        "component" | "clone" | "assert" => settle(text, defs, env, x.items.last()?, depth + 1),
+        "component" => {
+            env.extend(binds(text, x));
+            settle(text, defs, env, x.items.last()?, depth + 1)
+        }
+        "clone" | "assert" => settle(text, defs, env, x.items.last()?, depth + 1),
         "get" => {
             let r = settle(text, defs, env, x.items.get(1)?, depth + 1)?;
             let key = x.items.get(2)?.text(text);

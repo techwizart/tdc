@@ -108,6 +108,139 @@ class Components(Rig):
         self.sync(*[x for a in p["approvals_missing"] for x in ("--approve", a)])
         self.assertEqual([o.name for o in self.inside()], ["clock"])
 
+    def panel(self, controls, use="speed"):
+        self.source('(let [box (component [%s] (let [a (td/constantCHOP :id "a" :const0value %s)] a))] (outputs :v box))' % (controls, use))
+
+    def test_controls_are_made_and_their_positions_belong_to_the_person(self):
+        self.panel('speed (slider 0.5 0.0 2.0) steps (slider 3 1 8) glow (toggle true) look (choice "a" ["a" "b"]) note (text "hi") tint (color 1.0 0.4 0.2)')
+        self.sync()
+        self.settled()
+        box = self.op("box")
+        self.assertEqual([p.name for p in box.customPars], ["Speed", "Steps", "Glow", "Look", "Note", "Tintr", "Tintg", "Tintb"])
+        self.assertEqual([box.par[n].val for n in ("Speed", "Steps", "Glow", "Look", "Note", "Tintg")], [0.5, 3, True, "a", "hi", 0.4])
+        self.assertEqual((box.par.Speed.normMin, box.par.Speed.normMax, box.par.Look.menuNames), (0.0, 2.0, ["a", "b"]))
+        self.assertEqual(self.op("box/a").par.const0value.expr, "op('../box').par.Speed")
+        # Moving a control is no edit of the program.
+        before = self.plan()["base_revision"] if "base_revision" in self.plan() else None
+        box.par.Speed.val, box.par.Look.val = 1.5, "b"
+        self.settled()
+        if before is not None:
+            self.assertEqual(self.plan()["base_revision"], before)
+        # A new range and start value: what was moved stays, what was not moved follows. One goes, one comes, one changes its kind.
+        self.panel('look (choice "c" ["b" "c"]) speed (slider 0.7 0.0 4.0) steps (slider 4 1 9) note (toggle false) size (slider 0.1 0.0 1.0)')
+        self.assertEqual([o["kind"] for o in self.sync()], ["SetParam"])
+        self.settled()
+        self.assertEqual([p.name for p in box.customPars], ["Look", "Speed", "Steps", "Note", "Size"])
+        self.assertEqual([box.par[n].val for n in ("Look", "Speed", "Steps", "Note", "Size")], ["b", 1.5, 4, False, 0.1])
+        self.assertEqual(box.par.Speed.normMax, 4.0)
+        # Without controls the page goes too, and the operators inside stay.
+        inner = self.op("box/a").id
+        self.source('(let [box (component (let [a (td/constantCHOP :id "a" :const0value 1.0)] a))] (outputs :v box))')
+        self.sync()
+        self.settled()
+        self.assertEqual((box.customPars, box.customPages, self.op("box/a").id), ([], [], inner))
+        self.panel("speed (slider 0.5 0.0 2.0)")
+        self.sync()
+        self.settled()
+        self.assertEqual(box.par.Speed.val, 0.5)
+
+    def test_a_control_changed_by_hand_shows_and_a_foreign_one_is_kept(self):
+        self.panel("speed (slider 0.5 0.0 2.0)")
+        self.sync()
+        box = self.op("box")
+        box.par.Speed.normMax = 9.0
+        self.panel("speed (slider 0.5 0.0 3.0)")
+        self.assertTrue(self.tdl("plan")[1].get("conflicts"))
+        box.par.Speed.normMax = 2.0
+        box.appendCustomPage("Mine").appendFloat("Own")
+        box.par.Own.val = 7.0
+        self.sync()
+        self.settled()
+        self.assertEqual((box.par.Own.val, box.par.Speed.normMax), (7.0, 3.0))
+        self.panel("own (slider 0.5 0.0 1.0)", "own")
+        self.plan()
+        self.fails(3, "made by hand", *self.apply_args())
+        self.assertEqual(box.par.Own.val, 7.0)
+
+    def test_every_kind_of_control(self):
+        text = """:page "Sound" gain (slider 1.0 0.0 3.0 :clamp false :help "Loudness") track (file "music.wav") :header "More" where (folder) save (save-file "x.toe")
+          source (pick CHOP) image (pick TOPMulti "/a/b") thing (pick OP)
+          :page "Look" on (toggle true) now (button) while (hold) place (xyz 0.0 1.0 0.0 :min -5.0 :max 5.0 :enable on :line true) size (wh 1.0 2.0) spot (uv 0.5 0.5)
+          a (xy 0.0 0.0) b (xyzw 0.0 0.0 0.0 1.0) c (uvw 0.0 0.0 0.0) d (rgba 1.0 0.0 0.0 1.0) word (combo "free" ["x" "y"]) fixed (text "v1" :locked true :label "Version")"""
+        body = """(let [s (td/selectCHOP :id "s" :chops source)
+                        a (td/constantCHOP :id "a" :const0value (td-expr F32 :body (* gain (get place :y) while)))
+                        f (td/audiofileinCHOP :id "f" :file track :play on)] (outputs :s s :a a :f f))"""
+        self.source("(component [%s] %s)" % (text, body))
+        self.sync()
+        self.settled()
+        o = self.op()
+        self.assertEqual([p.name for p in o.customPages], ["Sound", "Look"])
+        self.assertEqual([p.name for p in o.customPages[0].pars], ["Gain", "Track", "Headermore", "Where", "Save", "Source", "Image", "Thing"])
+        self.assertEqual([p.style for p in o.customPages[0].pars], ["Float", "File", "Header", "Folder", "FileSave", "CHOP", "TOPMulti", "OP"])
+        self.assertEqual((o.par.Gain.clampMax, o.par.Gain.help, o.par.Track.val, o.par.Image.val, o.par.Headermore.label), (False, "Loudness", "music.wav", "/a/b", "More"))
+        self.assertEqual((o.par.Placey.val, o.par.Placex.normMin, o.par.Placex.clampMin, o.par.Placex.enableExpr, o.par.Placex.startSection), (1.0, -5.0, True, "me.par.On", True))
+        self.assertEqual((o.par.Sizeh.val, o.par.Sizeh.normMax, o.par.Word.val, o.par.Fixed.readOnly, o.par.Fixed.label), (2.0, 2.0, "free", True, "Version"))
+        self.assertEqual(self.op("s").par.chops.expr, "parent().par.Source")
+        self.assertEqual(self.op("a").par.const0value.expr, "((parent().par.Gain * parent().par.Placey) * parent().par.While)")
+        # Moving to another page keeps the position, and an empty page goes.
+        o.par.Gain.val, o.par.Placez.val = 7.5, 3.0
+        self.source('(component [:page "Look" place (xyz 0.0 2.0 0.0) :page "All" gain (slider 1.0 0.0 3.0) now (button) ] (let [a (td/constantCHOP :id "a" :const0value gain)] (outputs :a a)))')
+        p = self.plan()
+        self.sync(*[x for t in p["approvals_missing"] for x in ("--approve", t)])
+        self.settled()
+        self.assertEqual([(p.name, [x.name for x in p.pars]) for p in o.customPages], [("Look", ["Placex", "Placey", "Placez"]), ("All", ["Gain", "Now"])])
+        self.assertEqual((o.par.Gain.val, o.par.Placey.val, o.par.Placez.val, o.par.Placex.enableExpr), (7.5, 2.0, 3.0, ""))
+        # Fewer numbers make a new group.
+        self.source('(component [place (xy 1.0 2.0) gain (slider 1.0 0.0 3.0)] (let [a (td/constantCHOP :id "a" :const0value gain)] (outputs :a a)))')
+        self.sync()
+        self.settled()
+        self.assertEqual(([p.name for p in o.customPars], o.par.Placex.val, o.par.Gain.val), (["Placex", "Placey", "Gain"], 1.0, 7.5))
+
+    def rooted(self, controls, use):
+        self.source('(component [%s] (let [a (td/constantCHOP :id "a" :const0value %s) box (component (td/constantCHOP :id "b" :const0value %s))] (outputs :v a :w box)))' % (controls, use, use))
+
+    def test_the_project_component_itself_has_controls(self):
+        self.source('(let [a (td/constantCHOP :id "a" :const0value 1.0) box (component (td/constantCHOP :id "b" :const0value 1.0))] (outputs :v a :w box))')
+        self.sync()
+        root, ids = self.op(), (self.op("a").id, self.op("box/b").id)
+        source = td.op("/project1").create("constantCHOP", "outside")
+        page = root.appendCustomPage("Mine")
+        page.appendFloat("Speed")
+        page.appendFloat("Other")
+        root.par.Speed.val = 1.25
+        self.rooted("speed (slider 0.5 0.0 2.0) glow (toggle true)", "speed")
+        self.sync()
+        self.settled()
+        # Nothing is made again, a knob made by hand is taken over with its value, and another one stays.
+        self.assertEqual((self.op("a").id, self.op("box/b").id), ids)
+        self.assertEqual([root.par[n].val for n in ("Speed", "Glow", "Other")], [1.25, True, 0.0])
+        self.assertEqual(self.op("a").par.const0value.expr, "parent().par.Speed")
+        self.assertEqual(self.op("box/b").par.const0value.expr, "parent(2).par.Speed")
+        root.par.Speed.val = 1.5
+        # Looking at another parameter page is no edit either.
+        box = self.op("box")
+        box._pars["pageindex"] = fake_td.Par(box, "pageindex", {"type": "ParInt", "style": "Int"})
+        box.par.pageindex.val = 3
+        self.settled()
+        self.rooted("size (slider 0.1 0.0 1.0) speed (slider 0.5 0.0 4.0)", "speed")
+        self.sync()
+        self.settled()
+        self.assertEqual(([p.name for p in root.customPars], root.par.Speed.val, root.par.Speed.normMax), (["Other", "Size", "Speed"], 1.5, 4.0))
+        self.assertTrue(source.valid)
+        self.ok("layout")
+        self.settled()
+        # A kind that does not fit is refused before anything changes.
+        self.rooted("other (toggle true)", "1.0")
+        self.plan()
+        self.fails(3, "made by hand", *self.apply_args())
+        # Without controls the root is plain again. Removing them needs a yes.
+        self.source('(let [a (td/constantCHOP :id "a" :const0value 1.0) box (component (td/constantCHOP :id "b" :const0value 1.0))] (outputs :v a :w box))')
+        p = self.plan()
+        self.assertEqual(p["approvals_missing"], ["delete:main/@"])
+        self.sync("--approve", "delete:main/@")
+        self.settled()
+        self.assertEqual(([p.name for p in root.customPars], (self.op("a").id, self.op("box/b").id)), (["Other"], ids))
+
     def test_a_copied_component_is_not_ours(self):
         self.walk()
         self.sync()

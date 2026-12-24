@@ -1,5 +1,6 @@
 """tdl.snapshot/1 of a managed root and its revision, computed here and never taken from the client."""
 from . import canon
+from .introspect import ROOT
 
 FORMAT = "tdl.snapshot/1"
 PROJECTION = "tdl.projection/1"
@@ -28,10 +29,10 @@ def build(host, scope, limits):
         # Nothing there yet. The first plan creates it, so it reads as an empty component of this project.
         return View(_document(host, scope, facts, []), {}, [])
     objects, utilities = host.children(scope, limits["objects"])
-    owned = {o["name"] for o in objects if o["logical_id"] is not None}
+    owned = {o["name"] for o in objects if o["logical_id"] is not None and o["name"] != ROOT}
     found = host.consumers(scope, owned, limits["scan_operators"])
     for o in objects:
-        o["consumers"] = None if found is None else sorted(found[0][o["name"]] | found[1][o["name"]])
+        o["consumers"] = [] if o["name"] == ROOT else None if found is None else sorted(found[0][o["name"]] | found[1][o["name"]])
     s = _document(host, scope, facts, objects)
     if utilities:
         s["opaque"] = {"utilities": utilities}

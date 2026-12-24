@@ -14,7 +14,7 @@ Nothing here proves the parser, the protocol client, TouchDesigner or the compil
 | Kani | `scripts/verify-kani.sh` |
 | Negative controls | `scripts/verify-controls.sh [CONTROL...]` |
 | Self-test of the gate | `python3 -I verification/selftest.py` |
-| Everything, as in CI | `scripts/verify-all.sh` |
+| Everything | `scripts/verify-all.sh` |
 
 After installation the runs are offline. The default rustup toolchain is not changed, and ordinary
 builds need none of these tools. `TDL_TOOLS_DIR` selects another tool directory. The Kani run needs

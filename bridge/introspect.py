@@ -3,6 +3,7 @@
 API facts used here come from the offline help and the TDI stubs of build 2025.33550. They were not observed.
 """
 import fnmatch
+import json
 import math
 import posixpath
 import re
@@ -16,12 +17,77 @@ SYSTEM = ("/sys", "/ui", "/local", "/perform")
 NAMES = re.compile(r"(\.\./)*[A-Za-z_]\w*(/[A-Za-z_]\w*)*", re.ASCII)
 # End of the logical id of a component whose contents belong to the program.
 INSIDE = "/@"
+# Field of a component that lists its controls as JSON text. Their positions belong to the person who moves them.
+CONTROLS = "@controls"
+PAGE = "Controls"
+# Which parameter page a person looks at. That is no edit.
+VIEW = "pageindex"
+# Name of the managed root itself. It is listed only when it has controls.
+ROOT = "."
+# Kind in the list, style in TouchDesigner, last letters of the parameters. A `pick` has the style that it names itself.
+KINDS = {
+    "float": ("Float", ""), "int": ("Int", ""), "toggle": ("Toggle", ""), "pulse": ("Pulse", ""), "momentary": ("Momentary", ""), "choice": ("Menu", ""),
+    "combo": ("StrMenu", ""), "text": ("Str", ""), "file": ("File", ""), "savefile": ("FileSave", ""), "folder": ("Folder", ""), "header": ("Header", ""),
+    "color": ("RGB", "rgb"), "rgba": ("RGBA", "rgba"), "xy": ("XY", "xy"), "xyz": ("XYZ", "xyz"), "xyzw": ("XYZW", "xyzw"), "uv": ("UV", "uv"),
+    "uvw": ("UVW", "uvw"), "wh": ("WH", "wh"),
+}  # fmt: skip
+PICKS = ("OP", "CHOP", "TOP", "SOP", "POP", "DAT", "COMP", "MAT", "Object", "PanelCOMP", "TOPMulti")
 QUOTED = re.compile(r"""['"]([^'"]{1,300})['"]""")
 WILD = re.compile(r"[*?\[^|]")
 
 
 class HostError(RuntimeError):
     """TouchDesigner did not do what was asked."""
+
+
+def controls(text):
+    """The checked list of controls in a field, or ValueError."""
+    number = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)  # noqa: E731
+    word = lambda x: isinstance(x, str) and len(x) < 1000  # noqa: E731
+    flag = lambda x: isinstance(x, bool)  # noqa: E731
+    more = {"label": word, "page": word, "help": word, "enable": word, "line": flag, "locked": flag, "clamp": flag, "min": number, "max": number, "of": PICKS.__contains__,
+            "choices": lambda x: isinstance(x, list) and all(map(word, x)), "default": lambda x: True, "kind": word, "name": word}  # fmt: skip
+
+    def good(r):
+        kind, d = r["kind"], r.get("default")
+        letters = "" if kind == "pick" else KINDS[kind][1]
+        if not all(k in more and more[k](v) for k, v in r.items()) or not re.fullmatch(r"[A-Z][a-z0-9]{0,80}", r["name"]) or "label" not in r:
+            return False
+        if kind in ("header", "pulse", "momentary"):
+            return "default" not in r
+        if letters:
+            return isinstance(d, list) and len(d) == len(letters) and all(map(number, d))
+        if kind in ("float", "int"):
+            inside = r["min"] <= d <= r["max"] or r.get("clamp") is False
+            return number(d) and r["min"] < r["max"] and inside and (kind == "float" or all(type(x) is int for x in (d, r["min"], r["max"])))
+        if kind == "toggle":
+            return flag(d)
+        return word(d) and (kind != "pick" or "of" in r) and (kind not in ("choice", "combo") or len(r["choices"]) > 0) and (kind != "choice" or d in r["choices"])
+
+    try:
+        rows = json.loads(text)
+        fine = isinstance(rows, list) and 0 < len(rows) <= 500 and all(good(r) for r in rows)
+        names = [n for r in rows for n in parts(r)] if fine else []
+        fine = fine and len(set(names)) == len(names) and all(r.get("enable", names[0]) in names for r in rows)
+    except (KeyError, TypeError, ValueError, AttributeError, IndexError):
+        fine = False
+    if not fine:
+        raise ValueError("not a list of controls that this bridge knows")
+    return rows
+
+
+def parts(r):
+    """Names of the parameters of one control."""
+    return [r["name"] + c for c in ("" if r["kind"] == "pick" else KINDS[r["kind"]][1])] or [r["name"]]
+
+
+def style(r):
+    return r["of"] if r["kind"] == "pick" else KINDS[r["kind"]][0]
+
+
+def reads(name):
+    """What `Par.style` says. Observed in build 2025.33230: two or three numbers have the style of four."""
+    return {"XY": "XYZW", "XYZ": "XYZW", "UV": "UVW", "RGB": "RGBA"}.get(name, name)
 
 
 def _close(a, b):
@@ -271,8 +337,10 @@ class Host:
                     x["children"] = o.numChildrenRecursive
             if o.isPrivate:
                 x["private"] = True
-            if o.customPars:
-                x["custom_parameters"] = len(o.customPars)
+            made = ((r or {}).get("controls") or {}).get("names", ())
+            extra = [p for p in o.customPars if p.name not in made]
+            if extra:
+                x["custom_parameters"] = len(extra)
             wires = [w.owner.path for c in o.inputCOMPConnectors + o.outputCOMPConnectors for w in c.connections]
             if wires:
                 x["component_wires"] = sorted(wires)
@@ -282,8 +350,14 @@ class Host:
         r = self.record(o) if logical else None
         assigned = (r or {}).get("assigned") or {}
         params = {}
+        own = (r or {}).get("controls") or {}
+        if own:
+            now = self._controls(o, own["names"])
+            params[CONTROLS] = {"mode": "constant", "value": own["text"] if now == own["seen"] else json.dumps(now)}
         for p in o.pars("*"):
-            if p.isPulse or p.isMomentary or p.style in ("Header",):
+            if p.isCustom and p.name in own.get("names", ()):
+                continue
+            if p.isPulse or p.isMomentary or p.style in ("Header",) or p.name == VIEW and p.name not in assigned:
                 continue
             if p.mode == self.modes().CONSTANT and p.isDefault and p.name not in assigned:
                 continue
@@ -305,6 +379,19 @@ class Host:
             v["opaque"] = x
         return v
 
+    def _root_row(self, root, scope):
+        """The root as an operator, if the program gave it controls."""
+        r = self.record(root)
+        own = (r or {}).get("controls")
+        if not own or r.get("project") != scope.project or not str(r.get("id")).endswith(INSIDE):
+            return []
+        now = self._controls(root, own["names"])
+        return [{
+            "name": ROOT, "class": "baseCOMP", "handle": self.handle(root), "owner": scope.tag, "logical_id": r["id"], "inputs": [],
+            "params": {CONTROLS: {"mode": "constant", "value": own["text"] if now == own["seen"] else json.dumps(now)}},
+            "defaults_observed": True, "content": None, "position": [0, 0],
+        }]  # fmt: skip
+
     def children(self, scope, limit):
         """All operators of the root, plus the names of utility nodes, which are not described further."""
         root = self.root(scope)
@@ -312,6 +399,7 @@ class Host:
         if len(kids) > limit:
             raise HostError("%s holds %d operators, the limit is %d" % (root.path, len(kids), limit))
         rows = [self.object(root, n, o, scope, good.get(o.id), doubt.get(o.id), n in open_) for n, o in kids.items()]
+        rows += self._root_row(root, scope)
         inside = [("", root)] + [(n + "/", o) for n, o in open_.items()]
         extra = sorted(at + x.name for at, o in inside for x in o.ops("*", includeUtility=True) if x.parent().path == o.path and at + x.name not in kids)
         return sorted(rows, key=lambda r: r["name"]), extra
@@ -499,6 +587,10 @@ class Host:
     def child(self, scope, name, handle=None):
         """The operator itself. Stays inside this call; the caller must not keep it."""
         root = self.root(scope)
+        if name == ROOT and root is not None:
+            if handle is not None and self.handle(root) != handle:
+                raise HostError("%s is another object now" % root.path)
+            return root
         o = root.op(name) if root is not None else None
         if o is None or o.path != root.path + "/" + name:
             raise HostError("%s is gone" % name)
@@ -508,6 +600,9 @@ class Host:
 
     def create(self, scope, kind, name, logical, position):
         root = self.root(scope)
+        if name == ROOT:
+            self._mark(root, scope, {"id": logical})
+            return self.handle(root)
         if root.op(name) is not None:
             raise HostError("the name %s is taken" % name)
         up, _, own = name.rpartition("/")
@@ -532,8 +627,112 @@ class Host:
             r["assigned"] = assigned
             o.store(KEY, r)
 
+    @staticmethod
+    def _controls(o, names):
+        """How the controls look now, without their positions."""
+        mine = {p.name: p for p in o.customPars}
+        plain = lambda x: x if isinstance(x, (bool, int, float, str)) else "" if x is None else str(x)  # noqa: E731
+        rows = []
+        for n in names:
+            p = mine.get(n)
+            if p is None:
+                continue
+            number = p.isNumber and not (p.isPulse or p.isMomentary or p.isToggle or p.isMenu)
+            more = [p.normMin, p.normMax, bool(p.clampMin), bool(p.clampMax)] if number else list(p.menuNames or []) if p.isMenu else []
+            rows.append([n, str(p.style), str(p.label), "" if p.isPulse or p.style == "Header" else plain(p.default), more, str(p.page.name), str(p.help or ""),
+                         str(p.enableExpr or ""), bool(p.startSection), bool(p.readOnly)])  # fmt: skip
+        return rows
+
+    def controls_problem(self, scope, name, rows):
+        """Why the component cannot get these controls, or None. The root takes over parameters that were made by hand if their kind fits."""
+        o = self.root(scope) if name == ROOT else self.root(scope) and self.root(scope).op(name)
+        if o is None:
+            return None
+        old = ((self.record(o) or {}).get("controls") or {}).get("names", [])
+        for p in o.customPars:
+            for k in rows:
+                if p.name in parts(k) and p.name not in old and (name != ROOT or reads(p.style) != reads(style(k))):
+                    return "%s has a parameter %s (%s) already, which was made by hand" % (o.path, p.name, p.style)
+        return None
+
+    def _set_controls(self, o, text, adopt):
+        """Brings the controls of a component to the list. One that was moved keeps its position, others follow the new start value."""
+        known = self.record(o).get("controls") or {}
+        old, rows = known.get("names", []), controls(text) if text is not None else []
+        want = {n: style(k) for k in rows for n in parts(k)}
+        have = lambda: {p.name: p for p in o.customPars}  # noqa: E731
+        mine = have()
+        foreign = sorted(n for n in want if n in mine and n not in old and not (adopt and reads(mine[n].style) == reads(want[n])))
+        if foreign:
+            raise HostError("%s has a parameter %s already, which was made by hand" % (o.path, foreign[0]))
+        before = {n: style(k) for k in (controls(known["text"]) if known else []) for n in parts(k)}
+        for n in old:
+            p = mine.get(n)
+            if p is not None and p.valid and (n not in want or before.get(n) != want[n] or reads(p.style) != reads(want[n])):
+                p.destroy()
+        wanted = list(dict.fromkeys(k.get("page", PAGE) for k in rows))
+        pages = {x.name: x for x in o.customPages}
+        for n in wanted:
+            if n not in pages:
+                pages[n] = o.appendCustomPage(n)
+        for k in rows:
+            page = pages[k.get("page", PAGE)]
+            fresh = any(n not in have() for n in parts(k))
+            if fresh:
+                getattr(page, "append" + style(k))(k["name"], label=k["label"])
+            now = have()
+            for i, n in enumerate(parts(k)):
+                p = now.get(n)
+                if p is None or reads(p.style) != reads(style(k)):
+                    raise HostError("TouchDesigner did not make the parameter %s as %s%s" % (n, style(k), "" if p is None else ", but as " + p.style))
+                self._set_control(p, k, i, fresh, page)
+        for n in wanted:
+            here = [p.name for p in pages[n].pars]
+            order = [x for k in rows if k.get("page", PAGE) == n for x in parts(k)]
+            if [x for x in here if x in want] != order:
+                pages[n].sort(*[k["name"] for k in rows if k.get("page", PAGE) == n], *[x for x in here if x not in want])
+        for x in list(o.customPages):
+            if x.name in known.get("pages", [PAGE]) and x.name not in wanted and not x.pars:
+                x.destroy()
+        now = [x.name for x in o.customPages]
+        if [n for n in now if n in wanted] != wanted:
+            o.sortCustomPages(*wanted, *[n for n in now if n not in wanted])
+        r = self.record(o)
+        r.pop("controls", None)
+        if rows:
+            r["controls"] = {"text": text, "names": list(want), "pages": wanted, "seen": self._controls(o, list(want))}
+        o.store(KEY, r)
+
+    def _set_control(self, p, k, i, fresh, page):
+        """One parameter of a control."""
+        if p.page.name != page.name:
+            p.page = page
+        rule = "me.par.%s" % k["enable"] if "enable" in k else ""
+        for field, v in (("label", k["label"]), ("help", k.get("help", "")), ("enableExpr", rule), ("startSection", k.get("line", False)), ("readOnly", k.get("locked", False))):
+            # The parts of a group share some of these.
+            if (getattr(p, field) or type(v)()) != v:
+                setattr(p, field, v)
+        if "default" not in k:
+            return
+        start = k["default"][i] if isinstance(k["default"], list) else k["default"]
+        # `isDefault` speaks for the whole group, so one moved number would hold the others back.
+        rests = p.mode == self.modes().CONSTANT and (p.isDefault or p.val == p.default)
+        if "choices" in k:
+            p.menuNames = p.menuLabels = k["choices"]
+            rests = rests or k["kind"] == "choice" and p.val not in k["choices"]
+        if k["kind"] in ("float", "int") or isinstance(k["default"], list):
+            p.min = p.normMin = k.get("min", min(0.0, *k["default"]) if isinstance(k["default"], list) else 0.0)
+            p.max = p.normMax = k.get("max", max(1.0, *k["default"]) if isinstance(k["default"], list) else 1.0)
+            p.clampMin, p.clampMax = k.get("clamp", "min" in k), k.get("clamp", "max" in k)
+        p.default = start
+        if fresh or rests:
+            p.val = start
+
     def set_param(self, scope, name, handle, param, driver):
         o = self.child(scope, name, handle)
+        if param == CONTROLS:
+            self._set_controls(o, driver["value"] if driver["mode"] == "constant" else None, name == ROOT)
+            return driver
         p, mode = o.par[param], self.modes()
         if p is None:
             raise HostError("%s has no parameter %s" % (name, param))
@@ -569,6 +768,8 @@ class Host:
 
     def set_inputs(self, scope, name, handle, want):
         """Brings all input slots of one operator to `want`, changing only the slots that differ."""
+        if name == ROOT:
+            return []
         o, root = self.child(scope, name, handle), self.root(scope)
         while want and want[-1] is None:
             want = want[:-1]
@@ -634,6 +835,10 @@ class Host:
 
     def delete(self, scope, name, handle):
         o = self.child(scope, name, handle)
+        if name == ROOT:
+            self._set_controls(o, None, True)
+            self.unmark(o, scope)
+            return
         logical = (self.record(o) or {}).get("id")
         if o.isCOMP and (logical or "").endswith(INSIDE) and o.children:
             raise HostError("%s still has contents" % name)

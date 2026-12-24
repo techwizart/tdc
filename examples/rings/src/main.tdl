@@ -17,17 +17,17 @@
        :bgcolorr 0.0 :bgcolorg 0.0 :bgcolorb 0.0 :bgalpha 0.0
        :outputresolution "custom" :resolutionw 1080 :resolutionh 1080))))
 
-; One ring. Radius is a fraction of the image, start its place in the cycle (0 to 1), then its color.
+; One ring, with sliders for radius and strength. Size is the first radius, a fraction of the image, start its place in the cycle (0 to 1), then its color.
 (define-syntax ring
   (syntax-rules ()
-    ((_ clock radius start red green blue)
-     (component
+    ((_ clock size start red green blue)
+     (component [radius (slider size 0.02 0.48) strength (slider 1.0 0.0 1.0)]
        (let [; Pulse. Clock plus start, back to 0 when it reaches 1. A quick rise, then a slow fall; the ring rests for the last 40 %.
              cycle (value "cycle" {:c (ref clock)}
                      (- (+ (channel :c 0) start) (min 1.0 (max 0.0 (* 1000000.0 (- (+ (channel :c 0) start) 0.999999))))))
              envelope (value "envelope" {:p (ref cycle)}
                         (max 0.0 (min (/ (channel :p 0) 0.08) (/ (- 0.6 (channel :p 0)) 0.52))))
-             pulse (value "pulse" {:e (ref envelope)} (* (channel :e 0) (channel :e 0)))
+             pulse (value "pulse" {:e (ref envelope)} (* strength (channel :e 0) (channel :e 0)))
 
              ; Shape. A colored disc with a black disc on top leaves a ring. The pulse makes it brighter, thicker and a little larger.
              edge (disc "edge" (td-expr F32 :reads {:p (ref pulse)} :body (+ radius 0.006 (* 0.022 (channel :p 0))))

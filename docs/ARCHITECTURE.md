@@ -99,6 +99,11 @@ These give a diagnostic or an `unresolved` entry. None is replaced by generated 
 
 ## Components
 
+Controls are one field of the component, `@controls`, whose value is JSON text. So the merge, conflicts and receipts treat them like any constant. The
+bridge remembers the text together with what it looked like afterwards; if the parameters look different later, the field reads as changed by hand.
+Positions are left out of snapshots. The managed root is in the graph only when it has controls, as the operator `.` with the id `main/@`; creating it
+means marking the component, deleting it means taking the controls away. In the logical program a component with controls is an operator, and a control is an expression that reads it.
+
 An id says where an operator stands: `main/leg/@` is the component, `main/leg/@/knee` an operator in it. The sign cannot occur in a name of a
 program. `lower::components` runs last. It makes the components and leads every wire
 through an operator on each side of a border, with an id such as `main/leg/@/in/clock`. Their connect order is written explicitly, so the number

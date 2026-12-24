@@ -165,7 +165,7 @@ pub(crate) fn check_driver(c: &mut Checker, s: &Syn, items: &[Syn]) -> Res<Expr>
         }
         let source = find("body").ok_or_else(|| s.error("E103", "`td-expr` needs `:body`"))?;
         let mut used = vec![];
-        let body = expression(source, &reads, &mut used)?;
+        let body = expression(c, source, &mut reads, &mut used)?;
         // Only a parameter or a channel can hold something other than a number.
         if matches!(driver, Ty::Driver(ref t) if matches!(**t, Ty::Str | Ty::Bool))
             && !matches!(body, PyAst::Param(..) | PyAst::Channel(..))
@@ -220,12 +220,33 @@ fn parameters(c: &mut Checker, s: &Syn, reads: &[(String, Expr)]) -> Res<()> {
     items.iter().try_for_each(|x| parameters(c, x, reads))
 }
 
+/// Reads a value that is itself an expression. Elaboration puts that expression in its place.
+fn live(c: &mut Checker, s: &Syn, key: String, reads: &mut Vec<(String, Expr)>, used: &mut Vec<String>) -> Res<PyAst> {
+    let e = c.infer(s, None)?;
+    if !matches!(&e.ty, Ty::Driver(t) if matches!(**t, Ty::F32 | Ty::Int | Ty::Bool)) {
+        return Err(s.error("E610", format!("`{}` is not a number that an expression can use", s.print())));
+    }
+    if !reads.iter().any(|r| r.0 == key) {
+        reads.push((key.clone(), e));
+    }
+    used.push(key.clone());
+    Ok(PyAst::Param(key, String::new()))
+}
+
 /// Accepts only the restricted grammar. Anything else is refused with E610.
-fn expression(s: &Syn, reads: &[(String, Expr)], used: &mut Vec<String>) -> Res<PyAst> {
+fn expression(c: &mut Checker, s: &Syn, reads: &mut Vec<(String, Expr)>, used: &mut Vec<String>) -> Res<PyAst> {
     let deny = |m: &str| s.error("E610", format!("{m} in a generated expression: `{}`", s.print()));
     let items = match &s.node {
         Node::Int(i) if (*i as f64) as i128 == *i as i128 => return Ok(PyAst::Num(*i as f64)),
         Node::Dec(d, _) => return Ok(PyAst::Num(*d)),
+        // A live value of the program, such as a control. `get` takes a part of it.
+        Node::Sym(n) if c.local(n).is_some_and(|l| matches!(l.1, Ty::Driver(_))) => {
+            let key = crate::controls::key_of(n, c.local(n).expect("checked").0);
+            return live(c, s, key, reads, used);
+        }
+        Node::List(v) if matches!(&v[..], [h, _, _] if h.sym().is_some_and(|h| h.text == "get")) => {
+            return live(c, s, s.print(), reads, used);
+        }
         Node::List(v) if !v.is_empty() => v,
         _ => return Err(deny("unsupported value")),
     };
@@ -251,7 +272,7 @@ fn expression(s: &Syn, reads: &[(String, Expr)], used: &mut Vec<String>) -> Res<
             _ => PyAst::Channel(src.into(), name),
         });
     }
-    let mut v = args.iter().map(|x| expression(x, reads, used)).collect::<Res<Vec<_>>>()?;
+    let mut v = args.iter().map(|x| expression(c, x, reads, used)).collect::<Res<Vec<_>>>()?;
     let op = head.text.as_str();
     match (op, v.len()) {
         ("-", 1) => Ok(PyAst::Neg(Box::new(v.remove(0)))),

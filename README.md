@@ -3,8 +3,6 @@
 Write a TouchDesigner network as a short text program. `tdl` checks it, compares it with the network in your running TouchDesigner and
 sends only the difference. What you change by hand in TouchDesigner stays; if both sides changed the same thing, `tdl` asks.
 
-![Five rings, made by examples/rings](docs/images/rings.jpg)
-
 ```lisp
 (module demo)
 
@@ -70,7 +68,8 @@ scripts/e2e.sh      # a full round against a simulated TouchDesigner
    tdl layout
    ```
 
-[examples/rings](examples/rings) is the picture above. [editors/nvim](editors/nvim) has a plugin for Neovim, and
+[examples/rings](examples/rings) shows five pulsing rings. Every ring has sliders in TouchDesigner; how to make them: "Controls" in
+[docs/USAGE.md](docs/USAGE.md). [editors/nvim](editors/nvim) has a plugin for Neovim, and
 [skills/tdl](skills/tdl/SKILL.md) teaches coding agents the language.
 
 ## Layout

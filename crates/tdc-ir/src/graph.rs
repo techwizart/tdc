@@ -206,7 +206,7 @@ impl Graph {
             if c.family != n.family {
                 return fail("E320", n, format!("{} belongs to {}, not {}", n.class, c.family, n.family));
             }
-            if !valid_path(&n.name) || !names.insert(&n.name) {
+            if is_root(&n.id) != (n.name == ROOT_NAME) || !is_root(&n.id) && !valid_path(&n.name) || !names.insert(&n.name) {
                 return fail("E202", n, format!("operator name {:?} is invalid or used twice", n.name));
             }
             // The kernel compares interned identifiers, so duplicates keep their first number.
@@ -221,7 +221,8 @@ impl Graph {
                 outputs: k.map_or(UNKNOWN, |k| k.outputs),
             });
             for (p, d) in &n.params {
-                if !c.params.contains_key(p) {
+                let own = p == CONTROLS && n.id.ends_with("/@");
+                if !own && !c.params.contains_key(p) {
                     return fail("E302", n, format!("{} has no parameter `{p}`", n.class));
                 }
                 if let Driver::Reference { target: x } | Driver::Bind { target: x, .. } | Driver::Export { source: x, .. } = d
@@ -387,6 +388,17 @@ pub fn valid_name(n: &str) -> bool {
 /// Path segment of an id that stands for the inside of a component. `main/leg/@` is the component `leg` itself and
 /// `main/leg/@/knee` an operator in it. Names in a program cannot contain the sign.
 pub const INSIDE: &str = "@";
+
+/// Field of a component that lists its controls as JSON text. No parameter of a class can have this name.
+pub const CONTROLS: &str = "@controls";
+
+/// Name of the managed root itself, which is in the graph only when it has controls. Its id is `main/@`.
+pub const ROOT_NAME: &str = ".";
+
+/// Whether an id stands for the managed root.
+pub fn is_root(id: &str) -> bool {
+    id.split_once('/').is_some_and(|x| x.1 == INSIDE)
+}
 
 /// Path segments of the operators that lead a wire into and out of a component.
 pub const ENTER: &str = "in";

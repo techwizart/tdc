@@ -458,7 +458,8 @@ impl Expander<'_> {
                 }
                 self.expr(&acc, env, depth)
             }
-            "let" | "rec" | "iterate" => {
+            "component" if items.len() == 2 => self.children(s, 1, env, depth),
+            "let" | "rec" | "iterate" | "component" => {
                 let Some(bs) = items.get(1).and_then(Syn::vector) else {
                     return Err(s.error("E103", format!("`{}` needs a binding vector", h.text)));
                 };

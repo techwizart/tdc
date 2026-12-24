@@ -54,6 +54,7 @@ class Par:
         zero = False if d["isToggle"] or d["isPulse"] or d["isMomentary"] else 0 if d["isInt"] else 0.0 if d["isFloat"] else menu[0] if kind == "ParMenu" and menu else ""
         d["default"] = DEFAULTS.get((owner.OPType, name), zero)
         d.update(label=name.capitalize(), page=types.SimpleNamespace(name=info.get("page", "")), min=0.0, max=1.0, clampMin=True, clampMax=False)
+        d.update(normMin=0.0, normMax=1.0, menuLabels=None, help="", enableExpr="", startSection=False)
         d.update(_val=d["default"], _expr="", _bind="", _mode=ParMode.CONSTANT, exportOP=None, exportSource=None)
 
     def __getattribute__(self, k):
@@ -61,7 +62,9 @@ class Par:
             touch()
             d = object.__getattribute__(self, "__dict__")
             if k == "isDefault":
-                return d["_mode"] == ParMode.CONSTANT and d["_val"] == d["default"]
+                # As observed: one moved number of a group speaks for all of them.
+                group = [p.__dict__ for p in d["owner"].customPars if p.style in Page.GROUPS and p.name[:-1] == d["name"][:-1]] if d["isCustom"] and d["style"] in Page.GROUPS else [d]
+                return all(x["_mode"] == ParMode.CONSTANT and x["_val"] == x["default"] for x in group)
             return d[{"val": "_val", "expr": "_expr", "bindExpr": "_bind", "mode": "_mode"}[k]]
         return object.__getattribute__(self, k)
 
@@ -89,8 +92,15 @@ class Par:
             d["_bind"] = v
         elif k == "mode":
             d["_mode"] = v
-        elif k == "default":
-            d["default"] = v
+        elif k == "page" and self.isCustom:
+            assert isinstance(v, Page) and v.owner is self.owner
+            d.update(page=v, _page=v)
+            # Shows at the end of its new page.
+            self.owner.customPars.append(self.owner.customPars.pop(self.owner.customPars.index(self)))
+        elif k in ("help", "enableExpr", "startSection", "readOnly") and self.isCustom:
+            d[k] = v
+        elif k in ("default", "label", "min", "max", "normMin", "normMax", "clampMin", "clampMax", "menuNames", "menuLabels") and (self.isCustom or k == "default"):
+            d[k] = list(v) if k.startswith("menu") else v
         else:
             raise AttributeError(k)
         self.owner._changed()
@@ -99,6 +109,17 @@ class Par:
         # The settings of the bridge itself are the only parameters it may evaluate.
         assert self.isCustom and self.owner.name == "tdl_bridge", "the bridge must not evaluate parameters"
         return self._val
+
+    @property
+    def valid(self):
+        return self.owner._pars.get(self.name) is self
+
+    def destroy(self):
+        touch()
+        # The parts of a color go together.
+        for p in [p for p in self.owner.customPars if p is self or self.style in Page.GROUPS and p.style == self.style and p.name[:-1] == self.name[:-1]]:
+            self.owner.customPars.remove(p)
+            del self.owner._pars[p.name]
 
     def pulse(self, *a, **k):
         raise AssertionError("the bridge must not send pulses")
@@ -167,6 +188,53 @@ class Connector:
             self.owner._trim()
 
 
+class Page:
+    def __init__(self, owner, name):
+        self.owner, self.name = owner, name
+
+    def _add(self, key, kind, style, label):
+        if not re.fullmatch("[A-Z][a-z0-9]*", key):
+            raise td.tdError("invalid name of a custom parameter")
+        # As observed: a group of two or three numbers has the style of the largest one.
+        shown = {"XY": "XYZW", "XYZ": "XYZW", "UV": "UVW", "RGB": "RGBA"}.get(style, style)
+        p = Par(self.owner, key, {"type": kind, "style": shown, "page": self.name})
+        p.__dict__.update(isCustom=True, label=label or key, _page=self, page=self)
+        self.owner._pars[key] = p
+        self.owner.customPars.append(p)
+
+    def _maker(kind, style):  # noqa: N805
+        return lambda self, key, label=None, order=None, replace=True: self._add(key, kind, style, label)
+
+    appendToggle, appendInt, appendStr = _maker("ParToggle", "Toggle"), _maker("ParInt", "Int"), _maker("ParStr", "Str")
+    appendFloat, appendMenu = _maker("ParFloat", "Float"), _maker("ParMenu", "Menu")
+
+    appendPulse, appendMomentary, appendHeader = _maker("ParPulse", "Pulse"), _maker("ParMomentary", "Momentary"), _maker("ParHeader", "Header")
+    appendStrMenu, appendFile = _maker("ParStrMenu", "StrMenu"), _maker("ParFile", "File")
+    appendFileSave, appendFolder = _maker("ParFileSave", "FileSave"), _maker("ParFolder", "Folder")
+    for _k in ("OP", "CHOP", "TOP", "SOP", "POP", "DAT", "COMP", "MAT", "Object", "PanelCOMP", "TOPMulti"):
+        locals()["append" + _k] = _maker("Par" + _k, _k)
+    GROUPS = ("RGB", "RGBA", "XY", "XYZ", "XYZW", "UV", "UVW", "WH")
+
+    def _group(style):  # noqa: N805
+        return lambda self, key, label=None, order=None, replace=True: [self._add(key + c.lower(), "ParFloat", style, label) for c in style] and None
+
+    for _k in GROUPS:
+        locals()["append" + _k] = _group(_k)
+
+    @property
+    def pars(self):
+        return [p for p in self.owner.customPars if p.__dict__["_page"] is self]
+
+    def sort(self, *names):
+        at = lambda p: next(i for i, n in enumerate(names) if p.name == n or p.style in self.GROUPS and p.name[:-1] == n)  # noqa: E731
+        order = sorted(self.pars, key=at)
+        self.owner.customPars[:] = [p for p in self.owner.customPars if p not in order] + order
+
+    def destroy(self):
+        [p.destroy() for p in self.pars if p.valid]
+        self.owner.customPages.remove(self)
+
+
 class OP:
     def __init__(self, kind, name, parent):
         if kind not in CLASSES:
@@ -180,6 +248,7 @@ class OP:
         self.nodeWidth, self.nodeHeight, self.utility = 130, 90, False
         self.bypass = self.lock = self.isPrivate = False
         self.allowCooking, self.replicator, self.docked, self.customPars = True, None, [], []
+        self.customPages = []
         self.supported, self.totalCooks, self.cookAbsFrame, self.cpuCookTime = True, 0, 0, 0.0
         self.inputCOMPConnectors, self.outputCOMPConnectors = [], []
         for f in ("CHOP", "TOP", "SOP", "POP", "DAT", "COMP", "MAT"):
@@ -195,16 +264,14 @@ class OP:
         """Observed in build 2025.33230: these operators hold no gaps, and `setInputs` does not shorten their list."""
         return self.OPType.startswith(("merge", "composite"))
 
+    def sortCustomPages(self, *names):
+        assert sorted(names) == sorted(p.name for p in self.customPages)
+        self.customPages.sort(key=lambda p: names.index(p.name))
+
     def appendCustomPage(self, name):
-        def add(kind):
-            def f(key, label=None, order=None, replace=True):
-                self._pars[key] = Par(self, key, {"type": kind, "style": kind[3:]})
-                self._pars[key].__dict__["isCustom"] = True
-                self.customPars.append(self._pars[key])
-
-            return f
-
-        return types.SimpleNamespace(appendToggle=add("ParToggle"), appendInt=add("ParInt"), appendStr=add("ParStr"))
+        page = Page(self, name)
+        self.customPages.append(page)
+        return page
 
     def __getattribute__(self, k):
         if k not in ("_valid", "__class__", "__dict__"):

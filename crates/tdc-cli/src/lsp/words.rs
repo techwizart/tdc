@@ -25,7 +25,30 @@ pub const WORDS: &[Word] = &[
     w("rec", &["[[a T] value ...] body"], "Operators that refer to each other. Every loop needs a delay."),
     w("iterate", &["[x start ...] :max n :while condition body"], "A bounded loop within one frame. Simulated only."),
     w("clone", &["\"key\" value"], "Copies a value with state on purpose."),
-    w("component", &["value"], "Puts all operators of the value into a component of its own, named by its `let` name."),
+    w(
+        "component",
+        &["value", "[name (slider start min max) ...] value"],
+        "Puts all operators of the value into a component of its own, named by its `let` name. Controls in brackets become custom parameters.",
+    ),
+    w("slider", &["start min max :clamp true"], "Control of a component: a number that a person moves. Whole numbers make steps."),
+    w("toggle", &["true"], "Control of a component: on or off."),
+    w("button", &[""], "Control of a component: a pulse. It is on for one frame."),
+    w("hold", &[""], "Control of a component: on as long as it is pressed."),
+    w("choice", &["\"a\" [\"a\" \"b\"]"], "Control of a component: one of several words."),
+    w("combo", &["\"a\" [\"a\" \"b\"]"], "Control of a component: a text with proposals."),
+    w("text", &["\"start\""], "Control of a component: a text."),
+    w("file", &["\"path\""], "Control of a component: a file to open."),
+    w("save-file", &["\"path\""], "Control of a component: a file to write."),
+    w("folder", &["\"path\""], "Control of a component: a folder."),
+    w("pick", &["CHOP \"path\""], "Control of a component: an operator of a family, for parameters that name an operator."),
+    w("color", &["r g b"], "Control of a component: a color. Read it with (get name :r), :g and :b."),
+    w("rgba", &["r g b a"], "Control of a component: a color with alpha."),
+    w("xy", &["x y"], "Control of a component: two numbers, read with (get name :x)."),
+    w("xyz", &["x y z :min low :max high"], "Control of a component: three numbers, read with (get name :x)."),
+    w("xyzw", &["x y z w"], "Control of a component: four numbers."),
+    w("uv", &["u v"], "Control of a component: a place on a picture."),
+    w("uvw", &["u v w"], "Control of a component: a place on a surface."),
+    w("wh", &["w h"], "Control of a component: width and height."),
     w("module", &["name"], "First form of a file."),
     w("use", &["module :as short"], "Makes the definitions of another file available as short/name."),
     w("def", &["name T value"], "A constant."),
@@ -148,9 +171,10 @@ mod tests {
 
     #[test]
     fn every_word_of_the_language_has_help() {
-        for n in crate::expand::SPECIAL.iter().chain(crate::builtins::NAMES) {
+        let controls = &tdc_compiler::controls::NAMES;
+        for n in crate::expand::SPECIAL.iter().chain(crate::builtins::NAMES).chain(controls) {
             assert!(word(n).is_some(), "{n}");
         }
-        assert_eq!(WORDS.len(), crate::expand::SPECIAL.len() + crate::builtins::NAMES.len());
+        assert_eq!(WORDS.len(), crate::expand::SPECIAL.len() + crate::builtins::NAMES.len() + controls.len());
     }
 }

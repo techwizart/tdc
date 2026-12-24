@@ -4,7 +4,7 @@
 //! with many operators, such as `l1 (leg ...)`, is a block of its own, described by the comment before the macro or function.
 use crate::compiler::Native;
 use crate::diag::Span;
-use crate::graph::{Driver, Node, container};
+use crate::graph::{Driver, Node, container, is_root};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -205,7 +205,8 @@ fn blocks(n: &Native, file: &str, text: &str, home: Option<&str>) -> Vec<Block> 
             place.insert(&o.physical, s);
         }
     }
-    let members: Vec<(usize, &Node)> = n.graph.nodes.iter().enumerate().filter(|x| container(&x.1.id) == home).collect();
+    let members: Vec<(usize, &Node)> =
+        n.graph.nodes.iter().enumerate().filter(|x| container(&x.1.id) == home && !is_root(&x.1.id)).collect();
     let site = |id: &str| place.get(id).map_or(usize::MAX, |s| s.start);
     let about = |name: &str| {
         ["(define-syntax ", "(defn "].iter().find_map(|k| text.find(&format!("{k}{name}\n")).or(text.find(&format!("{k}{name} "))))
@@ -286,7 +287,8 @@ fn network(n: &Native, mut all: Vec<Block>, home: Option<&str>) -> Layout {
     // A component needs what its contents need.
     let mut uses: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     for x in nodes {
-        for y in needs(x) {
+        // The project component is not in its own network.
+        for y in needs(x).into_iter().filter(|y| !is_root(y)) {
             if let (Some(a), Some(b)) = (item(home, &x.id), item(home, y))
                 && let (Some(a), Some(b)) = (index.get(a), index.get(b))
                 && a != b

@@ -4,6 +4,7 @@ import posixpath
 import re
 
 from . import canon, snapshot
+from .introspect import CONTROLS, ROOT, controls
 from .settings import Scope, SettingsError, folder, valid_path
 
 PLAN = "tdl.plan/1"
@@ -259,7 +260,8 @@ class Applier:
                 home = i.rpartition("/@/")
                 if folder(name) != (final.get(home[0] + "/@") if home[1] else ""):
                     raise Denied("E731", "%s cannot be created: its component does not exist" % name)
-                if not valid_path(name) or name in taken or i in now or i in created or not i or i.startswith(EXTERNAL):
+                root = i.count("/") == 1 and i.endswith(INSIDE)
+                if root != (name == ROOT) or not root and not valid_path(name) or name in taken or i in now or i in created or not i or i.startswith(EXTERNAL):
                     raise Denied("E731", "%s cannot be created: the name or the id is taken or not usable" % name)
                 if len(o["position"]) != 2 or not all(type(x) is int and abs(x) < 10**6 for x in o["position"]):
                     raise Denied("E701", "%s has no usable position" % name)
@@ -301,6 +303,18 @@ class Applier:
             return shapes[i]
 
         def param(i, field, logical):
+            if field == CONTROLS and i.endswith(INSIDE):
+                if logical.get("mode") == "constant":
+                    try:
+                        rows = controls(logical.get("value"))
+                    except ValueError as e:
+                        raise Denied("E701", "%s: %s" % (everyone[i], e)) from None
+                    problem = host.controls_problem(scope, everyone[i], rows)
+                    if problem:
+                        raise Denied("E731", problem)
+                elif logical.get("mode") != "default":
+                    raise Denied("E702", "the controls of %s are a list or nothing" % everyone[i])
+                return logical
             info = shape(i)["params"].get(field)
             if info is None:
                 raise Denied("E302", "%s has no parameter %s in this TouchDesigner" % (everyone[i], field))

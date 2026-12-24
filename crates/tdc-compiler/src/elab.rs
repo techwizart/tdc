@@ -579,20 +579,41 @@ impl Elab<'_> {
                 self.clone = held;
                 r?
             }
-            Kind::Component(x) => {
+            Kind::Component(controls, x) => {
                 let base = self.base();
+                // Directly in the patch it is the component of the whole project.
+                if !base.contains('/') && self.calls.is_empty() && !controls.is_empty() {
+                    let depth = env.len();
+                    let own = self.controls(&format!("{base}/{}", tdc_ir::graph::INSIDE), controls, env, at);
+                    let r = own.and_then(|()| self.eval(x, env));
+                    env.truncate(depth);
+                    return r;
+                }
                 if !base.contains('/') {
                     return self.fail("E103", "a component takes its name from `let`: write `[name (component ...)]`", at);
                 }
                 let scope = Scope { prefix: format!("{base}/{}", tdc_ir::graph::INSIDE), binder: None };
-                self.within(scope, |s| s.eval(x, env))?
+                let depth = env.len();
+                let own = self.controls(&scope.prefix, controls, env, at);
+                let r = own.and_then(|()| self.within(scope, |s| s.eval(x, env)));
+                env.truncate(depth);
+                r?
             }
             Kind::TdExpr { reads, body } => {
-                let r = reads.iter().enumerate().map(|(i, (k, x))| {
-                    let v = self.arg(i, x, env)?;
-                    Ok((k.clone(), self.op_of(&v, x)?))
-                });
-                V::Driver(PVal::TdExpr { reads: r.collect::<Res<_>>()?, body: body.clone() })
+                let mut r: Vec<(String, VId)> = vec![];
+                let mut inner = BTreeMap::new();
+                for (i, (k, x)) in reads.iter().enumerate() {
+                    match self.arg(i, x, env)? {
+                        V::Driver(PVal::TdExpr { reads, body }) => {
+                            let prefix = format!("{k}/");
+                            r.extend(reads.into_iter().map(|(k, v)| (format!("{prefix}{k}"), v)));
+                            inner.insert(k.clone(), crate::controls::rename(&body, &prefix));
+                        }
+                        V::Driver(_) => return self.fail("E610", "an expression can only use another `td-expr` or a control", &x.origin),
+                        v => r.push((k.clone(), self.op_of(&v, x)?)),
+                    }
+                }
+                V::Driver(PVal::TdExpr { reads: r, body: crate::controls::insert(body, &inner) })
             }
             Kind::PyExpr { asset, reads, reason } => {
                 let mut r = vec![];
@@ -646,6 +667,41 @@ impl Elab<'_> {
             Kind::Iterate { init, max, cond, next } => self.region(init, *max, cond.as_deref(), next, e, env)?,
             Kind::Builtin(name, args, kw) => self.builtin(name, args, kw, e, env)?,
         })
+    }
+
+    /// Makes the component of these controls and puts their values into the environment.
+    fn controls(&mut self, home: &str, controls: &[Control], env: &mut Vec<V>, at: &Rc<Origin>) -> Res<()> {
+        if controls.is_empty() {
+            return Ok(());
+        }
+        let Some(class) = self.target.adapters.lowering.get("component").map(|r| r.class.clone()) else {
+            return self.fail("E460", "no rule for `component`", at);
+        };
+        let mut list = vec![];
+        for k in controls {
+            let (mut lits, mut choices) = (vec![], vec![]);
+            for (i, x) in k.args.iter().enumerate() {
+                match self.arg(i, x, env)? {
+                    V::List(v) => choices = v.iter().map(|c| self.text(c, x)).collect::<Res<_>>()?,
+                    v => lits.push(self.lit(&v, x)?),
+                }
+            }
+            match crate::controls::describe(k, &lits, &choices) {
+                Ok(v) => list.push(v),
+                Err(m) => return Err(Diagnostic::error("E211", m).at(&k.span)),
+            }
+        }
+        let text = serde_json::Value::from(list).to_string();
+        let params = vec![(tdc_ir::graph::CONTROLS.to_string(), PVal::Set(Atom::Lit(Lit::Str(text), None)), at.clone())];
+        let ty = Ty::Op(class.clone());
+        let n = Native { class, inputs: vec![], params, after: vec![], resource: None };
+        let id = self.emit(Rhs::Native(n), ty, vec![], Label::Exact(home.into()), at)?;
+        let read = |p: String| V::Driver(PVal::TdExpr { reads: vec![("c".into(), id)], body: PyAst::Param("c".into(), p) });
+        env.extend(controls.iter().filter(|k| !k.binder.is_empty()).map(|k| match crate::controls::parts(k.kind) {
+            [] => read(k.name.clone()),
+            parts => V::Rec(parts.iter().map(|p| (p.to_string(), read(format!("{}{p}", k.name)))).collect()),
+        }));
+        Ok(())
     }
 
     fn operator(&mut self, class: &str, a: &OpArgs, e: &Expr, env: &mut Vec<V>) -> Res<V> {

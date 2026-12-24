@@ -5,7 +5,8 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use tdc_ir::graph::{
-    Content, Driver, ENTER, EXTERNAL, FORMAT, Graph, INSIDE, LEAVE, Node, Origin, OriginMap, Wire, container, relative, valid_name,
+    Content, Driver, ENTER, EXTERNAL, FORMAT, Graph, INSIDE, LEAVE, Node, Origin, OriginMap, ROOT_NAME, Wire, container, is_root, relative,
+    valid_name,
 };
 use tdc_ir::ir::{Atom, Binding, Native, Out, PVal, Program, Rhs, VId};
 use tdc_schema::canon::sha256_hex;
@@ -152,6 +153,9 @@ fn node_name(id: &str) -> String {
 }
 
 fn own_name(id: &str, rel: &str) -> String {
+    if is_root(id) {
+        return ROOT_NAME.into();
+    }
     let rel = rel.strip_suffix("/@").unwrap_or(rel);
     if valid_name(rel) {
         return rel.to_string();
@@ -269,6 +273,11 @@ pub fn components(g: &mut Graph, m: &mut OriginMap, t: &Target) -> Res<()> {
     };
     let mut first = vec![];
     for (id, i) in &homes {
+        // One with controls was made by the program.
+        if let Some(n) = g.node(id) {
+            first.push(n.clone());
+            continue;
+        }
         first.push(make(id, &rule("component", id)?.class));
         origin(&g.nodes[*i].id, id, "lower.component");
     }
@@ -345,7 +354,9 @@ pub fn components(g: &mut Graph, m: &mut OriginMap, t: &Target) -> Res<()> {
         }
     }
     g.nodes.iter_mut().flat_map(|n| n.inputs.iter_mut().flatten()).for_each(|w| *w = outside(w));
-    g.generated.extend(homes.into_keys().chain(last.iter().map(|n| n.id.clone())));
+    g.generated
+        .extend(homes.into_keys().filter(|h| g.node(h).is_none()).collect::<Vec<_>>().into_iter().chain(last.iter().map(|n| n.id.clone())));
+    g.nodes.retain(|n| !first.iter().any(|f| f.id == n.id));
     first.append(&mut g.nodes);
     first.append(&mut last);
     g.nodes = first;
@@ -367,7 +378,7 @@ fn arrange(nodes: &mut [Node]) {
     let mut needs: Vec<Vec<usize>> = vec![vec![]; nodes.len()];
     for n in nodes.iter() {
         let wires = n.inputs.iter().flatten().map(|w| w.src.as_str());
-        for k in wires.chain(n.params.values().flat_map(Driver::sources)) {
+        for k in wires.chain(n.params.values().flat_map(Driver::sources)).filter(|k| !is_root(k)) {
             if let Some((a, b)) = siblings(&n.id, k)
                 && let (Some(a), Some(b)) = (index.get(a), index.get(b))
             {
@@ -738,6 +749,9 @@ impl Lower<'_> {
 
     /// How the operator named `from` calls another one.
     fn src_name(&self, from: &str, id: &str) -> String {
+        if is_root(id) {
+            return format!("^{}", from.matches('/').count() + 1);
+        }
         relative(from, &id.strip_prefix(EXTERNAL).map_or_else(|| node_name(id), str::to_string))
     }
 

@@ -685,10 +685,17 @@ impl<'a> Checker<'a> {
                 Ok(self.expr(s, Kind::Clone(Box::new(k), Box::new(e)), t))
             }
             "component" => {
-                let [_, e] = items else { return Err(s.error("E211", "expected `(component expr)`")) };
-                let e = self.infer(e, hint)?;
+                let (controls, e) = match items {
+                    [_, e] => (&[][..], e),
+                    [_, v, e] if v.vector().is_some() => (v.vector().expect("checked"), e),
+                    _ => return Err(s.error("E211", "expected `(component expr)` or `(component [name control ...] expr)`")),
+                };
+                let depth = self.scope.len();
+                let r = crate::controls::bind(self, controls).and_then(|k| Ok((k, self.infer(e, hint)?)));
+                self.scope.truncate(depth);
+                let (controls, e) = r?;
                 let t = e.ty.clone();
-                Ok(self.expr(s, Kind::Component(Box::new(e)), t))
+                Ok(self.expr(s, Kind::Component(controls, Box::new(e)), t))
             }
             "asset" => match items {
                 [_, p] if matches!(p.node, Node::Str(_)) => Ok(self.expr(
