@@ -1,0 +1,16 @@
+negative control K6-one-delayed-edge-is-enough: rank.rs: 'let edges = instantaneous(deps);' -> 'let mut q: usize = 0;\n    while q < deps.len() {\n        if deps[q].delayed { return Some(Vec::new()); }\n        q += 1;\n    }\n    let edges = instantaneous(deps);'
+
+assertion failed: accept_temporal(3,
+&[d(0, 1, false), d(1, 0, false), d(1, 2, false), d(2, 0, true)]).is_none()
+
+/// Test generated for harness `k6_temporal::k6_f13` 
+///
+/// Check for `assertion`: "assertion failed: accept_temporal(3,
+&[d(0, 1, false), d(1, 0, false), d(1, 2, false), d(2, 0, true)]).is_none()"
+
+#[test]
+fn kani_concrete_playback_k6_f13_7467061445739860664() {
+    let concrete_vals: Vec<Vec<u8>> = vec![
+    ];
+    kani::concrete_playback_run(concrete_vals, k6_f13);
+}

@@ -1,0 +1,50 @@
+negative control K1-family: slice.rs: '&& src.family != dst.input_family' -> '&& src.family > dst.input_family'
+
+assertion failed: r.is_ok() == good
+
+/// Test generated for harness `k1_slice::k1_two_nodes_two_wires` 
+///
+/// Check for `cover`: "accepted"
+
+#[test]
+fn kani_concrete_playback_k1_two_nodes_two_wires_2507459295274122585() {
+    let concrete_vals: Vec<Vec<u8>> = vec![
+        // 0
+        vec![0, 0, 0, 0],
+        // 0
+        vec![0],
+        // 0
+        vec![0],
+        // 2
+        vec![2],
+        // 2
+        vec![2],
+        // 2
+        vec![2, 0, 0, 0],
+        // 0
+        vec![0],
+        // 255
+        vec![255],
+        // 255
+        vec![255],
+        // 2
+        vec![2],
+        // 0
+        vec![0, 0, 0, 0],
+        // 0
+        vec![0],
+        // 2
+        vec![2, 0, 0, 0],
+        // 2
+        vec![2],
+        // 0
+        vec![0, 0, 0, 0],
+        // 0
+        vec![0],
+        // 0
+        vec![0, 0, 0, 0],
+        // 0
+        vec![0],
+    ];
+    kani::concrete_playback_run(concrete_vals, k1_two_nodes_two_wires);
+}

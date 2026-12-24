@@ -1,0 +1,29 @@
+(module tdl.forms)
+; Syntax extensions of the standard library. Names introduced by a template are hygienic.
+
+; Ordered static choice. Only the selected branch is elaborated.
+(define-syntax cond
+  (syntax-rules (else)
+    ((_ (else value)) value)
+    ((_ (test value) clause ...)
+     (if test value (cond clause ...)))))
+
+; Left-to-right sum of one term per item. `total` cannot capture a name used in `term`.
+(define-syntax sum-of
+  (syntax-rules ()
+    ((_ [item items] term)
+     (fold (fn [total item] (+ total term)) 0.0 items))))
+
+(defn delayed [[name Str] [source (Ref TOP)]] TOP
+  (td/feedbackTOP :id name :top source))
+
+; Runs `step` with `previous` bound to the result of the last frame. The operators are
+; `feedback/NAME` and `trail/NAME`: a call under a binder opens the path segment, so `step` must
+; be a call that names its operator `:id name`. The delay is the reference in `feedbackTOP.top`,
+; which the adapter lists in `delayed_params`; there is no wire back.
+(define-syntax with-feedback
+  (syntax-rules ()
+    ((_ name [previous] step)
+     (rec [[feedback TOP] (delayed name (ref trail))
+           [trail TOP] (let [previous feedback] step)]
+       trail))))

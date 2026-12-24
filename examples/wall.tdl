@@ -1,0 +1,11 @@
+(module stage.wall)
+(defn pillar [[i Int] [n Int] [phase (Signal F32)] [energy (Signal F32)]] SOP
+  (let [u (/ (f32 i) (f32 n))
+        wave (sin-cycle (- phase u))
+        h (+ 1.0 (* 0.75 energy wave))]
+    (td/boxSOP :id "mesh" :sizex 0.72 :sizey h :sizez 0.72
+               :tx (- (f32 i) (* 0.5 (f32 (- n 1)))) :ty (* 0.5 h))))
+
+(defpatch wall [[phase (Signal F32)] [energy (Signal F32)]]
+  (let [bars (for [i (range 12) :key i] (pillar i 12 phase energy))]
+    (outputs :bars bars)))

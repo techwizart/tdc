@@ -1,0 +1,9 @@
+{
+  "name": "set_parameter",
+  "arguments": {
+    "op_path": "/project1/tdl_sandbox/scale1",
+    "par_name": "gain",
+    "mode": "constant",
+    "value": "3"
+  }
+}

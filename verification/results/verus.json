@@ -1,0 +1,391 @@
+{
+ "tool": "verus",
+ "version": "0.2026.12.13.c2ee748",
+ "command": "scripts/verify-verus.sh",
+ "tool_command": ".tools/verus/verus-x86-linux/verus --crate-type=lib --edition=2024 --no-cheating --triggers-mode silent --output-json --time-expanded crates/tdc-ir/src/kernel/mod.rs",
+ "kind": "general theorem",
+ "elapsed_s": 2.8,
+ "verified": 139,
+ "errors": 0,
+ "audit": {
+  "kernel_files": [
+   "crates/tdc-ir/src/kernel/authz.rs",
+   "crates/tdc-ir/src/kernel/cook.rs",
+   "crates/tdc-ir/src/kernel/edits.rs",
+   "crates/tdc-ir/src/kernel/fuse.rs",
+   "crates/tdc-ir/src/kernel/identity.rs",
+   "crates/tdc-ir/src/kernel/journal.rs",
+   "crates/tdc-ir/src/kernel/live.rs",
+   "crates/tdc-ir/src/kernel/merge.rs",
+   "crates/tdc-ir/src/kernel/mod.rs",
+   "crates/tdc-ir/src/kernel/rank.rs",
+   "crates/tdc-ir/src/kernel/share.rs",
+   "crates/tdc-ir/src/kernel/slice.rs"
+  ],
+  "outcome": "pass",
+  "not_verified_by_verus": [
+   "crates/tdc-ir/src/kernel/slice.rs (K1 only)",
+   "crates/tdc-ir/src/kernel/identity.rs (K7 only)",
+   "crates/tdc-ir/src/kernel/fuse.rs (K8 only)"
+  ]
+ },
+ "outcome": "pass",
+ "failures": [],
+ "proofs": [
+  {
+   "id": "V1",
+   "production_symbols": [
+    "kernel::merge::merge_field",
+    "kernel::merge::merged_value",
+    "kernel::merge::resolve_field"
+   ],
+   "statement": "merge_field equals the independent five-row table of spec 12.2 (total and exclusive) for all values; one-sided edits are preserved, identical changes converge, divergent changes yield no value. An injective encoding of any value type preserves the table.",
+   "bounds": null,
+   "scope": "all u64 encodings of comparable values; known, writable, unpinned fields (further clauses cover pins, overrides and protection)",
+   "outcome": "verified",
+   "counterexample": null,
+   "elapsed_s": 0.013,
+   "functions": [
+    {
+     "function": "merge::merge_field",
+     "outcome": "verified",
+     "elapsed_s": 0.002016
+    },
+    {
+     "function": "merge::merged_value",
+     "outcome": "verified",
+     "elapsed_s": 0.002764
+    },
+    {
+     "function": "merge::resolve_field",
+     "outcome": "verified",
+     "elapsed_s": 0.003703
+    },
+    {
+     "function": "merge::table_is_total_and_exclusive",
+     "outcome": "verified",
+     "elapsed_s": 0.002051
+    },
+    {
+     "function": "merge::encoding_preserves_table",
+     "outcome": "verified",
+     "elapsed_s": 0.002488
+    }
+   ]
+  },
+  {
+   "id": "V2",
+   "production_symbols": [
+    "kernel::edits::diff_checked",
+    "kernel::edits::diff_entries",
+    "kernel::edits::apply_entries",
+    "kernel::edits::is_comparable"
+   ],
+   "statement": "For sequences of any length over the same strictly increasing keys: applying the generated edits gives the target; destinations are unique; every edit records the true old value, the target value and a real change; unchanged keys are never written; the self-diff is empty.",
+   "bounds": null,
+   "scope": "unbounded length, identical domain, known writable values, no topology change",
+   "outcome": "verified",
+   "counterexample": null,
+   "elapsed_s": 0.839,
+   "functions": [
+    {
+     "function": "edits::diff_checked",
+     "outcome": "verified",
+     "elapsed_s": 0.005392
+    },
+    {
+     "function": "edits::diff_core",
+     "outcome": "verified",
+     "elapsed_s": 0.029798
+    },
+    {
+     "function": "edits::diff_entries",
+     "outcome": "verified",
+     "elapsed_s": 0.130495
+    },
+    {
+     "function": "edits::apply_entries",
+     "outcome": "verified",
+     "elapsed_s": 0.646303
+    },
+    {
+     "function": "edits::is_comparable",
+     "outcome": "verified",
+     "elapsed_s": 0.014455
+    },
+    {
+     "function": "edits::sorted_edits_are_unique",
+     "outcome": "verified",
+     "elapsed_s": 0.004474
+    },
+    {
+     "function": "edits::sound_edits_skip_unchanged",
+     "outcome": "verified",
+     "elapsed_s": 0.008067
+    }
+   ]
+  },
+  {
+   "id": "V3",
+   "production_symbols": [
+    "kernel::authz::decide",
+    "kernel::authz::authorize_fresh"
+   ],
+   "statement": "decide returns Fresh if and only if the request id is unseen, the content hash is the planned one and every request and target predicate holds; each missing predicate alone denies; a justified request is accepted; replay, reused id and unknown outcome are separate results.",
+   "bounds": null,
+   "scope": "any facts, any number of targets",
+   "outcome": "verified",
+   "counterexample": null,
+   "elapsed_s": 0.038,
+   "functions": [
+    {
+     "function": "authz::decide",
+     "outcome": "verified",
+     "elapsed_s": 0.004011
+    },
+    {
+     "function": "authz::authorize_fresh",
+     "outcome": "verified",
+     "elapsed_s": 0.013204
+    },
+    {
+     "function": "authz::check_request",
+     "outcome": "verified",
+     "elapsed_s": 0.005947
+    },
+    {
+     "function": "authz::check_target",
+     "outcome": "verified",
+     "elapsed_s": 0.003109
+    },
+    {
+     "function": "authz::each_missing_predicate_denies",
+     "outcome": "verified",
+     "elapsed_s": 0.005552
+    },
+    {
+     "function": "authz::valid_request_is_accepted",
+     "outcome": "verified",
+     "elapsed_s": 0.005882
+    }
+   ]
+  },
+  {
+   "id": "V4",
+   "production_symbols": [
+    "kernel::rank::check_ranks",
+    "kernel::rank::instantaneous",
+    "kernel::rank::accept_temporal"
+   ],
+   "statement": "check_ranks accepts exactly the valid certificates; every non-delayed dependency reaches the checker; an accepted graph has strictly increasing rank along every nonempty path of non-delayed dependencies, hence no instantaneous cycle, self-loops and disconnected components included.",
+   "bounds": null,
+   "scope": "any number of nodes and dependencies",
+   "outcome": "verified",
+   "counterexample": null,
+   "elapsed_s": 0.094,
+   "functions": [
+    {
+     "function": "rank::check_ranks",
+     "outcome": "verified",
+     "elapsed_s": 0.014517
+    },
+    {
+     "function": "rank::instantaneous",
+     "outcome": "verified",
+     "elapsed_s": 0.017893
+    },
+    {
+     "function": "rank::accept_temporal",
+     "outcome": "verified",
+     "elapsed_s": 0.007799
+    },
+    {
+     "function": "rank::rank_increases",
+     "outcome": "verified",
+     "elapsed_s": 0.016832
+    },
+    {
+     "function": "rank::accepted_implies_acyclic",
+     "outcome": "verified",
+     "elapsed_s": 0.003648
+    },
+    {
+     "function": "rank::self_loop_has_no_certificate",
+     "outcome": "verified",
+     "elapsed_s": 0.002816
+    },
+    {
+     "function": "rank::accepts_witness",
+     "outcome": "verified",
+     "elapsed_s": 0.007698
+    },
+    {
+     "function": "rank::produce_ranks",
+     "outcome": "verified",
+     "elapsed_s": 0.023225
+    }
+   ]
+  },
+  {
+   "id": "V5",
+   "production_symbols": [
+    "kernel::live::live_set",
+    "kernel::live::check_live",
+    "kernel::live::renumber"
+   ],
+   "statement": "live_set returns only sets that contain every root and everything a kept value needs along any chain of declared dependencies; renumber maps the kept values one to one and in order onto 0..count.",
+   "bounds": null,
+   "scope": "any number of values and dependencies",
+   "outcome": "verified",
+   "counterexample": null,
+   "elapsed_s": 0.053,
+   "functions": [
+    {
+     "function": "live::live_set",
+     "outcome": "verified",
+     "elapsed_s": 0.00347
+    },
+    {
+     "function": "live::check_live",
+     "outcome": "verified",
+     "elapsed_s": 0.013886
+    },
+    {
+     "function": "live::needs_are_live",
+     "outcome": "verified",
+     "elapsed_s": 0.011526
+    },
+    {
+     "function": "live::renumber",
+     "outcome": "verified",
+     "elapsed_s": 0.01458
+    },
+    {
+     "function": "live::mark",
+     "outcome": "verified",
+     "elapsed_s": 0.009283
+    }
+   ]
+  },
+  {
+   "id": "J1",
+   "production_symbols": [
+    "kernel::journal::step"
+   ],
+   "statement": "Supplementary to K5: one step keeps the entry well formed, sends only from Prepared and advances the base only on matching read-back with write evidence.",
+   "bounds": null,
+   "scope": "any reachable entry",
+   "outcome": "verified",
+   "counterexample": null,
+   "elapsed_s": 0.01,
+   "functions": [
+    {
+     "function": "journal::step",
+     "outcome": "verified",
+     "elapsed_s": 0.007531
+    },
+    {
+     "function": "journal::start",
+     "outcome": "verified",
+     "elapsed_s": 0.002591
+    }
+   ]
+  },
+  {
+   "id": "V6",
+   "production_symbols": [
+    "kernel::share::share",
+    "kernel::share::ambiguous_edit"
+   ],
+   "statement": "share gives every value a representative with an equal key that represents itself; a value that has to stay or takes no part keeps itself; equal values that may go end up at one representative. ambiguous_edit holds exactly when an observation differs from both the confirmed and the intended value.",
+   "bounds": null,
+   "scope": "any number of values; equality of keys is given, not proved to mean equality of computations",
+   "outcome": "verified",
+   "counterexample": null,
+   "elapsed_s": 0.04,
+   "functions": [
+    {
+     "function": "share::share",
+     "outcome": "verified",
+     "elapsed_s": 0.016314
+    },
+    {
+     "function": "share::choose_best",
+     "outcome": "verified",
+     "elapsed_s": 0.020859
+    },
+    {
+     "function": "share::best_is_unique",
+     "outcome": "verified",
+     "elapsed_s": 0.002182
+    },
+    {
+     "function": "share::ambiguous_edit",
+     "outcome": "verified",
+     "elapsed_s": 0.000147
+    }
+   ]
+  },
+  {
+   "id": "V7",
+   "production_symbols": [
+    "kernel::cook::demand",
+    "kernel::cook::pass",
+    "kernel::cook::left"
+   ],
+   "statement": "Demand of every operator is exactly the strongest of its own demand and what its readers pass on. Its reason is exactly the strongest of the pending one and what arrives, and it cooks exactly as far as request, permission and reason allow. If every fact of one run covers the fact of another, so do the demand, the reasons, the cooks and what remains for the next pass.",
+   "bounds": null,
+   "scope": "any number of operators and dependencies in a verified order. Delayed and cyclic dependencies are added by the caller, which is tested, not proved. About the model, not about TouchDesigner",
+   "outcome": "verified",
+   "counterexample": null,
+   "elapsed_s": 0.766,
+   "functions": [
+    {
+     "function": "cook::demand",
+     "outcome": "verified",
+     "elapsed_s": 0.025356
+    },
+    {
+     "function": "cook::demand_step",
+     "outcome": "verified",
+     "elapsed_s": 0.052361
+    },
+    {
+     "function": "cook::pass",
+     "outcome": "verified",
+     "elapsed_s": 0.098085
+    },
+    {
+     "function": "cook::pass_step",
+     "outcome": "verified",
+     "elapsed_s": 0.171224
+    },
+    {
+     "function": "cook::demand_covers",
+     "outcome": "verified",
+     "elapsed_s": 0.039839
+    },
+    {
+     "function": "cook::pass_covers",
+     "outcome": "verified",
+     "elapsed_s": 0.325404
+    },
+    {
+     "function": "cook::left_covers",
+     "outcome": "verified",
+     "elapsed_s": 0.005849
+    },
+    {
+     "function": "cook::cooks_are_justified",
+     "outcome": "verified",
+     "elapsed_s": 0.032798
+    },
+    {
+     "function": "cook::in_order",
+     "outcome": "verified",
+     "elapsed_s": 0.015539
+    }
+   ]
+  }
+ ]
+}

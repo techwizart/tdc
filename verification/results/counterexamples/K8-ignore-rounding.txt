@@ -1,0 +1,28 @@
+negative control K8-ignore-rounding: fuse.rs: '(inner.fold != Fold::Rounding || fold_rounds)' -> '(inner.fold != Fold::Rounding || fold_rounds || true)'
+
+assertion failed: !ok || chain == one
+
+/// Test generated for harness `k8_fuse::k8_same_steps_same_roundings` 
+///
+/// Check for `assertion`: "assertion failed: !ok || chain == one"
+
+#[test]
+fn kani_concrete_playback_k8_same_steps_same_roundings_6106831516379548539() {
+    let concrete_vals: Vec<Vec<u8>> = vec![
+        // 2
+        vec![2],
+        // 0
+        vec![0],
+        // 1
+        vec![1],
+        // 0
+        vec![0],
+        // 1
+        vec![1],
+        // 0
+        vec![0],
+        // 0
+        vec![0],
+    ];
+    kani::concrete_playback_run(concrete_vals, k8_same_steps_same_roundings);
+}

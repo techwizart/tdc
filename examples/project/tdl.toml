@@ -1,0 +1,13 @@
+# Demonstration project. The host is the simulation that ships with tdl, not TouchDesigner.
+[project]
+id = "0b2f6a52-6a0e-4a7e-9a53-7d1d0c5f3a10"
+main = "src/main.tdl"
+
+[target.stage]
+root = "/project1/tdl_sandbox"
+# Allows writes to the host below. Keep this off for real projects until the runbook has passed.
+mutations = true
+
+[target.stage.host]
+profile = "simulated"
+command = ["tdl", "mock", "serve"]

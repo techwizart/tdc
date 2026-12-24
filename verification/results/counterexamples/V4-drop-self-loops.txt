@@ -1,0 +1,11 @@
+negative control V4-drop-self-loops: rank.rs: 'if !d.delayed {' -> 'if !d.delayed && d.from != d.to {'
+
+error: invariant not satisfied at end of loop body
+   --> crates/tdc-ir/src/kernel/rank.rs:144:13
+    |
+144 | /             forall|k: int| 0 <= k < i && !(#[trigger] deps@[k]).delayed
+145 | |                 ==> is_edge(v@, deps@[k].from as int, deps@[k].to as int),
+    | |_________________________________________________________________________^
+
+error: aborting due to 1 previous error
+

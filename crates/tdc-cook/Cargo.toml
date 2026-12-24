@@ -1,0 +1,20 @@
+[package]
+name = "tdc-cook"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Offline model of when operators cook. Predicts scheduling, never time"
+
+[dependencies]
+tdc-syntax.workspace = true
+tdc-schema.workspace = true
+tdc-ir.workspace = true
+tdc-types.workspace = true
+tdc-simulator.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

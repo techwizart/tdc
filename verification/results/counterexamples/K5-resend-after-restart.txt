@@ -1,0 +1,22 @@
+negative control K5-resend-after-restart: journal.rs: '(Phase::Sent, Event::Restart) => Phase::Unknown,' -> '(Phase::Sent, Event::Restart) => Phase::Prepared,'
+
+assertion failed: !lost && !partial
+
+/// Test generated for harness `k5_journal::k5_base_needs_evidence_and_no_blind_resend` 
+///
+/// Check for `assertion`: "assertion failed: !lost && !partial"
+
+#[test]
+fn kani_concrete_playback_k5_base_needs_evidence_and_no_blind_resend_16647705105631691772() {
+    let concrete_vals: Vec<Vec<u8>> = vec![
+        // 120
+        vec![120],
+        // 9
+        vec![9],
+        // 9
+        vec![9],
+        // 220
+        vec![220],
+    ];
+    kani::concrete_playback_run(concrete_vals, k5_base_needs_evidence_and_no_blind_resend);
+}

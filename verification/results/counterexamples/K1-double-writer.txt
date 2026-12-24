@@ -1,0 +1,50 @@
+negative control K1-double-writer: slice.rs: 'wires[p].slot >= wire.slot' -> 'wires[p].slot > wire.slot'
+
+assertion failed: r.is_ok() == good
+
+/// Test generated for harness `k1_slice::k1_two_nodes_two_wires` 
+///
+/// Check for `cover`: "accepted"
+
+#[test]
+fn kani_concrete_playback_k1_two_nodes_two_wires_8761308755250655300() {
+    let concrete_vals: Vec<Vec<u8>> = vec![
+        // 3
+        vec![3, 0, 0, 0],
+        // 1
+        vec![1],
+        // 0
+        vec![0],
+        // 1
+        vec![1],
+        // 1
+        vec![1],
+        // 1
+        vec![1, 0, 0, 0],
+        // 0
+        vec![0],
+        // 1
+        vec![1],
+        // 1
+        vec![1],
+        // 255
+        vec![255],
+        // 3
+        vec![3, 0, 0, 0],
+        // 0
+        vec![0],
+        // 1
+        vec![1, 0, 0, 0],
+        // 0
+        vec![0],
+        // 1
+        vec![1, 0, 0, 0],
+        // 0
+        vec![0],
+        // 3
+        vec![3, 0, 0, 0],
+        // 0
+        vec![0],
+    ];
+    kani::concrete_playback_run(concrete_vals, k1_two_nodes_two_wires);
+}

@@ -1,0 +1,74 @@
+negative control K4-ignore-revision: authz.rs: 'if f.base_revision == 0 || f.base_revision != f.live_revision {' -> 'if f.base_revision == 0 {'
+
+assertion failed: f.session_expected == f.session_live && f.base_revision == f.live_revision
+
+/// Test generated for harness `k4_authz::k4_one_target` 
+///
+/// Check for `cover`: "authorized"
+
+#[test]
+fn kani_concrete_playback_k4_one_target_13053340991833172991() {
+    let concrete_vals: Vec<Vec<u8>> = vec![
+        // 1ul
+        vec![1, 0, 0, 0, 0, 0, 0, 0],
+        // 1ul
+        vec![1, 0, 0, 0, 0, 0, 0, 0],
+        // 1ul
+        vec![1, 0, 0, 0, 0, 0, 0, 0],
+        // 1ul
+        vec![1, 0, 0, 0, 0, 0, 0, 0],
+        // 1ul
+        vec![1, 0, 0, 0, 0, 0, 0, 0],
+        // 1ul
+        vec![1, 0, 0, 0, 0, 0, 0, 0],
+        // 1ul
+        vec![1, 0, 0, 0, 0, 0, 0, 0],
+        // 1ul
+        vec![1, 0, 0, 0, 0, 0, 0, 0],
+        // 1ul
+        vec![1, 0, 0, 0, 0, 0, 0, 0],
+        // 1ul
+        vec![1, 0, 0, 0, 0, 0, 0, 0],
+        // 9223372036854775808ul
+        vec![0, 0, 0, 0, 0, 0, 0, 128],
+        // 9223372036854775808ul
+        vec![0, 0, 0, 0, 0, 0, 0, 128],
+        // 1
+        vec![1],
+        // 1
+        vec![1],
+        // 1
+        vec![1],
+        // 1
+        vec![1],
+        // 1
+        vec![1],
+        // 1
+        vec![1],
+        // 1ul
+        vec![1, 0, 0, 0, 0, 0, 0, 0],
+        // 1ul
+        vec![1, 0, 0, 0, 0, 0, 0, 0],
+        // 1ul
+        vec![1, 0, 0, 0, 0, 0, 0, 0],
+        // 1ul
+        vec![1, 0, 0, 0, 0, 0, 0, 0],
+        // 1ul
+        vec![1, 0, 0, 0, 0, 0, 0, 0],
+        // 1ul
+        vec![1, 0, 0, 0, 0, 0, 0, 0],
+        // 1
+        vec![1],
+        // 0ul
+        vec![0, 0, 0, 0, 0, 0, 0, 0],
+        // 0ul
+        vec![0, 0, 0, 0, 0, 0, 0, 0],
+        // 1
+        vec![1],
+        // 128
+        vec![128],
+        // 9223372036854775808ul
+        vec![0, 0, 0, 0, 0, 0, 0, 128],
+    ];
+    kani::concrete_playback_run(concrete_vals, k4_one_target);
+}

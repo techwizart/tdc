@@ -1,0 +1,5 @@
+(defpatch echo [[frame TOP]]
+  (state history TOP :init (black-like frame) :clock :frame :key "echo")
+  (let [image (cross frame (prev history) :amount 0.85)]
+    (next history image)
+    (outputs :image image)))

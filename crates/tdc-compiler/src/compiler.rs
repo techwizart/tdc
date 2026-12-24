@@ -1,0 +1,109 @@
+//! One entry point for the whole offline pipeline. The CLI, the REPL and the tests all use it.
+use crate::check::check;
+use crate::elab::elaborate;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use tdc_backend::lower::{Policy, components, lower};
+use tdc_ir::graph::{Graph, OriginMap};
+use tdc_ir::ir::Program;
+use tdc_ir::validate::{Certificate, validate};
+use tdc_optimizer::{OptLevel, Options, Report, finish, optimize};
+use tdc_schema::canon::sha256_hex;
+use tdc_schema::schema::Target;
+use tdc_syntax::diag::{Diagnostic, Res};
+use tdc_syntax::expand::{Budget, Sources, load};
+use tdc_syntax::syntax::Name;
+use tdc_types::types::Gid;
+
+pub struct Job<'a> {
+    pub file: &'a str,
+    pub text: &'a str,
+    pub sources: &'a dyn Sources,
+    pub patch: &'a str,
+    pub target: &'a Target,
+    pub budget: Budget,
+    /// Turns unknown contract facts into errors.
+    pub strict: bool,
+}
+
+pub struct Logical {
+    pub program: Program,
+    pub certificate: Certificate,
+    pub warnings: Vec<Diagnostic>,
+    /// SHA-256 of every source file that took part.
+    pub files: BTreeMap<String, String>,
+    /// Absent at O0.
+    pub optimization: Option<Report>,
+}
+
+pub struct Native {
+    pub logical: Logical,
+    pub graph: Graph,
+    pub origins: OriginMap,
+}
+
+struct Recorder<'a> {
+    inner: &'a dyn Sources,
+    files: RefCell<BTreeMap<String, String>>,
+}
+
+impl Sources for Recorder<'_> {
+    fn module(&self, name: &str) -> Option<(String, String)> {
+        let (file, text) = self.inner.module(name)?;
+        self.files.borrow_mut().insert(file.clone(), sha256_hex(text.as_bytes()));
+        Some((file, text))
+    }
+}
+
+impl Job<'_> {
+    pub fn logical(&self) -> Res<Logical> {
+        let rec = Recorder {
+            inner: self.sources,
+            files: RefCell::new(BTreeMap::from([(self.file.to_string(), sha256_hex(self.text.as_bytes()))])),
+        };
+        let modules = load(self.file, self.text, &rec, &self.budget)?;
+        let (unit, mut warnings) = check(&modules, self.target)?;
+        let gid = Gid { module: unit.root.clone(), name: Name::plain(self.patch) };
+        let (program, more) = elaborate(&unit, &gid, self.target, &self.budget)?;
+        warnings.extend(more);
+        let certificate = validate(&program, self.target, self.strict)?;
+        if self.strict
+            && let Some(w) = warnings.first()
+        {
+            let mut w = w.clone();
+            w.severity = Diagnostic::error("E401", "").severity;
+            return Err(Box::new(w));
+        }
+        Ok(Logical { program, certificate, warnings, files: rec.files.into_inner(), optimization: None })
+    }
+
+    pub fn native(&self, policy: &Policy, root: &str) -> Res<Native> {
+        self.native_with(policy, root, &Options::default())
+    }
+
+    /// Like `logical`, followed by the logical passes of the chosen level.
+    pub fn logical_with(&self, o: &Options) -> Res<Logical> {
+        let mut l = self.logical()?;
+        if o.level > OptLevel::O0 {
+            l.optimization = Some(optimize(&mut l.program, self.target, o)?);
+            l.certificate = validate(&l.program, self.target, self.strict)?;
+        }
+        Ok(l)
+    }
+
+    /// Like `native`, with the logical and physical passes of the chosen level.
+    pub fn native_with(&self, policy: &Policy, root: &str, o: &Options) -> Res<Native> {
+        let mut logical = self.logical_with(o)?;
+        let build = |p: &Program| lower(p, self.target, policy, root, logical.files.clone());
+        let (mut graph, mut origins) = build(&logical.program)?;
+        if let Some(r) = &mut logical.optimization {
+            // The unoptimized graph only gives the numbers to compare with.
+            if let Ok((g, _)) = lower(&self.logical()?.program, self.target, policy, root, BTreeMap::new()) {
+                r.before.count(&g);
+            }
+            finish(&logical.program, &mut graph, &mut origins, self.target, o, r)?;
+        }
+        components(&mut graph, &mut origins, self.target)?;
+        Ok(Native { logical, graph, origins })
+    }
+}

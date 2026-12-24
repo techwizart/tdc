@@ -1,0 +1,4 @@
+(define-syntax twice
+  (syntax-rules ()
+    ((_ input)
+     (let [shared input] (+ shared shared)))))

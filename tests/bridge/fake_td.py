@@ -1,0 +1,513 @@
+"""A small deterministic stand-in for the `td` module. It follows the documented API of build 2025.33550 where
+the bridge uses it, and enforces the rule that objects belong to the main thread. It is not evidence about TouchDesigner."""
+import enum
+import fnmatch
+import json
+import os
+import re
+import struct
+import sys
+import threading
+import types
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+CLASSES = json.load(open(os.path.join(ROOT, "schemas", "td-2025.33550-windows.json"), encoding="utf-8"))["classes"]
+# A plugin that no catalog knows.
+CLASSES["beatfinderCHOP"] = {"family": "CHOP", "custom": True, "params": {
+    "Method": {"type": "ParMenu", "style": "Menu", "page": "Beat", "menu": {"values": ["energy", "flux"]}},
+    "Threshold": {"type": "ParFloat", "style": "Float", "page": "Beat"}, "Source": {"type": "ParCHOP", "style": "CHOP", "page": "Beat"},
+    "Reset": {"type": "ParPulse", "style": "Pulse", "page": "Beat"}, "Hold": {"type": "ParToggle", "style": "Toggle", "page": "Beat"},
+}}  # fmt: skip
+MAIN = threading.get_ident()
+VIOLATIONS = []
+# Inputs and defaults that the catalog leaves unknown. Invented for the tests.
+INPUTS = {"constantCHOP": 1, "nullCHOP": 1, "mathCHOP": 9999, "mergeCHOP": 9999, "crossTOP": 2, "constantTOP": 0, "crossCHOP": 9999, "compositeTOP": 9999}
+DEFAULTS = {("mathCHOP", "gain"): 1.0, ("levelTOP", "brightness1"): 1.0, ("constantCHOP", "const0name"): "chan1"}
+SINGLE = set()  # parameters that a test stores in single precision
+ids = iter(range(100, 10**9))
+
+
+def touch():
+    if threading.get_ident() != MAIN:
+        VIOLATIONS.append(threading.current_thread().name)
+        raise RuntimeError("TouchDesigner object used outside the main thread")
+
+
+class ParMode(enum.Enum):
+    CONSTANT, EXPRESSION, EXPORT, BIND = range(4)
+
+
+class Par:
+    def __init__(self, owner, name, info):
+        d = self.__dict__
+        kind, style = info["type"], info.get("style")
+        d.update(owner=owner, name=name, style=style, readOnly=False, isCustom=False)
+        d["isToggle"], d["isMenu"] = kind == "ParToggle", kind in ("ParMenu", "ParStrMenu")
+        d["isPulse"], d["isMomentary"] = kind == "ParPulse", kind == "ParMomentary"
+        d["isInt"] = kind in ("ParInt", "ParSequence")
+        d["isFloat"] = kind in ("ParFloat", "ParXYZW", "ParRGBA", "ParUVW", "ParWH", "ParLRBT")
+        d["isNumber"] = d["isInt"] or d["isFloat"]
+        d["isOP"] = kind[3:] in ("OP", "CHOP", "TOP", "SOP", "POP", "DAT", "COMP", "MAT", "Object", "PanelCOMP", "TOPMulti")
+        d["isString"] = kind in ("ParStr", "ParFile", "ParFileSave", "ParFolder", "ParStrMenu", "Par")
+        menu = (info.get("menu") or {}).get("values") or []
+        d["menuNames"] = menu if d["isMenu"] else None
+        zero = False if d["isToggle"] or d["isPulse"] or d["isMomentary"] else 0 if d["isInt"] else 0.0 if d["isFloat"] else menu[0] if kind == "ParMenu" and menu else ""
+        d["default"] = DEFAULTS.get((owner.OPType, name), zero)
+        d.update(label=name.capitalize(), page=types.SimpleNamespace(name=info.get("page", "")), min=0.0, max=1.0, clampMin=True, clampMax=False)
+        d.update(_val=d["default"], _expr="", _bind="", _mode=ParMode.CONSTANT, exportOP=None, exportSource=None)
+
+    def __getattribute__(self, k):
+        if k in ("val", "expr", "bindExpr", "mode", "isDefault"):
+            touch()
+            d = object.__getattribute__(self, "__dict__")
+            if k == "isDefault":
+                return d["_mode"] == ParMode.CONSTANT and d["_val"] == d["default"]
+            return d[{"val": "_val", "expr": "_expr", "bindExpr": "_bind", "mode": "_mode"}[k]]
+        return object.__getattribute__(self, k)
+
+    def __setattr__(self, k, v):
+        touch()
+        d = self.__dict__
+        if k == "val":
+            if self.isOP and isinstance(v, OP):
+                v = v.name
+            if self.isToggle:
+                v = bool(v)
+            elif self.isFloat:
+                v = float(v)
+                if (self.owner.OPType, self.name) in SINGLE:
+                    v = struct.unpack("f", struct.pack("f", v))[0]
+            elif self.isInt:
+                v = int(v)
+            elif self.menuNames and v not in self.menuNames and self.style == "Menu":
+                raise ValueError("not in the menu")
+            hook = td.hooks.get("normalize")
+            d["_val"], d["_mode"] = (hook(self, v) if hook else v), ParMode.CONSTANT
+        elif k == "expr":
+            d["_expr"], d["_mode"] = v, ParMode.EXPRESSION
+        elif k == "bindExpr":
+            d["_bind"] = v
+        elif k == "mode":
+            d["_mode"] = v
+        elif k == "default":
+            d["default"] = v
+        else:
+            raise AttributeError(k)
+        self.owner._changed()
+
+    def eval(self):
+        # The settings of the bridge itself are the only parameters it may evaluate.
+        assert self.isCustom and self.owner.name == "tdl_bridge", "the bridge must not evaluate parameters"
+        return self._val
+
+    def pulse(self, *a, **k):
+        raise AssertionError("the bridge must not send pulses")
+
+    def reset(self):
+        touch()
+        self.__dict__.update(_val=self.default, _expr="", _bind="", _mode=ParMode.CONSTANT)
+        self.owner._changed()
+        return True
+
+
+class Pars:
+    def __init__(self, owner):
+        self.__dict__["_o"] = owner
+
+    def __getitem__(self, k):
+        return self._o._pars.get(k)
+
+    def __getattr__(self, k):
+        p = self._o._pars.get(k)
+        if p is None:
+            raise AttributeError(k)
+        return p
+
+    def __setattr__(self, k, v):
+        getattr(self, k).val = v
+
+
+class Connector:
+    def __init__(self, owner, index, is_input):
+        self.owner, self.index, self.isInput = owner, index, is_input
+        self.outOP = self.inOP = None
+
+    @property
+    def connections(self):
+        touch()
+        if self.isInput:
+            row = self.owner._row()
+            w = row[self.index] if self.index < len(row) else None
+            return [] if w is None else [Connector(w[0], w[1], False)]
+        return [Connector(o, i, True) for o in td.everything() for i, w in enumerate(o._row()) if w and w[0] is self.owner and w[1] == self.index]
+
+    def connect(self, target):
+        touch()
+        if td.hooks.get("connect"):
+            td.hooks["connect"](self, target)
+        assert self.isInput and target.owner.parent() is self.owner.parent()
+        # A wire stays with the operator behind a connector of a component, also when the order changes.
+        end = (target.owner, target.owner._edge("out")[target.index] if target.owner.isCOMP else target.index)
+        if self.owner.isCOMP:
+            self.owner._edge("in")[self.index]._outer = end
+            return
+        w = self.owner._wires
+        w.extend([None] * (self.index + 1 - len(w)))
+        w[self.index] = end
+        self.owner._trim()
+
+    def disconnect(self):
+        touch()
+        if self.owner.isCOMP:
+            self.owner._edge("in")[self.index]._outer = None
+        elif self.index < len(self.owner._wires):
+            self.owner._wires[self.index] = None
+            if self.owner.closes_gaps:
+                self.owner._wires[:] = [w for w in self.owner._wires if w]
+            self.owner._trim()
+
+
+class OP:
+    def __init__(self, kind, name, parent):
+        if kind not in CLASSES:
+            raise td.tdError("unknown operator type")
+        c = CLASSES[kind]
+        self.id, self._name, self._parent, self.OPType, self.family = next(ids), name, parent, kind, c["family"]
+        self._valid, self._kids, self._wires, self.storage, self._tags = True, [], [], {}, set()
+        self._text, self.nodeX, self.nodeY, self.comment = "", 0, 0, ""
+        self._outer = None
+        self.isCustom, self.label, self.minInputs = bool(c.get("custom")), kind, 0
+        self.nodeWidth, self.nodeHeight, self.utility = 130, 90, False
+        self.bypass = self.lock = self.isPrivate = False
+        self.allowCooking, self.replicator, self.docked, self.customPars = True, None, [], []
+        self.supported, self.totalCooks, self.cookAbsFrame, self.cpuCookTime = True, 0, 0, 0.0
+        self.inputCOMPConnectors, self.outputCOMPConnectors = [], []
+        for f in ("CHOP", "TOP", "SOP", "POP", "DAT", "COMP", "MAT"):
+            setattr(self, "is" + f, self.family == f)
+        self._pars = {}
+        for n, info in c["params"].items():
+            self._pars[n] = Par(self, n, info)
+        self.par = Pars(self)
+        self.maxInputs = 9999 if kind.startswith(("merge", "composite")) else INPUTS.get(kind, 0 if self.isCOMP else 2)
+
+    @property
+    def closes_gaps(self):
+        """Observed in build 2025.33230: these operators hold no gaps, and `setInputs` does not shorten their list."""
+        return self.OPType.startswith(("merge", "composite"))
+
+    def appendCustomPage(self, name):
+        def add(kind):
+            def f(key, label=None, order=None, replace=True):
+                self._pars[key] = Par(self, key, {"type": kind, "style": kind[3:]})
+                self._pars[key].__dict__["isCustom"] = True
+                self.customPars.append(self._pars[key])
+
+            return f
+
+        return types.SimpleNamespace(appendToggle=add("ParToggle"), appendInt=add("ParInt"), appendStr=add("ParStr"))
+
+    def __getattribute__(self, k):
+        if k not in ("_valid", "__class__", "__dict__"):
+            touch()
+        return object.__getattribute__(self, k)
+
+    @property
+    def valid(self):
+        return self._valid
+
+    @property
+    def name(self):
+        return self._name
+
+    @name.setter
+    def name(self, v):
+        while any(o is not self and o.name == v for o in self._parent._kids):
+            v = re.sub(r"\d*$", lambda m: str(int(m[0] or 0) + 1), v, count=1)
+        old, self._name = self._name, v
+        if td.follow_renames:
+            for o in self._parent._kids:
+                for p in o._pars.values():
+                    d = p.__dict__
+                    if p.isOP and d["_val"] == old:
+                        d["_val"] = v
+                    d["_expr"] = d["_expr"].replace("op('%s')" % old, "op('%s')" % v)
+                    d["_bind"] = d["_bind"].replace("op('%s')" % old, "op('%s')" % v)
+
+    @property
+    def tags(self):
+        return set(self._tags)
+
+    @tags.setter
+    def tags(self, v):
+        self._tags = set(v)
+
+    @property
+    def path(self):
+        up = self._parent
+        return "/" if up is None else ("" if up._parent is None else up.path) + "/" + self._name
+
+    @property
+    def children(self):
+        return [o for o in self._kids if not o.utility]
+
+    @property
+    def numChildrenRecursive(self):
+        return sum(1 + o.numChildrenRecursive for o in self._kids)
+
+    def _edge(self, side):
+        """Operators behind the connectors of a component."""
+        own = [k for k in self._kids if re.fullmatch(side + "(CHOP|TOP|SOP|POP|DAT|MAT)", k.OPType)]
+        return sorted(own, key=lambda k: (k._pars["connectorder"].__dict__["_val"], k.id))
+
+    def _row(self):
+        """Sources of all inputs, as operator and connector number."""
+
+        def end(w):
+            if w is None or not w[0]._valid or not isinstance(w[1], int) and not w[1]._valid:
+                return None
+            return w if isinstance(w[1], int) else (w[0], w[0]._edge("out").index(w[1]))
+
+        return [end(k._outer) for k in self._edge("in")] if self.isCOMP else [end(w) for w in self._wires]
+
+    @property
+    def inputConnectors(self):
+        if self.isCOMP:
+            return [Connector(self, i, True) for i in range(len(self._edge("in")))]
+        n = min(self.maxInputs, len(self._wires) + 1) if self.maxInputs > 100 else self.maxInputs
+        return [Connector(self, i, True) for i in range(n)]
+
+    @property
+    def outputConnectors(self):
+        return [Connector(self, i, False) for i in range(len(self._edge("out")))] if self.isCOMP else [Connector(self, 0, False)]
+
+    @property
+    def text(self):
+        return self._text
+
+    @text.setter
+    def text(self, v):
+        self._text = v
+
+    @property
+    def module(self):
+        m = types.ModuleType(self.path)
+        m.me = self
+        if self.storage.get("__module") is None or self.storage["__module"][0] != self._text:
+            exec(compile(self._text, self.path, "exec"), m.__dict__)
+            self.storage["__module"] = (self._text, m)
+        return self.storage["__module"][1]
+
+    def _trim(self):
+        while self._wires and self._wires[-1] is None:
+            self._wires.pop()
+
+    def _changed(self):
+        hook = td.hooks.get("changed")
+        if hook:
+            hook(self)
+
+    def parent(self):
+        return self._parent
+
+    def pars(self, pattern):
+        # The declared interface requires the pattern.
+        return [p for n, p in self._pars.items() if fnmatch.fnmatchcase(n, pattern)]
+
+    def op(self, path):
+        o = self
+        for part in path.split("/"):
+            if part == "..":
+                o = o._parent
+            elif part:
+                o = next((x for x in o._kids if x.name == part), None)
+                if o is None:
+                    return None
+        return o
+
+    def ops(self, pattern, includeUtility=False):
+        return list(self._kids)
+
+    def create(self, kind, name=None, initialize=True):
+        hook = td.hooks.get("create")
+        if hook:
+            hook(self, kind, name)
+        o = OP(kind, name, self)
+        self._kids.append(o)
+        o.name = name
+        if kind == "annotateCOMP":
+            page = o.appendCustomPage("Text")
+            [page.appendStr(k) for k in ("Titletext", "Bodytext", "Mode")]
+            o._kids.append(OP("textTOP", "text1", o))
+        if kind == "glslTOP":
+            d = OP("textDAT", name + "_pixel", self)
+            self._kids.append(d)
+            o.docked.append(d)
+        if kind == "geometryCOMP":
+            o._kids.append(OP("torusSOP", "torus1", o))
+        if kind == "nullCOMP":
+            o._kids.append(OP("nullSOP", "null1", o))
+        return o
+
+    def destroy(self):
+        for o in list(self._kids):
+            o.destroy()
+        for d in list(self.docked):
+            d.destroy()
+        for o in self._parent._kids:
+            o._wires[:] = [None if w and w[0] is self else w for w in o._wires]
+            o._trim()
+        self._parent._kids.remove(self)
+        self._valid = False
+
+    def setInputs(self, ops):
+        if self.isCOMP:
+            for c, o in zip(self.inputConnectors, ops):
+                c.connect(o.outputConnectors[0]) if o is not None else c.disconnect()
+            return
+        row = [None if o is None else (o, 0) for o in ops]
+        self._wires[:] = [w for w in row if w] + self._wires[len(row):] if self.closes_gaps else row
+        self._trim()
+
+    def store(self, k, v):
+        json.dumps(v)
+        self.storage[k] = v
+
+    def unstore(self, k):
+        self.storage.pop(k, None)
+
+    def save(self, path):
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"tox": self.name, "texts": {o.name: o.text for o in self._kids}, "storage": {k: v for k, v in self.storage.items() if k != "__module"},
+                       "parameters": {p.name: p.val for p in self.customPars}}, f)
+
+    def errors(self, recurse=False):
+        return ""
+
+    warnings = errors
+
+    # A deliberately tiny evaluation for the smoke test: constant, gain, null and lag at rest.
+    def cook(self, force=False):
+        self.totalCooks += 1
+
+    def _value(self):
+        d = {k: p.__dict__["_val"] for k, p in self._pars.items()}
+        w = self._outer or (self._wires[0] if self._wires else None)
+        up = 0.0 if w is None else w[0]._value() if isinstance(w[1], int) else w[1]._value()
+        return {"constantCHOP": lambda: d["const0value"], "mathCHOP": lambda: up * d["gain"]}.get(self.OPType, lambda: up)()
+
+    numSamples, rate, width, height = 1, 60.0, 64, 64
+
+    def chans(self):
+        c = Connector(self, 0, False)
+        c.name = "chan1"
+        c.__class__ = type("Channel", (Connector,), {"__getitem__": lambda s, i: s.owner._value()})
+        return [c]
+
+    def saveByteArray(self, kind, quality=1.0):
+        return bytearray(b"\xff\xd8fake\xff\xd9")
+
+
+class Finder:
+    TDResources = None
+
+    def __call__(self, path):
+        touch()
+        return td.root if path == "/" else td.root.op(path)
+
+
+class TD(types.ModuleType):
+    """The module object. `frame()` stands for one frame of the application."""
+
+    def __init__(self):
+        super().__init__("td")
+        self.op, self.hooks, self.follow_renames = Finder(), {}, True
+        self.tdError = RuntimeError
+        self.app = types.SimpleNamespace(build="2025.33550", version="2025", osName="Windows", product="FakeTouchDesigner")
+        self.project = types.SimpleNamespace(folder=".", name="fake.toe")
+        self._runs, self.paused = [], False
+
+    @property
+    def families(self):
+        out = {}
+        for n, c in CLASSES.items():
+            out.setdefault(c["family"], []).append(type(n, (), {}))
+        return out
+
+    def isMainThread(self):
+        return threading.get_ident() == MAIN
+
+    def passive(self, o):
+        return o
+
+    def run(self, f, *args, delayMilliSeconds=0, wallTime=False, delayRef=None, **_):
+        touch()
+        assert wallTime, "a paused timeline would stop this"
+        self._runs.append((f, args))
+
+    def everything(self):
+        stack = [self.root]
+        while stack:
+            o = stack.pop()
+            yield o
+            stack.extend(o._kids)
+
+    def new_project(self):
+        self.root = OP("baseCOMP", "", None)
+        self.root.create("containerCOMP", "project1")
+        self._runs.clear()
+
+    def reopen(self, onstart=True):
+        """Saves and opens the project: equal content, new objects, new numbers, nothing left running."""
+        old = self.root
+
+        def copy(o, up):
+            n = OP(o.OPType, o._name, up)
+            for p in o.customPars:
+                getattr(n.appendCustomPage("x"), "append" + p.style)(p.name)
+            for k, p in o._pars.items():
+                n._pars[k].__dict__.update({f: p.__dict__[f] for f in ("_val", "_expr", "_bind", "_mode")})
+            n.storage = json.loads(json.dumps({k: v for k, v in o.storage.items() if k != "__module"}))
+            n._tags, n._text, n.nodeX, n.nodeY, n.comment = set(o._tags), o._text, o.nodeX, o.nodeY, o.comment
+            n._kids = [copy(x, n) for x in o._kids]
+
+            def moved(w):
+                if w is None:
+                    return None
+                to = n._kids[o._kids.index(w[0])]
+                return (to, w[1] if isinstance(w[1], int) else to._kids[w[0]._kids.index(w[1])])
+
+            for x, y in zip(o._kids, n._kids):
+                y._wires = [moved(w) for w in x._wires]
+                for a, b in zip(x._kids, y._kids):
+                    b._outer = moved(a._outer)
+            return n
+
+        for o in list(self.everything()):
+            o._valid = False
+        self.root = copy(old, None)
+        self._runs.clear()
+        for o in list(self.everything()):
+            if onstart and o.OPType == "executeDAT" and o._pars["active"].val and o._pars["start"].val:
+                o.module.onStart()
+
+    def duplicate(self, o, name):
+        """Copy and paste: storage and tags travel along."""
+        n = o.parent().create(o.OPType, name)
+        for k, p in o._pars.items():
+            n._pars[k].__dict__.update({f: p.__dict__[f] for f in ("_val", "_expr", "_bind", "_mode")})
+        n.storage = json.loads(json.dumps({k: v for k, v in o.storage.items() if k != "__module"}))
+        n._tags, n._wires = set(o._tags), list(o._wires)
+        return n
+
+    def frame(self):
+        runs, self._runs = self._runs, []
+        for f, args in runs:
+            f(*args)
+        for o in list(self.everything()):
+            if o._valid and o.OPType == "executeDAT" and o._pars["active"].val and o._pars["framestart"].val and not self.paused:
+                o.module.onFrameStart(0)
+
+
+td = TD()
+td.new_project()
+sys.modules["td"] = td

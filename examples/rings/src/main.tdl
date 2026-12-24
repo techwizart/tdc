@@ -1,0 +1,62 @@
+(module rings)
+; Five rings around the center pulse one after another, from the inside out, on a dark background.
+; Wires: clock > ring1 ... ring5 > picture > out1. Double-click a component to look inside.
+
+; One number computed from other signals.
+(define-syntax value
+  (syntax-rules ()
+    ((_ name reads body)
+     (td/constantCHOP :id name :const0value (td-expr F32 :reads reads :body body)))))
+
+; A filled circle in the middle of a transparent square image. The image is square, so one radius fits both directions.
+(define-syntax disc
+  (syntax-rules ()
+    ((_ name radius red green blue)
+     (td/circleTOP :id name :radiusx radius :radiusy radius :radiusunit "fraction" :antialias true
+       :fillcolorr red :fillcolorg green :fillcolorb blue :fillalpha 1.0
+       :bgcolorr 0.0 :bgcolorg 0.0 :bgcolorb 0.0 :bgalpha 0.0
+       :outputresolution "custom" :resolutionw 1080 :resolutionh 1080))))
+
+; One ring. Radius is a fraction of the image, start its place in the cycle (0 to 1), then its color.
+(define-syntax ring
+  (syntax-rules ()
+    ((_ clock radius start red green blue)
+     (component
+       (let [; Pulse. Clock plus start, back to 0 when it reaches 1. A quick rise, then a slow fall; the ring rests for the last 40 %.
+             cycle (value "cycle" {:c (ref clock)}
+                     (- (+ (channel :c 0) start) (min 1.0 (max 0.0 (* 1000000.0 (- (+ (channel :c 0) start) 0.999999))))))
+             envelope (value "envelope" {:p (ref cycle)}
+                        (max 0.0 (min (/ (channel :p 0) 0.08) (/ (- 0.6 (channel :p 0)) 0.52))))
+             pulse (value "pulse" {:e (ref envelope)} (* (channel :e 0) (channel :e 0)))
+
+             ; Shape. A colored disc with a black disc on top leaves a ring. The pulse makes it brighter, thicker and a little larger.
+             edge (disc "edge" (td-expr F32 :reads {:p (ref pulse)} :body (+ radius 0.006 (* 0.022 (channel :p 0))))
+                    (td-expr F32 :reads {:p (ref pulse)} :body (* red (+ 0.15 (* 0.85 (channel :p 0)))))
+                    (td-expr F32 :reads {:p (ref pulse)} :body (* green (+ 0.15 (* 0.85 (channel :p 0)))))
+                    (td-expr F32 :reads {:p (ref pulse)} :body (* blue (+ 0.15 (* 0.85 (channel :p 0))))))
+             hole (disc "hole" (td-expr F32 :reads {:p (ref pulse)} :body (- radius 0.006 (* 0.004 (channel :p 0)))) 0.0 0.0 0.0)
+             shape (td/compositeTOP :id "shape" :operand "over" :inputs [hole edge])]
+         shape)))))
+
+(defpatch main []
+  (let [; Clock. One ramp drives all rings; its frequency sets the speed (0.5 is one round in 2 seconds).
+        clock (td/lfoCHOP :id "clock" :wavetype "ramp" :frequency 0.5)
+
+        ; Rings. From the inside out. Each starts a fifth of a round after the one before.
+        ring1 (ring clock 0.08 0.0 1.00 0.45 0.25)
+        ring2 (ring clock 0.16 0.8 1.00 0.30 0.45)
+        ring3 (ring clock 0.24 0.6 0.80 0.30 0.80)
+        ring4 (ring clock 0.32 0.4 0.45 0.40 1.00)
+        ring5 (ring clock 0.40 0.2 0.20 0.65 1.00)
+
+        ; Picture. Adds the light of all rings to the dark background.
+        picture (component
+          (let [background (td/constantTOP :id "background" :colorr 0.015 :colorg 0.018 :colorb 0.035 :alpha 1.0
+                             :outputresolution "custom" :resolutionw 1080 :resolutionh 1080)
+                sum (td/compositeTOP :id "sum" :operand "add" :inputs [background ring1 ring2 ring3 ring4 ring5])]
+            sum))
+
+        ; Result. The final image is out1; image_out is the connector of the whole component.
+        out (td/nullTOP :id "out1" :inputs [picture])
+        image-out (td/outTOP :id "image_out" :inputs [out])]
+    (outputs :image out)))

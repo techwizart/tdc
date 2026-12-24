@@ -1,0 +1,737 @@
+"""End to end: the real `tdl` program, the real HTTP listener and dispatcher, a stand-in for the TouchDesigner API."""
+import json
+import os
+import threading
+import time
+import unittest
+
+from rig import Rig, fake_td, install, quiet, td
+
+
+WALK = """  (let [clock (td/constantCHOP :id "clock" :const0value 0.5)
+        leg (component
+              (let [own (td/nullCHOP :id "own" :inputs [clock])
+                    joint (td/nullCOMP :id "joint" :parentxformsrc "specify" :parentobject (ref base))
+                    knee (td/mathCHOP :id "knee" :inputs [own] :gain GAIN)]
+                knee))
+        out (td/nullCHOP :id "out" :inputs [leg])]
+    (outputs :v out))"""
+
+
+class Plugins(Rig):
+    PROGRAM = """  (let [clock (td/constantCHOP :id "clock" :const0value 0.5)
+        beat (td/beatfinderCHOP :id "beat" :inputs [clock] :Method "flux" :Threshold 0.25 :Hold true)
+        out (td/nullCHOP :id "out" :inputs [beat])]
+    (outputs :v out))"""
+
+    def test_a_plugin_is_learned_and_used_like_any_other_operator(self):
+        self.source(self.PROGRAM)
+        self.fails(1, "E301", "check")
+        v = self.ok("schema", "learn", "--list")
+        self.assertEqual([c["class"] for c in v["custom"]], ["beatfinderCHOP"])
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "custom-operators.json")))
+        v = self.ok("schema", "learn")
+        self.assertEqual([c["class"] for c in v["learned"]], ["beatfinderCHOP"])
+        self.assertEqual(self.ok("schema", "inspect", "beatfinderCHOP", "Method")["declared"]["menu"]["values"], ["energy", "flux"])
+        self.sync()
+        self.assertEqual((self.op("beat").par.Method.val, self.op("beat").par.Threshold.val, self.op("beat").par.Hold.val), ("flux", 0.25, True))
+        self.settled()
+        self.assertEqual(self.op().parent().op("probe"), None)
+        self.assertEqual([o.OPType for o in td.op("/tdl_bridge/probe").children], [])
+
+    def test_mistakes_with_a_plugin_are_found_before_sending(self):
+        self.source(self.PROGRAM)
+        self.ok("schema", "learn", "beatfinderCHOP")
+        self.edit_file("src/main.tdl", ":Threshold", ":Treshold")
+        self.fails(1, "E302", "check")
+        self.edit_file("src/main.tdl", ":Treshold 0.25", ':Threshold "high"')
+        self.fails(1, "E210", "check")
+        self.fails(1, "cannot create a wrongCHOP", "schema", "learn", "wrongCHOP")
+
+
+class Components(Rig):
+    def walk(self, gain="2.0", **swap):
+        self.source(WALK.replace("GAIN", gain).replace("(let [clock", "(let [base (td/nullCOMP :id \"base\")\n        clock", 1))
+
+    def test_operators_live_inside_and_survive_an_update(self):
+        self.walk()
+        self.sync()
+        self.assertEqual(sorted(o.name for o in self.inside()), ["base", "clock", "leg", "out"])
+        self.assertEqual(sorted(o.name for o in self.op("leg").children), ["in_clock", "joint", "knee", "out_knee", "own"])
+        # TouchDesigner looks up an operator parameter from the network that holds it.
+        self.assertEqual(self.op("leg/joint").par.parentobject.val, "../base")
+        # The boxes are wired, and the value arrives through them.
+        self.assertEqual([w[0].name for w in self.op("leg")._row()], ["clock"])
+        self.assertEqual([(w[0].name, w[1]) for w in self.op("out")._row()], [("leg", 0)])
+        self.assertEqual(self.op("out")._value(), 1.0)
+        self.settled()
+        knee = self.op("leg/knee").id
+        self.walk("3.0")
+        self.assertEqual([(o["kind"], o["id"], o["after"]) for o in self.sync()], [("SetParam", "main/leg/@/knee", 3)])
+        self.assertEqual(self.op("leg/knee").id, knee)
+        self.settled()
+        td.reopen()
+        self.ok("sync", "adopt", "--confirm-session", self.runtime.host.session)
+        self.settled()
+
+    def test_connectors_may_change_their_order(self):
+        body = """  (let [a (td/constantCHOP :id "a" :const0value 1.0) b (td/constantCHOP :id "b" :const0value 2.0) c (td/constantCHOP :id "c" :const0value 4.0)
+        box (component (let [x (td/nullCHOP :id "x" :inputs [%s]) y (td/nullCHOP :id "y" :inputs [%s])] {:x x :y y}))
+        p (td/nullCHOP :id "p" :inputs [(get box :%s)]) q (td/nullCHOP :id "q" :inputs [(get box :%s)])]
+    (outputs :p p :q q))"""
+        for row in (("a", "b", "x", "y"), ("b", "a", "x", "y"), ("c", "b", "y", "x"), ("b", "c", "y", "y"), ("a", "b", "x", "y")):
+            value = dict(a=1.0, b=2.0, c=4.0)
+            inner = dict(x=value[row[0]], y=value[row[1]])
+            self.source(body % row)
+            p = self.plan()
+            self.sync(*[x for a in p["approvals_missing"] for x in ("--approve", a)])
+            self.assertEqual((self.op("p")._value(), self.op("q")._value()), (inner[row[2]], inner[row[3]]), row)
+            self.settled()
+
+    def test_a_change_by_hand_inside_is_seen(self):
+        self.walk()
+        self.sync()
+        self.op("leg/knee").par.gain.val = 5.0
+        self.assertEqual(self.plan()["operations"], [])
+        self.assertIn("main/leg/@/knee", self.ok("sync", "pull")["overrides"]["fields"])
+
+    def test_removal_takes_the_contents_first_and_spares_foreign_work(self):
+        self.walk()
+        self.sync()
+        mine = self.op("leg").create("nullCHOP", "mine")
+        self.source('  (let [clock (td/constantCHOP :id "clock" :const0value 0.5)]\n    (outputs :v clock))')
+        code, v = self.tdl("plan", "--out", self.change)
+        self.assertIn("E731", json.dumps(v))
+        self.assertNotEqual(code, 0)
+        mine.destroy()
+        p = self.plan()
+        self.sync(*[x for a in p["approvals_missing"] for x in ("--approve", a)])
+        self.assertEqual([o.name for o in self.inside()], ["clock"])
+
+    def test_a_copied_component_is_not_ours(self):
+        self.walk()
+        self.sync()
+        td.duplicate(self.op("leg"), "leg1")
+        self.assertEqual(self.plan()["operations"], [])
+
+    def test_layout_sorts_every_network(self):
+        self.walk()
+        self.sync()
+        v = self.ok("layout")
+        self.assertEqual(v["not_there"], 0)
+        inside = [o for o in self.op("leg")._kids if not o.utility]
+        self.assertEqual(len({(o.nodeX, o.nodeY) for o in inside}), len(inside))
+        self.ok("layout")
+        self.assertEqual(sum(o.utility for o in self.op("leg")._kids), 1)
+        self.settled()
+
+    def test_looking_inside(self):
+        self.walk()
+        self.sync()
+        v = self.ok("observe", "leg/knee", "main/leg/@/own", "--cook")
+        self.assertEqual([o["name"] for o in v["operators"]], ["leg/knee", "leg/own"])
+
+
+class Everyday(Rig):
+    def test_doctor_create_update_and_empty_replan(self):
+        d = self.ok("doctor", env={"TDL_BRIDGE_TOKEN": "unrelated-secret-in-the-environment"})
+        self.assertEqual((d["ready_to_write"], d["authentication"], d["live_conformance"]), (True, "none", "modeled"))
+        self.assertEqual([o["kind"] for o in self.sync()], ["CreateNode"] * 3)
+        self.assertEqual(self.op("result1")._value(), 0.5)
+        self.settled()
+        before = [self.op(n).id for n in ("source1", "scale1", "result1")]
+        self.edit_file("src/main.tdl", ":gain 2.0", ":gain 3.0")
+        ops = self.sync()
+        self.assertEqual([(o["kind"], o["id"], o["field"], o["before"], o["after"]) for o in ops], [("SetParam", "main/scale1", "gain", 2, 3)])
+        self.assertEqual(self.op("result1")._value(), 0.75)
+        self.assertEqual(before, [self.op(n).id for n in ("source1", "scale1", "result1")])
+        self.settled()
+
+    def test_the_host_and_the_program_compute_the_same_revision(self):
+        self.sync()
+        self.op("scale1").par.postoff.val = 1e-7
+        self.op("scale1").par.preop.val = "square"
+        other = self.op().create("textDAT", "notes")
+        other.text = 'Grüße "\\\n\t\x01 \U00010000 '
+        path = os.path.join(self.tmp, "live.json")
+        v = self.ok("snapshot", "--out", path)
+        host = self.runtime.host
+        scope = next(iter(self.runtime.scopes.values()))
+        import tdl_bridge_live as live
+
+        self.assertEqual(live.snapshot.build(host, scope, self.runtime.settings.limits).revision, v["revision"])
+        with open(path, encoding="utf-8") as f:
+            s = json.load(f)
+        notes = next(o for o in s["objects"] if o["name"] == "notes")
+        self.assertEqual((notes["content"], notes["owner"], notes["logical_id"]), (other.text, None, None))
+
+    def test_a_value_equal_to_the_default_stays_explicit(self):
+        self.edit_file("src/main.tdl", ":gain 2.0", ":gain 1.0")
+        self.sync()
+        self.settled()
+
+    def test_single_precision_storage_is_not_a_change(self):
+        fake_td.SINGLE.add(("mathCHOP", "gain"))
+        self.edit_file("src/main.tdl", ":gain 2.0", ":gain 0.035")
+        self.sync()
+        self.assertNotEqual(self.op("scale1").par.gain.val, 0.035)
+        self.settled()
+        self.op("scale1").par.gain.val = 0.036
+        self.assertEqual(self.plan()["operations"], [])
+        self.assertAlmostEqual(self.ok("sync", "pull")["overrides"]["fields"]["main/scale1"]["par.gain"]["value"]["value"], 0.036, 6)
+
+    def test_replay_returns_the_receipt_and_a_reused_id_is_refused(self):
+        self.plan()
+        args = self.apply_args("--request-id", "one")
+        self.ok(*args)
+        n = self.writes()
+        self.assertTrue(self.ok(*args)["receipt"]["replayed"])
+        # A second machine without a local journal reaches the host, which answers from its own.
+        call = json.loads(self.runtime.journal._db.execute("SELECT receipt FROM requests").fetchone()[0])
+        with open(self.change, encoding="utf-8") as f:
+            c = json.load(f)
+        a = {k: c["plan"][k] for k in ("session", "project", "root", "target", "base_revision")}
+        a.update(protocol="tdl.host/1", request_id="one", plan_hash=c["plan_hash"], plan=c["plan"])
+        self.assertEqual(self.runtime.applier.run(a), call)
+        a["plan_hash"] = "0" * 64
+        self.assertEqual(self.runtime.applier.run(a)["code"], "E711")
+        self.assertEqual(self.writes(), n)
+
+    def test_conflict_pull_override_and_write_back(self):
+        self.sync()
+        self.op("scale1").par.gain.val = 2.5
+        self.op("scale1").nodeX = 777
+        self.edit_file("src/main.tdl", ":gain 2.0", ":gain 3.0")
+        n = self.writes()
+        self.fails(3, "main/scale1#par.gain", "plan", "--out", self.change)
+        self.assertEqual((self.op("scale1").par.gain.val, self.writes()), (2.5, n))
+        self.ok("sync", "resolve", "main/scale1#par.gain", "live")
+        self.plan()
+        self.ok(*self.apply_args())
+        self.assertEqual(self.op("scale1").par.gain.val, 2.5)
+        self.ok("sync", "release", "main/scale1", "gain")
+        self.sync()
+        self.assertEqual((self.op("scale1").par.gain.val, self.op("scale1").nodeX), (3.0, 777))
+        self.op("scale1").par.gain.val = 4.5
+        self.ok("sync", "pull")
+        self.settled()
+        self.ok("sync", "write-back", "main/scale1", "gain")
+        with open(os.path.join(self.dir, "src/main.tdl"), encoding="utf-8") as f:
+            self.assertIn(":gain 4.5", f.read())
+        self.settled()
+
+    def test_structure_branch_rename_rewire_and_delete(self):
+        self.source('''  (let [a (td/constantCHOP :id "a" :const0value 1.0) b (td/constantCHOP :id "b" :const0value 2.0)
+        m (td/mathCHOP :id "m" :inputs [a b] :chopop "add") out (td/nullCHOP :id "out" :inputs [m])] (outputs :v out))''')
+        self.sync()
+        mine = self.op().create("noiseCHOP", "mine")
+        self.op("m").nodeX, keep = -50, {n: self.op(n).id for n in ("a", "b", "m", "out", "mine")}
+        # A gap in slot 0, a second consumer of `b`, a new branch.
+        self.source('''  (let [a (td/constantCHOP :id "a" :const0value 1.0) b (td/constantCHOP :id "b" :const0value 2.0)
+        m (td/mathCHOP :id "m" :inputs [(none) b a] :chopop "add") lagged (td/lagCHOP :id "lagged" :inputs [b] :lag1 0.2)
+        out (td/nullCHOP :id "out" :inputs [m])] (outputs :v out :w lagged))''')
+        kinds = [o["kind"] for o in self.sync()]
+        self.assertEqual(sorted(set(kinds)), ["CreateNode", "SetInput"])
+        self.assertEqual([None if w is None else w[0].name for w in self.op("m")._wires], [None, "b", "a"])
+        self.assertEqual({n: self.op(n).id for n in keep}, keep)
+        self.assertEqual((self.op("m").nodeX, mine.valid), (-50, True))
+        self.settled()
+        # A leaf goes only with an approval.
+        self.source('''  (let [a (td/constantCHOP :id "a" :const0value 1.0) b (td/constantCHOP :id "b" :const0value 2.0)
+        m (td/mathCHOP :id "m" :inputs [(none) b a] :chopop "add") out (td/nullCHOP :id "out" :inputs [m])] (outputs :v out))''')
+        self.assertEqual(self.plan()["approvals_missing"], ["delete:main/lagged"])
+        self.fails(3, "delete:main/lagged", *self.apply_args())
+        self.sync("--approve", "delete:main/lagged")
+        self.assertIsNone(self.op("lagged"))
+        self.settled()
+
+    def test_deleting_something_that_others_use_is_refused(self):
+        self.sync()
+        user = td.op("/project1").create("selectCHOP", "elsewhere")
+        user.par.chops.val = "tdl_sandbox/result1"
+        self.source('  (let [src (td/constantCHOP :id "source1" :const0value 0.25) scaled (td/mathCHOP :id "scale1" :inputs [src] :gain 2.0)] (outputs :v scaled))')
+        self.fails(3, "/project1/elsewhere", "plan", "--approve", "delete:main/result1")
+        user.par.chops.val = ""
+        user.par.chops.expr = "op('tdl_sandbox').op('x') or parent().op('result1')"
+        self.fails(3, "/project1/elsewhere", "plan", "--approve", "delete:main/result1")
+        self.assertIsNotNone(self.op("result1"))
+
+    def test_references_to_a_renamed_operator_follow(self):
+        body = '''  (let [cam (td/cameraCOMP :id "%s" :tz 5.0) r (td/renderTOP :id "r" :camera (ref cam))] (outputs :v r))'''
+        for follow in (True, False):
+            with self.subTest(touchdesigner_updates_references=follow):
+                td.follow_renames = follow
+                self.source(body % "cam")
+                if follow:
+                    self.sync()
+                cam = self.op("cam").id
+                self.op("cam").name = "eye"
+                if not follow:
+                    self.op("r").par.camera.val = "eye"
+                self.assertEqual([x["field"] for x in self.plan()["operations"] if x["kind"] == "SetParam"], [])
+                self.ok("sync", "pull")
+                self.ok("sync", "release", "main/cam", "name")
+                self.assertEqual([x["kind"] for x in self.sync()], ["RenameNode"])
+                self.assertEqual((self.op("cam").id, self.op("r").par.camera.val), (cam, "cam"))
+                self.settled()
+
+    def test_observation_is_bounded(self):
+        self.sync()
+        v = self.ok("observe", "main/result1", "--samples", "4")["operators"][0]
+        self.assertEqual((v["name"], v["channels"][0]["values"], v["cook"]["forced"]), ("result1", [0.5], False))
+        self.assertEqual(self.op("result1").totalCooks, 0)
+        self.assertTrue(self.ok("observe", "result1", "--cook")["operators"][0]["cook"]["forced"])
+        self.fails(2, "no operator", "observe", "elsewhere")
+        image = self.op().create("constantTOP", "picture")
+        jpg = os.path.join(self.tmp, "p.jpg")
+        self.ok("observe", "picture", "--preview", jpg)
+        self.assertEqual(os.path.getsize(jpg), 8)
+        image.__dict__["width"] = 40000
+        self.assertIn("larger than", json.dumps(self.ok("observe", "picture", "--preview", jpg)))
+
+
+class Visual(Rig):
+    example = "audio-visual"
+
+    def test_a_channel_drives_an_image(self):
+        self.sync()
+        glow = td.op("/project1/tdl_visual/glow")
+        self.assertEqual((glow.par.brightness1.expr, glow.par.brightness1.mode.name), ("op('smooth')[0]", "EXPRESSION"))
+        self.assertEqual(self.plan()["operations"], [])
+        # Expressions that a person writes are read and kept as text.
+        glow.par.brightness1.expr = "__import__('os').system('x')"
+        v = self.ok("sync", "pull", "--dry-run")
+        self.assertIn("__import__", json.dumps(v))
+
+
+class Open(Rig):
+    """No list of permitted operators, no policy, no prepared component."""
+
+    def test_the_component_is_created_with_everything_above_it(self):
+        self.edit_file("tdl.toml", 'root = "/project1/tdl_sandbox"', 'root = "/show/scenes/main"')
+        d = self.ok("doctor")
+        self.assertIn("will be created", json.dumps(d))
+        self.assertIsNone(td.op("/show"))
+        self.sync()
+        self.assertEqual(sorted(o.name for o in td.op("/show/scenes/main").children), ["result1", "scale1", "source1"])
+        self.settled()
+        self.ok("doctor")
+
+    def test_any_operator_and_expression_is_accepted(self):
+        self.source('''  (let [mic (td/audiodeviceinCHOP :id "mic") net (td/oscinCHOP :id "net" :port 7000)
+        movie (td/moviefileinTOP :id "movie" :file "C:/clips/a.mov")
+        level (td/levelTOP :id "level" :inputs [movie] :brightness1 (py-expr F32 :source (asset "bright.pyexpr") :reason "free form"))]
+    (outputs :a mic :b net :c level))''')
+        with open(os.path.join(self.dir, "bright.pyexpr"), "w", encoding="utf-8") as f:
+            f.write("absTime.seconds % 1")
+        self.sync()
+        self.assertEqual(self.op("movie").par.file.val, "C:/clips/a.mov")
+        self.assertEqual(self.op("level").par.brightness1.expr, "absTime.seconds % 1")
+        self.settled()
+
+    def test_everything_deleted_by_hand_is_sent_again(self):
+        self.sync()
+        for o in self.inside():
+            o.destroy()
+        self.assertIn("nothing of the earlier network is left", json.dumps(self.plan()["notes"]))
+        self.assertEqual([o["kind"] for o in self.sync()], ["CreateNode"] * 3)
+        self.settled()
+        # Also with the component itself, and after the project was opened again without saving.
+        self.op().destroy()
+        self.sync()
+        td.reopen()
+        self.op().destroy()
+        self.ok("doctor")
+        self.sync()
+        self.settled()
+        # One missing operator is a decision, not an accident.
+        self.op("result1").destroy()
+        self.fails(3, "main/result1 was deleted by hand", "sync", "pull")
+        self.assertIsNone(self.op("result1"))
+
+    def test_joints_and_merges_can_be_taken_apart(self):
+        full = '''  (let [%s all (td/mergeCHOP :id "all" :inputs [%s]) base (td/nullCOMP :id "base") arm (td/nullCOMP :id "arm" :parentobject (ref base))]
+    (outputs :v all :w arm))'''
+        n = lambda k: (" ".join('c%d (td/constantCHOP :id "c%d")' % (i, i) for i in k), " ".join("c%d" % i for i in k))  # noqa: E731
+        self.source(full % n(range(14)))
+        self.sync()
+        self.settled()
+        self.source('  (let [%s all (td/mergeCHOP :id "all" :inputs [%s])] (outputs :v all))' % n((9, 3)))
+        need = self.plan()["approvals_missing"]
+        self.assertIn("delete:main/arm", need)
+        self.sync(*[x for a in need for x in ("--approve", a)])
+        self.assertEqual([w[0].name for w in self.op("all")._wires], ["c9", "c3"])
+        self.assertEqual(sorted(o.name for o in self.inside()), ["all", "c3", "c9"])
+        self.settled()
+
+    def test_sorting_and_notes(self):
+        with open(os.path.join(self.dir, "src", "main.tdl"), "w", encoding="utf-8") as f:
+            f.write('''(module stage)
+; A chain. Each instance is alike.
+(define-syntax chain
+  (syntax-rules ()
+    ((_ v) (let [%s] n7))))
+(defpatch main []
+  (let [; Sources. Two of them.
+        a (td/constantCHOP :id "a") b (td/constantCHOP :id "b")
+
+        ; Work.
+        x (chain a)
+        y (chain b)
+        all (td/mergeCHOP :id "all" :inputs [x y])]
+    (outputs :v all)))''' % " ".join('n%d (td/nullCHOP :id "n%d" :inputs [%s])' % (i, i, "n%d" % (i - 1) if i else "v") for i in range(8)))
+        self.sync()
+        mine = self.op().create("noiseCHOP", "mine")
+        self.op("a").nodeX, mine.nodeX = 5000, 77
+        v = self.ok("layout")
+        self.assertEqual((v["moved"], v["notes"]), (1, 4))
+        notes = {o.par.Titletext.val: o for o in self.op()._kids if o.utility}
+        self.assertEqual(sorted(notes), ["Sources", "Work", "x: A chain", "y: A chain"])
+        self.assertEqual(notes["x: A chain"].par.Bodytext.val, "Each instance is alike.")
+        # Every operator lies in exactly one box, boxes do not touch, and signals run to the right.
+        box = {t: (o.nodeX, o.nodeY, o.nodeX + o.nodeWidth, o.nodeY + o.nodeHeight) for t, o in notes.items()}
+        for o in self.inside():
+            home = [t for t, (l, b, r, u) in box.items() if l <= o.nodeX and o.nodeX + 130 <= r and b <= o.nodeY and o.nodeY + 90 <= u]
+            self.assertEqual(len(home), 0 if o is mine else 1, (o.name, home))
+        rows = list(box.values())
+        for i, p in enumerate(rows):
+            for q in rows[:i]:
+                self.assertTrue(p[2] <= q[0] or q[2] <= p[0] or p[3] <= q[1] or q[3] <= p[1])
+        self.assertLess(self.op("a").nodeX, self.op("x_n0").nodeX)
+        self.assertLess(self.op("x_n0").nodeX, self.op("x_n7").nodeX)
+        self.assertEqual(mine.nodeX, 77)
+        # Notes are no part of the graph, stay single, and go with their paragraph.
+        self.settled()
+        ids = {o.id for o in notes.values()}
+        self.assertEqual(self.ok("layout")["moved"], 0)
+        self.assertEqual({o.id for o in self.op()._kids if o.utility}, ids)
+        self.edit_file("src/main.tdl", "        ; Work.\n", "")
+        self.edit_file("src/main.tdl", '(td/constantCHOP :id "b")\n\n', '(td/constantCHOP :id "b")\n')
+        self.assertEqual(self.ok("layout")["notes"], 3)
+
+    def test_work_inside_a_component_is_still_protected(self):
+        self.source('  (let [b (td/nullCOMP :id "b") k (td/constantCHOP :id "k")] (outputs :v b :w k))')
+        self.sync()
+        self.op("b").create("noiseCHOP", "mine")
+        self.source('  (let [k (td/constantCHOP :id "k")] (outputs :w k))')
+        self.fails(3, "E731", "plan", "--approve", "delete:main/b")
+        self.assertIsNotNone(self.op("b"))
+
+    def test_another_build_or_catalog_is_still_reported(self):
+        self.fails(4, "E401", "--catalog", "2025.33550-macos-arm64", "plan")
+        td.app.build = "2025.99999"
+        self.addCleanup(setattr, td.app, "build", "2025.33550")
+        self.fails(4, "E401", "doctor")
+
+    def test_writes_can_be_switched_off_in_the_project(self):
+        self.edit_file("tdl.toml", "mutations = true", "mutations = false")
+        self.plan()
+        self.fails(2, "E703", *self.apply_args())
+        self.assertEqual((self.op(), self.writes()), (None, 0))
+
+
+class Trouble(Rig):
+    def lose_reply(self, after=None):
+        """The write happens, the answer never arrives."""
+        service = self.runtime.listener._server.service
+        real, calls = service.calls["tdl_apply"], []
+
+        def lost(a):
+            v = real(a)
+            calls.append(v)
+            if after:
+                after()
+            raise ConnectionError("the network went away")
+
+        service.calls["tdl_apply"] = lost
+        self.addCleanup(service.calls.__setitem__, "tdl_apply", real)
+        return calls, lambda: service.calls.__setitem__("tdl_apply", real)
+
+    def test_lost_reply_is_recovered_without_a_second_write(self):
+        self.sync()
+        self.edit_file("src/main.tdl", ":gain 2.0", ":gain 3.0")
+        self.plan()
+        _, repair = self.lose_reply()
+        self.fails(5, "E720", *self.apply_args())
+        n = self.writes()
+        self.fails(5, "E720", *self.apply_args())
+        repair()
+        self.assertEqual(self.ok("recover")["requests"][0]["phase"], "confirmed")
+        self.assertEqual(self.writes(), n)
+        self.settled()
+
+    def test_recovery_rejects_a_replaced_neighbor(self):
+        self.sync()
+        self.edit_file("src/main.tdl", ":gain 2.0", ":gain 3.0")
+        self.plan()
+        self.lose_reply()
+        self.fails(5, "E720", *self.apply_args())
+        old = self.op("source1")
+        wires, store, tags = self.op("scale1"), dict(old.storage), old.tags
+        old.destroy()
+        new = self.op().create("constantCHOP", "source1")
+        new.par.const0value.val, new.storage, new.tags = 0.25, store, tags
+        wires.inputConnectors[0].connect(new.outputConnectors[0])
+        self.fails(5, "main/source1", "recover")
+        # The copied mark does not make the new object ours.
+        path = os.path.join(self.tmp, "live.json")
+        self.ok("snapshot", "--out", path)
+        with open(path, encoding="utf-8") as f:
+            row = next(o for o in json.load(f)["objects"] if o["name"] == "source1")
+        self.assertEqual((row["owner"], row["logical_id"], row["opaque"]), (None, None, {"claim": "copied"}))
+
+    def test_recovery_rejects_a_replaced_new_operator(self):
+        self.plan()
+
+        def swap():
+            old = self.op("result1")
+            store, tags, wires = dict(old.storage), old.tags, list(old._wires)
+            old.destroy()
+            new = self.op().create("nullCHOP", "result1")
+            store["tdl_bridge"] = dict(store["tdl_bridge"], op=new.id)
+            new.storage, new.tags, new._wires = store, tags, wires
+
+        self.lose_reply(lambda: self.runtime.dispatcher.submit(swap, 5))
+        self.fails(5, "E720", *self.apply_args())
+        self.fails(5, "main/result1 is not the object that the host created", "recover")
+        self.assertFalse(os.path.exists(os.path.join(self.dir, ".tdl/sessions/stage/base.json")))
+
+    def test_a_lost_request_can_never_run_later(self):
+        self.plan()
+        service = self.runtime.listener._server.service
+        real, kept = service.calls["tdl_apply"], []
+        service.calls["tdl_apply"] = lambda a: kept.append(a) or (_ for _ in ()).throw(ConnectionError("lost"))
+        self.fails(5, "E720", *self.apply_args())
+        self.assertEqual(self.ok("recover")["requests"][0]["phase"], "not_applied")
+        self.assertEqual(self.runtime.applier.run(kept[0])["code"], "E710")
+        self.assertEqual(self.inside(), [])
+        service.calls["tdl_apply"] = real
+        self.sync()
+
+    def test_touchdesigner_that_does_not_answer(self):
+        self.plan()
+        self.runtime.settings.limits["request_ms"] = 300
+        # Not responding at all: nothing is sent, nothing is recorded.
+        self.fails(2, "E701", *self.apply_args(), frames=False)
+        # Freezing after the checks of the client: the write waits, expires and never runs.
+        d, service = self.runtime.dispatcher, self.runtime.listener._server.service
+        real = service.calls["tdl_apply"]
+
+        def freeze(a):
+            d.pump = lambda *_: 0
+            return real(a)
+
+        service.calls["tdl_apply"] = freeze
+        self.fails(5, "E720", *self.apply_args())
+        service.calls["tdl_apply"] = real
+        del d.pump
+        for _ in range(20):
+            td.frame()
+        self.assertEqual(self.inside(), [])
+        self.assertEqual(self.ok("recover")["requests"][0]["phase"], "not_applied")
+        self.assertIn("did not take the request", json.dumps(self.fails(2, "E701", "doctor", frames=False)))
+
+    def test_failure_in_the_middle_is_partial_and_keeps_the_base(self):
+        self.sync()
+        base = os.path.join(self.dir, ".tdl/sessions/stage/base.json")
+        with open(base, encoding="utf-8") as f:
+            before = f.read()
+        self.edit_file("src/main.tdl", ":const0value 0.25", ":const0value 0.5")
+        self.edit_file("src/main.tdl", ":gain 2.0", ":gain 3.0")
+        self.plan()
+        td.hooks["normalize"] = lambda p, v: 9.0 if p.name == "gain" else v
+        v = self.fails(5, "E721", *self.apply_args())
+        self.assertIn("reads back", json.dumps(v))
+        td.hooks.clear()
+        with open(base, encoding="utf-8") as f:
+            self.assertEqual(f.read(), before)
+        r = json.loads(self.runtime.journal._db.execute("SELECT receipt FROM requests ORDER BY created DESC").fetchone()[0])
+        self.assertEqual([(x["index"], x["ok"]) for x in r["results"]], [(0, False)] if r["results"][0]["ok"] is False else [(0, True), (1, False)])
+
+    def test_manual_edit_between_plan_and_apply(self):
+        self.sync()
+        self.edit_file("src/main.tdl", ":gain 2.0", ":gain 3.0")
+        self.plan()
+        n = self.writes()
+        self.op("source1").par.const0value.val = 0.9
+        self.fails(3, "E710", *self.apply_args())
+        self.assertEqual((self.op("scale1").par.gain.val, self.writes()), (2.0, n))
+
+    def test_a_copy_with_our_marks_is_not_ours(self):
+        self.sync()
+        copy = td.duplicate(self.op("scale1"), "scale2")
+        self.settled()
+        self.edit_file("src/main.tdl", ":gain 2.0", ":gain 3.0")
+        self.sync()
+        self.assertEqual((self.op("scale1").par.gain.val, copy.par.gain.val), (3.0, 2.0))
+
+    def test_two_clients_at_once(self):
+        self.plan()
+        a, b = self.start(*self.apply_args("--request-id", "a")), None
+        other = os.path.join(self.tmp, "second")
+        import shutil
+
+        shutil.copytree(self.dir, other, ignore=shutil.ignore_patterns(".tdl"))
+        first, self.dir = self.dir, other
+        b = self.start(*self.apply_args("--request-id", "b"))
+        done = {}
+        threads = [threading.Thread(target=lambda k=k, p=p: done.__setitem__(k, (p.communicate(), p.returncode))) for k, p in (("a", a), ("b", b))]
+        [t.start() for t in threads]
+        while any(t.is_alive() for t in threads):
+            td.frame()
+            time.sleep(0.001)
+        self.dir = first
+        self.assertEqual(sorted(c for _, c in done.values())[0], 0)
+        self.assertNotEqual(sorted(c for _, c in done.values())[1], 0)
+        self.assertEqual(len(self.op().children), 3)
+
+    def test_restart_of_the_bridge_keeps_the_session(self):
+        self.sync()
+        s = self.runtime.host.session
+        for _ in range(3):
+            quiet(install.restart)
+        self.assertEqual(self.runtime.host.session, s)
+        self.settled()
+        names = [t.name for t in threading.enumerate() if t.name == "tdl-bridge-http"]
+        self.assertEqual(len(names), 1)
+
+    def test_reopened_project_needs_an_explicit_rebind(self):
+        self.sync()
+        old = self.runtime.host.session
+        td.reopen()
+        new = self.runtime.host.session
+        self.assertNotEqual(old, new)
+        self.fails(3, "earlier host session", "doctor")
+        self.fails(3, "E712", "plan")
+        self.fails(3, "E712", "sync", "adopt", "--confirm-session", old)
+        self.ok("sync", "adopt", "--confirm-session", new)
+        self.edit_file("src/main.tdl", ":gain 2.0", ":gain 3.0")
+        self.assertEqual(len(self.sync()), 1)
+        self.settled()
+
+    def test_a_write_from_an_earlier_session_is_still_known(self):
+        self.plan()
+        self.lose_reply()
+        self.fails(5, "E720", *self.apply_args())
+        td.reopen()
+        v = self.fails(5, "session", "recover")
+        self.assertEqual(v["requests"][0]["status"], "applied")
+        self.assertFalse(os.path.exists(os.path.join(self.dir, ".tdl/sessions/stage/base.json")))
+        # The way out: the request is closed without a base, then the marked operators are taken over explicitly.
+        self.assertEqual(self.ok("recover")["requests"], [])
+        self.fails(3, "E731", "plan")
+        self.ok("sync", "adopt", "--existing", "--confirm-session", self.runtime.host.session)
+        self.settled()
+
+
+class Adoption(Rig):
+    def test_existing_operators_are_taken_over_explicitly(self):
+        a, b = self.sandbox().create("constantCHOP", "source1"), self.op().create("mathCHOP", "scale1")
+        self.op().create("noiseCHOP", "mine")
+        a.par.const0value.val, b.par.gain.val = 0.25, 2.0
+        b.inputConnectors[0].connect(a.outputConnectors[0])
+        self.fails(3, "E731", "plan")
+        p = quiet(install.adopt_preview)
+        self.assertEqual([(o["name"], o["id"], o["adoptable"]) for o in p["operators"]], [(n, "main/" + n, True) for n in ("mine", "scale1", "source1")])
+        self.assertEqual(a.storage, {})
+        quiet(install.adopt, ["source1", "scale1"])
+        s = self.runtime.host.session
+        self.source('  (let [src (td/constantCHOP :id "source1" :const0value 0.25) scaled (td/mathCHOP :id "scale1" :inputs [src] :gain 9.0)] (outputs :v scaled))')
+        self.fails(3, "differences", "sync", "adopt", "--existing", "--confirm-session", s)
+        self.edit_file("src/main.tdl", ":gain 9.0", ":gain 2.0")
+        self.ok("sync", "adopt", "--existing", "--confirm-session", s)
+        self.settled()
+        self.edit_file("src/main.tdl", ":gain 2.0", ":gain 5.0")
+        self.sync()
+        self.assertEqual(b.par.gain.val, 5.0)
+        quiet(install.unadopt, ["source1", "scale1"])
+        self.assertEqual((a.storage, a.tags, a.valid), ({}, set(), True))
+
+
+class Token(Rig):
+    SECRET = "correct-horse-battery-staple"
+    token_env = "TDL_BRIDGE_TOKEN"
+    environment = {"TDL_BRIDGE_TOKEN": SECRET}
+
+    def prepare(self):
+        self.edit_file("tdl.toml", "timeout_ms = 10000", 'timeout_ms = 10000\ntoken_env = "TDL_BRIDGE_TOKEN"')
+        folder = os.path.join(self.tmp, ".config", "tdl")
+        os.makedirs(folder)
+        self.hosts = os.path.join(folder, "hosts.toml")
+        self.bind(self.url)
+        os.environ["TDL_BRIDGE_TOKEN"] = self.SECRET
+        self.addCleanup(os.environ.pop, "TDL_BRIDGE_TOKEN", None)
+        super().prepare()
+
+    def bind(self, url):
+        with open(self.hosts, "w", encoding="utf-8") as f:
+            f.write('[[host]]\nurl = "%s"\ntoken_env = "TDL_BRIDGE_TOKEN"\n' % url)
+
+    def test_the_same_graph_with_a_token_and_no_secret_anywhere(self):
+        self.assertEqual(self.ok("doctor")["authentication"], "shared token")
+        self.sync()
+        self.assertEqual(self.op("result1")._value(), 0.5)
+        self.settled()
+        jobs = self.runtime.dispatcher.executed
+        for wrong in ("wrong-secret-of-the-same-size", self.SECRET + "x"):
+            self.fails(2, "401", "doctor", env={"TDL_BRIDGE_TOKEN": wrong})
+        for broken in ("", "two words", "line\nbreak"):
+            self.fails(2, "E801", "doctor", env={"TDL_BRIDGE_TOKEN": broken})
+        self.assertEqual(self.runtime.dispatcher.executed, jobs)
+        quiet(install.inspect)
+        for folder, _, files in os.walk(self.tmp):
+            for name in files:
+                if name != "hosts.toml":
+                    with open(os.path.join(folder, name), "rb") as f:
+                        self.assertNotIn(self.SECRET.encode(), f.read(), name)
+        self.assertNotIn(self.SECRET, json.dumps(self.runtime.report()))
+        self.assertNotIn(self.SECRET, self.stderr)
+
+    def test_rotation_and_return_to_anonymous(self):
+        os.environ["TDL_BRIDGE_TOKEN"] = "a-new-secret-after-rotation"
+        quiet(install.restart)
+        self.fails(2, "401", "doctor")
+        self.ok("doctor", env={"TDL_BRIDGE_TOKEN": "a-new-secret-after-rotation"})
+        self.edit_file("tdl.toml", 'token_env = "TDL_BRIDGE_TOKEN"', "")
+        self.fails(2, "401", "doctor")
+        td.op("/tdl_bridge").par.Tokenenv.val = ""
+        quiet(install.restart)
+        self.ok("doctor")
+        self.edit_file("tdl.toml", "timeout_ms = 10000", 'timeout_ms = 10000\ntoken_env = "TDL_BRIDGE_TOKEN"')
+        self.fails(2, "authentication is off", "doctor")
+
+    def test_a_broken_setting_never_means_anonymous(self):
+        for value in (None, "", "short"):
+            os.environ.pop("TDL_BRIDGE_TOKEN", None)
+            if value is not None:
+                os.environ["TDL_BRIDGE_TOKEN"] = value
+            with self.assertRaises(Exception) as e:
+                quiet(install.restart)
+            self.assertIn("Tokenenv", str(e.exception))
+            self.fails(2, "cannot connect", "doctor")
+
+    def test_a_checkout_cannot_redirect_the_token(self):
+        if self.url.startswith("http://127."):
+            self.edit_file("tdl.toml", self.url, "http://10.9.8.7:9876/mcp")
+        else:
+            self.bind("http://10.9.8.7:9876/mcp")
+        self.fails(2, "is not confirmed", "doctor")
+
+
+class Addresses(Rig):
+    def test_urls_that_are_never_contacted(self):
+        good = self.url
+        for url in (
+            "https://192.168.1.100:9876/mcp", "http://8.8.8.8:9876/mcp", "http://0.0.0.0:9876/mcp", "http://user@192.168.1.100:9876/mcp",
+            "http://192.168.1.100:9876/mcp?x=1", "http://192.168.1.100:9876/mcp#x", "http://192.168.1.100/mcp", "http://192.168.1.100:9876/",
+            "http://192.168.1.100:09876/mcp", "http://192.168.1.100:99999/mcp", "http://169.254.1.1:9876/mcp", "http://172.32.0.1:9876/mcp",
+            "http://example.com:9876/mcp", "http://192.168.001.100:9876/mcp",
+        ):  # fmt: skip
+            self.edit_file("tdl.toml", good, url)
+            code, v = self.tdl("doctor")
+            self.assertEqual((code, v["checks"][0]["code"]), (2, "E801"), (url, v))
+            self.edit_file("tdl.toml", url, good)
+
+
+if __name__ == "__main__":
+    unittest.main()

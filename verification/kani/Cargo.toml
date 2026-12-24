@@ -1,0 +1,17 @@
+[package]
+name = "tdl-kani"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Kani harnesses over the production kernel (included by path, not copied)"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+vstd = "=0.0.0-2026-12-13-1030"
+
+[lints.rust]
+unexpected_cfgs = { level = "allow" }
+
+[workspace]

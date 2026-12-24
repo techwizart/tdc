@@ -1,0 +1,12 @@
+{
+  "name": "embody-1f95240",
+  "kind": "tdxn-reader",
+  "evidence": "source review of Embody 1f95240082daa8a906561611a3794ea190a5de0f, dev/embody/Embody/EnvoyExt.py, read_tdxn; not observed live",
+  "tools": {
+    "snapshot": "read_tdxn",
+    "path_argument": "comp_path",
+    "snapshot_arguments": {
+      "include_dat_content": true
+    }
+  }
+}

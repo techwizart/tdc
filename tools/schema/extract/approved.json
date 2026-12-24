@@ -1,0 +1,322 @@
+{
+ "particleSOP.alpha": {
+  "default": [
+   "44636494e8b777bb258a763951cbbc7dcce2459999ca1c38a64876209d02ce1a",
+   "a48358beaaf313b3da5a8a613a7d0d1ba1815a56288bf1e2f3b03bb9816e0323"
+  ]
+ },
+ "midioutCHOP.barticks": {
+  "default": [
+   "c43e178cc09dc65360a1569f9d283126b30c61cdac0c539e0b57d6b48a8d8d6a",
+   "35769a4a2280317dad640c98fb2c260c803cef64b8826adf4aee95bb3e356f58"
+  ]
+ },
+ "timerCHOP.cycle": {
+  "default": [
+   "0f7a7df8a9e0f43e9a316d3874cd4ae44c765de5d6cc91eb85ebc7f9a5e60359",
+   "6ee6d1b577e76dabbd48d7878edcbb6657a1846e644f5f6a95adee1353d7c7de"
+  ]
+ },
+ "lineMAT.endcappullback": {
+  "default": [
+   "43cff2de96c983ebdc9d556fccac01da97766cd251d0a47d04b43ee3e449abf2",
+   "99aa44f4ae55af19ebe1431bf3ab07a7737d0914784a2d116c2d847a335011c3"
+  ]
+ },
+ "hokuyoCHOP.endstep": {
+  "default": [
+   "6645ed2370cb4a3060b49a1997e86183c0d29d870aae9427e13d9783af381c22",
+   "6645ed2370cb4a3060b49a1997e86183c0d29d870aae9427e13d9783af381c22"
+  ]
+ },
+ "replicatorCOMP.increment": {
+  "default": [
+   "24cd0cf8e86cc3b6a925f8dc34613cacef4fd05257ff5747fe09903a6572ad8a",
+   "24cd0cf8e86cc3b6a925f8dc34613cacef4fd05257ff5747fe09903a6572ad8a"
+  ]
+ },
+ "nvidiaflowemitterCOMP.innerwidth": {
+  "default": [
+   "a3f1d45f05e32e1756cfb549153e872176135d89d80589055abf23ff3cddf94e"
+  ]
+ },
+ "particleSOP.life": {
+  "default": [
+   "bf44e8afcd1af961b0e92c418b132a5986989848a76f4b0c660739fc23e75ef6"
+  ]
+ },
+ "dmxoutCHOP.localport": {
+  "default": [
+   "20b5e4985237c83b5975c25de228387f56692bfdb6cf392e20af67e873028afc"
+  ]
+ },
+ "dmxoutPOP.localport": {
+  "default": [
+   "20b5e4985237c83b5975c25de228387f56692bfdb6cf392e20af67e873028afc"
+  ]
+ },
+ "usdCOMP.maxwiredchildren": {
+  "default": [
+   "9c209fb5b4733d64aefb4e9273b857ee078d3ac5eeb865b4501f30ca3b1652fa",
+   "9c209fb5b4733d64aefb4e9273b857ee078d3ac5eeb865b4501f30ca3b1652fa"
+  ]
+ },
+ "analyzeCHOP.nopeakvalue": {
+  "default": [
+   "6037ca33fd5dfcb0c60df1602a803dd8329e8e211067fe120ca331ce69bcdeda"
+  ]
+ },
+ "audiooscillatorCHOP.octave": {
+  "default": [
+   "6a0f64b991f80c2e668973a4ce6c2c832ccd57ea167e580c345bf56801e0705e",
+   "6a0f64b991f80c2e668973a4ce6c2c832ccd57ea167e580c345bf56801e0705e"
+  ]
+ },
+ "noiseTOP.offset": {
+  "default": [
+   "1327b2ab66ed31c84fcd5e58094d833aae480787563b057c399e3e8ddc4ea2c1",
+   "6cc8bbed1d1428ab414edd35daa9805ebf333fd7bc8e5e87d7b3eea0271756f2"
+  ]
+ },
+ "laserCHOP.outputrate": {
+  "default": [
+   "78fa7a525a73ac1795aa863240fa9cd1c2ada0a7f4ef432e2a54a16a52f0bd26",
+   "78fa7a525a73ac1795aa863240fa9cd1c2ada0a7f4ef432e2a54a16a52f0bd26"
+  ]
+ },
+ "timerCHOP.speed": {
+  "default": [
+   "a8b0de197c7b3ee40713d660911a1c4247d417fa5d892c5d63662b2d1e9004b0",
+   "c0a6fed0bba1af08046762c54ddbfc4982de7d312ffbc8be702a1cb7ca7f779f"
+  ]
+ },
+ "lineMAT.startcappullback": {
+  "default": [
+   "29fe5a74ad6f7dce8f2c0e203b96766d668b86800bfdd7b360ba19150f90cde8",
+   "df3f26d0dd1a7008de0d16ef87facfd1bbe1cc4680945c5687986e2594d3b4d0"
+  ]
+ },
+ "hokuyoCHOP.startstep": {
+  "default": [
+   "6b8f4a8d034370d622137b05b89b4b99335fe52133670beeca8d93e564f94132",
+   "6b8f4a8d034370d622137b05b89b4b99335fe52133670beeca8d93e564f94132"
+  ]
+ },
+ "nvidiaupscalerTOP.strength": {
+  "default": [
+   "b3f779db90904e6fce751348e8d4ed8aab0653e28b4b13ca5d39183df7309721",
+   "b3f779db90904e6fce751348e8d4ed8aab0653e28b4b13ca5d39183df7309721"
+  ]
+ },
+ "displaceTOP.uvweight": {
+  "default": [
+   "9129aa73c8724b38fa81e673aee7ee0799c9517759479bc159a4ebbab8ffcce0",
+   "9129aa73c8724b38fa81e673aee7ee0799c9517759479bc159a4ebbab8ffcce0"
+  ]
+ },
+ "slopeTOP.zeropoint": {
+  "default": [
+   "51691a5b5cf9b71a6b4fbd4ed8540f064263dbe75a9d0f77b3234fc1c4c5ecf7",
+   "51691a5b5cf9b71a6b4fbd4ed8540f064263dbe75a9d0f77b3234fc1c4c5ecf7"
+  ]
+ },
+ "waveCHOP.bias": {
+  "range": [
+   "4534a043d2bf4ed9b1f63cdb8811692b1f20492d6b53f478c4c3b018b2b2665a",
+   "4534a043d2bf4ed9b1f63cdb8811692b1f20492d6b53f478c4c3b018b2b2665a"
+  ]
+ },
+ "circleTOP.borderoffset": {
+  "range": [
+   "3a1a9a543ee4a50ac7f1c500f7cdc9444aaa16a4b7595f0cec97331ff2ba16ef",
+   "aa6df1359571b639b551887244d07dbd518905adf5c3126adf3bc630089fbd0a"
+  ]
+ },
+ "rectangleTOP.borderoffset": {
+  "range": [
+   "3a1a9a543ee4a50ac7f1c500f7cdc9444aaa16a4b7595f0cec97331ff2ba16ef",
+   "aa6df1359571b639b551887244d07dbd518905adf5c3126adf3bc630089fbd0a"
+  ]
+ },
+ "kinectazureTOP.brightness": {
+  "range": [
+   "d72de4dfae5addf2fea06f5a4c3d1a74da1895039adb565e25b06ccbea66734d",
+   "1785a6132d05c85b4ea2253f01072fec4ee78c3ae0f0843111a3461c01c5fc83"
+  ]
+ },
+ "kinectCHOP.correction": {
+  "range": [
+   "b2ebe88850ec2f35a9eec8c5cddc7ce840d7a2c7ee5b83dbabffd9479e9135b5",
+   "b2ebe88850ec2f35a9eec8c5cddc7ce840d7a2c7ee5b83dbabffd9479e9135b5"
+  ]
+ },
+ "carveSOP.domainu1": {
+  "range": [
+   "2daf38b1e7d69f2a0b94163076cd0d543e8166593202f3c4a7f4972f1689e35e",
+   "2daf38b1e7d69f2a0b94163076cd0d543e8166593202f3c4a7f4972f1689e35e"
+  ]
+ },
+ "refineSOP.domainu1": {
+  "range": [
+   "20d314af60f121d37132b92ee5ff39f7fa34651fbdbfca53cdd08e894a88721b",
+   "20d314af60f121d37132b92ee5ff39f7fa34651fbdbfca53cdd08e894a88721b"
+  ]
+ },
+ "carveSOP.domainu2": {
+  "range": [
+   "351adf4132a12e16cb7c0ebb3b4fdc9e3217fc6065bcf50c55809d797e73826f",
+   "351adf4132a12e16cb7c0ebb3b4fdc9e3217fc6065bcf50c55809d797e73826f"
+  ]
+ },
+ "refineSOP.domainu2": {
+  "range": [
+   "20d314af60f121d37132b92ee5ff39f7fa34651fbdbfca53cdd08e894a88721b",
+   "20d314af60f121d37132b92ee5ff39f7fa34651fbdbfca53cdd08e894a88721b"
+  ]
+ },
+ "carveSOP.domainv1": {
+  "range": [
+   "0bb2d1e17dea585b1bd13a7f233f44ac26502473b02f9d5b752391d48f3a2ee5",
+   "0bb2d1e17dea585b1bd13a7f233f44ac26502473b02f9d5b752391d48f3a2ee5"
+  ]
+ },
+ "refineSOP.domainv1": {
+  "range": [
+   "0aa051b98dd3cc521aa1667ceadc4044418efa9df4b52c29eb6431fb5d92b857",
+   "0aa051b98dd3cc521aa1667ceadc4044418efa9df4b52c29eb6431fb5d92b857"
+  ]
+ },
+ "carveSOP.domainv2": {
+  "range": [
+   "4f8059b51b50f74645db2ecfda612515fe19f8e41401f6fb9e639a8dd2db1149",
+   "4f8059b51b50f74645db2ecfda612515fe19f8e41401f6fb9e639a8dd2db1149"
+  ]
+ },
+ "refineSOP.domainv2": {
+  "range": [
+   "0aa051b98dd3cc521aa1667ceadc4044418efa9df4b52c29eb6431fb5d92b857",
+   "0aa051b98dd3cc521aa1667ceadc4044418efa9df4b52c29eb6431fb5d92b857"
+  ]
+ },
+ "hsvadjustTOP.hueoffset": {
+  "range": [
+   "34e951003083a9d8ab4b6ef7c84869357adadec1806046af4320fdde0f05bfdd",
+   "4ceb3558a7f805faef037f761560085a5c36f59574cf2bae43513f412ae86fd8"
+  ]
+ },
+ "basisSOP.orderu": {
+  "range": [
+   "3f7097e577881d664320622267c6f802a55335751866e0f51d27d169231ae29b",
+   "3f7097e577881d664320622267c6f802a55335751866e0f51d27d169231ae29b"
+  ]
+ },
+ "basisSOP.orderv": {
+  "range": [
+   "3f7097e577881d664320622267c6f802a55335751866e0f51d27d169231ae29b",
+   "3f7097e577881d664320622267c6f802a55335751866e0f51d27d169231ae29b"
+  ]
+ },
+ "stypeinCHOP.padding": {
+  "range": [
+   "a78a47b79797ead8bbbdcaaef8797487cf259de6c340573103d69c52bb72d03a"
+  ]
+ },
+ "actorCOMP.pos": {
+  "range": [
+   "10460b31037335a136ad6d9954e12304a8f8ff7656397f47c5a0d0ce6817dda7"
+  ]
+ },
+ "blendCOMP.pos": {
+  "range": [
+   "10460b31037335a136ad6d9954e12304a8f8ff7656397f47c5a0d0ce6817dda7"
+  ]
+ },
+ "boneCOMP.pos": {
+  "range": [
+   "10460b31037335a136ad6d9954e12304a8f8ff7656397f47c5a0d0ce6817dda7"
+  ]
+ },
+ "bulletsolverCOMP.pos": {
+  "range": [
+   "10460b31037335a136ad6d9954e12304a8f8ff7656397f47c5a0d0ce6817dda7"
+  ]
+ },
+ "cameraCOMP.pos": {
+  "range": [
+   "10460b31037335a136ad6d9954e12304a8f8ff7656397f47c5a0d0ce6817dda7"
+  ]
+ },
+ "camerablendCOMP.pos": {
+  "range": [
+   "10460b31037335a136ad6d9954e12304a8f8ff7656397f47c5a0d0ce6817dda7"
+  ]
+ },
+ "fbxCOMP.pos": {
+  "range": [
+   "10460b31037335a136ad6d9954e12304a8f8ff7656397f47c5a0d0ce6817dda7"
+  ]
+ },
+ "geometryCOMP.pos": {
+  "range": [
+   "10460b31037335a136ad6d9954e12304a8f8ff7656397f47c5a0d0ce6817dda7"
+  ]
+ },
+ "geotextCOMP.pos": {
+  "range": [
+   "10460b31037335a136ad6d9954e12304a8f8ff7656397f47c5a0d0ce6817dda7"
+  ]
+ },
+ "gltfinCOMP.pos": {
+  "range": [
+   "10460b31037335a136ad6d9954e12304a8f8ff7656397f47c5a0d0ce6817dda7"
+  ]
+ },
+ "gltfoutCOMP.pos": {
+  "range": [
+   "10460b31037335a136ad6d9954e12304a8f8ff7656397f47c5a0d0ce6817dda7"
+  ]
+ },
+ "lightCOMP.pos": {
+  "range": [
+   "10460b31037335a136ad6d9954e12304a8f8ff7656397f47c5a0d0ce6817dda7"
+  ]
+ },
+ "nullCOMP.pos": {
+  "range": [
+   "10460b31037335a136ad6d9954e12304a8f8ff7656397f47c5a0d0ce6817dda7"
+  ]
+ },
+ "nvidiaflexsolverCOMP.pos": {
+  "range": [
+   "10460b31037335a136ad6d9954e12304a8f8ff7656397f47c5a0d0ce6817dda7"
+  ]
+ },
+ "usdCOMP.pos": {
+  "range": [
+   "10460b31037335a136ad6d9954e12304a8f8ff7656397f47c5a0d0ce6817dda7"
+  ]
+ },
+ "hsvadjustTOP.saturationrange": {
+  "range": [
+   "dfa6d27671a66407cadecb2b5ce8f2f8299daf0ca932f52949f71a2ff21b5ea6",
+   "dfa6d27671a66407cadecb2b5ce8f2f8299daf0ca932f52949f71a2ff21b5ea6"
+  ]
+ },
+ "kinectCHOP.smoothing": {
+  "range": [
+   "2a11b668934ce8e83be6e84460d0c9590b0ec29e317dc2fa6e19e9caaf0bf016",
+   "2a11b668934ce8e83be6e84460d0c9590b0ec29e317dc2fa6e19e9caaf0bf016"
+  ]
+ },
+ "hsvadjustTOP.valuerange": {
+  "range": [
+   "aaecb50137671d71e574bc1cecb41e3ea60aba5dc83c829fd18551bb8d3fa82c",
+   "aaecb50137671d71e574bc1cecb41e3ea60aba5dc83c829fd18551bb8d3fa82c"
+  ]
+ },
+ "nvidiaflowemitterCOMP.pos": {
+  "range": [
+   "10460b31037335a136ad6d9954e12304a8f8ff7656397f47c5a0d0ce6817dda7"
+  ]
+ }
+}

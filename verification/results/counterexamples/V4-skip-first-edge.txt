@@ -1,0 +1,25 @@
+negative control V4-skip-first-edge: rank.rs: 'let mut i: usize = 0;\n    while i < edges.len()\n        invariant\n            ranks@.len() == n,' -> 'let mut i: usize = 1;\n    while i < edges.len()\n        invariant\n            ranks@.len() == n,'
+
+note: function body check: not all errors may have been reported; rerun with a higher value for --multiple-errors to find other potential errors in this function
+  --> crates/tdc-ir/src/kernel/rank.rs:25:1
+   |
+25 | pub fn check_ranks(n: usize, edges: &Vec<(usize, usize)>, ranks: &Vec<u64>) -> (ok: bool)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: invariant not satisfied before loop
+  --> crates/tdc-ir/src/kernel/rank.rs:36:13
+   |
+36 |             i <= edges.len(),
+   |             ^^^^^^^^^^^^^^^^
+
+error: invariant not satisfied before loop
+  --> crates/tdc-ir/src/kernel/rank.rs:37:13
+   |
+37 | /             forall|k: int| 0 <= k < i ==> {
+38 | |                 let e = #[trigger] edges@[k];
+39 | |                 e.0 < n && e.1 < n && ranks@[e.0 as int] < ranks@[e.1 as int]
+40 | |             },
+   | |_____________^
+
+error: aborting due to 2 previous errors
+

@@ -1,0 +1,6 @@
+(module stage)
+(defpatch main []
+  (let [src (td/constantCHOP :id "source1" :const0value 0.25)
+        scaled (td/mathCHOP :id "scale1" :inputs [src] :gain 2.0)
+        result (td/nullCHOP :id "result1" :inputs [scaled])]
+    (outputs :value result)))

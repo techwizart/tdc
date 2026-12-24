@@ -1,0 +1,125 @@
+(module tdl.workloads)
+(use tdl.forms :as f)
+; Reusable graph generators.
+;
+; Identifiers. `ui/KEY` is two path segments, not one string with a slash. A `let` binder opens
+; the first segment (`ui`) for the calls below it, and `:id key` supplies the last one. Each
+; segment is escaped on its own, so a key that contains `/` cannot imitate another path. A caller
+; adds its own prefix by binding the result: `(let [panel (controls fs)] ..)` gives
+; `PATCH/panel/ui/KEY`. Repeated keys therefore collide and are rejected.
+
+(deftype Field {:key Str :kind Keyword :lo F32 :hi F32 :init F32 :enabled Bool :tags (List Str)})
+(deftype Image {:name Str :top TOP})
+; An image together with the level that `bank` normalizes by. Every Port is also an Image.
+(deftype Port {:name Str :top TOP :signal (Signal F32)})
+(deftype View {:id Str :x (Signal F32) :y (Signal F32) :zoom (Signal F32)})
+
+(defn included [[fields (List Field)]] (List Field)
+  (filter (fn [x] (and (get x :enabled) (not= (get x :kind) :string))) fields))
+
+; 1. controls: one panel component per included field.
+(defn slider [[x Field] [lo F32] [hi F32]] COMP
+  (td/sliderCOMP :id (get x :key) :label (get x :key) :value0 (get x :init)
+                 :valuerange0l lo :valuerange0h hi))
+
+(defn control [[x Field]] COMP
+  (f/cond
+    ((= (get x :kind) :bool)
+     (td/buttonCOMP :id (get x :key) :label (get x :key) :value0 (not= (get x :init) 0.0)))
+    ((= (get x :kind) :menu)
+     (slider x 0.0 (f32 (- (count (get x :tags)) 1))))
+    (else (slider x (get x :lo) (get x :hi)))))
+
+(defn controls [[fields (List Field)]] (List COMP)
+  (let [ui (map control (included fields))] ui))
+
+; 2. profile: the original operators, then one passive probe for each that is not a probe itself.
+; `op-id` is the last path segment, so profile groups that repeat a key in separate calls.
+(defn probe [[node OP]] OP
+  (td/infoCHOP :id (op-id node) :op (ref node) :passive true))
+
+(defn profile [[graph (List OP)]] (List OP)
+  (let [prof (map probe (filter (fn [n] (not= (op-class n) "infoCHOP")) graph))]
+    (concat graph prof)))
+
+; 3. trails: an independent feedback loop per image.
+(defn fade-back [[name Str] [current TOP] [previous TOP] [decay (Signal F32)]] TOP
+  (td/crossTOP :id name :inputs [current previous] :cross decay))
+
+(defn trail-of [[image Image] [decay (Signal F32)]] TOP
+  (f/with-feedback (get image :name) [previous]
+    (fade-back (get image :name) (get image :top) previous decay)))
+
+(defn trails [[images (List Image)] [decay (Signal F32)]] (List TOP)
+  (let [held (clamp decay 0.0 1.0)]
+    (map (fn [image] (trail-of image held)) images)))
+
+; 4. bank: levels scaled by 1 / max(1, sum |signal|), then their sum.
+(defn normalized [[port Port] [gain (Signal F32)]] TOP
+  (td/levelTOP :id (get port :name) :inputs [(get port :top)] :brightness1 gain))
+
+(defn bank [[ports (List Port)]] (List TOP)
+  (assert (> (count ports) 0) "bank needs at least one port"
+    (let [gain (/ 1.0 (max 1.0 (f/sum-of [p ports] (abs (get p :signal)))))
+          bank (map (fn [p] (normalized p gain)) ports)
+          mix (td/compositeTOP :inputs bank :operand "add")]
+      (concat bank [mix]))))
+
+; 5. transition: pairs images by name. The order of `right` does not matter.
+(defn named [[name Str] [images (List Image)]] Image
+  (let [found (filter (fn [x] (= (get x :name) name)) images)]
+    (assert (= (count found) 1) (str "expected exactly one right image named " name)
+      (at found 0))))
+
+(defn smoothstep [[x (Signal F32)]] (Signal F32)
+  (let [t (clamp x 0.0 1.0)]
+    (* t t (- 3.0 (* 2.0 t)))))
+
+(defn crossfade [[a Image] [b Image] [amount (Signal F32)]] TOP
+  (td/crossTOP :id (get a :name) :inputs [(get a :top) (get b :top)] :cross amount))
+
+(defn transition [[left (List Image)] [right (List Image)] [progress (Signal F32)]] (List TOP)
+  (assert (= (count left) (count right)) "transition needs the same names on both sides"
+    (let [amount (smoothstep progress)
+          fade (map (fn [a] (crossfade a (named (get a :name) right) amount)) left)]
+      fade)))
+
+; 6. mapping: a MIDI and an OSC input per included field, field by field.
+(defn midi-input [[key Str] [number Int]] CHOP
+  (td/midiinCHOP :id key :pars {:id (str number)}))
+
+(defn osc-input [[key Str] [scope Str]] CHOP
+  (td/oscinCHOP :id key :oscaddressscope scope))
+
+(defn field-inputs [[key Str] [number Int] [prefix Str]] (List CHOP)
+  (let [midi (midi-input key number)
+        osc (osc-input key (str prefix "/" key))]
+    [midi osc]))
+
+(defn mapping [[fields (List Field)] [prefix Str]] (List CHOP)
+  (let [chosen (included fields)]
+    (fold (fn [done row]
+            (concat done (field-inputs (get (get row :second) :key) (get row :first) prefix)))
+          [] (zip (range 1 (+ (count chosen) 1)) chosen))))
+
+; 7. project: a camera, a render and a window per view, joined by operator references only.
+(defn view-camera [[v View]] td/cameraCOMP
+  (td/cameraCOMP :id (get v :id) :tx (get v :x) :ty (get v :y) :tz (get v :zoom)))
+
+(defn view-render [[id Str] [camera (Ref td/cameraCOMP)] [scene (Ref td/geometryCOMP)]] td/renderTOP
+  (td/renderTOP :id id :camera camera :geometry scene))
+
+(defn view-window [[id Str] [image (Ref TOP)]] td/windowCOMP
+  (td/windowCOMP :id id :winop image))
+
+(defn view-operators [[v View] [scene (Ref td/geometryCOMP)]] (List OP)
+  (let [cam (view-camera v)
+        render (view-render (get v :id) (ref cam) scene)
+        win (view-window (get v :id) (ref render))]
+    [cam render win]))
+
+; `scene` names an existing Geometry COMP outside the managed root. Precondition: it reads nothing
+; from the operators made here. `:reads :none` states that to the compiler, which cannot check it.
+(defn project [[scene Str] [views (List View)]] (List OP)
+  (let [geometry (ref (external scene td/geometryCOMP :reads :none))]
+    (fold (fn [done v] (concat done (view-operators v geometry))) [] views)))

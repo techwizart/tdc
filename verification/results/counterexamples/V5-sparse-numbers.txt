@@ -1,0 +1,23 @@
+negative control V5-sparse-numbers: live.rs: 'let at = kept.len();' -> 'let at = i;'
+
+note: while loop: not all errors may have been reported; rerun with a higher value for --multiple-errors to find other potential errors in this function
+   --> crates/tdc-ir/src/kernel/live.rs:176:5
+    |
+176 |     while i < live.len()
+    |     ^^^^^^^^^^^^^^^^^^^^
+
+error: invariant not satisfied at end of loop body
+   --> crates/tdc-ir/src/kernel/live.rs:181:13
+    |
+181 |             forall|j: int| 0 <= j < i && #[trigger] live@[j] ==> new@[j] < kept@.len() && kept@[new@[j] as int] == j,
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: invariant not satisfied at end of loop body
+   --> crates/tdc-ir/src/kernel/live.rs:182:13
+    |
+182 | /             forall|k: int| 0 <= k < kept@.len() ==> (#[trigger] kept@[k]) < i && live@[kept@[k] as int]
+183 | |                 && new@[kept@[k] as int] == k,
+    | |_____________________________________________^
+
+error: aborting due to 2 previous errors
+

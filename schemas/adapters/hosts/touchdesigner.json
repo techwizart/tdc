@@ -1,0 +1,14 @@
+{
+  "name": "tdl-touchdesigner",
+  "kind": "tdl-host",
+  "evidence": "implemented by bridge/ of this repository; tested against a stand-in for the TouchDesigner API, live conformance pending",
+  "tools": {
+    "hello": "tdl_hello",
+    "snapshot": "tdl_snapshot",
+    "apply": "tdl_apply",
+    "status": "tdl_status",
+    "observe": "tdl_observe",
+    "layout": "tdl_layout",
+    "classes": "tdl_classes"
+  }
+}

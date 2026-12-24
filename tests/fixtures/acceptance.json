@@ -1,0 +1,304 @@
+[
+  {
+    "id": "F01",
+    "stage": "A0",
+    "case": "schema",
+    "expected": {
+      "classes": 692,
+      "fields": 20704,
+      "ParMenuWithHint": 4271
+    }
+  },
+  {
+    "id": "F02",
+    "stage": "A1",
+    "case": "CST round trip with Cyrillic comment and CRLF",
+    "expected": "byte identical"
+  },
+  {
+    "id": "F03",
+    "stage": "A4",
+    "case": "Signal used for static loop count",
+    "expected": "E221"
+  },
+  {
+    "id": "F04",
+    "stage": "A4",
+    "case": "cube uses one envelope in two dimensions and glow",
+    "expected": {
+      "lag_instances": 1
+    }
+  },
+  {
+    "id": "F05",
+    "stage": "A4",
+    "case": "cube coefficient 2.2 to 2.4 with fixed graph and compatible adapter",
+    "expected": {
+      "set_fields": 1,
+      "recreated": 0,
+      "reset": 0,
+      "id": "main/h/mul",
+      "field": "gain",
+      "mode": "constant",
+      "before": 2.2,
+      "after": 2.4
+    }
+  },
+  {
+    "id": "F06",
+    "stage": "A3",
+    "case": "new plan after acknowledged read-back",
+    "expected": {
+      "operations": 0
+    }
+  },
+  {
+    "id": "F07",
+    "stage": "A3",
+    "case": "revision advanced before apply",
+    "expected": "E710"
+  },
+  {
+    "id": "F08",
+    "stage": "A5",
+    "case": "same parameter changed on both sides",
+    "base": 0.72,
+    "source": 0.81,
+    "live": 0.6,
+    "expected": "E510"
+  },
+  {
+    "id": "F09",
+    "stage": "A5",
+    "case": "restore depth then edit template",
+    "base": 0.72,
+    "live_steps": [
+      0.3,
+      0.72
+    ],
+    "new_template": 0.249,
+    "expected": {
+      "depth": 0.249,
+      "remaining_overrides": 0
+    }
+  },
+  {
+    "id": "F10",
+    "stage": "A5",
+    "case": "pin equals base",
+    "base": 0.72,
+    "pin": 0.72,
+    "new_template": 0.249,
+    "expected": {
+      "depth": 0.72,
+      "pins": 1
+    }
+  },
+  {
+    "id": "F11",
+    "stage": "A5",
+    "case": "independent input slots",
+    "base": [
+      "a",
+      "b"
+    ],
+    "source": [
+      "c",
+      "b"
+    ],
+    "live": [
+      "a",
+      "d"
+    ],
+    "expected": [
+      "c",
+      "d"
+    ]
+  },
+  {
+    "id": "F12",
+    "stage": "A3",
+    "case": "disconnect after write, no acknowledgement",
+    "expected": "status and snapshot before retry"
+  },
+  {
+    "id": "F13",
+    "stage": "A6",
+    "case": "instantaneous cycle inside SCC with another delayed edge",
+    "expected": "E410"
+  },
+  {
+    "id": "F14",
+    "stage": "A6",
+    "case": "next=(0.5*prevB,0.5*prevA)",
+    "base": [
+      1,
+      0
+    ],
+    "expected": [
+      0,
+      0.5
+    ]
+  },
+  {
+    "id": "F15",
+    "stage": "A2",
+    "case": "native denies new raw Python expression",
+    "expected": "E610"
+  },
+  {
+    "id": "F16",
+    "stage": "A7",
+    "case": "declared GLSL uniform without supported binding contract",
+    "expected": "E621"
+  },
+  {
+    "id": "F17",
+    "stage": "A7",
+    "case": "only evaluated value of expression changed",
+    "expected": {
+      "operations": 0
+    }
+  },
+  {
+    "id": "F18",
+    "stage": "A7",
+    "case": "external Python text changed by both authors",
+    "expected": "E510"
+  },
+  {
+    "id": "F19",
+    "stage": "A8",
+    "case": "twice(lag) with macro let and caller variable shared",
+    "expected": {
+      "lag_instances": 1,
+      "captures": 0
+    }
+  },
+  {
+    "id": "F20",
+    "stage": "B1",
+    "case": "manual edit on ambiguous CSE node",
+    "expected": "E521"
+  },
+  {
+    "id": "F21",
+    "stage": "A2",
+    "case": "stage and stage_after on current profile",
+    "expected": "exact fixtures/gain.plan.json operations"
+  },
+  {
+    "id": "F22",
+    "stage": "A3",
+    "case": "same request ID and same hash after acknowledgement",
+    "expected": "cached receipt, no writes"
+  },
+  {
+    "id": "F23",
+    "stage": "A3",
+    "case": "same request ID and different hash",
+    "expected": "E711"
+  },
+  {
+    "id": "F24",
+    "stage": "A3",
+    "case": "replace scale1 with another object of same name",
+    "expected": "E712 or unsupported; block write"
+  },
+  {
+    "id": "F25",
+    "stage": "A3",
+    "case": "manual edit gain before fresh apply",
+    "expected": "E710 without mutation"
+  },
+  {
+    "id": "F26",
+    "stage": "A3",
+    "case": "partial batch or read-back mismatch after first mutation",
+    "expected": "E721; base unchanged"
+  },
+  {
+    "id": "F27",
+    "stage": "A3",
+    "case": "stale session or unconfirmed owner",
+    "expected": "E712"
+  },
+  {
+    "id": "F28",
+    "stage": "A3",
+    "case": "probe constant 0.25 with gain 2 then 3",
+    "expected": "0.5 then 0.75 in real TD"
+  },
+  {
+    "id": "F29",
+    "stage": "A4",
+    "case": "two named calls to envelope with same local key",
+    "expected": "two StateId, stable across permutation"
+  },
+  {
+    "id": "F30",
+    "stage": "A4",
+    "case": "direct or mutual defn recursion",
+    "expected": "E222"
+  },
+  {
+    "id": "F31",
+    "stage": "A4",
+    "case": "e=1 in cube",
+    "expected": "(1.55,3.2,1.55) abs error <=1e-6"
+  },
+  {
+    "id": "F32",
+    "stage": "A4",
+    "case": "lag pulse CPU only",
+    "expected": "fixtures/lag.json, abs error <=1e-6"
+  },
+  {
+    "id": "F33",
+    "stage": "A5",
+    "case": "Set(2) then release then manual edit",
+    "expected": "no stale override and no writes"
+  },
+  {
+    "id": "F34",
+    "stage": "A5",
+    "case": "source equals earlier unpinned override",
+    "expected": "remove override, no conflict"
+  },
+  {
+    "id": "F35",
+    "stage": "A7",
+    "case": "rewrite DAT with unknown consumers",
+    "expected": "E610"
+  },
+  {
+    "id": "F36",
+    "stage": "A3",
+    "case": "import into occupied root",
+    "expected": "blocked; no clear_first"
+  },
+  {
+    "id": "F37",
+    "stage": "A3",
+    "case": "unobservable runtime handle in MCP only",
+    "expected": "no unattended live mutation"
+  },
+  {
+    "id": "F38",
+    "stage": "A3",
+    "case": "ambiguous post-write timeout",
+    "expected": "unknown; no automatic retry"
+  },
+  {
+    "id": "F39",
+    "stage": "A6",
+    "case": "conflicting unordered external effects",
+    "expected": "E452"
+  },
+  {
+    "id": "F40",
+    "stage": "A4",
+    "case": "two for binders same numeric keys",
+    "expected": "unique paths; stable reorder"
+  }
+]

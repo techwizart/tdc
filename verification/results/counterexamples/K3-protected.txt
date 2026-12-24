@@ -1,0 +1,28 @@
+negative control K3-protected: merge.rs: 'if f.live == f.base && f.author == f.author_base {' -> 'if f.live == f.base {'
+
+assertion failed: r == Resolution::Protected
+
+/// Test generated for harness `k3_merge::k3_protected_pinned_and_masked` 
+///
+/// Check for `assertion`: "assertion failed: r == Resolution::Protected"
+
+#[test]
+fn kani_concrete_playback_k3_protected_pinned_and_masked_7570732138508107156() {
+    let concrete_vals: Vec<Vec<u8>> = vec![
+        // 1ul
+        vec![1, 0, 0, 0, 0, 0, 0, 0],
+        // 0ul
+        vec![0, 0, 0, 0, 0, 0, 0, 0],
+        // 0ul
+        vec![0, 0, 0, 0, 0, 0, 0, 0],
+        // 0ul
+        vec![0, 0, 0, 0, 0, 0, 0, 0],
+        // 1
+        vec![1],
+        // 1
+        vec![1],
+        // 0
+        vec![0],
+    ];
+    kani::concrete_playback_run(concrete_vals, k3_protected_pinned_and_masked);
+}

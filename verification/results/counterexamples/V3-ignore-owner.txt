@@ -1,0 +1,13 @@
+negative control V3-ignore-owner: authz.rs: 'if !t.owner_confirmed || t.owner_expected == 0' -> 'if t.owner_expected == 0'
+
+error: postcondition not satisfied
+   --> crates/tdc-ir/src/kernel/authz.rs:147:9
+    |
+147 |         r is None <==> target_ok(*t),
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ failed this postcondition
+...
+158 |     None
+    |     ---- at the end of the function body
+
+error: aborting due to 1 previous error
+

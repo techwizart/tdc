@@ -1,0 +1,16 @@
+/target/
+/.tools/
+/.tdl/
+**/.tdl/
+/TD_2025.33550/
+/out/
+/verification/results/*.log
+__pycache__/
+*.sqlite
+.env
+/verification/kani/target/
+/bundles/
+/TDL_Stage_A_*.zip
+# Personal projects and plans
+/local/
+change.json

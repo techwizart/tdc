@@ -1,0 +1,10 @@
+negative control V2-write-unchanged: edits.rs: 'if s[i].value != t[i].value {\n            let ghost old_e' -> 'if true {\n            let ghost old_e'
+
+error: invariant not satisfied at end of loop body
+   --> crates/tdc-ir/src/kernel/edits.rs:103:13
+    |
+103 |             edits_sound(s@, t@, e@),
+    |             ^^^^^^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 1 previous error
+

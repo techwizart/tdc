@@ -1,0 +1,7 @@
+negative control K2-one-direction: edits.rs: 'if s[i].value != t[i].value {\n            let ghost old_e' -> 'if s[i].value < t[i].value {\n            let ghost old_e'
+
+assertion failed: o[i].key == t[i].key && o[i].value == t[i].value
+assertion failed: o[i].key == t[i].key && o[i].value == t[i].value
+assertion failed: o[i].key == t[i].key && o[i].value == t[i].value
+
+Generated inputs skipped: the verdict took 70 s. Concrete case: regressions::decreasing_values_are_edited

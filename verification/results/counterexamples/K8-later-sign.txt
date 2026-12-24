@@ -1,0 +1,28 @@
+negative control K8-later-sign: fuse.rs: '!outer.sign && outer.fold' -> 'outer.fold'
+
+assertion failed: !ok || chain == one
+
+/// Test generated for harness `k8_fuse::k8_same_steps_same_roundings` 
+///
+/// Check for `assertion`: "assertion failed: !ok || chain == one"
+
+#[test]
+fn kani_concrete_playback_k8_same_steps_same_roundings_15792583410326688686() {
+    let concrete_vals: Vec<Vec<u8>> = vec![
+        // 1
+        vec![1],
+        // 0
+        vec![0],
+        // 1
+        vec![1],
+        // 0
+        vec![0],
+        // 1
+        vec![1],
+        // 1
+        vec![1],
+        // 1
+        vec![1],
+    ];
+    kani::concrete_playback_run(concrete_vals, k8_same_steps_same_roundings);
+}
