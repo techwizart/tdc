@@ -640,8 +640,8 @@ impl Elab<'_> {
                     us.push((
                         n.clone(),
                         match &v {
-                            V::List(items) => items.iter().map(|x| self.atom(x, u)).collect::<Res<Vec<_>>>()?,
-                            v => vec![self.atom(v, u)?],
+                            V::List(items) => items.iter().map(|x| self.pval(x, u)).collect::<Res<Vec<_>>>()?,
+                            v => vec![self.pval(v, u)?],
                         },
                     ));
                 }
@@ -704,6 +704,15 @@ impl Elab<'_> {
         Ok(())
     }
 
+    /// Value of a parameter.
+    fn pval(&mut self, v: &V, x: &Expr) -> Res<PVal> {
+        Ok(match v {
+            V::Ref(i) => PVal::Ref(*i),
+            V::Driver(d) => d.clone(),
+            v => PVal::Set(self.atom(v, x)?),
+        })
+    }
+
     fn operator(&mut self, class: &str, a: &OpArgs, e: &Expr, env: &mut Vec<V>) -> Res<V> {
         let at = &e.origin;
         let id = match &a.id {
@@ -731,11 +740,7 @@ impl Elab<'_> {
         for (k, x) in &a.params {
             let v = self.at(k.clone(), |s| s.eval(x, env))?;
             self.menu(class, k, &v, x)?;
-            let p = match v {
-                V::Ref(i) => PVal::Ref(i),
-                V::Driver(d) => d,
-                v => PVal::Set(self.atom(&v, x)?),
-            };
+            let p = self.pval(&v, x)?;
             params.push((k.clone(), p, x.origin.clone()));
         }
         let mut after = vec![];

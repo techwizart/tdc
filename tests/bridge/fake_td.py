@@ -63,7 +63,7 @@ class Par:
             d = object.__getattribute__(self, "__dict__")
             if k == "isDefault":
                 # As observed: one moved number of a group speaks for all of them.
-                group = [p.__dict__ for p in d["owner"].customPars if p.style in Page.GROUPS and p.name[:-1] == d["name"][:-1]] if d["isCustom"] and d["style"] in Page.GROUPS else [d]
+                group = [p.__dict__ for p in d["owner"]._pars.values() if p.style == d["style"] and p.name[:-1] == d["name"][:-1]] if d["style"] in Page.GROUPS else [d]
                 return all(x["_mode"] == ParMode.CONSTANT and x["_val"] == x["default"] for x in group)
             return d[{"val": "_val", "expr": "_expr", "bindExpr": "_bind", "mode": "_mode"}[k]]
         return object.__getattribute__(self, k)
@@ -71,6 +71,8 @@ class Par:
     def __setattr__(self, k, v):
         touch()
         d = self.__dict__
+        if k == "val" and self.style == "Sequence":
+            return
         if k == "val":
             if self.isOP and isinstance(v, OP):
                 v = v.name
@@ -129,6 +131,31 @@ class Par:
         self.__dict__.update(_val=self.default, _expr="", _bind="", _mode=ParMode.CONSTANT)
         self.owner._changed()
         return True
+
+
+class Sequence:
+    """As observed in build 2025.33230: only `numBlocks` changes the number of blocks. Setting the parameter does nothing."""
+
+    def __init__(self, owner, name):
+        self.owner, self.name, self._n = owner, name, 1
+
+    @property
+    def numBlocks(self):
+        return self._n
+
+    @numBlocks.setter
+    def numBlocks(self, n):
+        touch()
+        o, first = self.owner, CLASSES[self.owner.OPType]["params"]
+        rows = [(k[len(self.name) + 1:], v) for k, v in first.items() if k.startswith(self.name + "0")]
+        for i in range(self._n, n):
+            for k, v in rows:
+                o._pars["%s%d%s" % (self.name, i, k)] = Par(o, "%s%d%s" % (self.name, i, k), v)
+        for i in range(n, self._n):
+            for k, _ in rows:
+                del o._pars["%s%d%s" % (self.name, i, k)]
+        self._n = n
+        o._changed()
 
 
 class Pars:
@@ -244,7 +271,7 @@ class OP:
         self._valid, self._kids, self._wires, self.storage, self._tags = True, [], [], {}, set()
         self._text, self.nodeX, self.nodeY, self.comment = "", 0, 0, ""
         self._outer = None
-        self.isCustom, self.label, self.minInputs = bool(c.get("custom")), kind, 0
+        self.isCustom, self.label, self.minInputs = bool(c.get("custom")), kind, {"feedbackTOP": 1, "crossTOP": 2}.get(kind, 0)
         self.nodeWidth, self.nodeHeight, self.utility = 130, 90, False
         self.bypass = self.lock = self.isPrivate = False
         self.allowCooking, self.replicator, self.docked, self.customPars = True, None, [], []
@@ -257,6 +284,8 @@ class OP:
         for n, info in c["params"].items():
             self._pars[n] = Par(self, n, info)
         self.par = Pars(self)
+        self.seq = types.SimpleNamespace(**{n: Sequence(self, n) for n, i in c["params"].items() if i.get("style") == "Sequence"})
+        self.dock = None
         self.maxInputs = 9999 if kind.startswith(("merge", "composite")) else INPUTS.get(kind, 0 if self.isCOMP else 2)
 
     @property
@@ -406,9 +435,12 @@ class OP:
             [page.appendStr(k) for k in ("Titletext", "Bodytext", "Mode")]
             o._kids.append(OP("textTOP", "text1", o))
         if kind == "glslTOP":
-            d = OP("textDAT", name + "_pixel", self)
-            self._kids.append(d)
-            o.docked.append(d)
+            for own, what in (("textDAT", "_pixel"), ("infoDAT", "_info")):
+                d = OP(own, name + what, self)
+                d.dock = o
+                self._kids.append(d)
+                o.docked.append(d)
+            d.par.op = name
         if kind == "geometryCOMP":
             o._kids.append(OP("torusSOP", "torus1", o))
         if kind == "nullCOMP":
@@ -531,6 +563,8 @@ class TD(types.ModuleType):
             n = OP(o.OPType, o._name, up)
             for p in o.customPars:
                 getattr(n.appendCustomPage("x"), "append" + p.style)(p.name)
+            for s in vars(o.seq):
+                getattr(n.seq, s).numBlocks = getattr(o.seq, s).numBlocks
             for k, p in o._pars.items():
                 n._pars[k].__dict__.update({f: p.__dict__[f] for f in ("_val", "_expr", "_bind", "_mode")})
             n.storage = json.loads(json.dumps({k: v for k, v in o.storage.items() if k != "__module"}))

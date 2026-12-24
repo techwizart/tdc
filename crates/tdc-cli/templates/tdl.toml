@@ -1,0 +1,16 @@
+[project]
+id = "@ID@"
+main = "src/main.tdl"
+
+[target.stage]
+root = "/project1/@NAME@"
+@CATALOG@# Allows `tdl send` to change this component.
+mutations = true
+
+[target.stage.host]
+profile = "touchdesigner"
+url = "@URL@"
+timeout_ms = 60000
+
+[optimization]
+level = "O1"

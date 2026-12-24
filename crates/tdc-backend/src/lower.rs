@@ -788,80 +788,93 @@ impl Lower<'_> {
         if level == tdc_schema::schema::Capability::KnownSchema {
             self.note(format!("{}: only declared fields of {} are known", b.path, x.class));
         }
+        let set: Vec<&str> = x.params.iter().map(|p| p.0.as_str()).collect();
         for (k, v, at) in &x.params {
-            let need = |l: Level, what: &str| {
-                if self.policy.level >= l {
-                    Ok(())
-                } else {
-                    Err(Diagnostic::error("E610", format!("policy `{}` does not permit {what} on `{k}`", self.policy.level.name()))
-                        .at(&at.span)
-                        .path(&b.path))
-                }
-            };
-            let d = match v {
-                PVal::Set(Atom::Lit(l, o)) => {
-                    self.set(b, n, k, l, o.as_ref(), "lower.native")?;
-                    continue;
-                }
-                PVal::Set(Atom::Val(v)) => {
-                    self.signal(b, n, k, *v, at)?;
-                    continue;
-                }
-                PVal::Ref(v) => Driver::Reference { target: self.wire(*v).src },
-                PVal::KeepObserved => Driver::KeepObserved,
-                PVal::ResetToDefault => Driver::ResetToDefault,
-                PVal::TdExpr { reads, body } => {
-                    need(Level::References, "a generated expression")?;
-                    let names: BTreeMap<&str, String> =
-                        reads.iter().map(|(k, v)| (k.as_str(), self.src_name(&self.g.nodes[n].name, &self.wire(*v).src))).collect();
-                    let expr = tdc_ir::contracts::render(body, &|k| names[k].clone());
-                    if let Some(u) = self.unit_selector(&x.class, k)
-                        && !x.params.iter().any(|p| p.0 == u)
-                    {
-                        self.g.blockers.push(
-                            *Diagnostic::error("E313", format!("`{k}` depends on the unit selector `{u}`, which is not set"))
-                                .at(&at.span)
-                                .path(&b.path),
-                        );
-                    }
-                    Driver::Expression { expr, reads: reads.iter().map(|r| self.wire(r.1).src).collect(), source: "td-expr".into() }
-                }
-                PVal::PyExpr { asset, reads, .. } => {
-                    let (text, _) = self.policy.asset(asset, &at.span)?;
-                    let expr = text.trim().to_string();
-                    if expr.is_empty() || expr.contains('\n') || expr.starts_with('=') || !balanced(&expr) {
-                        return Err(Diagnostic::error("E622", format!("{asset:?} must hold exactly one Python expression")).at(&at.span));
-                    }
-                    self.note(format!("{}: dependencies of {asset:?} are declared, not proven", b.path));
-                    Driver::Expression { expr, reads: reads.iter().map(|r| self.wire(r.0).src).collect(), source: format!("asset:{asset}") }
-                }
-                PVal::Bind { target, param } => {
-                    need(Level::References, "a bind, which generates a reference,")?;
-                    let target = self.wire(*target).src;
-                    if target == b.path && param == k {
-                        return Err(Diagnostic::error("E410", format!("`{k}` is bound to itself")).at(&at.span));
-                    }
-                    Driver::Bind { target, param: param.clone() }
-                }
-                PVal::Pulse => {
-                    self.g.pulses.push((b.path.clone(), k.clone()));
-                    continue;
-                }
-            };
-            self.g.nodes[n].params.insert(k.clone(), d);
-            self.origin(b, &b.path, Some(format!("par.{k}")), at, "lower.native");
+            self.drive(b, n, &x.class, k, v, at, &set)?;
         }
+        Ok(())
+    }
+
+    /// Writes one parameter of a node. `set` names all parameters that the program gives to this node.
+    #[allow(clippy::too_many_arguments)]
+    fn drive(&mut self, b: &Binding, n: usize, class: &str, k: &str, v: &PVal, at: &tdc_syntax::syntax::Origin, set: &[&str]) -> Res<()> {
+        let need = |l: Level, what: &str| {
+            if self.policy.level >= l {
+                Ok(())
+            } else {
+                Err(Diagnostic::error("E610", format!("policy `{}` does not permit {what} on `{k}`", self.policy.level.name()))
+                    .at(&at.span)
+                    .path(&b.path))
+            }
+        };
+        let d = match v {
+            PVal::Set(Atom::Lit(l, o)) => {
+                self.set(b, n, k, l, o.as_ref(), "lower.native")?;
+                return Ok(());
+            }
+            PVal::Set(Atom::Val(v)) => {
+                self.signal(b, n, k, *v, at)?;
+                return Ok(());
+            }
+            PVal::Ref(v) => Driver::Reference { target: self.wire(*v).src },
+            PVal::KeepObserved => Driver::KeepObserved,
+            PVal::ResetToDefault => Driver::ResetToDefault,
+            PVal::TdExpr { reads, body } => {
+                need(Level::References, "a generated expression")?;
+                let names: BTreeMap<&str, String> =
+                    reads.iter().map(|(k, v)| (k.as_str(), self.src_name(&self.g.nodes[n].name, &self.wire(*v).src))).collect();
+                let expr = tdc_ir::contracts::render(body, &|k| names[k].clone());
+                if let Some(u) = self.unit_selector(class, k)
+                    && !set.contains(&u.as_str())
+                {
+                    self.g.blockers.push(
+                        *Diagnostic::error("E313", format!("`{k}` depends on the unit selector `{u}`, which is not set"))
+                            .at(&at.span)
+                            .path(&b.path),
+                    );
+                }
+                Driver::Expression { expr, reads: reads.iter().map(|r| self.wire(r.1).src).collect(), source: "td-expr".into() }
+            }
+            PVal::PyExpr { asset, reads, .. } => {
+                let (text, _) = self.policy.asset(asset, &at.span)?;
+                let expr = text.trim().to_string();
+                if expr.is_empty() || expr.contains('\n') || expr.starts_with('=') || !balanced(&expr) {
+                    return Err(Diagnostic::error("E622", format!("{asset:?} must hold exactly one Python expression")).at(&at.span));
+                }
+                self.note(format!("{}: dependencies of {asset:?} are declared, not proven", b.path));
+                Driver::Expression { expr, reads: reads.iter().map(|r| self.wire(r.0).src).collect(), source: format!("asset:{asset}") }
+            }
+            PVal::Bind { target, param } => {
+                need(Level::References, "a bind, which generates a reference,")?;
+                let target = self.wire(*target).src;
+                if target == b.path && param == k {
+                    return Err(Diagnostic::error("E410", format!("`{k}` is bound to itself")).at(&at.span));
+                }
+                Driver::Bind { target, param: param.clone() }
+            }
+            PVal::Pulse => {
+                self.g.pulses.push((b.path.clone(), k.into()));
+                return Ok(());
+            }
+        };
+        self.g.nodes[n].params.insert(k.into(), d);
+        self.origin(b, &b.path, Some(format!("par.{k}")), at, "lower.native");
         Ok(())
     }
 
     /// Unit menu that accompanies a parameter, by the naming rule of its declared group.
     fn unit_selector(&self, class: &str, param: &str) -> Option<String> {
         let c = &self.t.catalog.classes[class];
-        let g = c.params.get(param)?.group.as_ref()?;
+        let g = c.params.get(param)?.group.clone()?;
+        // A later block of a sequence has a unit menu of its own.
+        let g = match c.params.block(param) {
+            Some(b) => g.replacen(&format!("{}0", b.sequence), &format!("{}{}", b.sequence, b.index), 1),
+            None => g,
+        };
         Some(format!("{g}unit")).filter(|u| c.params.contains_key(u))
     }
 
-    fn foreign(&mut self, b: &Binding, contract: &str, inputs: &[tdc_ir::ir::PortRef], uniforms: &[(String, Vec<Atom>)]) -> Res<()> {
+    fn foreign(&mut self, b: &Binding, contract: &str, inputs: &[tdc_ir::ir::PortRef], uniforms: &[(String, Vec<PVal>)]) -> Res<()> {
         let e = self.p.externs[contract].clone();
         let Some(kind) = self.t.adapters.foreign.get(&e.kind).cloned() else {
             return Err(self.unsupported(b, &format!("foreign kind `{}`", e.kind)));
@@ -916,8 +929,8 @@ impl Lower<'_> {
             self.derived(b, n, &at(&rule.name_param), json!(name), "lower.foreign.uniform");
             for (a, p) in parts.iter().zip(&rule.value_params) {
                 match a {
-                    Atom::Lit(l, o) => self.set(b, n, &at(p), l, o.as_ref(), "lower.foreign.uniform")?,
-                    Atom::Val(v) => self.signal(b, n, &at(p), *v, &b.origin.clone())?,
+                    PVal::Set(Atom::Lit(l, o)) => self.set(b, n, &at(p), l, o.as_ref(), "lower.foreign.uniform")?,
+                    a => self.drive(b, n, &e.operator, &at(p), a, &b.origin.clone(), &[])?,
                 }
             }
             self.note(format!("{}: uniform `{name}` uses {}", b.path, rule.evidence));

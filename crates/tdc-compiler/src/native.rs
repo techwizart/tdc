@@ -49,6 +49,10 @@ impl Checker<'_> {
             if params.iter().any(|x| x.0 == k) {
                 return Err(at.error("E202", format!("parameter `{k}` has two writers")));
             }
+            if p.ty == tdc_schema::schema::Params::SEQUENCE {
+                let m = format!("`{k}` counts the numbered blocks of {class}, which is done for you; write the blocks, such as `:{k}1...`");
+                self.warnings.push(*at.locate(Diagnostic::warning("W312", m)));
+            }
             params.push((k.to_string(), self.parameter(class, k, p, v)?));
         }
         let args = OpArgs { id, inputs, params, after, resource };
@@ -80,7 +84,7 @@ impl Checker<'_> {
         self.want(s, &Ty::List(Box::new(any)))
     }
 
-    fn parameter(&mut self, class: &str, name: &str, p: &Param, v: &Syn) -> Res<Expr> {
+    pub(crate) fn parameter(&mut self, class: &str, name: &str, p: &Param, v: &Syn) -> Res<Expr> {
         let cat = &self.target.catalog;
         let kind = cat.kind(p);
         let hint = match &kind {
@@ -95,11 +99,14 @@ impl Checker<'_> {
             t => t.clone(),
         };
         let t = scalar(&e.ty);
+        // The host calculates a live value and turns it into the number that the parameter takes.
+        let live = matches!(&e.ty, Ty::Driver(_));
         let any_driver = matches!(&e.ty, Ty::Driver(t) if **t == Ty::Opaque("any".into()));
         let ok = any_driver
             || match &kind {
                 ParKind::Float => match &t {
                     Ty::F32 | Ty::F64 => true,
+                    Ty::Int => live,
                     Ty::Unit(d) => {
                         let known = self.target.adapters.classes.get(class).and_then(|c| c.units.get(name));
                         if known.map(String::as_str) != Some(d.name()) {
@@ -113,7 +120,7 @@ impl Checker<'_> {
                     }
                     _ => false,
                 },
-                ParKind::Int => t == Ty::Int,
+                ParKind::Int => t == Ty::Int || live && t == Ty::Bool,
                 ParKind::Bool => t == Ty::Bool,
                 ParKind::Str => t == Ty::Str,
                 ParKind::Menu => matches!(t, Ty::Str | Ty::Kw) || t == Ty::Menu(class.into(), name.into()),

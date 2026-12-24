@@ -5,7 +5,7 @@ usage: from_install.py INSTALL_DIR --build 2025.33230 [--platform Windows] [--ou
 
 INSTALL_DIR is the folder of the installation, for example C:\\Program Files\\Derivative\\TouchDesigner, or a copy of it that holds at
 least bin/lib/tdi, Config/TDParameterHelp.json and the folder with the offline help. The result, catalog-N.json and adapters-N.json, goes
-to `local/` by default, where scripts/new-project.sh finds it.
+to `local/` by default, where `tdl new` finds it.
 """
 import argparse, json, os, pathlib, re, shutil, subprocess, sys, tempfile
 

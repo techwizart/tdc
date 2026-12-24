@@ -573,12 +573,15 @@ pub fn merge(base: &Base, author: &Graph, live: &Snapshot, decisions: &Decisions
         let defaults = b.get("defaults_observed") == Some(&json!(true));
         let in_base = |k: &str| b.get(k).cloned().or_else(|| (k.starts_with("par.") && defaults).then(crate::plan::default_value));
         // The operator belongs to the compiler, so a parameter that it set once and does not need now goes back.
-        // Left alone, the old value would still take part in the result.
+        // Left alone, the old value would still take part in the result. So would a later block of a numbered list, such as one more channel.
         let mut returned = BTreeSet::new();
-        if author.generated.contains(id) {
+        let class = t.catalog.classes.get(&program.nodes[at].class);
+        let later = |k: &str| class.is_some_and(|c| k.strip_prefix("par.").is_some_and(|p| c.params.block(p).is_some()));
+        let all = author.generated.contains(id);
+        {
             // The same holds for a manual value of such a parameter: it stays a visible override.
             let manual: Vec<String> = m.previous.fields.get(id).into_iter().flat_map(BTreeMap::keys).cloned().collect();
-            for k in was.into_iter().flat_map(Fields::keys).chain(&manual).filter(|k| k.starts_with("par.")) {
+            for k in was.into_iter().flat_map(Fields::keys).chain(&manual).filter(|k| k.starts_with("par.") && (all || later(k))) {
                 if !want.contains_key(k) {
                     want.insert(k.clone(), crate::plan::default_value());
                     returned.insert(k.clone());

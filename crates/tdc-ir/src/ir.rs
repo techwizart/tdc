@@ -62,7 +62,7 @@ pub enum Rhs {
     Foreign {
         contract: String,
         inputs: Vec<PortRef>,
-        uniforms: Vec<(String, Vec<Atom>)>,
+        uniforms: Vec<(String, Vec<PVal>)>,
     },
     /// Bounded in-tick loop with block arguments, condition, carry and yield.
     Region {
@@ -166,6 +166,19 @@ impl Slot<'_> {
 
 pub type Visitor<'a> = dyn FnMut(UseKind, Slot<'_>) + 'a;
 
+impl PVal {
+    pub fn visit(&mut self, f: &mut Visitor) {
+        use UseKind::*;
+        match self {
+            PVal::Set(a) => f(Driver, Slot::Atom(a)),
+            PVal::Ref(v) | PVal::Bind { target: v, .. } => f(Operator, Slot::Id(v)),
+            PVal::TdExpr { reads, .. } => reads.iter_mut().for_each(|r| f(Operator, Slot::Id(&mut r.1))),
+            PVal::PyExpr { reads, .. } => reads.iter_mut().for_each(|r| f(Operator, Slot::Id(&mut r.0))),
+            PVal::KeepObserved | PVal::ResetToDefault | PVal::Pulse => {}
+        }
+    }
+}
+
 impl Rhs {
     /// Visits every use of a value, loop bodies included. Definitions are not uses.
     pub fn visit(&mut self, f: &mut Visitor) {
@@ -176,19 +189,11 @@ impl Rhs {
             Rhs::Native(n) => {
                 n.inputs.iter_mut().flatten().for_each(|p| f(Wire, Slot::Port(p)));
                 n.after.iter_mut().for_each(|v| f(Operator, Slot::Id(v)));
-                for (_, p, _) in &mut n.params {
-                    match p {
-                        PVal::Set(a) => f(Driver, Slot::Atom(a)),
-                        PVal::Ref(v) | PVal::Bind { target: v, .. } => f(Operator, Slot::Id(v)),
-                        PVal::TdExpr { reads, .. } => reads.iter_mut().for_each(|r| f(Operator, Slot::Id(&mut r.1))),
-                        PVal::PyExpr { reads, .. } => reads.iter_mut().for_each(|r| f(Operator, Slot::Id(&mut r.0))),
-                        PVal::KeepObserved | PVal::ResetToDefault | PVal::Pulse => {}
-                    }
-                }
+                n.params.iter_mut().for_each(|p| p.1.visit(f));
             }
             Rhs::Foreign { inputs, uniforms, .. } => {
                 inputs.iter_mut().for_each(|p| f(Wire, Slot::Port(p)));
-                uniforms.iter_mut().flat_map(|u| &mut u.1).for_each(|a| f(Driver, Slot::Atom(a)));
+                uniforms.iter_mut().flat_map(|u| &mut u.1).for_each(|p| p.visit(f));
             }
             Rhs::Region { init, body, cond, yields, .. } => {
                 init.iter_mut().chain(cond).chain(yields).for_each(|a| f(Operand, Slot::Atom(a)));
@@ -314,7 +319,7 @@ impl Program {
             Rhs::Foreign { contract, inputs, uniforms } => json!({
                 "foreign": contract,
                 "inputs": inputs.iter().map(port).collect::<Vec<_>>(),
-                "uniforms": uniforms.iter().map(|(k, v)| json!([k, v.iter().map(at).collect::<Vec<_>>()])).collect::<Vec<_>>(),
+                "uniforms": uniforms.iter().map(|(k, v)| json!([k, v.iter().map(|x| if let PVal::Set(a) = x { at(a) } else { self.pval(x) }).collect::<Vec<_>>()])).collect::<Vec<_>>(),
             }),
             Rhs::Region { max, init, params, body, cond, yields } => json!({
                 "region": {"max": max, "init": init.iter().map(at).collect::<Vec<_>>(), "params": params.iter().map(|p| self.path(*p)).collect::<Vec<_>>(),

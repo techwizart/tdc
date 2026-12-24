@@ -90,6 +90,9 @@ pub struct Caps {
     /// Wires them through their connectors.
     #[serde(default)]
     pub component_wires: bool,
+    /// Later blocks of numbered parameters, such as `const1value`.
+    #[serde(default)]
+    pub blocks: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]

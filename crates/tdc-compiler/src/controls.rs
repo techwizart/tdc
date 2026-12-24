@@ -157,6 +157,9 @@ fn form_of(c: &mut Checker, s: &Syn, before: &[Control]) -> Res<Form> {
                 let k = before.iter().rev().find(|k| k.binder == n.text && matches!(k.kind, "toggle" | "momentary"));
                 Json::from(k.ok_or_else(|| v.error("E211", "`:enable` names a toggle that stands before this control"))?.name.clone())
             }
+            ("page" | "header", _) => {
+                return Err(at.error("E211", format!("`:{k} \"Text\"` stands between the controls, in front of those it is for, not inside one")));
+            }
             _ => return Err(at.error("E211", "options are :label \"text\" :help \"text\" :line true :locked true :enable a-toggle, and for numbers :clamp false; :min and :max where a control has several numbers")),
         };
         options.push((k.to_string(), value));

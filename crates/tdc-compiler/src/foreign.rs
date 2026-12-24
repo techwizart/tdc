@@ -133,8 +133,7 @@ pub(crate) fn check_call(c: &mut Checker, s: &Syn, id: &Gid, args: &[Syn]) -> Re
         if *k == "id" {
             key = Some(Box::new(c.want_static(v, &Ty::Str, "an operator id")?));
         } else if let Some((n, t)) = e.uniforms.iter().find(|u| u.0 == *k) {
-            let t = if matches!(t, Ty::F32) { Ty::sig(Ty::F32) } else { t.clone() };
-            uniforms.push((n.clone(), c.want(v, &t)?));
+            uniforms.push((n.clone(), uniform(c, v, t)?));
         } else {
             return Err(ks.error("E211", format!("`{id}` has no uniform `:{k}`")));
         }
@@ -144,6 +143,23 @@ pub(crate) fn check_call(c: &mut Checker, s: &Syn, id: &Gid, args: &[Syn]) -> Re
     }
     let t = e.outputs[0].clone();
     Ok(c.expr(s, Kind::Foreign(id.clone(), inputs, key, uniforms), t))
+}
+
+/// A uniform is a parameter of the host, so it takes what a parameter takes: a number, a signal, a control or a `td-expr`.
+fn uniform(c: &mut Checker, v: &Syn, t: &Ty) -> Res<Expr> {
+    if let (Ty::Vec(n, x), Node::Vector(items)) = (t, &v.node)
+        && items.len() == *n as usize
+    {
+        let items = items.iter().map(|i| uniform(c, i, x)).collect::<Res<Vec<_>>>()?;
+        return Ok(c.expr(v, Kind::List(items), t.clone()));
+    }
+    let e = c.infer(v, Some(t))?;
+    let number = |t: &Ty| matches!(t, Ty::F32 | Ty::Int | Ty::Bool);
+    if matches!(t, Ty::F32 | Ty::Int) && matches!(&e.ty, Ty::Driver(x) if number(x)) {
+        return Ok(e);
+    }
+    let t = if matches!(t, Ty::F32) { Ty::sig(Ty::F32) } else { t.clone() };
+    c.coerce(e, &t, v)
 }
 
 pub(crate) fn check_driver(c: &mut Checker, s: &Syn, items: &[Syn]) -> Res<Expr> {
