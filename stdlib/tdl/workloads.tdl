@@ -47,7 +47,7 @@
   (td/crossTOP :id name :inputs [current previous] :cross decay))
 
 (defn trail-of [[image Image] [decay (Signal F32)]] TOP
-  (f/with-feedback (get image :name) [previous]
+  (f/with-feedback (get image :name) (get image :top) [previous]
     (fade-back (get image :name) (get image :top) previous decay)))
 
 (defn trails [[images (List Image)] [decay (Signal F32)]] (List TOP)

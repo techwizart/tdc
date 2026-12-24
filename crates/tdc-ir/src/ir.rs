@@ -27,11 +27,23 @@ pub struct PortRef {
 pub enum PVal {
     Set(Atom),
     Ref(VId),
+    /// Several operators in one parameter, in order.
+    Refs(Vec<VId>),
     KeepObserved,
     ResetToDefault,
-    TdExpr { reads: Vec<(String, VId)>, body: PyAst },
-    PyExpr { asset: String, reads: Vec<(VId, String)>, reason: String },
-    Bind { target: VId, param: String },
+    TdExpr {
+        reads: Vec<(String, VId)>,
+        body: PyAst,
+    },
+    PyExpr {
+        asset: String,
+        reads: Vec<(VId, String)>,
+        reason: String,
+    },
+    Bind {
+        target: VId,
+        param: String,
+    },
     Pulse,
 }
 
@@ -172,6 +184,7 @@ impl PVal {
         match self {
             PVal::Set(a) => f(Driver, Slot::Atom(a)),
             PVal::Ref(v) | PVal::Bind { target: v, .. } => f(Operator, Slot::Id(v)),
+            PVal::Refs(v) => v.iter_mut().for_each(|v| f(Operator, Slot::Id(v))),
             PVal::TdExpr { reads, .. } => reads.iter_mut().for_each(|r| f(Operator, Slot::Id(&mut r.1))),
             PVal::PyExpr { reads, .. } => reads.iter_mut().for_each(|r| f(Operator, Slot::Id(&mut r.0))),
             PVal::KeepObserved | PVal::ResetToDefault | PVal::Pulse => {}
@@ -337,6 +350,7 @@ impl Program {
         match v {
             PVal::Set(a) => json!({"set": atom(self, a)}),
             PVal::Ref(v) => json!({"op": self.path(*v)}),
+            PVal::Refs(v) => json!({"ops": v.iter().map(|v| self.path(*v)).collect::<Vec<_>>()}),
             PVal::KeepObserved => json!("keep-observed"),
             PVal::ResetToDefault => json!("reset-to-default"),
             PVal::TdExpr { reads, body } => {

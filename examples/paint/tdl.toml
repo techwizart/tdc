@@ -1,0 +1,16 @@
+# A panel to draw on, with a scene behind the drawing. Set `url` to the address of your bridge. Setup: docs/BRIDGE.md
+[project]
+id = "b2f4e6a1-3c5d-4e7f-9a1b-6d8c0e2f4a63"
+main = "src/main.tdl"
+
+[target.stage]
+root = "/project1/paint"
+catalog = "2025.33550-windows"
+adapters = "stage-a"
+# Permits writes from this side. The bridge has its own switch, and both must be on.
+mutations = true
+
+[target.stage.host]
+profile = "touchdesigner"
+url = "http://192.168.1.100:9876/mcp"
+timeout_ms = 10000

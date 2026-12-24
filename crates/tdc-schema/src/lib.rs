@@ -3,5 +3,6 @@
 pub mod canon;
 pub mod custom;
 pub mod registry;
+pub mod resolve;
 pub mod rules;
 pub mod schema;

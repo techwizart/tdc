@@ -397,3 +397,44 @@ pub fn line_col(text: &str, offset: usize) -> (usize, usize) {
     let col = before.rsplit('\n').next().unwrap_or("").chars().count() + 1;
     (line, col)
 }
+
+/// Parts of `(component :class CLASS :tx 0.0 [name control ...] body)`. Everything before the body may be left out.
+pub struct ComponentForm<'s> {
+    /// Name, keyword and value.
+    pub options: Vec<(&'s str, &'s Syn, &'s Syn)>,
+    pub controls: Option<&'s Syn>,
+    pub body: &'s Syn,
+}
+
+impl<'s> ComponentForm<'s> {
+    pub fn read(s: &'s Syn) -> Res<ComponentForm<'s>> {
+        let shape =
+            "expected `(component body)`, before the body optionally `:class CLASS`, `:PARAMETER value ...` and `[name control ...]`";
+        let Some((body, mut rest)) = s.list().and_then(|v| v.get(1..)).and_then(<[Syn]>::split_last) else {
+            return Err(s.error("E211", shape));
+        };
+        let mut f = ComponentForm { options: vec![], controls: None, body };
+        while let Some(x) = rest.first() {
+            if let Some(k) = x.kw() {
+                let Some(v) = rest.get(1) else {
+                    return Err(x.error("E211", format!("`:{k}` has no value, or the component has no body")));
+                };
+                if f.options.iter().any(|o| o.0 == k) {
+                    return Err(x.error("E202", format!("`:{k}` is given twice")));
+                }
+                f.options.push((k, x, v));
+                rest = &rest[2..];
+            } else if f.controls.is_none() && x.vector().is_some() {
+                f.controls = Some(x);
+                rest = &rest[1..];
+            } else {
+                return Err(x.error("E211", shape));
+            }
+        }
+        Ok(f)
+    }
+
+    pub fn option(&self, name: &str) -> Option<&'s Syn> {
+        self.options.iter().find(|o| o.0 == name).map(|o| o.2)
+    }
+}

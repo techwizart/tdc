@@ -110,6 +110,7 @@ too small fails the run. No assumption limits values except those listed.
 | K7 | A literal treated as neutral, or an outer clamp treated as redundant, leaves the other operand unchanged; the unary rules of the optimizer hold | every F32, F64 and i64 bit pattern; ordered F32 clamp bounds |
 | K8 | A combined operator applies the same steps and rounds at the same places as two operators; for one linear step every refusal is necessary; `k-x` is `-x+k`; one sum does not depend on the precision | up to 3 linear steps, unwind 8; all F32 pairs that make no NaN. The rounding of the operator is a measurement, not a theorem. Products are tested only |
 | K9 | The two passes of the cook model give what the documented recursion gives; two passes in a row with open facts cover every outcome | 3 operators, all acyclic graphs, unwind 5 |
+| K10 | Whatever the facts are: a parameter that a person made is never removed or made again, no value and no reader is lost without an approval, and a wanted control exists afterwards or the change is refused. What TouchDesigner put into a component goes only when the component is new in the same step, or untouched, unused and approved | every combination of facts; no loops |
 
 Covers in each harness show that accepted, rejected, conflicting and writing paths are reachable. K4
 reaches every outcome and every denial reason. K7 is the only result for `identity.rs`: Verus has no floating-point semantics. Its
@@ -165,6 +166,7 @@ strongly connected component; deny every request; accept equal ranks; skip the f
 | V5 dense, ordered, one-to-one identifiers | `renumber` |
 | K8 same steps, same roundings | `k8_same_steps_same_roundings`, `k8_a_constant_minus_a_value`, `k8_one_sum_in_double` |
 | K9 passes and recursion agree; ranges hold | `k9_passes_follow_the_documented_recursion`, `k9_two_passes_cover_what_can_happen` |
+| K10 ownership of custom parameters and of first contents | `k10_nothing_of_a_person_is_lost_without_a_yes`, `k10_only_untouched_gifts_of_the_host_go` |
 | V6 equal, stable, complete representatives; ambiguous edits | `share`, `best_is_unique`, `ambiguous_edit` |
 | V7 exact passes, covering ranges | `demand`, `pass`, `left`, `demand_covers`, `pass_covers` |
 

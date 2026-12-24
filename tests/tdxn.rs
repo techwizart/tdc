@@ -179,7 +179,12 @@ fn meaning(d: &Value) -> Value {
     for k in ["version", "generator", "format"] {
         d.as_object_mut().unwrap().remove(k);
     }
-    for op in d["operators"].as_array_mut().unwrap() {
+    plain(&mut d["operators"], &defaults);
+    d
+}
+
+fn plain(ops: &mut Value, defaults: &Value) {
+    for op in ops.as_array_mut().unwrap() {
         let class = op["type"].as_str().unwrap().to_string();
         let op = op.as_object_mut().unwrap();
         let mut params = Map::new();
@@ -208,8 +213,10 @@ fn meaning(d: &Value) -> Value {
         if let Some(p) = op.get_mut("position") {
             *p = p.as_array().unwrap().iter().map(|x| json!(x.as_f64())).collect();
         }
+        if let Some(c) = op.get_mut("children") {
+            plain(c, defaults);
+        }
     }
-    d
 }
 
 fn rich() -> Value {
@@ -261,9 +268,12 @@ fn reading_interprets_known_parts_and_preserves_the_rest() {
     assert_eq!(o("table1").content, None);
     assert_eq!(o("table1").opaque["tdxn"]["dat_content"], json!([["a", "b"], ["1", "2"]]));
     assert_eq!(o("math2").opaque["tdxn"]["color"], json!([0, 0.5, 1]));
-    for k in ["custom_pars", "storage", "startup_storage", "children", "annotations", "flags"] {
+    for k in ["custom_pars", "storage", "startup_storage", "annotations", "flags"] {
         assert_eq!(o("ctl").opaque["tdxn"][k], d["operators"][1][k], "{k}");
     }
+    // A component is read with its network.
+    assert_eq!((o("ctl").opaque["tdxn"].get("children"), o("ctl").logical_id.as_deref()), (None, Some("main/ctl/@")));
+    assert_eq!((&o("ctl/deep").params["npasses"], o("ctl/deep").logical_id.as_deref()), (&constant(json!(2)), Some("main/ctl/@/deep")));
     assert_eq!(o("null1").opaque["tdxn"]["flags"], json!({"bypass": true}));
     for k in ["annotations", "par_templates", "custom_pars", "storage", "options"] {
         assert_eq!(s.opaque["tdxn"][k], d[k], "{k}");
@@ -276,9 +286,10 @@ fn reading_interprets_known_parts_and_preserves_the_rest() {
 #[test]
 fn documents_survive_reading_and_the_second_round_is_a_fixed_point() {
     for d in [rich(), fixture("stage.json"), doc(json!([])), with(rich(), "format", json!("tdn"))] {
-        let one = ok(tdxn::document(&parsed(&d), "round"));
+        let document = |s: &Snapshot| ok(tdxn::export(s, "round", Some(target())));
+        let one = document(&parsed(&d));
         assert_eq!(meaning(&one), meaning(&d));
-        let two = ok(tdxn::document(&parsed(&one), "round"));
+        let two = document(&parsed(&one));
         assert_eq!(two, one);
         assert_eq!(parsed(&one).revision(), parsed(&two).revision());
         assert_eq!(ok(tdxn::parse(&tdxn::yaml(&one))), one);
@@ -341,7 +352,7 @@ fn malformed_input_is_an_error_and_never_a_panic() {
             *d.pointer_mut(p).unwrap() = bad;
             let _ = tdxn::check(&d, target());
             if let Ok(s) = tdxn::read(&d, "main", target()) {
-                let _ = tdxn::document(&s, "t");
+                let _ = tdxn::export(&s, "t", Some(target()));
                 let i = ok(import(&s, "m", "main", target()));
                 assert_eq!(ok(reexport(&i.overlay)), s, "{p}");
             }
@@ -397,11 +408,10 @@ fn accept(s: &Snapshot) -> (Imported, Graph) {
     }))
     .graph;
     let mut live = s.clone();
-    if !s.synthetic_identity {
-        // Adoption is a separate decision. The preview assumes that it has already happened.
-        live.synthetic_identity = true;
-        tdxn::assume_identity(&mut live, &g);
-    }
+    // Adoption is a separate decision. The preview assumes that it has already happened.
+    live.synthetic_identity = true;
+    tdxn::assume_identity(&mut live, &g);
+    let g = tdl::sync::steady(&g, None, &live);
     let none = BTreeSet::new();
     let p = ok(build(&Request { graph: &g, live: &live, target: target(), deletes: &none, approvals: &none }));
     assert!(p.operations.is_empty(), "{:?}\n{}", p.operations, i.source);
@@ -587,7 +597,9 @@ fn references_name_siblings_or_external_operators() {
     ] {
         assert!(i.source.contains(part), "{part}\n{}", i.source);
     }
-    reported(&i, "r.geometry: ", "pattern");
+    // A list is read operator by operator; nobody knows what these two are.
+    reported(&i, "r.geometry: ", "declared type");
+    reported(&i, "sel.chops: ", "relative path");
     reported(&i, "r.lights: ", "declared type");
     reported(&i, "n: ", "requires 1 wire");
 }
@@ -699,16 +711,17 @@ fn unknown_and_opaque_data_stays_in_the_overlay() {
     let mut s = parsed(&rich());
     s.complete = false;
     let (i, g) = accept(&s);
-    assert!(g.node("main/odd").is_none() && g.node("main/src").is_some() && g.node("main/ctl").is_some());
+    assert!(g.node("main/odd").is_none() && g.node("main/src").is_some() && g.node("main/ctl/@").is_some());
     for (prefix, text) in [
         ("the snapshot is partial", ""),
         ("network data `annotations`", ""),
         ("odd: ", "not in the catalog"),
-        // Component outputs carry other families, which the compiler cannot describe yet.
-        ("math1: ", "joins COMP to CHOP"),
+        // No Out operator stands behind this connector.
+        ("math1: ", "reads a connector of ctl that has nothing behind it"),
         ("math2: ", "requires 1 wire"),
         ("null1: ", "reads math2, which stays in the overlay"),
-        ("ctl: `children`", ""),
+        // The component itself is in the program, although nothing in it is.
+        ("ctl/deep: ", "requires 1 wire"),
         ("ctl: `storage`", ""),
         ("ctl: `custom_pars`", ""),
         ("null1: `flags`", ""),
@@ -758,7 +771,12 @@ fn invalid_requests_are_errors() {
     assert!(accept(&s).0.report.iter().any(|l| l.contains("the program is empty")));
 }
 
-const CLASSES: [&str; 12] = [
+const CLASSES: [&str; 17] = [
+    "baseCOMP",
+    "geometryCOMP",
+    "inCHOP",
+    "outCHOP",
+    "inTOP",
     "constantCHOP",
     "noiseCHOP",
     "mathCHOP",
@@ -774,11 +792,14 @@ const CLASSES: [&str; 12] = [
 ];
 const NAMES: [&str; 9] = ["a", "b", "ref", "let", "n1", "true", "c_2", "port", "Z"];
 
-fn a_name() -> impl Strategy<Value = String> {
-    prop_oneof![8 => prop::sample::select(&NAMES[..]).prop_map(String::from), 1 => Just("/project1/far".to_string()), 1 => Just(format!("{ROOT}/a")), 1 => Just("x y*".to_string())]
+/// A name as an operator in the network `home` may hold it, mostly one from there.
+fn a_name(home: &'static str) -> impl Strategy<Value = String> {
+    let near = prop::sample::select(&NAMES[..]).prop_map(move |n| if home.is_empty() { n.to_string() } else { format!("{home}/{n}") });
+    let border = prop::sample::select(vec!["box/a", "box", "in", "box/in_a", "box/box"]).prop_map(String::from);
+    prop_oneof![8 => near, 1 => border, 1 => Just("/project1/far".to_string()), 1 => Just(format!("{ROOT}/a")), 1 => Just("x y*".to_string())]
 }
 
-fn a_driver(kind: ParKind) -> BoxedStrategy<Value> {
+fn a_driver(kind: ParKind, home: &'static str) -> BoxedStrategy<Value> {
     let value = match kind {
         ParKind::Float => prop_oneof![
             (-4i32..4).prop_map(|x| json!(x as f64 / 4.0)),
@@ -788,7 +809,7 @@ fn a_driver(kind: ParKind) -> BoxedStrategy<Value> {
         .boxed(),
         ParKind::Int => prop_oneof![any::<i64>().prop_map(|x| json!(x)), Just(json!(0.5))].boxed(),
         ParKind::Bool => prop_oneof![any::<bool>().prop_map(|x| json!(x)), (0..2).prop_map(|x| json!(x))].boxed(),
-        ParKind::Ref(_) => a_name().prop_map(|x| json!(x)).boxed(),
+        ParKind::Ref(_) => a_name(home).prop_map(|x| json!(x)).boxed(),
         _ => prop_oneof![".*", "[=~]?[a-z*]{0,4}"].prop_map(|x| json!(x)).boxed(),
     };
     let code =
@@ -796,29 +817,68 @@ fn a_driver(kind: ParKind) -> BoxedStrategy<Value> {
     prop_oneof![8 => value.prop_map(|v| json!({"mode": "constant", "value": v})), 1 => code].boxed()
 }
 
-fn an_object(name: &'static str) -> impl Strategy<Value = Object> {
-    let params = |class: &'static str| {
+/// What a host may say about a component: controls in good order, some that no program makes, and text that is no list at all.
+fn some_controls() -> impl Strategy<Value = Option<&'static str>> {
+    prop::sample::select(vec![
+        None,
+        None,
+        Some("[{\"default\":0.5,\"kind\":\"float\",\"label\":\"Speed\",\"max\":2.0,\"min\":0.0,\"name\":\"Speed\"}]"),
+        Some(
+            "[{\"default\":true,\"kind\":\"toggle\",\"label\":\"a\",\"name\":\"A\",\"page\":\"Look\"},{\"kind\":\"pulse\",\"label\":\"Ref\",\"name\":\"Ref\",\"page\":\"Look\"}]",
+        ),
+        Some("[{\"kind\":\"changed\",\"label\":\"Speed\",\"name\":\"Speed\"}]"),
+        Some("nonsense"),
+    ])
+}
+
+fn some_flags() -> impl Strategy<Value = BTreeMap<String, bool>> {
+    let one = (prop::sample::select(vec!["bypass", "lock", "viewer", "render", "display", "allowCooking"]), any::<bool>());
+    prop::collection::vec(one, 0..3).prop_map(|v| v.into_iter().map(|(k, b)| (k.to_string(), b)).collect())
+}
+
+fn an_object(home: &'static str, own: &'static str) -> impl Strategy<Value = Object> {
+    let name = if home.is_empty() { own.to_string() } else { format!("{home}/{own}") };
+    let params = move |class: &'static str| {
         let all = target().catalog.classes[class].params.iter().map(|(k, p)| (k.clone(), target().catalog.kind(p)));
         // References are rare among parameters but decide the shape of the program.
         let (refs, rest): (Vec<_>, Vec<_>) = all.partition(|p| matches!(p.1, ParKind::Ref(_)));
-        let some = |v: Vec<(String, ParKind)>, n: usize| {
+        let some = move |v: Vec<(String, ParKind)>, n: usize| {
             let n = n.min(v.len());
-            prop::sample::subsequence(v, 0..=n)
-                .prop_flat_map(|v| v.into_iter().map(|(k, kind)| a_driver(kind).prop_map(move |d| (k.clone(), d))).collect::<Vec<_>>())
+            prop::sample::subsequence(v, 0..=n).prop_flat_map(move |v| {
+                v.into_iter().map(|(k, kind)| a_driver(kind, home).prop_map(move |d| (k.clone(), d))).collect::<Vec<_>>()
+            })
         };
         (some(refs, 2), some(rest, 4)).prop_map(|(a, b)| a.into_iter().chain(b).collect::<BTreeMap<String, Value>>())
     };
-    let wire = prop_oneof![1 => Just(None), 6 => (a_name(), prop_oneof![5 => Just(0u64), 1 => 0u64..3]).prop_map(Some)];
-    (prop::sample::select(&CLASSES[..]), prop::collection::vec(wire, 0..3)).prop_flat_map(move |(class, wires)| {
-        params(class).prop_map(move |p| {
+    let wire = prop_oneof![1 => Just(None), 6 => (a_name(home), prop_oneof![5 => Just(0u64), 1 => 0u64..3]).prop_map(Some)];
+    // The names of boxes belong to components.
+    let class = match own {
+        "box" | "in" => prop::sample::select(vec!["baseCOMP", "geometryCOMP", "containerCOMP", "constantCHOP"]).boxed(),
+        _ => prop::sample::select(&CLASSES[..]).boxed(),
+    };
+    (class, prop::collection::vec(wire, 0..3), some_flags(), some_controls()).prop_flat_map(move |(class, wires, flags, controls)| {
+        let name = name.clone();
+        params(class).prop_map(move |mut p| {
+            if let Some(c) = controls.filter(|_| class.ends_with("COMP")) {
+                p.insert(tdl::graph::CONTROLS.into(), json!({"mode": "constant", "value": c}));
+            }
             let w: Vec<Option<(&str, u64)>> = wires.iter().map(|w| w.as_ref().map(|(n, o)| (n.as_str(), *o))).collect();
-            Object { params: p, ..wired(object(name, class), &w) }
+            Object { params: p, flags: flags.clone(), ..wired(object(&name, class), &w) }
         })
     })
 }
 
 fn a_network() -> impl Strategy<Value = Vec<Object>> {
-    prop::sample::subsequence(&NAMES[..], 0..=NAMES.len()).prop_flat_map(|names| names.into_iter().map(an_object).collect::<Vec<_>>())
+    let flat = prop::sample::subsequence(&NAMES[..], 0..=NAMES.len())
+        .prop_flat_map(|names| names.into_iter().map(|n| an_object("", n)).collect::<Vec<_>>());
+    let inside = |home: &'static str| {
+        prop::sample::subsequence(&["a", "b", "n1", "in_a", "out_b"][..], 0..4)
+            .prop_flat_map(move |names| names.into_iter().map(|n| an_object(home, n)).collect::<Vec<_>>())
+    };
+    // One time in two there are components, of which one stands in the other.
+    let boxes = (an_object("", "box"), inside("box"), an_object("box", "in"), inside("box/in"))
+        .prop_map(|(a, b, c, d)| [vec![a], b, vec![c], d].concat());
+    (flat, prop_oneof![Just(vec![]), boxes]).prop_map(|(a, b)| [a, b].concat())
 }
 
 proptest! {
@@ -829,10 +889,10 @@ proptest! {
         let s = host(objects);
         accept(&s);
         // The same network as a document, when TDXN can state it.
-        if let Ok(d) = tdxn::document(&s, "t") {
+        if let Ok(d) = tdxn::export(&s, "t", Some(target())) {
             prop_assert_eq!(&ok(tdxn::parse(&tdxn::yaml(&d))), &d);
             let r = parsed(&d);
-            prop_assert_eq!(meaning(&ok(tdxn::document(&r, "t"))), meaning(&d));
+            prop_assert_eq!(meaning(&ok(tdxn::export(&r, "t", Some(target())))), meaning(&d));
             accept(&r);
         }
     }

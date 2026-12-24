@@ -1,6 +1,7 @@
 """The parts of the bridge that need no client: files, limits, threads, raw HTTP and the installer."""
 import contextlib
 import io
+import itertools
 import json
 import os
 import socket
@@ -9,10 +10,11 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 
 from rig import ADDRESS, PROJECT, ROOT, SANDBOX, Rig, fake_td, free_port, install, manage, quiet, td  # isort: skip
-from bridge import apply, canon, dispatcher, journal, settings
+from bridge import apply, canon, dispatcher, introspect, journal, settings
 
 FIXTURES = os.path.join(ROOT, "tests", "fixtures", "bridge")
 
@@ -26,6 +28,37 @@ class Canonical(unittest.TestCase):
             v = canon.loads(r["text"])
             self.assertEqual(canon.canonical(v), r["canonical"], r["text"])
             self.assertEqual(canon.digest(v), r["sha256"], r["text"])
+
+    def test_the_table_of_ownership(self):
+        with open(os.path.join(ROOT, "tests", "fixtures", "bridge", "ownership.json"), encoding="utf-8") as f:
+            for facts, what, asks in json.load(f):
+                self.assertEqual(introspect.fate(facts), (what, asks), facts)
+
+    def test_the_table_of_gifts(self):
+        with open(os.path.join(ROOT, "tests", "fixtures", "bridge", "gifts.json"), encoding="utf-8") as f:
+            for facts, what, asks in json.load(f):
+                self.assertEqual(introspect.gift(facts), (what, asks), facts)
+
+    def test_the_table_of_new_versions(self):
+        with open(os.path.join(ROOT, "tests", "fixtures", "bridge", "carries.json"), encoding="utf-8") as f:
+            for have, to, how in json.load(f):
+                self.assertEqual(introspect.carries(have, to), how, (have, to))
+
+    def test_names_in_a_list_survive_the_way_out_and_in(self):
+        at = lambda path: types.SimpleNamespace(path=path)  # noqa: E731
+        root, words = at("/project1/x"), ["a", "stage/b", "stage/deep/c", "stage/deep/d"]
+        for home in ("/project1/x", "/project1/x/stage", "/project1/x/stage/deep"):
+            o = types.SimpleNamespace(parent=lambda home=home: at(home))
+            for n in range(1, 5):
+                for row in itertools.permutations(words, n):
+                    text = " ".join(row)
+                    self.assertEqual(introspect.Host._inward(root, o, introspect.Host._outward(root, o, text)), text, home)
+            # A person may type full paths, alone or between names.
+            near = introspect.Host._outward(root, o, "stage/b")
+            self.assertEqual(introspect.Host._inward(root, o, "/project1/x/a %s /other/y" % near), "a stage/b /other/y" if home != "/project1/x" else "/project1/x/a stage/b /other/y")
+            # Patterns and everything else stay what they are.
+            for text in ("geo* ^geo7", "a b*", "", "/other/x"):
+                self.assertEqual((introspect.Host._outward(root, o, text), introspect.Host._inward(root, o, text)), (text, text))
 
     def test_ambiguous_json_is_rejected(self):
         bad = [
@@ -276,7 +309,7 @@ class Http(Rig):
         for a in ({}, {"protocol": 1}, {"protocol": "tdl.host/1", "x": 1}, []):
             self.assertTrue(reply(dict(base, method="tools/call", params={"name": "tdl_hello", "arguments": a}))["result"]["isError"])
         names = {t["name"] for t in reply(dict(base, method="tools/list"))["result"]["tools"]}
-        self.assertEqual(names, {"tdl_hello", "tdl_snapshot", "tdl_apply", "tdl_status", "tdl_observe", "tdl_layout", "tdl_classes"})
+        self.assertEqual(names, {"tdl_hello", "tdl_snapshot", "tdl_apply", "tdl_status", "tdl_observe", "tdl_layout", "tdl_classes", "tdl_ownership", "tdl_asset", "tdl_component"})
         self.assertEqual(self.runtime.dispatcher.health()["executed"], self.before)
 
     def test_slow_and_excess_connections_do_not_block_the_host(self):

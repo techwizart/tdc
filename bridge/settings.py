@@ -13,7 +13,7 @@ PARAMETERS = {
 }
 LIMITS = {
     "body_bytes": 32 << 20, "connections": 8, "queue": 16, "operations": 5000, "objects": 20000, "scan_operators": 50000,
-    "request_ms": 60000, "read_ms": 5000,
+    "request_ms": 60000, "read_ms": 5000, "files": 64, "files_bytes": 256 << 20,
 }  # fmt: skip
 LAN = [ipaddress.IPv4Network(n) for n in ("192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12")]
 

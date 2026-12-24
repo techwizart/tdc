@@ -78,7 +78,8 @@ tdl check examples/stage.tdl
    tdl verify           # errors, warnings, what moves and what stands still
    ```
 
-[examples/rings](examples/rings) shows five pulsing rings with sliders. [editors/nvim](editors/nvim) has a plugin for Neovim.
+[examples/rings](examples/rings) shows five pulsing rings with sliders, [examples/instances](examples/instances) thousands of moving boxes drawn by hardware instancing,
+[examples/paint](examples/paint) a panel to draw on with the mouse. [examples/tox](examples/tox) uses a component from a `.tox` file. [editors/nvim](editors/nvim) has a plugin for Neovim.
 
 ## Let an agent write it
 

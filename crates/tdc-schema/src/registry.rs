@@ -2,6 +2,7 @@
 //!
 //! A schema directory holds `default.json`, catalogs `td-KEY.json` and `adapters/NAME.json`. A key contains
 //! build and platform, for example `2025.33550-windows`.
+use crate::resolve::{self, Contracts};
 use crate::schema::{Adapters, Catalog, Target};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -73,6 +74,16 @@ impl Registry {
         Adapters::load(&self.dir.join("adapters").join(format!("{name}.json")))
     }
 
+    /// Reviewed corrections of the catalogs, if the directory has them.
+    pub fn contracts(&self) -> Res<Option<Contracts>> {
+        let p = self.dir.join(resolve::FILE);
+        if !p.is_file() {
+            return Ok(None);
+        }
+        let text = std::fs::read_to_string(&p).map_err(|e| Diagnostic::error("E801", format!("cannot read {}: {e}", p.display())))?;
+        Contracts::parse(&text).map(Some)
+    }
+
     /// File of a set of cook contracts.
     pub fn cook(&self, name: &str) -> Res<PathBuf> {
         if !plain(name) {
@@ -95,7 +106,11 @@ impl Registry {
     }
 
     pub fn target(&self, catalog: Option<&str>, adapters: Option<&str>) -> Res<Target> {
-        Target::new(self.catalog(catalog)?, self.adapters(adapters)?)
+        let t = Target::new(self.catalog(catalog)?, self.adapters(adapters)?)?;
+        Ok(match self.contracts()? {
+            Some(c) => t.with_contracts(&c),
+            None => t,
+        })
     }
 }
 

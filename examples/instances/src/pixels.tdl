@@ -1,0 +1,22 @@
+(module pixels)
+; A cloud of 4096 small spheres. Every pixel of a 64 x 64 noise image is one instance: red, green and blue are its place.
+
+(defpatch main []
+  (let [one (td/constantCHOP :id "one" :const0name "step" :const0value 1.0)
+        clock (td/speedCHOP :id "clock" :inputs [one] :speed 0.1)
+
+        ; Colors below zero are needed, so the image holds floating point numbers.
+        where (td/noiseTOP :id "where" :type "simplex4d" :mono false :period 0.6 :amp 4.0 :offset 0.0 :t4d (channel clock 0)
+                :outputresolution "custom" :resolutionw 64 :resolutionh 64 :format "rgba32float")
+
+        skin (td/phongMAT :id "skin" :diffr 1.0 :diffg 0.55 :diffb 0.3)
+        cloud (component :class geometryCOMP :initial :empty :material (ref skin)
+                 :instancing true :instancecountmode "oplength" :instanceop (ref where)
+                 :instancetx "r" :instancety "g" :instancetz "b"
+                 (td/sphereSOP :id "ball" :radx 0.05 :rady 0.05 :radz 0.05 :flags {:render true :display true}))
+        lamp (td/lightCOMP :id "lamp" :tx 5.0 :ty 6.0 :tz 8.0)
+        cam (td/cameraCOMP :id "cam" :tz 9.0)
+        view (td/renderTOP :id "view" :camera (ref cam) :geometry (ref cloud) :lights (ref lamp)
+               :resolutionw 1280 :resolutionh 720)
+        out (td/nullTOP :id "out1" :inputs [view])]
+    (outputs :image out)))

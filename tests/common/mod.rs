@@ -19,6 +19,7 @@ pub fn target() -> &'static Target {
     static T: OnceLock<Target> = OnceLock::new();
     T.get_or_init(|| {
         Target::load(&root().join("schemas/td-2025.33550-windows.json"), &root().join("schemas/adapters/stage-a.json"))
+            .map(|t| t.with_contracts(&tdl::resolve::Contracts::parse(&read("schemas/contracts.json")).expect("contracts load")))
             .expect("target loads")
     })
 }
@@ -128,7 +129,7 @@ impl World {
         }
         let bad = p.verify(&self.live, target());
         assert!(bad.is_empty(), "read-back: {bad:?}");
-        self.base = tdl::sync::Base::confirm(g, &m.overrides, &self.live, target()).learn(Some(&self.base), &p.created());
+        self.base = tdl::sync::Base::confirm(&m.author, &m.overrides, &self.live, target()).learn(Some(&self.base), &p.created());
         let again = self.merge(g, &Default::default());
         assert!(again.conflicts.is_empty(), "{:?}", again.conflicts);
         let p2 = tdl::plan::build(&tdl::plan::Request {

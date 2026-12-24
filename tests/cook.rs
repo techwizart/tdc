@@ -347,6 +347,50 @@ fn flags_stop_and_forward() {
 }
 
 #[test]
+fn flags_of_the_program_count_and_components_pass_them_on() {
+    let on = |id: &str, k: &str, v: bool| {
+        let mut g = barrier("auto", "lfoCHOP");
+        g.nodes
+            .iter_mut()
+            .find(|n| n.id == id)
+            .unwrap()
+            .params
+            .insert(format!("@flag.{k}"), tdl::graph::Driver::Constant { value: json!(v) });
+        g
+    };
+    let r = play(&on("m", "bypass", true), json!({"frames": 10}));
+    assert_eq!((cooks(&r, "a"), cooks(&r, "m"), cooks(&r, "n")), ((10, 10), (0, 0), (10, 10)));
+    let r = play(&on("m", "lock", true), json!({"frames": 10}));
+    assert_eq!((cooks(&r, "a"), cooks(&r, "m")), ((0, 0), (0, 0)));
+    // A scenario may still say otherwise, and a flag that is off changes nothing.
+    let r = play(&on("m", "lock", true), json!({"frames": 10, "flags": {"m": {}}}));
+    assert_eq!(cooks(&r, "m"), (10, 10));
+    assert_eq!(cooks(&play(&on("m", "bypass", false), json!({"frames": 10})), "m"), (10, 10));
+    let inside = |flag: Value| {
+        let rows = [
+            ("c/@", "baseCOMP", &[][..], flag),
+            ("c/@/a", "lfoCHOP", &[][..], json!({})),
+            ("c/@/n", "nullCHOP", &["c/@/a"][..], json!({})),
+        ];
+        play(&net(&rows, &["c/@/n"]), json!({"frames": 10}))
+    };
+    assert_eq!(cooks(&inside(json!({})), "c/@/a"), (10, 10));
+    assert_eq!(cooks(&inside(json!({"@flag.allowCooking": false})), "c/@/a"), (0, 0));
+    assert_eq!(cooks(&inside(json!({"@flag.allowCooking": true})), "c/@/a"), (10, 10));
+    // Bypass of a component holds for everything in it, also when the scenario says so or takes it away.
+    let bypass = |own: Value, scene: Value| {
+        let rows =
+            [("c/@", "baseCOMP", &[][..], own), ("c/@/a", "lfoCHOP", &[][..], json!({})), ("c/@/n", "nullCHOP", &["c/@/a"][..], json!({}))];
+        cooks(&play(&net(&rows, &["c/@/n"]), json!({"frames": 10, "flags": scene})), "c/@/n")
+    };
+    let on = json!({"@flag.bypass": true});
+    assert_eq!(
+        (bypass(on.clone(), json!({})), bypass(on, json!({"c/@": {}})), bypass(json!({}), json!({"c/@": {"bypass": true}}))),
+        ((0, 0), (10, 10), (0, 0))
+    );
+}
+
+#[test]
 fn output_operators_ask_for_themselves() {
     let g = net(
         &[

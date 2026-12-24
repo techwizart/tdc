@@ -41,6 +41,16 @@ test enforces this. Files are read at run time, so a new catalog or a renamed op
   without code rules is refused. Each entry
   names its evidence. Capability levels: `known_schema`, `structural_rules`, `modeled_semantics`. "Modeled" refers to this
   repository's simulator, never to an observation of TouchDesigner.
+- `schemas/contracts.json` corrects references whose declaration is wider or narrower than TouchDesigner, only for the builds that it names.
+  Each correction has a source and is `confirmed` (the list is complete) or `inferred` (what only the declaration allows is a warning). The catalog
+  keeps the declaration. `Target::reference`, `kind` and `fit` in `tdc-schema/src/resolve.rs` join both; the type checker, lowering, import, TDXN,
+  the editor and the reports ask there. The file is not part of the target fingerprint: it decides which programs are accepted, never what an accepted
+  program becomes. Lock files and confirmed networks stay valid.
+  The same file says which references take several operators (`several`), what a value has to agree with (`settings`: a range, an order of two
+  values, a mode or a companion in another parameter, or the names of the channels in another operator), how channels get their names (`names`) and which operators keep nothing between two cooks (`stateless`).
+  `validate::settings` applies them to the whole program. It says something only about values that the program fixes; a `confirmed` row gives errors, an
+  `inferred` one warnings, and a missing companion is always a warning, because a person may have set it. What only TouchDesigner can tell is a note
+  (`Logical::notes`, `runtime_facts` in the output), apart from `unresolved`, which lists gaps in the contracts. These are contracts for single parameters, not a language of rules.
 - `schemas/adapters/hosts/*.json` describes servers. The Embody profile follows the pinned source revision named in the file. Mutations need capabilities that only the simulated host declares.
 
 ## Decisions
@@ -63,8 +73,9 @@ test enforces this. Files are read at run time, so a new catalog or a renamed op
 
 ## Reading and importing TDXN: limits
 
-Classes, constant parameters, expressions, binds, input wires, output indices, positions and text DAT content are interpreted. Everything
-else (flags, colors, custom parameters, sequences, storage, table DATs, nested children, `tdn_ref`, `tox_ref`, annotations) is
+Classes, constant parameters, expressions, binds, input wires, output indices, positions, text DAT content and the children of components are
+interpreted. Everything
+else (flags, colors, custom parameters, sequences, storage, table DATs, `tdn_ref`, `tox_ref`, annotations) is
 preserved verbatim in the overlay and cannot be edited from Lisp. Import produces one constructor per operator and does not guess the
 author's abstractions. Code found in a document is kept, reported and never executed. A `.toe` file is not read.
 
@@ -72,6 +83,18 @@ Strict and tolerant reading are separate. `tdxn::check` compares a document with
 `tdxn::read` accepts any structurally valid document, including operators of unknown classes; `tdl import` uses it, stores the original
 text in `overlay.json` and prints the strict findings. Unknown operators get no logical id, so no plan can change or delete them. A hint
 never rejects a document; `tdxn::validate` lists what stayed open.
+
+## Import of components
+
+`import.rs` works on the network without borders: a wire that passes In and Out operators counts as a wire between its real ends, as in
+`Graph::direct`. Within each network the operators and components must have an order in which each stands after what it reads, because the source writes
+a component as one value. Then the import lets the compiler make the borders again (`lower::components`) and compares every name, class, connector
+and wire with the network. What differs teaches the next attempt one thing: a reference is kept as observed, a component lists its connectors with
+`:inputs`, or a component is not taken apart. So the number of attempts is bounded and the result needs no trust in a second set of rules.
+
+`Graph::edges` names the In and Out operators that the compiler made; an id with `in` or `out` in it proves nothing. `Graph::keep_connectors` gives existing connectors their earlier places, from the program that was confirmed last or else from the network. `sync::steady` applies it
+before every merge and plan, `Merged::author` is the program with these places. Names of operators in a component are compared without the name of the component
+(`sync.rs` `Names`), and code that only follows a new name is no edit, so a renamed component is one override.
 
 ## Guards on the confirmed base
 
@@ -101,8 +124,33 @@ These give a diagnostic or an `unresolved` entry. None is replaced by generated 
 
 Controls are one field of the component, `@controls`, whose value is JSON text. So the merge, conflicts and receipts treat them like any constant. The
 bridge remembers the text together with what it looked like afterwards; if the parameters look different later, the field reads as changed by hand.
-Positions are left out of snapshots. The managed root is in the graph only when it has controls, as the operator `.` with the id `main/@`; creating it
+Positions are left out of snapshots.
+`kernel/own.rs` decides what happens to each custom parameter from a few facts: who made it, whether it is wanted, fits, was moved, is read by others.
+`plan` asks the bridge for these facts (`tdl_ownership`) and lists the approvals; the bridge decides again with the same table at the moment of the write.
+The managed root is in the graph only when it has controls, as the operator `.` with the id `main/@`; creating it
 means marking the component, deleting it means taking the controls away. In the logical program a component with controls is an operator, and a control is an expression that reads it.
+
+A component with options (class, parameters, `:as`) is an operator in the logical program too; one without any is made by `lower::components`, unless something refers to
+it. The type `Ty::Comp` keeps the component beside the value of its body: forms that pass a value on keep both, everything else sees the value, and
+`Checker::choose` decides for a reference with the contract of the parameter. `contracts.json` lists which classes a program can fill (`Target::contents`).
+A component may read its own parameters; `validate` looks for circles parameter by parameter.
+
+When the bridge makes a component of the program, it records a digest of every operator that TouchDesigner put into it: parameters, wires, flags, text and contents.
+Snapshots then say of each whether it is untouched. Only untouched ones may go together with their component; the bridge looks again at the moment of the deletion.
+
+Flags are fields of an operator like its parameters, named `@flag.render` and so on, so the merge, plans, receipts and write-back treat them alike. The program names only
+those that it wants. A snapshot lists all flags beside the operator without hashing them; only managed ones are also in `params`. So a flag that no program names never makes a
+plan stale; only bypass and lock that are on and unmanaged are hashed as data that protects the operator. The bridge records with every plan which flags the program names. `contracts.json` says which operators have which flag. The bridge tries each flag on a throw-away operator before the first write and moves flags last, because a
+locked or stopped operator would not take the rest. `plan::reopen` adds the step that opens a lock of the program for a change; the bridge opens no other. `:initial :empty` is the field `@initial`; `gift` in `kernel/own.rs` decides about each operator that TouchDesigner made.
+
+`stdlib/tdl` is compiled into the program (`LIBRARY` in `project.rs`); a file of the same name in a project comes first. `tdl.panel` maps the mouse in expressions
+of Constant CHOPs. The panel that takes the mouse is not the one that shows the picture, so the graph has no cycle. The state of a stroke is one Feedback CHOP, which holds what the
+pointer was at the last cook. A flag with `personal` in `contracts.json` is written only on new operators: `merge` takes it out of the program for all others, and the bridge
+does not remember it. `memory` names operators that keep an image; `plan.rs` follows their input back and asks when the size of the image changes.
+
+Several operators in one parameter are one field, `{"mode": "references", "targets": [...]}` with logical ids, so a list merges as a whole and follows
+renames. One operator keeps the earlier form `reference`. TouchDesigner stores names separated by spaces, each relative to the operator; the bridge translates every
+name. A text with a wildcard is a constant, and nothing is translated in it.
 
 An id says where an operator stands: `main/leg/@` is the component, `main/leg/@/knee` an operator in it. The sign cannot occur in a name of a
 program. `lower::components` runs last. It makes the components and leads every wire
@@ -113,6 +161,26 @@ code (`op('../clock')`) and what TouchDesigner stores in an operator parameter a
 `apply.relative` and `Host._outward` translate one way, `graph::resolve` and `Host._inward` back. Equal computations in two components are
 not shared. A plan makes components first and removes them last. The bridge sets parameters
 before wires, and connects components at the very end, because a change of the connect order moves connectors.
+
+### Components from files
+
+A learned `.tox` is a class of its own in the target of the project: `custom.rs` adds the learned parameters to those of the real class and names that class as its
+parent. So the type checker, the editor, the graph check, plans and the import need no second path. `Target::outlet` and `inlet` give the
+families of its connectors, which differ from the family of a component.
+
+The field `@tox` of such an operator holds path and hash as text. It is an ordinary field: it is merged, compared and sent like a parameter. A plan that changes the
+hash is an upgrade. The bridge keeps the text in the record of the operator and reports the learned class, so a snapshot fits the program.
+
+The file itself never is in a plan. `tdl` gives it to the bridge before the request (`tdl_asset`), which keeps it in memory by its hash. Only `Host._load` loads a file,
+after it has compared the hash again, and only behind an approval that names path and hash. An approval is not needed again while a component from
+the same file stands in the project. Before the first write the bridge loads the file once in `/tdl_bridge/probe`, where nothing cooks, and checks every parameter
+and wire of the plan against what came. Code that a component runs when it is made therefore runs there once too.
+
+An upgrade makes a new operator, because `COMP.reload` replaces values of people and cannot be undone. `Host.replace` fills the new one beside the old one: moved values, values of the
+program, wires, flags. Then it deletes the old one and takes its name. The host object is another one afterwards, so the receipt has to name it, as for a new operator.
+`moved` is judged against what the file itself had set, which the record keeps. Whether a value goes over to the new parameter is one table, `carries`, in `plan.rs` for the
+question and in the bridge for the question and the write; a fixture compares both. A value that would go without its approval stops the upgrade while the old
+component still stands. Parameters through which TouchDesigner itself loads a file are the rows `loads` in `contracts.json`; the bridge has its own list.
 
 ## Not claimed
 

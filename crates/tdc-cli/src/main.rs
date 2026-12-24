@@ -352,13 +352,26 @@ enum SchemaCmd {
     },
     /// List the catalogs that can be selected
     List,
-    /// Ask the running TouchDesigner for custom operators (plugins) and save them in `custom-operators.json` of the project
+    /// Ask the running TouchDesigner for custom operators (plugins), or for the parameters and connectors of a component in a .tox file of the
+    /// project, and save them in `custom-operators.json`
     Learn {
-        /// Classes, such as `wave2CHOP`. Default: every custom operator that is installed
+        /// Classes, such as `wave2CHOP`, or one file, such as `parts/pulse.tox`. Default: every custom operator that is installed
         names: Vec<String>,
+        /// Name of the component from a file in a program. Default: the name of the file, such as `pulseCOMP`
+        #[arg(long = "as")]
+        name: Option<String>,
+        /// Permission to load this file into TouchDesigner, where its code may run
+        #[arg(long)]
+        approve: Vec<String>,
         /// Only show what is there
         #[arg(long)]
         list: bool,
+    },
+    /// Where the sources of the catalog disagree about a parameter, and how that is resolved
+    Conflicts {
+        /// One row for every parameter instead of groups
+        #[arg(long)]
+        all: bool,
     },
     /// Compare two catalogs, each given as key or file
     Diff {
@@ -542,14 +555,24 @@ struct Ctx {
 }
 
 impl Ctx {
+    /// A project whose learned operators may come from an earlier TouchDesigner.
+    fn learning(c: &Common) -> Res<Ctx> {
+        Ctx::open(c, None, true)
+    }
+
     fn new(c: &Common, file: Option<&Path>) -> Res<Ctx> {
+        Ctx::open(c, file, false)
+    }
+
+    fn open(c: &Common, file: Option<&Path>, learning: bool) -> Res<Ctx> {
         let mut o = Options {
             dir: c.project.clone(),
             schemas: c.schemas.clone(),
             target: c.target.clone(),
             catalog: c.catalog.clone(),
             adapters: c.adapters.clone(),
-            ignore_lock: false,
+            ignore_lock: learning,
+            learning,
         };
         // A file given from elsewhere belongs to the project around it.
         if o.dir.is_none()
@@ -663,7 +686,7 @@ fn run(cli: Cli) -> Res<Output> {
             diags.extend(l.warnings.iter().cloned());
             let r = Readiness::of(&n, &x.p.target);
             json!({"ok": true, "can_be_sent": n.graph.blockers.is_empty(), "module": l.program.module, "patch": l.program.patch, "bindings": l.program.bindings.len(), "states": l.program.states.len(),
-                "readiness": r, "unresolved": r.unresolved, "diagnostics": diags, "inputs": x.p.inputs(&l.files)})
+                "readiness": r, "unresolved": r.unresolved, "diagnostics": diags, "runtime_facts": l.notes, "inputs": x.p.inputs(&l.files)})
         }
         Cmd::Build { file, emit, out } => {
             let x = Ctx::new(c, file.as_deref())?;
@@ -680,7 +703,7 @@ fn run(cli: Cli) -> Res<Output> {
                 }
                 Some(k @ (Emit::Tdxn | Emit::TdxnJson)) => {
                     let g = x.native(file.as_deref())?.graph;
-                    let doc = tdl::tdxn::document(&tdl::tdxn::snapshot_of(&g)?, GENERATOR)?;
+                    let doc = tdl::tdxn::export(&tdl::tdxn::snapshot_of(&g)?, GENERATOR, Some(&x.p.target))?;
                     tdl::tdxn::check(&doc, &x.p.target)?;
                     if k == Emit::Tdxn { tdl::tdxn::yaml(&doc) } else { pretty(&doc) }
                 }
@@ -703,7 +726,7 @@ fn run(cli: Cli) -> Res<Output> {
                     let mut diags = n.graph.blockers.clone();
                     diags.extend(n.logical.warnings);
                     let mut v = json!({"ok": true, "fingerprint": n.graph.fingerprint(), "operators": n.graph.nodes.len(), "readiness": readiness, "unresolved": readiness.unresolved,
-                        "written": files.iter().map(|f| f.0).collect::<Vec<_>>(), "directory": out.unwrap_or(dir), "diagnostics": diags, "inputs": x.p.inputs(&n.logical.files)});
+                        "written": files.iter().map(|f| f.0).collect::<Vec<_>>(), "directory": out.unwrap_or(dir), "diagnostics": diags, "runtime_facts": n.logical.notes, "inputs": x.p.inputs(&n.logical.files)});
                     if let Some(r) = report {
                         v["optimization"] = json!({"level": r.level, "before": r.before, "after": r.after, "applied": r.applied.len(), "statistics": r.statistics, "skipped": r.skipped.len(), "converged": r.converged,
                             "build_ms": total.as_secs_f64() * 1e3, "optimizer_ms": r.elapsed.as_secs_f64() * 1e3});
@@ -806,6 +829,30 @@ fn run(cli: Cli) -> Res<Output> {
                     format!("{p} is a later block of a numbered list; the bridge needs version 2.7 for it: run install.install()"),
                 );
             }
+            if host.as_ref().is_some_and(|h| !h.capabilities.tox)
+                && let Some(n) = n.graph.nodes.iter().find(|n| n.params.contains_key(tdl::graph::TOX))
+            {
+                let m = format!("{} comes from a .tox file; the bridge needs version 2.12 for it: run install.install()", n.name);
+                return err("E702", m);
+            }
+            let state = |n: &tdl::graph::Node| n.params.keys().any(|k| tdl::graph::is_state(k)).then(|| n.name.clone());
+            if host.as_ref().is_some_and(|h| !h.capabilities.flags)
+                && let Some(n) = n.graph.nodes.iter().find_map(state)
+            {
+                return err(
+                    "E702",
+                    format!("{n} has `:flags` or `:initial`; the bridge needs version 2.9 for them: run install.install()"),
+                );
+            }
+            let personal = |n: &tdl::graph::Node| n.params.keys().any(|k| x.p.target.is_personal(k)).then(|| n.name.clone());
+            if host.as_ref().is_some_and(|h| !h.capabilities.personal)
+                && let Some(n) = n.graph.nodes.iter().find_map(personal)
+            {
+                return err(
+                    "E702",
+                    format!("{n} has the flag `:active-viewer`; the bridge needs version 2.11 for it: run install.install()"),
+                );
+            }
             let mut base = if live.synthetic_identity { None } else { Store::read_base(&x.p.session_dir())? };
             // Everything of this project is gone: the component was emptied, or the host project was opened without saving.
             // One missing operator is a decision that is kept. A missing network is sent again.
@@ -816,15 +863,35 @@ fn run(cli: Cli) -> Res<Output> {
                 base = None;
             }
             let initial = if live.synthetic_identity { Default::default() } else { x.p.overrides(base.as_ref())? };
+            let mut resumed = false;
+            if host.is_some()
+                && x.p.session_dir().join("journal.jsonl").exists()
+                && let Some(b) = x.p.store().ok().and_then(|s| s.resumed(&live, &x.p.target))
+            {
+                (base, resumed) = (Some(b), true);
+            }
             let p = plan_change(&n.graph, base.as_ref(), &live, &initial, &x.p.decisions, &approve.into_iter().collect(), &x.p.target)?;
-            let Some(ch) = p.change else {
+            let Some(mut ch) = p.change else {
                 return Ok(Output::Failed(json!({"ok": false, "conflicts": conflicts(p.merged.as_ref())}), 3));
             };
+            // The finished plan and not the program: a list may also come from a person, as an override.
+            if host.as_ref().is_some_and(|h| !h.capabilities.lists)
+                && let Some(p) = ch.plan.first_list()
+            {
+                return err("E702", format!("{p} names several operators; the bridge needs version 2.10 for it: run install.install()"));
+            }
+            if host.is_some() && !ch.plan.control_lists().is_empty() {
+                let more = x.p.connect()?.control_approvals(&x.p.manifest.project.id, &x.p.info().root, &ch.plan)?;
+                ch.require(more);
+            }
             let calls = if embody { json!(embody_calls(&ch.plan, &live, GENERATOR, &x.p.target)?) } else { Value::Null };
             if let Some(o) = &out {
                 write_atomic(o, pretty(&json!(ch)).as_bytes())?;
             }
             let mut notes = ch.plan.notes.clone();
+            if resumed {
+                notes.push("a request stopped in the middle; this plan goes on with the operators that it had made".into());
+            }
             if base.is_none() && gone {
                 notes.push("nothing of the earlier network is left; this plan creates all of it again".into());
             }
@@ -873,7 +940,11 @@ fn run(cli: Cli) -> Res<Output> {
             if id.is_none() {
                 eprintln!("request {}", a.request_id);
             }
-            let r = apply(&mut x.p.connect()?, &mut store, &ch, &a, &x.p.target)?;
+            let mut client = x.p.connect()?;
+            // Before the request, and only for a plan that was approved: a file that is too large or missing leaves no open request.
+            ch.plan.require_approvals()?;
+            give_files(&x, &mut client, &ch.plan)?;
+            let r = apply(&mut client, &mut store, &ch, &a, &x.p.target)?;
             finish(&x, &store)?;
             json!({"ok": true, "receipt": r})
         }
@@ -1017,7 +1088,9 @@ fn send(c: &Common, approve: Vec<String>, dry_run: bool) -> Res<Output> {
             v["sent"] = json!(false);
             let all = v["conflicts"].as_array().cloned().unwrap_or_default();
             let class: Vec<&str> = all.iter().filter(|c| c["field"] == "class").filter_map(|c| c["id"].as_str()).collect();
-            v["next"] = if class.is_empty() {
+            v["next"] = if let Some(say) = replaced_by_hand(c, &all)? {
+                json!(say)
+            } else if class.is_empty() {
                 json!("both sides changed; decide with `tdl sync resolve ADDRESS source|live`, then send again")
             } else {
                 json!(format!(
@@ -1035,7 +1108,10 @@ fn send(c: &Common, approve: Vec<String>, dry_run: bool) -> Res<Output> {
         v["ok"] = json!(false);
         v["approvals_missing"] = json!(missing);
         let all: Vec<String> = missing.iter().map(|a| format!("--approve '{a}'")).collect();
-        v["next"] = json!(format!("nothing was sent. `state:` starts an operator again, `delete:` removes it: tdl send {}", all.join(" ")));
+        v["next"] = json!(format!(
+            "nothing was sent. `state:` starts an operator again, `delete:` removes something, `reset:` puts a control back to its start value, `adopt:` takes over a parameter that was made by hand, `load:` lets the code in a .tox file run in TouchDesigner: tdl send {}",
+            all.join(" ")
+        ));
         return Ok(Output::Failed(v, exit_code("E730")));
     }
     if dry_run {
@@ -1044,7 +1120,22 @@ fn send(c: &Common, approve: Vec<String>, dry_run: bool) -> Res<Output> {
     let text = |k: &str| p[k].as_str().unwrap_or_default().to_string();
     let apply =
         Cmd::Apply { change, expect_revision: text("base_revision"), expect_plan: Some(text("plan_hash")), request_id: Some(request_id()) };
-    match step(apply)? {
+    let done = step(apply).map_err(|d| {
+        if d.code != "E721" {
+            return d;
+        }
+        // The next plan knows which operators are new objects now.
+        let again = Cmd::Plan { file: None, against: None, out: None, approve: vec![], decide: vec![], embody: false };
+        let say = match step(again) {
+            Ok(Output::Failed(v, _)) => replaced_by_hand(c, v["conflicts"].as_array().map_or(&[], Vec::as_slice)).ok().flatten(),
+            _ => None,
+        };
+        match say {
+            Some(s) => d.fix(s, None),
+            None => d,
+        }
+    })?;
+    match done {
         Output::Json(r) => v["outcome"] = r.get("outcome").or(r["receipt"].get("outcome")).cloned().unwrap_or(json!("applied")),
         o => return Ok(o),
     }
@@ -1055,6 +1146,30 @@ fn send(c: &Common, approve: Vec<String>, dry_run: bool) -> Res<Output> {
         v["layout"] = json!({"moved": l["moved"], "notes": l["notes"]});
     }
     Ok(Output::Json(v))
+}
+
+/// What to do about operators that are other objects than the confirmed ones, for example after a request that stopped in the middle.
+fn replaced_by_hand(c: &Common, conflicts: &[Value]) -> Res<Option<String>> {
+    let ids: BTreeSet<&str> = conflicts.iter().filter(|c| c["reason"] == "identity").filter_map(|c| c["id"].as_str()).collect();
+    let x = Ctx::new(c, None)?;
+    let Some(base) = Store::read_base(&x.p.session_dir())?.filter(|_| !ids.is_empty()) else { return Ok(None) };
+    let session = x.live(None, None)?.session;
+    let adopt = format!("tdl sync adopt --confirm-session {session}");
+    if session != base.session {
+        return Ok(Some(format!(
+            "TouchDesigner or its bridge started again. If this is still the same network: `{adopt}`, then send again"
+        )));
+    }
+    let (known, new): (Vec<&str>, Vec<&str>) = ids.into_iter().partition(|i| base.objects.contains_key(*i));
+    let mut say = vec![];
+    if !known.is_empty() {
+        let list: Vec<String> = known.iter().map(|i| format!("--replaced '{i}'")).collect();
+        say.push(format!("{} became new objects. To go on with them as they are now: `{adopt} {}`", known.join(", "), list.join(" ")));
+    }
+    if !new.is_empty() {
+        say.push(format!("{} were made by a request that did not finish; delete them in TouchDesigner", new.join(", ")));
+    }
+    Ok(Some(say.join(". ") + ", then send again"))
 }
 
 /// Keeps the Git copy of the overrides equal to the confirmed base and drops used decisions.
@@ -1116,17 +1231,136 @@ fn here(c: &Common) -> PathBuf {
     c.project.clone().unwrap_or_else(|| ".".into())
 }
 
+/// What the project has learned so far.
+fn learned(path: &Path) -> Res<tdl::custom::Custom> {
+    use tdl::custom::{Custom, FORMAT};
+    if path.is_file() {
+        return Custom::parse(&read_file(path)?);
+    }
+    Ok(Custom { format: FORMAT.into(), build: String::new(), classes: BTreeMap::new(), components: BTreeMap::new() })
+}
+
+/// Learns the public side of a component in a .tox file. TouchDesigner has to load it for that, so somebody has to say yes first.
+fn learn_tox(c: &Common, file: &str, name: Option<String>, approve: &[String]) -> Res<Value> {
+    use tdl::custom::{FORMAT2, Tox, class_name};
+    use tdl::lower::{Assets, Dir, Level};
+    let x = Ctx::learning(c)?;
+    let place = x.p.dir.join(tdl::project::CUSTOM);
+    let mut all = learned(&place)?;
+    let policy = &x.p.manifest.policy;
+    let rule = policy.assets.iter().find(|r| r.path == file);
+    if policy.level < Level::Declared || rule.is_none() && policy.level != Level::Open {
+        return err("E610", format!("the policy of the project does not permit {file:?}; see `policy` in tdl.toml"));
+    }
+    let data = Dir(x.p.dir.clone()).bytes(file)?;
+    let data = data.ok_or_else(|| Diagnostic::error("E104", format!("{file:?} does not exist in {}", x.p.dir.display())))?;
+    let sha = tdl::canon::sha256_hex(&data);
+    if let Some(h) = rule.and_then(|r| r.sha256.as_ref()).filter(|h| **h != sha) {
+        return Err(Diagnostic::error("E610", format!("{file:?} differs from the hash pinned in the manifest")).types(h, sha));
+    }
+    let known = all.components.iter().find(|k| k.1.path == file).map(|k| k.0.clone());
+    let name = match name {
+        Some(n) if n.ends_with("COMP") => n,
+        Some(n) => n + "COMP",
+        None => known.clone().unwrap_or_else(|| class_name(file)),
+    };
+    let taken = x.p.target.catalog.classes.contains_key(&name) && !all.components.contains_key(&name) || all.classes.contains_key(&name);
+    if !tdl::graph::valid_name(&name) || x.p.target.adapters.code.runs_code(&name) || taken {
+        return err(
+            "E801",
+            format!("{name} cannot be the name of this component, or an operator has it; choose another one with `--as NAME`"),
+        );
+    }
+    if let Some(k) = all.components.get(&name).filter(|k| k.path != file) {
+        return err("E801", format!("{name} is the component from {}; choose another name with `--as NAME`", k.path));
+    }
+    if let Some(k) = known.filter(|k| *k != name) {
+        return err(
+            "E801",
+            format!(
+                "{file} is {k} already. Under another name TouchDesigner would get other components; put a copy of the file under another path for that"
+            ),
+        );
+    }
+    let token = Tox::approval(file, &sha);
+    if !approve.contains(&token) {
+        let m =
+            format!("TouchDesigner has to load {file} to describe it, and a .tox may hold code, which runs there then. Nothing was sent");
+        return Err(Diagnostic::error("E731", m).fix(format!("tdl schema learn '{file}' --approve '{token}'"), None));
+    }
+    let mut client = x.p.connect()?;
+    client.compatible(&x.p.target)?;
+    client.asset(file, &data)?;
+    let v = client.component(file, &sha, &token)?;
+    let build = x.p.target.catalog.build.clone();
+    let part = |k: &str| v[k].clone();
+    let one: Tox =
+        serde_json::from_value(json!({"path": file, "sha256": sha, "build": build, "class": part("class"), "inputs": part("inputs"),
+        "outputs": part("outputs"), "interface": part("interface")}))
+        .map_err(|e| Diagnostic::error("E701", format!("the host described {file} in an unknown way: {e}")))?;
+    let old = all.components.insert(name.clone(), one.clone());
+    if all.classes.is_empty() {
+        all.build = build;
+    }
+    // Only a file that a project can open is written.
+    all.format = FORMAT2.into();
+    tdl::custom::check(&all, &x.p.target)?;
+    write_atomic(&place, (serde_json::to_string_pretty(&all).expect("serializable") + "\n").as_bytes())?;
+    let (now, was) = (&one.interface.params, old.as_ref().map(|o| &o.interface.params));
+    let names =
+        |f: &dyn Fn(&String) -> bool, of: &BTreeMap<String, tdl::custom::Told>| of.keys().filter(|k| f(k)).cloned().collect::<Vec<_>>();
+    let mut out = json!({"ok": true, "component": name, "file": file, "sha256": sha, "class": one.class, "inputs": one.inputs, "outputs": one.outputs,
+        "parameters": now.keys().collect::<Vec<_>>(), "written": place});
+    if let Some(was) = was {
+        out["changes"] = json!({"added": names(&|k| !was.contains_key(k), now), "removed": names(&|k| !now.contains_key(k), was),
+            "another_kind": names(&|k| was.get(k).is_some_and(|w| w.ty != now[k].ty), now)});
+    }
+    Ok(out)
+}
+
+/// Gives the host the files that a plan loads. The host keeps them until the plan itself comes and does not run them before.
+fn give_files(x: &Ctx, client: &mut tdl::client::Client, p: &tdl::plan::Plan) -> Res<()> {
+    use tdl::lower::{Assets, Dir};
+    let limit = |k: &str| client.info.bridge["limits"][k].as_u64().unwrap_or(u64::MAX);
+    let (most, bytes, mut sum) = (limit("files"), limit("files_bytes"), 0);
+    if p.loads().len() as u64 > most {
+        return err(
+            "E702",
+            format!("the change loads {} files, the bridge takes at most {most} at once; send a smaller part first", p.loads().len()),
+        );
+    }
+    for (path, _) in p.loads() {
+        sum += Dir(x.p.dir.clone()).bytes(&path)?.map_or(0, |d| d.len() as u64);
+    }
+    if sum > bytes {
+        return err(
+            "E702",
+            format!(
+                "the files of this change have {} MB, the bridge takes at most {} MB at once; send a smaller part first",
+                sum >> 20,
+                bytes >> 20
+            ),
+        );
+    }
+    for (path, sha) in p.loads() {
+        let data = Dir(x.p.dir.clone()).bytes(&path)?;
+        let data = data.ok_or_else(|| Diagnostic::error("E104", format!("{path:?} does not exist, and TouchDesigner needs it now")))?;
+        if tdl::canon::sha256_hex(&data) != sha {
+            return Err(Diagnostic::error("E401", format!("{path:?} changed after its interface was learned"))
+                .fix(format!("run `tdl schema learn {path}`, then send again"), None));
+        }
+        client.asset(&path, &data)?;
+    }
+    Ok(())
+}
+
 fn learn(c: &Common, names: Vec<String>, list: bool) -> Res<Value> {
-    use tdl::custom::{Custom, FORMAT, Learned};
-    let x = Ctx::new(c, None)?;
+    use tdl::custom::Learned;
+    let x = Ctx::learning(c)?;
     let path = x.p.dir.join(tdl::project::CUSTOM);
     let mut client = x.p.connect()?;
     // What the project learned earlier is no reason to skip a class: the plugin may be newer now.
-    let mut file = if path.is_file() {
-        Custom::parse(&read_file(&path)?)?
-    } else {
-        Custom { format: FORMAT.into(), build: String::new(), classes: BTreeMap::new() }
-    };
+    let mut file = learned(&path)?;
     let builtin = |n: &str| x.p.target.catalog.classes.contains_key(n) && !file.classes.contains_key(n);
     let every = names.is_empty();
     let wanted: Vec<String> = if every {
@@ -1193,13 +1427,26 @@ fn schema(c: &Common, cmd: SchemaCmd) -> Res<Value> {
             });
             json!({"ok": true, "directory": r.dir, "catalogs": rows.collect::<Res<Vec<_>>>()?})
         }
-        SchemaCmd::Learn { names, list } => learn(c, names, list)?,
+        SchemaCmd::Learn { names, name, approve, list } => {
+            let file = |n: &String| n.to_ascii_lowercase().ends_with(".tox");
+            match &names[..] {
+                [one] if file(one) && !list => learn_tox(c, one, name, &approve)?,
+                v if v.iter().any(file) => return err("E801", "learn one .tox file at a time, without other names and without --list"),
+                _ if name.is_some() || !approve.is_empty() => return err("E801", "`--as` and `--approve` belong to a .tox file"),
+                _ => learn(c, names, list)?,
+            }
+        }
         SchemaCmd::Import { input, out } => {
             let raw = std::fs::read(&input).map_err(|e| Diagnostic::error("E801", format!("{}: {e}", input.display())))?;
             let cat = Catalog::import(&raw)?;
             let out = if out.is_dir() { out.join(format!("td-{}.json", cat.key())) } else { out };
             write_atomic(&out, cat.to_json().as_bytes())?;
             json!({"ok": true, "key": cat.key(), "written": out, "counts": cat.counts(), "fingerprint": cat.fingerprint()})
+        }
+        SchemaCmd::Conflicts { all } => {
+            let mut v = Ctx::new(c, None)?.p.target.conflicts(all);
+            v["ok"] = json!(true);
+            v
         }
         SchemaCmd::Diff { from, to } => {
             let load = |p: &Path| match p.to_string_lossy() {
@@ -1233,7 +1480,7 @@ fn schema(c: &Common, cmd: SchemaCmd) -> Res<Value> {
                             format!("{class} has no parameter {p}{}", near.map_or(String::new(), |n| format!("; did you mean {n}?"))),
                         ));
                     };
-                    json!({"ok": true, "about": head, "param": p, "kind": format!("{:?}", t.catalog.kind(x)), "declared": x})
+                    json!({"ok": true, "about": head, "param": p, "kind": format!("{:?}", t.kind(&class, &p)), "declared": x, "takes": t.reference(&class, &p), "findings": t.findings_of(&class, &p, x)})
                 }
                 None => json!({"ok": true, "about": head, "declared": k}),
             }
@@ -1249,7 +1496,14 @@ fn sync(c: &Common, cmd: SyncCmd) -> Res<Output> {
         return adopt_existing(&x, &mut s, confirm_session);
     }
     let mut base: Base = s.base.clone().ok_or_else(|| Diagnostic::error("E801", "there is no confirmed base; apply a plan first"))?;
-    let key = |f: &str| if f.contains('.') || ["name", "content", "inputs"].contains(&f) { f.to_string() } else { format!("par.{f}") };
+    // `flags.bypass` is the switch as a program writes it.
+    let switch = |f: &str| x.p.target.flags().iter().find(|k| f.strip_prefix("flags.") == Some(&k.name)).map(|k| k.attribute.clone());
+    let key = |f: &str| match switch(f) {
+        Some(a) => format!("par.{}{a}", tdl::graph::FLAG),
+        None if f.starts_with('@') => format!("par.{f}"),
+        None if f.contains('.') || ["name", "content", "inputs"].contains(&f) => f.to_string(),
+        None => format!("par.{f}"),
+    };
     // Changing overrides while a write is unresolved would mix two histories.
     let settled = || {
         if s.journal.open_requests().is_empty() {
@@ -1284,7 +1538,7 @@ fn sync(c: &Common, cmd: SyncCmd) -> Res<Output> {
                         "the program changed as well; run `tdl plan` and `tdl apply`, which record the overrides together with the change",
                     );
                 }
-                let next = Base::confirm(&n.graph, &m.overrides, &live, &x.p.target).learn(Some(&base), &Default::default());
+                let next = Base::confirm(&m.author, &m.overrides, &live, &x.p.target).learn(Some(&base), &Default::default());
                 x.p.overrides(Some(&base))?;
                 s.save_base(next)?;
                 finish(&x, &s)?;
@@ -1396,7 +1650,9 @@ fn adopt_existing(x: &Ctx, s: &mut Store, session: &str) -> Res<Output> {
         return err("E702", "adoption needs a complete snapshot with real identities");
     }
     let initial = x.p.overrides(None)?;
-    let graph = initial.apply(&n.graph);
+    let author = tdl::sync::steady(&n.graph, None, &live);
+    let mut graph = initial.apply(&author);
+    graph.nodes.iter_mut().for_each(|n| n.params.retain(|k, _| !x.p.target.is_personal(k)));
     let extra: Vec<&String> =
         live.objects.iter().filter_map(|o| o.logical_id.as_ref()).filter(|i| live.by_id(i).is_some() && graph.node(i).is_none()).collect();
     if !extra.is_empty() {
@@ -1408,7 +1664,7 @@ fn adopt_existing(x: &Ctx, s: &mut Store, session: &str) -> Res<Output> {
         let note = "the program does not describe the network yet; edit it until this list is empty, nothing was adopted";
         return Ok(Output::Failed(json!({"ok": false, "differences": p.operations, "note": note}), 3));
     }
-    s.save_base(Base::confirm(&n.graph, &initial, &live, &x.p.target))?;
+    s.save_base(Base::confirm(&author, &initial, &live, &x.p.target))?;
     finish(x, s)?;
     Ok(Output::Json(json!({"ok": true, "session": live.session, "adopted": graph.nodes.iter().map(|n| &n.id).collect::<Vec<_>>()})))
 }

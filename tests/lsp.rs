@@ -199,12 +199,84 @@ fn suggestions_know_the_place() {
 }
 
 #[test]
+fn references_and_reserved_names_are_suggested() {
+    let text = "(module t)\n(defpatch main []\n  (let [where (td/noiseCHOP :id \"where\")\n        tint (td/noiseTOP :id \"tint\")\n        skin (td/phongMAT :id \"skin\")\n        keys (td/midiinCHOP :id \"keys\" :pars {:id \"7\"})\n        dots (td/geometryCOMP :id \"dots\" :instanceop (ref where))]\n    (outputs :v where)))\n";
+    let (mut e, _d) = Editor::open(text, &[]);
+    let v = e.labels(&text.replace(":instanceop (ref where)", ":instanceop |"));
+    assert!(v.iter().any(|x| x == "(ref where)") && v.iter().any(|x| x == "(ref tint)"), "{v:?}");
+    assert!(!v.iter().any(|x| x == "(ref skin)"), "{v:?}");
+    let v = e.labels(&text.replace(" :pars {:id \"7\"}", " :|"));
+    assert!(v.iter().any(|x| x == ":pars {:id ...}") && !v.iter().any(|x| x == ":id"), "{v:?}");
+    let v = e.labels(&text.replace("{:id \"7\"}", "{:|}"));
+    assert!(v[0] == ":id" && v.iter().any(|x| x == ":channel"), "{v:?}");
+    let h = |e: &mut Editor, t: String| e.at("textDocument/hover", &t)["contents"]["value"].as_str().unwrap_or_default().to_string();
+    assert!(h(&mut e, text.replace(":id \"keys\"", ":i|d \"keys\"")).contains(":pars {:id ...}"));
+    let t = h(&mut e, text.replace(":instanceop", ":instance|op"));
+    assert!(t.contains("(ref CHOP, DAT, POP, SOP or TOP)") && !t.contains("Note:"), "{t}");
+}
+
+#[test]
+fn components_offer_classes_and_their_parameters() {
+    let text = "(module t)\n(defpatch main []\n  (let [skin (td/phongMAT :id \"skin\")\n        ball (component :class geometryCOMP :as self :material (ref skin) [size (slider 1.0 0.1 3.0)]\n               (td/sphereSOP :id \"shape\" :radx size))\n        view (td/renderTOP :id \"view\" :geometry (ref ball))]\n    (outputs :v view)))\n";
+    let (mut e, _d) = Editor::open(text, &[]);
+    let v = e.labels(&text.replace(":class geometryCOMP", ":class |"));
+    assert!(v.iter().any(|x| x == "geometryCOMP") && v.iter().any(|x| x == "containerCOMP"), "{v:?}");
+    assert!(!v.iter().any(|x| x == "fbxCOMP" || x == "td/sphereSOP" || x == "sphereSOP"), "{v:?}");
+    let v = e.labels(&text.replace(" :as self", " :|"));
+    assert!([":as", ":id", ":tx", ":instanceop"].iter().all(|k| v.iter().any(|x| x == k)), "{v:?}");
+    assert!(![":class", ":material"].iter().any(|k| v.iter().any(|x| x == k)), "{v:?}");
+    let v = e.labels(&text.replace(":material (ref skin)", ":material |"));
+    assert_eq!(v[0], "(ref skin)");
+    // The object that a Render TOP takes is the component; its controls and its own name are known in the body.
+    let v = e.labels(&text.replace(":geometry (ref ball)", ":geometry |"));
+    assert!(v.iter().any(|x| x == "(ref ball)"), "{v:?}");
+    let v = e.labels(&text.replace(":radx size", ":radx |"));
+    assert!(v.iter().any(|x| x == "size"), "{v:?}");
+    let v = e.labels(&text.replace(":radx size", ":radx (td-expr F32 :reads {:me |})"));
+    assert!(v.iter().any(|x| x == "self"), "{v:?}");
+    let h = |e: &mut Editor, t: String| e.at("textDocument/hover", &t)["contents"]["value"].as_str().unwrap_or_default().to_string();
+    let t = h(&mut e, text.replace(":material", ":mat|erial"));
+    assert!(t.contains("geometryCOMP"), "{t}");
+    let t = h(&mut e, text.replace("(ref ball)", "(ref ba|ll)"));
+    assert!(t.contains("In a component of the class `geometryCOMP`") && t.contains("Makes `td/sphereSOP`"), "{t}");
+}
+
+#[test]
+fn flags_are_suggested_with_their_meaning() {
+    let text = "(module t)\n(defpatch main []\n  (let [ball (component :class geometryCOMP :initial :empty\n               (td/sphereSOP :id \"shape\" :flags {:render true :display true}))]\n    (outputs :v ball)))\n";
+    let (mut e, _d) = Editor::open(text, &[]);
+    let v = e.labels(&text.replace(":display true}", ":|}"));
+    assert!(v.iter().any(|x| x == ":display") && v.iter().any(|x| x == ":lock"), "{v:?}");
+    assert!(!v.iter().any(|x| x == ":render" || x == ":allow-cooking" || x == ":rad"), "{v:?}");
+    let v = e.labels(&text.replace(":display true}", ":display |}"));
+    assert_eq!(v, ["false", "true"]);
+    let v = e.labels(&text.replace(" :initial :empty", " :|"));
+    assert!([":flags", ":initial"].iter().all(|k| v.iter().any(|x| x == k)), "{v:?}");
+    let v = e.labels(&text.replace(":initial :empty", ":initial |"));
+    assert_eq!(v, [":empty"]);
+    let h = |e: &mut Editor, t: String| e.at("textDocument/hover", &t)["contents"]["value"].as_str().unwrap_or_default().to_string();
+    assert!(h(&mut e, text.replace(":render", ":ren|der")).contains("Render TOP"));
+}
+
+#[test]
+fn lists_of_operators_are_suggested_item_by_item() {
+    let text = "(module t)\n(defpatch main []\n  (let [cam (td/cameraCOMP :id \"cam\")\n        lamp (td/lightCOMP :id \"lamp\")\n        view (td/renderTOP :id \"view\" :camera [(ref cam)] :lights (ref lamp))]\n    (outputs :v view)))\n";
+    let (mut e, _d) = Editor::open(text, &[]);
+    let v = e.labels(&text.replace(":camera [(ref cam)]", ":camera [(ref cam) |]"));
+    assert!(v.iter().any(|x| x == "(ref cam)") && !v.iter().any(|x| x == "(ref lamp)"), "{v:?}");
+    let v = e.labels(&text.replace(":lights (ref lamp)", ":lights [|]"));
+    assert!(v.iter().any(|x| x == "(ref lamp)") && !v.iter().any(|x| x == "(ref cam)"), "{v:?}");
+    let h = |e: &mut Editor, t: String| e.at("textDocument/hover", &t)["contents"]["value"].as_str().unwrap_or_default().to_string();
+    assert!(h(&mut e, text.replace(":camera", ":cam|era")).contains("Takes several operators"));
+}
+
+#[test]
 fn modules_are_suggested_and_followed() {
     let lib = "(module lib.shapes)\n; Twice a number.\n(defn twice [[x F32]] F32 (* x 2.0))\n";
     let text = "(module t)\n(use lib.shapes :as s)\n(defpatch main [] (let [a (td/constantCHOP :id \"a\" :const0value (s/twice 1.0))] (outputs :v a)))\n";
     let (mut e, d) = Editor::open(text, &[("lib/shapes.tdl", lib)]);
     assert!(e.problems().iter().all(|d| d["severity"] != 1));
-    assert_eq!(e.labels(&text.replace("lib.shapes :as", "| :as")), ["a b", "lib.shapes"]);
+    assert_eq!(e.labels(&text.replace("lib.shapes :as", "| :as")), ["a b", "lib.shapes", "tdl.forms", "tdl.panel", "tdl.workloads"]);
     assert!(e.labels(&text.replace("(s/twice 1.0)", "(s|")).iter().any(|x| x == "s/twice"));
     let r = e.at("textDocument/definition", &text.replace("s/twice", "s/tw|ice"));
     assert!(r["uri"].as_str().unwrap().ends_with("lib/shapes.tdl"), "{r}");
@@ -274,6 +346,19 @@ fn a_list_of_known_names_is_no_mistake() {
     assert_eq!(e.problems(), Vec::<Value>::new());
     e.change(&text("P Q"));
     assert_eq!(e.problems()[0]["code"], "W311");
+}
+
+#[test]
+fn questions_are_shown_as_information() {
+    let text = |v: &str| format!("(module t)\n(defpatch main [] (let [a (td/noiseTOP :id \"a\" {v} :resolutionw 64)] (outputs :v a)))\n");
+    let (mut e, _d) = Editor::open(&text(""), &[]);
+    let p = e.problems();
+    assert!(p.len() == 1 && p[0]["code"] == "N330" && p[0]["severity"] == 3, "{p:?}");
+    e.change(&text(":outputresolution \"half\""));
+    let p = e.problems();
+    assert!(p.len() == 1 && p[0]["code"] == "W321" && p[0]["severity"] == 2, "{p:?}");
+    e.change(&text(":outputresolution \"custom\""));
+    assert_eq!(e.problems(), Vec::<Value>::new());
 }
 
 #[test]

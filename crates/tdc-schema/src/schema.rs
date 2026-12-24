@@ -1,5 +1,6 @@
 //! Versioned operator catalogs and adapter contracts, both loaded as data.
 use crate::canon::{digest, sha256_hex};
+use crate::resolve::Resolved;
 use crate::rules::{CodeRules, ForeignKind, Model, Rule};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -169,8 +170,8 @@ pub enum ParKind {
     Menu,
     OpenMenu,
     Pulse,
-    /// Operator reference, with the declared family or class restriction (`OP` = any).
-    Ref(String),
+    /// Operator reference, with the families and classes that it takes (`OP` = any).
+    Ref(Vec<String>),
     Unknown,
 }
 
@@ -349,6 +350,7 @@ impl Catalog {
         format!("{}-{}", self.build, self.platform.to_lowercase().replace(|c: char| !c.is_ascii_alphanumeric(), "-"))
     }
 
+    /// Value shape as declared. For a reference `Target::kind` also knows the reviewed corrections.
     pub fn kind(&self, p: &Param) -> ParKind {
         match p.ty.as_str() {
             "ParMenu" => return ParKind::Menu,
@@ -362,9 +364,13 @@ impl Catalog {
             Some("int") => ParKind::Int,
             Some("bool") => ParKind::Bool,
             Some("str") => ParKind::Str,
-            Some(b) if b.starts_with("None | ") => ParKind::Ref(b[7..].to_string()),
-            _ => ParKind::Unknown,
+            _ => self.reference(p).map_or(ParKind::Unknown, |r| ParKind::Ref(vec![r.into()])),
         }
+    }
+
+    /// Declared restriction of a reference parameter, `None` for other parameters.
+    pub fn reference(&self, p: &Param) -> Option<&str> {
+        self.types.get(&p.ty)?.strip_prefix("Par['None | ")?.strip_suffix("']")
     }
 
     /// Whether `class` is `wanted` or inherits from it (`OP` accepts everything).
@@ -621,6 +627,8 @@ pub struct Target {
     data: TargetData,
     digest: std::sync::OnceLock<String>,
     ports: Ports,
+    contracts: Resolved,
+    tox: BTreeMap<String, crate::custom::Sourced>,
 }
 
 /// Smallest and largest number of inputs per class, as a running host states them. Not part of the fingerprint: it only finds mistakes earlier
@@ -655,10 +663,47 @@ impl std::ops::Deref for Target {
 impl Target {
     pub fn new(catalog: Catalog, adapters: Adapters) -> Res<Target> {
         adapters.check_against(&catalog)?;
-        Ok(Target { data: TargetData { catalog, adapters }, digest: Default::default(), ports: Ports::default() })
+        Ok(Target {
+            data: TargetData { catalog, adapters },
+            digest: Default::default(),
+            ports: Ports::default(),
+            contracts: Resolved::default(),
+            tox: BTreeMap::new(),
+        })
+    }
+    pub(crate) fn with_tox(self, tox: BTreeMap<String, crate::custom::Sourced>) -> Target {
+        Target { tox, ..self }
+    }
+    pub(crate) fn sourced(&self, class: &str) -> Option<&crate::custom::Sourced> {
+        self.tox.get(class)
+    }
+    /// The file that components of this class come from.
+    pub fn tox(&self, class: &str) -> Option<&crate::custom::Tox> {
+        self.tox.get(class).map(|x| &x.tox)
+    }
+    /// The class that TouchDesigner knows.
+    pub fn host_class<'a>(&'a self, class: &'a str) -> &'a str {
+        self.tox(class).map_or(class, |x| &x.class)
+    }
+    /// Family of what an operator gives at an output. Only a component from a file has connectors of other families than its own.
+    pub fn outlet(&self, class: &str, out: usize) -> Option<&str> {
+        match self.tox(class) {
+            Some(x) => x.outputs.get(out).map(String::as_str).filter(|f| !f.is_empty()),
+            None => self.catalog.classes.get(class).map(|c| c.family.as_str()),
+        }
+    }
+    /// Family that an input of a component from a file takes.
+    pub fn inlet(&self, class: &str, slot: usize) -> Option<&str> {
+        self.tox(class)?.inputs.get(slot).map(String::as_str).filter(|f| !f.is_empty())
     }
     pub fn with_ports(self, ports: Ports) -> Target {
         Target { ports, ..self }
+    }
+    pub(crate) fn resolved(self, contracts: Resolved) -> Target {
+        Target { contracts, ..self }
+    }
+    pub(crate) fn contracts(&self) -> &Resolved {
+        &self.contracts
     }
     /// Smallest and largest number of wires that the host takes, and who says so.
     pub fn takes(&self, class: &str) -> Option<(usize, usize, &str)> {

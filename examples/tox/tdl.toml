@@ -1,0 +1,16 @@
+# Two components from one .tox file. README.md says how to make the file once. Set `url` to the address of your bridge.
+[project]
+id = "5e0b7f1c-2a64-4c39-9d18-7b3f6a1e8c02"
+main = "src/main.tdl"
+
+[target.stage]
+root = "/project1/tox"
+catalog = "2025.33550-windows"
+adapters = "stage-a"
+# Permits writes from this side. The bridge has its own switch, and both must be on.
+mutations = true
+
+[target.stage.host]
+profile = "touchdesigner"
+url = "http://192.168.1.100:9876/mcp"
+timeout_ms = 10000

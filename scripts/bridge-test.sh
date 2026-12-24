@@ -12,7 +12,7 @@ echo "python: $("$py" --version), the version inside TouchDesigner is 3.11"
 tdi=bundles/windows/TD_2025.33550/tdi
 if [ -d "$tdi" ]; then "$py" -I tools/bridge/check_api.py bridge "$tdi"; else echo "NOT RUN: interface check (no $tdi)"; fi
 cd tests/bridge
-"$py" -B -m unittest test_host test_cli test_conformance
+"$py" -B -m unittest test_host test_cli test_panel test_tox test_round test_conformance
 paths="loopback"
 lan=192.168.77.1
 if unshare -rn sh -c "ip link set lo up && ip addr add $lan/24 dev lo" 2>/dev/null; then

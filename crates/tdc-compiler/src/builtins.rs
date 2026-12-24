@@ -1,5 +1,6 @@
 //! Typing rules of the built-in functions.
 use crate::check::{Checker, is_literal, split_args};
+use tdc_schema::resolve::Fit;
 use tdc_syntax::diag::{Diagnostic, Res};
 use tdc_syntax::syntax::{Node, Syn};
 use tdc_types::types::*;
@@ -118,6 +119,32 @@ impl Checker<'_> {
             _ => self.warnings.push(*s.locate(Diagnostic::warning("W312", format!("parameter `{name}` is not described by the catalog")))),
         }
         Ok(())
+    }
+
+    /// Decides between a component and the operator that it gives by the parameters that are read. `data` is a read of channels or sizes,
+    /// which a component does not have. Custom parameters are in no catalog, so every component may have one that the catalog lacks.
+    pub(crate) fn reader(&mut self, e: Expr, s: &Syn, params: &[&str], data: bool) -> Res<Expr> {
+        let Ty::Comp { value, .. } = &e.ty else { return Ok(e) };
+        let Ty::Ref(inner) = (**value).clone() else { return self.choose(e, s, &|_| Fit::Yes) };
+        let classes = &self.target.catalog.classes;
+        let fit = |c: &str| match classes.get(c) {
+            _ if data => {
+                if c == inner {
+                    Fit::Yes
+                } else {
+                    Fit::No
+                }
+            }
+            Some(k) if !params.iter().all(|p| k.params.contains_key(p)) => {
+                if k.family == "COMP" {
+                    Fit::Open
+                } else {
+                    Fit::No
+                }
+            }
+            _ => Fit::Yes,
+        };
+        self.choose(e, s, &fit)
     }
 
     /// Types a homogeneous numeric operation: one scalar type, one time domain.
@@ -356,6 +383,7 @@ pub(crate) fn check(c: &mut Checker, s: &Syn, name: &'static str, args: &[Syn], 
             };
             let f = c.callback(a.pos[0], &[(*item).clone()], want.as_ref())?;
             let Ty::Fn(_, r) = f.ty.clone() else { unreachable!("callback returns functions") };
+            let r = if name == "map" { r } else { Box::new(r.plain()) };
             let t = match name {
                 "map" => Ty::List(r),
                 "filter" if *r == Ty::Bool => Ty::List(item),
@@ -382,7 +410,7 @@ pub(crate) fn check(c: &mut Checker, s: &Syn, name: &'static str, args: &[Syn], 
             let init = c.infer(a.pos[1], hint)?;
             let mut acc = init.ty.clone();
             let mut f = c.callback(a.pos[0], &[acc.clone(), (*item).clone()], Some(&acc))?;
-            let result = |f: &Expr| if let Ty::Fn(_, r) = &f.ty { (**r).clone() } else { unreachable!("callback returns functions") };
+            let result = |f: &Expr| if let Ty::Fn(_, r) = &f.ty { r.clone().plain() } else { unreachable!("callback returns functions") };
             if !c.fits(&result(&f), &acc) {
                 // A static seed may become a signal in the first step.
                 acc = c.join(&acc, &result(&f)).ok_or_else(|| {
@@ -487,24 +515,34 @@ pub(crate) fn check(c: &mut Checker, s: &Syn, name: &'static str, args: &[Syn], 
                 );
             };
             let i = c.want_static(a.pos[1], &Ty::Int, "an output index")?;
-            let f = c.target.catalog.classes[class].family.clone();
+            // The connectors of a component from a file can only be wired; code cannot read them.
+            let f = if c.target.tox(class).is_some() { "OP".into() } else { c.target.catalog.classes[class].family.clone() };
             done(c, vec![o, i], Ty::Fam(f))
         }
         "ref" => {
             arity(s, name, n, 1, 1)?;
-            let e = c.infer(a.pos[0], None)?;
+            let e = c.infer_raw(a.pos[0], None)?;
             let t = match &e.ty {
                 Ty::Op(x) | Ty::Fam(x) => Ty::Ref(x.clone()),
+                Ty::Comp { class, named, value } => match &**value {
+                    // Both stay possible until the place that uses it is known.
+                    Ty::Op(x) | Ty::Fam(x) => Ty::Comp { class: class.clone(), named: *named, value: Box::new(Ty::Ref(x.clone())) },
+                    Ty::Ref(_) => return Ok(e),
+                    _ => return Ok(c.component_of(e, s)),
+                },
+                Ty::Ref(_) => return Ok(e),
                 t => return Err(a.pos[0].locate(Diagnostic::error("E210", "`ref` takes an operator").types("operator", t))),
             };
             done(c, vec![e], t)
         }
         "param" => {
             arity(s, name, n, 2, 2)?;
-            let e = c.infer(a.pos[0], None)?;
+            let e = c.infer_raw(a.pos[0], None)?;
+            let k = c.infer(a.pos[1], None)?;
+            let read: Vec<&str> = if let Kind::Kw(p) = &k.kind { vec![p] } else { vec![] };
+            let e = c.reader(e, a.pos[0], &read, false)?;
             let class = if let Ty::Ref(w) = &e.ty { w.clone() } else { String::new() };
             let e = c.coerce(e, &Ty::Ref("OP".into()), a.pos[0])?;
-            let k = c.infer(a.pos[1], None)?;
             if k.ty != Ty::Kw {
                 return Err(a.pos[1].error("E210", "a parameter name is written `:Name`"));
             }
@@ -610,7 +648,7 @@ pub(crate) fn check(c: &mut Checker, s: &Syn, name: &'static str, args: &[Syn], 
             arity(s, name, n, 3, 3)?;
             let p = c.want_static(a.pos[0], &Ty::Bool, "an assertion")?;
             let m = c.want_static(a.pos[1], &Ty::Str, "an assertion message")?;
-            let e = c.infer(a.pos[2], hint)?;
+            let e = c.infer_raw(a.pos[2], hint)?;
             let t = e.ty.clone();
             done(c, vec![p, m, e], t)
         }

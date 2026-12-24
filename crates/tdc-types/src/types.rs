@@ -62,6 +62,12 @@ pub enum Ty {
     Opaque(String),
     /// Parameter driver producing a value of the inner type.
     Driver(Box<Ty>),
+    /// A component with a class, which stands for what its body gives. `named` is one whose options were written out.
+    Comp {
+        class: String,
+        named: bool,
+        value: Box<Ty>,
+    },
     /// Explicitly empty input slot.
     Empty,
     Fn(Vec<Ty>, Box<Ty>),
@@ -78,6 +84,23 @@ impl Ty {
     pub fn numeric(&self) -> bool {
         matches!(self, Ty::Int | Ty::F32 | Ty::F64)
     }
+    /// What a component gives. Every other type is itself.
+    pub fn plain(self) -> Ty {
+        match self {
+            Ty::Comp { value, .. } => value.plain(),
+            t => t,
+        }
+    }
+    /// Like `plain`, also inside records, lists and vectors.
+    pub fn bare(&self) -> Ty {
+        match self {
+            Ty::Comp { value, .. } => value.bare(),
+            Ty::List(t) => Ty::List(Box::new(t.bare())),
+            Ty::Vec(n, t) => Ty::Vec(*n, Box::new(t.bare())),
+            Ty::Rec(r) => Ty::Rec(r.iter().map(|(k, t)| (k.clone(), t.bare())).collect()),
+            t => t.clone(),
+        }
+    }
     /// Known when the graph is built, with no per-tick component.
     pub fn is_static(&self) -> bool {
         match self {
@@ -92,6 +115,7 @@ impl Ty {
             | Ty::Driver(_) => false,
             Ty::List(t) | Ty::Vec(_, t) => t.is_static(),
             Ty::Rec(r) => r.values().all(Ty::is_static),
+            Ty::Comp { value, .. } => value.is_static(),
             _ => true,
         }
     }
@@ -127,6 +151,7 @@ impl fmt::Display for Ty {
             Ty::Resource(k) => write!(f, "(Resource {k})"),
             Ty::Opaque(k) => write!(f, "(Opaque {k})"),
             Ty::Driver(t) => write!(f, "(Driver {t})"),
+            Ty::Comp { value, .. } => write!(f, "{value}"),
             Ty::Kw => write!(f, "Keyword"),
             Ty::Fn(a, r) => {
                 write!(f, "(Fn [")?;
@@ -165,6 +190,9 @@ pub fn parse_type(s: &Syn, cat: &Catalog, alias: &dyn Fn(&Name) -> Option<Ty>) -
                 _ if FAMILIES.contains(&t) => Ty::Fam(t.into()),
                 _ => match t.strip_prefix("td/") {
                     Some(c) if cat.classes.contains_key(c) => Ty::Op(c.into()),
+                    None if cat.classes.contains_key(t) => {
+                        return Err(bad().fix(format!("the type of one class is written `td/{t}`"), Some(format!("td/{t}"))));
+                    }
                     _ => return Err(bad()),
                 },
             })
@@ -288,8 +316,8 @@ pub enum Kind {
     },
     /// Intentional duplication with its own key.
     Clone(Box<Expr>, Box<Expr>),
-    /// Everything made inside stands in a component of its own, which may have controls.
-    Component(Vec<Control>, Box<Expr>),
+    /// Everything made inside stands in a component of its own.
+    Component(Box<Component>),
     TdExpr {
         reads: Vec<(String, Expr)>,
         body: PyAst,
@@ -299,6 +327,23 @@ pub enum Kind {
         reads: Vec<Expr>,
         reason: String,
     },
+}
+
+/// A component as it is written: what it is, and the network in it.
+#[derive(Clone, Debug)]
+pub struct Component {
+    /// `None` is the class that the target uses where the program names none.
+    pub class: Option<String>,
+    pub id: Option<Expr>,
+    /// The program has a name for the component itself, visible in the body.
+    pub bound: bool,
+    /// What the component gets connectors for, in this order, whether or not the body reads it.
+    pub inputs: Option<Expr>,
+    pub params: Vec<(String, Expr)>,
+    pub controls: Vec<Control>,
+    /// Any option was written out.
+    pub named: bool,
+    pub body: Expr,
 }
 
 /// A custom parameter of a component, moved by a person.

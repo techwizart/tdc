@@ -204,6 +204,7 @@ The Python tests are in `tests/bridge` and run with `scripts/bridge-test.sh`. Al
 | Operators stand in their component, wires stay inside | `elab.rs`, `lower.rs` `components`, `graph.rs` `check_components` | **T** `components::a_component_holds_its_operators_and_wires_stay_inside`, `components::wires_pass_every_border_on_their_way`, `components::a_component_needs_a_name`, `components::equal_computations_in_two_components_stay_apart`, `components::programs_without_components_do_not_change` | TDXN export |
 | Names are relative to the reader | `graph.rs` `relative`, `resolve`; `introspect.py` | **T** `components::names_are_relative_to_the_component`; `test_cli.py` Components | none |
 | Components are made first, removed last, and only when empty | `plan.rs`, `apply.py` | **T** `components::a_component_is_made_first_and_removed_last`, `components::a_component_with_work_of_a_person_is_not_removed`; `test_cli.py` Components | none |
+| E0 nothing that a person made or moved is lost silently | `kernel/own.rs`, `plan.rs` `control_approvals`, `introspect.py` | **K** K10; **T** `bridge::the_table_of_ownership_agrees_with_the_python_host`; `test_cli.py` Components | a live run with bridge 2.8 |
 
 ## Editor
 
@@ -220,3 +221,109 @@ The Python tests are in `tests/bridge` and run with `scripts/bridge-test.sh`. Al
 | Requirement | Where | Evidence | Open |
 |---|---|---|---|
 | Plugins are learned from the host and used like built-in operators | `custom.rs`, `project.rs`, `main.rs` `learn`, `introspect.py` `describe` | **T** `lsp::learned_operators_are_suggested`; `test_cli.py` Plugins; live with five Essentia CHOPs on build 2025.33230: a 440 Hz tone was heard as 438.3 Hz | none |
+
+## Contracts of references (stage E1)
+
+| Requirement | Where | Evidence | Open |
+|---|---|---|---|
+| A reference may take several families, or less than declared; the declaration is kept | `schemas/contracts.json`, `resolve.rs` | **T** `resolve::instances_take_data_from_every_family_that_has_it`, `resolve::a_reference_may_be_narrower_than_its_declaration`, `resolve::only_a_correction_changes_what_a_reference_takes` | the corrections come from the help, not from a running TouchDesigner |
+| Every correction names real parameters and classes | `schemas/contracts.json` | **T** `resolve::every_correction_names_real_things`; a property test in the same file compares 4000 pairs of parameter and operator | none |
+| Report of all discrepancies | `resolve.rs` `conflicts` | **T** `resolve::the_report_accounts_for_every_discrepancy` | menus whose items the help mixes up |
+| Corrections belong to builds and leave locks valid | `resolve.rs`, `project.rs` `with_facts` | **T** `resolve::corrections_belong_to_builds_and_leave_the_fingerprint_alone`, `cli::corrections_reach_every_command_and_keep_old_locks` | none |
+| The same contracts in import and editor | `import.rs`, `lsp/suggest.rs` | **T** `resolve::an_imported_network_keeps_its_instance_sources`, `lsp::references_and_reserved_names_are_suggested` | none |
+| Parameters with reserved names | `native.rs` `reserved` | **T** `resolve::reserved_names_say_how_to_reach_the_parameter` | none |
+
+## Typed components (stage E2)
+
+| Requirement | Where | Evidence | Open |
+|---|---|---|---|
+| A component has a class, parameters, controls and its own identity | `native.rs` `component`, `elab.rs` `component`, `lower.rs` `components` | **T** `components::a_component_has_a_class_and_parameters_of_its_own`, `components::a_component_can_be_named_by_its_id`, `components::mistakes_with_components_are_explained` | a live run |
+| The component and what it gives are told apart | `check.rs` `choose`, `builtins.rs` `reader` | **T** `components::a_reference_to_a_component_means_what_fits`, `components::a_component_without_options_stands_for_its_value_as_before`, `components::components_in_records_and_lists_keep_working`, `components::references_to_components_reach_functions_and_loops` | none |
+| Only classes that a program can fill | `schemas/contracts.json`, `resolve.rs` `contents` | **T** `resolve::every_class_of_component_is_reviewed`, `components::mistakes_with_components_are_explained` | the list comes from the help |
+| Updates keep the objects; another class needs another name | `plan.rs`, `introspect.py` | **T** `components::a_component_of_another_class_is_not_changed_in_place`; `test_cli.py` Components | a live run |
+| What TouchDesigner puts into a component is protected once it was changed | `plan.rs` `factory`, `introspect.py` `_state`, `apply.py` `_factory` | `test_cli.py` Components | a live run |
+| Components read their own parameters and controls without a circle | `validate.rs` `component_parameters`, `reads_only_settings`; `graph.rs` | **T** `components::reads_through_a_component_are_checked_and_controls_close_no_circle`, `components::mistakes_with_components_are_explained` | none |
+| Both optimization levels | `lower.rs` | **T** `components::both_levels_build_the_same_components`; `test_cli.py` Components | none |
+| Help and suggestions in the editor | `lsp/suggest.rs`, `lsp/tree.rs` | **T** `lsp::components_offer_classes_and_their_parameters` | none |
+
+## Flags and first contents (stage E3)
+
+| Requirement | Where | Evidence | Open |
+|---|---|---|---|
+| Flags are apart from parameters, and which operators have them is data | `schemas/contracts.json`, `resolve.rs` `has_flag`, `native.rs` `flags` | **T** `resolve::every_flag_names_real_classes`, `components::flags_are_fields_beside_the_parameters`, `components::mistakes_with_flags_are_explained` | the lock of POP and MAT is not named by the help |
+| A flag that the program does not name is unmanaged | `snapshot.rs`, `sync.rs`, `introspect.py` | `test_cli.py` Components | none |
+| Edits by hand, decisions, write-back, a base from before | `sync.rs`, `plan.rs` `switch` | `test_cli.py` Components | none |
+| Operators that the program locked take changes; data that a person froze stays; a failure locks all again; a host without the flag refuses before writing | `plan.rs` `reopen`, `apply.py` `_unlock`, `_relock`, `introspect.py` `switches` | `test_cli.py` Components | a live run |
+| First contents go only when new, or untouched, unused and approved | `kernel/own.rs` `gift`, `plan.rs`, `apply.py` `_emptied` | **K** K10; **T** `bridge::the_table_of_gifts_agrees_with_the_python_host`; `test_cli.py` Components | a live run |
+| Nothing drawn, or more than the program, is reported | `validate.rs` `drawn`, `verify.rs` | **T** `components::an_object_of_which_nothing_or_too_much_is_drawn_is_reported` | none |
+| Both levels, cook model, import, TDXN | `network.rs`, `import.rs`, `tdxn.rs` | **T** `components::flags_mean_the_same_at_both_levels`, `cook::flags_of_the_program_count_and_components_pass_them_on`, `components::an_import_keeps_flags_that_change_a_result`, `components::the_other_formats_say_what_they_cannot_hold` | TDXN export refuses them |
+| Help and suggestions in the editor | `lsp/suggest.rs` | **T** `lsp::flags_are_suggested_with_their_meaning` | none |
+
+## Scenes and hardware instances (stage E4)
+
+| Requirement | Where | Evidence | Open |
+|---|---|---|---|
+| Several operators or a pattern where the help says so, each checked | `schemas/contracts.json` `several`, `native.rs` `references`, `elab.rs` `pval` | **T** `instances::a_parameter_may_name_several_operators`, `instances::every_operator_of_a_list_is_checked`, `instances::lists_reach_through_components` | what a pattern finds |
+| Lists come back from the host as they were sent; edits by hand, renames, conflicts | `snapshot.rs`, `plan.rs`, `introspect.py` `_inward`, `_outward` | a property test in `tests/instances.rs`; `test_cli.py` Components, `test_host.py` | a live run |
+| Cameras, objects and lights in the wrong place are refused | `contracts.json` | **T** `instances::every_operator_of_a_list_is_checked` | none |
+| Numbers of instances and modes agree | `contracts.json` `settings`, `validate.rs` `settings` | **T** `instances::numbers_of_instances_are_checked_before_anything_is_sent`, `instances::a_parameter_without_effect_is_reported_once` | the largest number that a graphics card takes |
+| Channels of instances exist | `validate.rs` `name_of`, `channels` | **T** `instances::channels_of_instances_have_to_exist`, `instances::names_with_ranges_are_written_out` | attributes of SOPs and POPs, columns of tables |
+| Sources of instances are equally long | `validate.rs` `length` | **T** `instances::sources_of_instances_have_to_be_equally_long` | lengths that only TouchDesigner knows |
+| Ranges and the order of two values | `contracts.json` `settings`, `validate.rs` `settings` | **T** `agree::values_outside_a_range_are_refused_or_reported`, `agree::two_values_have_to_be_in_order`, and a property test for random orders | ranges that the help does not name |
+| Parameters of another mode, and values that need a companion | same | **T** `agree::a_parameter_of_another_mode_is_reported`, `agree::a_value_that_needs_another_parameter_is_reported` | start values of the modes; what a person set by hand |
+| Channels that a CHOP or a script picks exist | `validate.rs` `name_of` | **T** `agree::channels_that_an_operator_picks_have_to_exist` | attributes; names behind operators that rename |
+| Errors, warnings and questions stay apart | `Logical::notes`, `main.rs`, `lsp/mod.rs` | **T** `agree::what_only_the_host_can_tell_is_no_mistake`, `agree::check_keeps_mistakes_and_questions_apart`, `agree::rows_without_a_proof_are_no_errors`, `lsp::questions_are_shown_as_information` | none |
+| Names of controls do not collide | `controls.rs` `bind`, `print` | **T** `agree::controls_that_hide_or_replace_each_other_are_refused`, `components::controls_that_cannot_work_are_refused` | none |
+| Import keeps values that do not agree | `import.rs` `learn` | **T** `agree::an_import_keeps_values_that_do_not_agree` | none |
+| Every row of the data names real parameters | `contracts.json` | **T** `instances::every_row_names_real_parameters` | none |
+| Updates keep the object and touch only what changed | `plan.rs`, `resolve.rs` `stateless` | **T** `instances::an_object_keeps_nothing_so_a_change_does_not_ask`; `test_cli.py` Components | a live run |
+| Import keeps lists and patterns | `import.rs` | **T** `instances::an_import_keeps_lists_and_patterns` | none |
+| Example with thousands of native instances, never copies or shaders | `examples/instances` | **T** `instances::the_example_draws_thousands_with_native_instances` | the picture itself |
+
+## Interactive components (stage E5)
+
+"Play" is a stand-in that evaluates the generated expressions, follows the help of six classes of CHOPs and cooks only what has changed. It is no evidence about TouchDesigner.
+
+| Requirement | Where | Evidence | Open |
+|---|---|---|---|
+| Place of the mouse on the picture for every fill, any size of panel and picture | `stdlib/tdl/panel.tdl` `covered`, `pointer` | `test_panel.py` Pointer, 100 random sizes against a calculation in pixels | that TouchDesigner puts the picture in the middle |
+| Hover, press, release, drag, buttons apart; leaving; edit mode; strokes without gaps; clicks within a frame | `panel.tdl` | `test_panel.py` Paint, also with random mice | what `u` and `inside` do outside of the panel; the queue of the Panel CHOP; which value the Feedback CHOP gives in each frame; a button that is released in another window |
+| Example with scene, edit button, brush, tools, preview, clearing | `examples/paint` | **T** `panel::the_example_is_complete_at_both_levels`; `test_panel.py` | the picture itself |
+| Feedback loops have a wire that gives the size | `forms.tdl`, `lower.rs` | **T** `panel::every_feedback_loop_has_a_wire`, `workloads::trails_match_the_oracle`; measured inputs in `ports.json` | what the first frame shows |
+| A drawing survives other changes; clearing asks | `plan.rs`, `contracts.json` `memory` | **T** `panel::a_new_size_of_a_loop_asks`, `panel::the_size_of_a_loop_is_followed_through_components`; `test_panel.py` | that another size clears it |
+| Viewer Active is set once and then left alone | `contracts.json` `personal`, `sync.rs` `merge`, `introspect.py` | **T** `panel::a_personal_flag_counts_only_for_new_operators`; `test_panel.py` | a live run |
+| The library needs no files in the project | `project.rs` `LIBRARY` | **T** `panel::the_library_comes_with_the_program` | none |
+| A bind to a parameter of the component around it | `graph.rs` `call`, `apply.py` `call` | **T** `panel::code_calls_a_component_around_it_parent`; `test_panel.py` | a live run |
+
+## Components from .tox files (stage E6)
+
+The format of a `.tox` is not public, so the tests use a stand-in that only `tests/bridge/fake_td.py` can read. No real file has been loaded yet.
+
+| Requirement | Where | Evidence | Open |
+|---|---|---|---|
+| Parameters, menus and connectors are learned through the bridge and typed offline | `custom.rs`, `introspect.py` `probe_tox` | **T** `tox::the_example_compiles_without_touchdesigner`, `tox::connectors_have_the_families_of_the_file`, `tox::parameters_are_checked_like_those_of_any_operator`; `test_tox.py` | a real file |
+| Nothing is loaded without a yes to this file, whatever the client says; the hash is checked before loading | `plan.rs` `loads`, `apply.py` `_files`, `introspect.py` `_load`, `runtime.py` `_component` | **T** `tox::loading_and_replacing_ask_first`; `test_tox.py` | none |
+| The policy and pins of the project count for these files | `lower.rs` `component` | **T** `tox::a_policy_covers_files_with_components`; `test_tox.py` | none |
+| A path on the other computer needs policy `open` and a yes that says it was not checked | `contracts.json` `loads`, `lower.rs`, `plan.rs` `unchecked`, `apply.py` | **T** `tox::a_file_of_the_other_computer_needs_an_open_policy_and_a_yes`; `test_tox.py` | files that a `.tox` names inside |
+| The inside is never read, compared or written | `introspect.py` `_opaque`, `_public` | **T** `tox::the_inside_belongs_to_the_file`; `test_tox.py` | none |
+| Several components from one file | `introspect.py` `create` | `test_tox.py` | a live run |
+| Another version keeps values, wires, names; losses are asked for; a failure leaves the old one | `introspect.py` `replace`, `upgrade_needs`, `plan.rs` `replace` | **T** `tox::loading_and_replacing_ask_first`, `bridge::the_table_of_new_versions_agrees_with_the_python_host`; `test_tox.py` | a live run; expressions elsewhere that name the component |
+| Import and TDXN | `import.rs`, `tdxn.rs` | **T** `tox::an_import_and_a_document_treat_it_as_one_operator` | TDXN has no form for it (E460) |
+| Lists of earlier versions still load | `custom.rs` | **T** `tox::lists_from_other_versions_and_builds` | none |
+
+## Round trip (stage E7)
+
+The host is the model of `tests/common` or the stand-in of `tests/bridge`; no live run yet.
+
+| Promise | Where | Evidence | Open |
+|---|---|---|---|
+| Components come back with class, identity, parameters, flags, controls and contents | `import.rs`, `controls.rs` `print` | **T** `roundtrip::nested_components_come_back_as_components`, `roundtrip::class_parameters_controls_flags_and_scenes_come_back`, `roundtrip::controls_of_the_project_come_back`, `roundtrip::operators_may_name_the_component_around_them`; `test_round.py` | none |
+| What no program can say stays in the overlay and is named | `import.rs` `take_apart`, `rehearse` | **T** `roundtrip::what_a_program_cannot_say_stays_in_the_overlay`, `roundtrip::a_component_that_needs_and_feeds_its_neighbour_twice_is_not_torn` | contents of components that a person made are not in a live snapshot |
+| Connectors keep their places; the program may choose them | `graph.rs` `keep_connectors`, `sync.rs` `steady`, `lower.rs` | **T** `roundtrip::a_new_reader_does_not_move_the_connectors_of_others`, `roundtrip::code_in_a_component_keeps_its_connector`, `roundtrip::values_named_like_a_border_are_values`; `test_round.py` | none |
+| Wires that a person changed stay until somebody decides | `sync.rs` `merge` | **T** `roundtrip::wires_that_a_person_swapped_are_not_swapped_back_unasked` | none |
+| A component renamed by hand stays the same one | `sync.rs` `Names`, `Overrides::apply` | **T** `roundtrip::a_component_renamed_by_hand_keeps_everything_in_it`; `test_round.py` | how TouchDesigner updates code after a new name |
+| A move is a new operator, said and asked | `plan.rs` | **T** `roundtrip::an_operator_in_another_component_is_a_new_one_and_the_plan_says_so`, `roundtrip::a_component_keeps_its_id_under_another_let_name`; `test_round.py` | none |
+| Source maps and write-back reach into components | `lower.rs`, `writeback.rs` | **T** `roundtrip::every_operator_in_a_component_knows_its_source` | none |
+| Documents hold components | `tdxn.rs` `export`, `read_network` | **T** `roundtrip::a_document_holds_components_and_gives_them_back`, `roundtrip::a_document_says_what_it_cannot_hold`; `test_round.py` | another importer of TDXN |
+| Both levels, any shape of program | all of these | **T** `tests/roundtrip.rs` (random programs with components), `tests/tdxn.rs` (random networks) | none |
+| A stopped request goes on with what it made; edits in between stay | `sync.rs` `Base::resume`, `client.rs` `Store::resumed` | **T** `roundtrip::a_stopped_request_goes_on_only_with_what_it_made`; `test_round.py` | none |

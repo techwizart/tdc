@@ -1,4 +1,5 @@
 //! `tdl schema show`: what one needs to write a few operators, short enough to read whole.
+use tdc_schema::resolve::any_of;
 use tdc_schema::schema::{ParKind, Param, Params, Target, nearest};
 
 /// Page that nearly every operator has. Its parameters are only named.
@@ -15,7 +16,7 @@ fn kind(t: &Target, class: &str, name: &str, p: &Param) -> String {
             format!("{open}  {}{rest}", m.values.iter().take(ITEMS).cloned().collect::<Vec<_>>().join(" "))
         }
     };
-    match t.catalog.kind(p) {
+    match t.kind(class, name) {
         ParKind::Float => "float".into(),
         ParKind::Int => "int".into(),
         ParKind::Bool => "true/false".into(),
@@ -24,8 +25,8 @@ fn kind(t: &Target, class: &str, name: &str, p: &Param) -> String {
         ParKind::OpenMenu if p.menu.is_none() => "text".into(),
         ParKind::OpenMenu => items("text or"),
         ParKind::Pulse => "pulse".into(),
-        ParKind::Ref(w) if w == "OP" => "(ref operator)".into(),
-        ParKind::Ref(w) => format!("(ref {w})"),
+        ParKind::Ref(w) if t.several(class, name) => format!("(ref {}), several as [...], or a pattern", any_of(&w)),
+        ParKind::Ref(w) => format!("(ref {})", any_of(&w)),
         ParKind::Unknown => format!("not known ({})", p.ty),
     }
 }
@@ -39,6 +40,10 @@ fn block(t: &Target, class: &str, all: bool) -> Option<String> {
         (a, b) => format!("{a} to {b} inputs"),
     });
     let mut out = format!("{class}{}\n", wires.map_or(String::new(), |w| format!("  {w}")));
+    if let Some(x) = t.tox(class) {
+        let list = |v: &[String]| if v.is_empty() { "none".to_string() } else { v.join(" ") };
+        out = format!("{class}  a {} from {}  inputs: {}  outputs: {}\n", x.class, x.path, list(&x.inputs), list(&x.outputs));
+    }
     // Neighbours of one group with the same kind share a line.
     let mut rows: Vec<(Vec<&str>, Option<&String>, String)> = vec![];
     let mut shared = vec![];

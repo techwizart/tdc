@@ -54,6 +54,15 @@ pub struct Tools {
     /// Lists and describes operator classes.
     #[serde(default)]
     pub classes: Option<String>,
+    /// Says who made the custom parameters of components.
+    #[serde(default)]
+    pub ownership: Option<String>,
+    /// Takes a file, checks its hash and keeps it for a later request. Runs nothing.
+    #[serde(default)]
+    pub asset: Option<String>,
+    /// Loads such a file into a throw-away place and says what its component looks like from outside.
+    #[serde(default)]
+    pub component: Option<String>,
     /// Name of the path argument of a TDXN reader. Taken from the input schema when absent.
     pub path_argument: Option<String>,
     /// Further constant arguments of the snapshot tool of a TDXN reader.
@@ -93,6 +102,21 @@ pub struct Caps {
     /// Later blocks of numbered parameters, such as `const1value`.
     #[serde(default)]
     pub blocks: bool,
+    /// Tells who made a custom parameter, and refuses to lose what a person made.
+    #[serde(default)]
+    pub ownership: bool,
+    /// Reads and writes the switches of operators, and removes what TouchDesigner puts into a new component.
+    #[serde(default)]
+    pub flags: bool,
+    /// Several operators in one parameter, with names that are read and written relative to the component around it.
+    #[serde(default)]
+    pub lists: bool,
+    /// Switches that are set only on new operators, such as Viewer Active.
+    #[serde(default)]
+    pub personal: bool,
+    /// Components from `.tox` files.
+    #[serde(default)]
+    pub tox: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -178,6 +202,8 @@ impl Client {
             // A claim counts only when the tool that would honor it exists with the expected interface.
             info.capabilities.status &= offered(&mcp, &profile.tools.status, &["request_id", "session", "plan_hash"]);
             info.capabilities.conditional_write &= offered(&mcp, &profile.tools.apply, APPLY_ARGS);
+            info.capabilities.tox &= offered(&mcp, &profile.tools.asset, &["session", "sha256", "data"])
+                && offered(&mcp, &profile.tools.component, &["session", "path", "sha256", "approval"]);
         }
         if !profile.tools.snapshot.as_ref().is_some_and(|t| mcp.tools.contains_key(t)) {
             info.unsupported.push("snapshot".into());
@@ -301,6 +327,62 @@ impl Client {
         }
     }
 
+    /// Whether this host can handle components from files.
+    pub fn require_tox(&self) -> Res<()> {
+        if self.info.capabilities.tox {
+            return Ok(());
+        }
+        err("E702", "this bridge cannot load .tox files for a program; it needs version 2.12: run install.install()")
+    }
+
+    /// Gives a file to the host, which only keeps it. A request that names its hash can then use it.
+    pub fn asset(&mut self, path: &str, data: &[u8]) -> Res<String> {
+        self.require_tox()?;
+        // The request is JSON with base64 in it, and some room for the rest.
+        let most = self.info.bridge["limits"]["body_bytes"].as_u64().unwrap_or(32 << 20).saturating_sub(64 << 10) / 4 * 3;
+        if data.len() as u64 > most {
+            let mb = |n: u64| format!("{:.1} MB", n as f64 / 1e6);
+            let m = format!("{path} has {}, the bridge takes at most {} in one request", mb(data.len() as u64), mb(most));
+            return Err(Diagnostic::error("E702", m)
+                .fix("keep large images, films and sounds outside of the .tox, or put the component into the project by hand and read it with `external`", None));
+        }
+        let sha = tdc_schema::canon::sha256_hex(data);
+        let tool = self.profile.tools.asset.clone().unwrap_or_default();
+        match self.mcp.read(&tool, json!({"session": self.info.session, "sha256": sha, "data": base64(data)})) {
+            Ok(Reply::Ok(v)) if v["sha256"] == json!(sha) => Ok(sha),
+            Ok(Reply::Ok(_)) => err("E701", format!("the bridge received another file than {path}")),
+            Ok(Reply::Error(e)) => err("E701", e),
+            Err(l) => err("E701", l.0),
+        }
+    }
+
+    /// Interface of a component whose file the host has. Its code may run there, so it is asked only once and never repeated.
+    pub fn component(&mut self, path: &str, sha256: &str, approval: &str) -> Res<Value> {
+        self.require_tox()?;
+        let tool = self.profile.tools.component.clone().unwrap_or_default();
+        match self.mcp.call(&tool, json!({"session": self.info.session, "path": path, "sha256": sha256, "approval": approval})) {
+            Ok(Reply::Ok(v)) => Ok(v),
+            Ok(Reply::Error(e)) => err("E701", e),
+            Err(l) => err("E701", l.0),
+        }
+    }
+
+    /// Approvals that the new lists of controls in a plan need, because a person made or moved a parameter. Reads only.
+    pub fn control_approvals(&mut self, project: &str, root: &str, p: &plan::Plan) -> Res<Vec<String>> {
+        let lists = p.control_lists();
+        let Some(tool) = self.profile.tools.ownership.clone().filter(|_| !lists.is_empty()) else { return Ok(vec![]) };
+        if !self.mcp.tools.contains_key(&tool) {
+            let m = "this bridge cannot tell who made a custom parameter, so controls could be lost; it needs version 2.8: run install.install()";
+            return err("E702", m);
+        }
+        let args = json!({"session": self.info.session, "project": project, "root": root, "controls": lists});
+        match self.mcp.read(&tool, args) {
+            Ok(Reply::Ok(v)) => plan::control_approvals(&v["components"]),
+            Ok(Reply::Error(e)) => err("E701", e),
+            Err(l) => err("E701", l.0),
+        }
+    }
+
     /// Positions per operator name and the complete set of notes. Changes nothing that is calculated, so it may be repeated.
     pub fn layout(&mut self, project: &str, root: &str, positions: Value, notes: Value) -> Res<Value> {
         let tool = self.profile.tools.layout.clone().filter(|t| self.mcp.tools.contains_key(t));
@@ -334,6 +416,18 @@ impl Client {
             _ => Status::Unavailable,
         }
     }
+}
+
+fn base64(data: &[u8]) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for c in data.chunks(3) {
+        let n = u32::from(c[0]) << 16 | u32::from(c.get(1).copied().unwrap_or(0)) << 8 | u32::from(c.get(2).copied().unwrap_or(0));
+        for i in 0..4 {
+            out.push(if i <= c.len() { LETTERS[(n >> (18 - 6 * i)) as usize & 63] as char } else { '=' });
+        }
+    }
+    out
 }
 
 const APPLY_ARGS: &[&str] = &["protocol", "request_id", "session", "project", "root", "target", "base_revision", "plan_hash", "plan"];
@@ -396,7 +490,19 @@ pub fn plan_change(
     t: &Target,
 ) -> Res<Planned> {
     author.require_applicable()?;
+    let file = format!("par.{}", tdc_ir::graph::TOX);
+    for o in [Some(initial), base.map(|b| &b.overrides)].into_iter().flatten() {
+        if let Some((id, _)) = o.fields.iter().find(|f| f.1.contains_key(&file)) {
+            // The policy, the pins and the learned interface all speak about the file that the program names.
+            return Err(Diagnostic::error(
+                "E610",
+                format!("an override cannot give {id} another file; learn the file and use it in the program"),
+            )
+            .path(id));
+        }
+    }
     let mut merged = None;
+    let author = &crate::sync::steady(author, base.map(|b| &b.author), live);
     let (graph, overrides, deletes) = match base {
         Some(b) => {
             let m = merge(b, author, live, decisions, t)?;
@@ -423,6 +529,7 @@ pub fn plan_change(
         }
     };
     let mut p = plan::build(&plan::Request { graph: &graph, live, target: t, deletes: &deletes, approvals })?;
+    plan::reopen(&mut p, author, |id, key| overrides.get(id, key).is_some(), live, t);
     if let Some(m) = &merged {
         p.notes.extend(m.notes.iter().cloned());
     }
@@ -440,6 +547,14 @@ pub fn plan_change(
     }
     p.intent = intent(author, &overrides);
     Ok(Planned { merged, change: Some(Change { format: CHANGE.into(), plan_hash: p.hash(), plan: p, author: author.clone(), overrides }) })
+}
+
+impl Change {
+    /// Adds approvals that only the host could tell. The hash covers them, so nothing can be approved for another plan.
+    pub fn require(&mut self, approvals: Vec<String>) {
+        self.plan.approvals_required.extend(approvals);
+        self.plan_hash = self.plan.hash();
+    }
 }
 
 /// What a person approved, and the limits set by the project.
@@ -487,6 +602,37 @@ impl Store {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => err("E801", format!("{}: {e}", path.display())),
         }
+    }
+
+    /// The base for the next plan, if requests of this session stopped after the host had made operators for them. The receipts say which
+    /// objects those are. The confirmed base itself does not move.
+    pub fn resumed(&self, live: &Snapshot, t: &Target) -> Option<Base> {
+        let mut b: Option<Base> = None;
+        for (key, item) in &self.journal.items {
+            let here = key.session == live.session && key.root == live.root && key.project == live.project;
+            if !here || live.synthetic_identity || !live.complete || item.entry.phase != Phase::Partial {
+                continue;
+            }
+            let Ok(c) = serde_json::from_value::<Change>(item.pending.clone()) else { continue };
+            let mut made: BTreeMap<String, String> = BTreeMap::new();
+            for r in [&item.receipt, &item.receipt["receipt"]] {
+                for x in r["created"].as_array().into_iter().flatten() {
+                    let is = |o: &&Operation| matches!(o, Operation::CreateNode { name, .. } if x["name"] == json!(name));
+                    if let (Some(o), Some(h)) = (c.plan.operations.iter().find(is), x["handle"].as_str()) {
+                        made.insert(o.id().into(), h.into());
+                    }
+                }
+                for x in r["results"].as_array().into_iter().flatten() {
+                    let o = x["index"].as_u64().and_then(|i| c.plan.operations.get(i as usize));
+                    if let (Some(o @ Operation::CreateNode { .. }), Some(h)) = (o, x["handle"].as_str()) {
+                        made.insert(o.id().into(), h.into());
+                    }
+                }
+            }
+            let from = b.as_ref().or(self.base.as_ref());
+            b = Base::resume(from, (&c.author, &c.overrides), &c.plan.result, &made, live, t).or(b);
+        }
+        b
     }
 
     pub fn save_base(&mut self, b: Base) -> Res<()> {
@@ -702,7 +848,10 @@ pub fn apply(client: &mut Client, store: &mut Store, c: &Change, a: &Approval, t
         Sent::Partial(v) => {
             let why = v["message"].as_str().map_or(String::new(), |m| format!(" ({m})"));
             store.journal.ack(&key, false, v)?;
-            return err("E721", format!("the host applied only a part of the plan{why}; the confirmed base is unchanged"));
+            return err(
+                "E721",
+                format!("the host applied only a part of the plan{why}; the confirmed base is unchanged. The next plan goes on from there"),
+            );
         }
         Sent::Refused(v) => {
             let code = v["code"].as_str().filter(|c| CODES.iter().any(|k| k.0 == *c)).unwrap_or("E710").to_string();
@@ -741,8 +890,13 @@ pub fn phase_name(p: Phase) -> &'static str {
 fn created(p: &Plan, receipt: &Value, live: &Snapshot, modeled: bool) -> Vec<String> {
     let results = [&receipt["results"], &receipt["receipt"]["results"]].into_iter().find(|r| r.is_array()).unwrap_or(&Value::Null);
     let mut bad = vec![];
+    let replaced = p.replaced();
     for (i, op) in p.operations.iter().enumerate() {
-        let Operation::CreateNode { id, .. } = op else { continue };
+        let id = match op {
+            Operation::CreateNode { id, .. } => id,
+            Operation::SetParam { id, field, .. } if field == tdc_ir::graph::TOX && replaced.contains(id) => id,
+            _ => continue,
+        };
         let now = live.by_id(id).and_then(|o| o.handle.as_deref());
         match results[i]["handle"].as_str() {
             Some(h) if Some(h) == now => {}
@@ -874,14 +1028,14 @@ pub fn embody_calls(p: &Plan, live: &Snapshot, generator: &str, t: &Target) -> R
         }
         let mut s = plan::apply_model(live, p, t, &mut 0)?;
         s.synthetic_identity = true;
-        let doc = tdc_backend::tdxn::document(&s, generator)?;
+        let doc = tdc_backend::tdxn::export(&s, generator, Some(t))?;
         return Ok(vec![json!({"name": "import_network", "arguments": {"target_path": p.root, "tdn": doc, "clear_first": false}})]);
     }
     let name: BTreeMap<String, String> = live.objects.iter().filter_map(|o| Some((o.logical_id.clone()?, o.name.clone()))).collect();
     p.operations
         .iter()
         .map(|o| match o {
-            Operation::SetParam { id, field, mode, after, .. } if mode == "constant" => {
+            Operation::SetParam { id, field, mode, after, .. } if mode == "constant" && !tdc_ir::graph::is_state(field) => {
                 let value = match after {
                     Value::String(s) => s.clone(),
                     v => canonical(v),

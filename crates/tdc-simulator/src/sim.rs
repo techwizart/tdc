@@ -56,6 +56,16 @@ pub fn class_model(
             other => return no(format!("{class} input {other:?} is not a scalar sample")),
         }
     }
+    // Switches are no parameters of the model. Bypass passes the first input on, a lock keeps data that nobody knows here, and the others
+    // change no result.
+    let on = |k: &str| par.get(&format!("{}{k}", tdc_ir::graph::FLAG)) == Some(&Lit::Bool(true));
+    if on("lock") {
+        return no(format!("the data that a locked {class} keeps is not known"));
+    }
+    if on("bypass") {
+        return xs.first().map_or_else(|| no(format!("a bypassed {class} without an input is not modeled")), |x| Val::Lit(Lit::F32(*x)));
+    }
+    let par = &par.iter().filter(|p| !tdc_ir::graph::is_state(p.0)).map(|(k, v)| (k.clone(), v.clone())).collect::<BTreeMap<_, _>>();
     let Some(model) = model else { return no(format!("{class} has no modeled semantics")) };
     if let Some(known) = model.params()
         && let Some(k) = par.keys().find(|k| !known.contains(&k.as_str()))

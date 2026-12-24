@@ -1,0 +1,66 @@
+(module paint)
+; A panel to draw on. Open the viewer of `easel` (right click, View...), press Edit and draw with the left button. While Edit is off,
+; the place of a pressed mouse turns the scene behind the drawing. The tools and the brush are parameters of `easel`.
+(use tdl.panel :as mouse)
+
+(extern line :kind :glsl-pixel :operator :glslTOP :asset "shaders/line.frag" :inputs [TOP] :outputs [TOP]
+  :uniforms {:uLine (Vec 4 F32) :uBrush (Vec 4 F32)}
+  :alpha :premultiplied :color-space :linear :resolution :input0 :reason "no operator draws a thick line between two moving points")
+
+(defpatch main []
+  (let [easel (component :class containerCOMP :as self :w 1280 :h 720 :sizefromwindow false :flags {:active-viewer true}
+                [:page "Paint"
+                 edit (toggle false :help "On: the left button draws. Off: a pressed mouse turns the scene")
+                 tool (choice "paint" ["paint" "erase" "soften"])
+                 radius (slider 0.04 0.005 0.2 :help "Part of the height of the picture")
+                 tint (color 1.0 0.55 0.2)
+                 clear (hold)]
+                (let [; Panels. The glass lies above the picture and takes the mouse; the button lies above the glass.
+                      glass (td/containerCOMP :id "glass" :hmode "fill" :vmode "fill" :layer 1.0 :bgalpha 0.0
+                              :uvbuttonsleft true :uvbuttonsmiddle true :uvbuttonsright true)
+                      switch (td/buttonCOMP :id "switch" :label "Edit" :buttontype "toggledown" :value0 (bind (param self :Edit))
+                               :x 16 :y 16 :w 90 :h 30 :layer 2.0)
+
+                      ; Pointer. An empty image gives the size of the drawing. It never changes, because the drawing would be lost.
+                      blank (td/constantTOP :id "blank" :colorr 0.0 :colorg 0.0 :colorb 0.0 :alpha 0.0 :outputresolution "custom" :resolutionw 1280 :resolutionh 720 :format "rgba16float")
+                      mode (td/constantCHOP :id "mode" :const0name "edit" :const0value (td-expr F32 :body edit))
+                      hand (mouse/pointer (ref glass) (ref blank) mode "best")
+                      now (get hand :now)
+                      stroke (get hand :stroke)
+
+                      ; Drawing. The last picture goes round through the feedback; the tool decides what the brush does to it.
+                      ; `:size` takes the size from the brush and not from the loop, which would keep an old one.
+                      mark (line blank :id "mark"
+                             :uLine [(mouse/part stroke :x0) (mouse/part stroke :y0) (mouse/part stroke :x1) (mouse/part stroke :y1)]
+                             :uBrush [radius 0.0 (mouse/part stroke :on) 0.3])
+                      color (td/constantTOP :id "color" :colorr (get tint :r) :colorg (get tint :g) :colorb (get tint :b))
+                      drawing (rec [[last TOP] (td/feedbackTOP :id "last" :inputs [blank] :top (ref next) :reset clear)
+                                    [next TOP] (let [ink (td/compositeTOP :id "ink" :inputs [color mark] :operand "inside" :size "input2")
+                                                     painted (td/compositeTOP :id "painted" :inputs [ink last] :operand "over" :size "input1")
+                                                     kept (td/compositeTOP :id "kept" :inputs [last mark] :operand "outside" :size "input2")
+                                                     blurred (td/blurTOP :id "blurred" :inputs [last] :size 14)
+                                                     soft (td/compositeTOP :id "soft" :inputs [blurred mark] :operand "inside" :size "input2")
+                                                     softened (td/compositeTOP :id "softened" :inputs [soft kept] :operand "add" :size "input1")]
+                                                 (td/switchTOP :id "canvas" :inputs [painted kept softened] :index (td-expr F32 :body (menu-index tool))))]
+                                next)
+
+                      ; Scene. The camera moves around the middle, because its pivot lies there.
+                      drag (get hand :drag)
+                      skin (td/phongMAT :id "skin" :diffr 0.25 :diffg 0.45 :diffb 0.7)
+                      solid (component :class geometryCOMP :initial :empty :material (ref skin)
+                              (td/torusSOP :id "shape" :flags {:render true :display true}))
+                      lamp (td/lightCOMP :id "lamp" :tx 4.0 :ty 6.0 :tz 6.0)
+                      cam (td/cameraCOMP :id "cam" :tz 6.0 :pz -6.0
+                            :ry (td-expr F32 :reads {:d (ref drag)} :body (* -360.0 (channel :d :u)))
+                            :rx (td-expr F32 :reads {:d (ref drag)} :body (- -15.0 (* 50.0 (channel :d :v)))))
+                      scene (td/renderTOP :id "scene" :camera (ref cam) :geometry (ref solid) :lights (ref lamp) :resolutionw 1280 :resolutionh 720)
+
+                      ; Picture. The edge of the brush, the drawing and the scene behind it.
+                      hint (line blank :id "hint"
+                             :uLine [(mouse/part now :x) (mouse/part now :y) (mouse/part now :x) (mouse/part now :y)]
+                             :uBrush [radius 0.004 (mouse/part now :over) 0.0])
+                      picture (td/compositeTOP :id "picture" :inputs [hint drawing scene] :operand "over")
+                      surface (td/containerCOMP :id "surface" :hmode "fill" :vmode "fill" :layer 0.0 :top (ref picture) :topfill "best")]
+                  {:picture picture :surface (ref surface) :switch (ref switch)}))
+        out (td/nullTOP :id "out1" :inputs [(get easel :picture)])]
+    (outputs :image out)))

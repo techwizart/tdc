@@ -47,6 +47,11 @@ pub struct AssetRule {
 
 pub trait Assets {
     fn read(&self, path: &str) -> Res<String>;
+
+    /// A file that is no text, such as a component. `None` if it does not exist.
+    fn bytes(&self, path: &str) -> Res<Option<Vec<u8>>> {
+        Ok(self.read(path).ok().map(String::into_bytes))
+    }
 }
 
 impl Assets for BTreeMap<String, String> {
@@ -58,8 +63,9 @@ impl Assets for BTreeMap<String, String> {
 /// Assets below one directory. Paths stay inside it after symlink resolution.
 pub struct Dir(pub std::path::PathBuf);
 
-impl Assets for Dir {
-    fn read(&self, path: &str) -> Res<String> {
+impl Dir {
+    /// Place of a file below the directory.
+    fn place(&self, path: &str) -> Res<std::path::PathBuf> {
         let p = std::path::Path::new(path);
         if p.is_absolute() || path.contains('\\') || p.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
             return Err(Diagnostic::error("E610", format!("asset path {path:?} must be relative and stay inside the project")));
@@ -70,7 +76,22 @@ impl Assets for Dir {
         if !full.starts_with(&root) {
             return Err(Diagnostic::error("E610", format!("asset {path:?} resolves outside the project")));
         }
-        std::fs::read_to_string(full).map_err(io)
+        Ok(full)
+    }
+}
+
+impl Assets for Dir {
+    fn read(&self, path: &str) -> Res<String> {
+        let io = |e: std::io::Error| Diagnostic::error("E104", format!("cannot read asset {path:?}: {e}"));
+        std::fs::read_to_string(self.place(path)?).map_err(io)
+    }
+
+    fn bytes(&self, path: &str) -> Res<Option<Vec<u8>>> {
+        match self.place(path) {
+            Err(d) if d.code == "E104" && !self.0.join(path).exists() => Ok(None),
+            Err(d) => Err(d),
+            Ok(p) => std::fs::read(p).map(Some).map_err(|e| Diagnostic::error("E104", format!("cannot read asset {path:?}: {e}"))),
+        }
     }
 }
 
@@ -101,6 +122,32 @@ impl Policy<'_> {
                 .types(h, sha256_hex(text.as_bytes())));
         }
         Ok((text, rule))
+    }
+
+    /// Whether the project permits a component from a file, which may hold code. Returns whether the file is there. It must be the one whose
+    /// interface was learned.
+    fn component(&self, x: &tdc_schema::custom::Tox, at: &Span) -> Res<bool> {
+        if self.level < Level::Declared {
+            let m = format!("policy `{}` does not permit {:?}, which may hold code", self.level.name(), x.path);
+            return Err(Diagnostic::error("E610", m).at(at));
+        }
+        let rule = self.rules.iter().find(|r| r.path == x.path);
+        if rule.is_none() && self.level != Level::Open {
+            return Err(Diagnostic::error("E610", format!("{:?} is not listed in the project manifest", x.path)).at(at));
+        }
+        if let Some(h) = rule.and_then(|r| r.sha256.as_ref()).filter(|h| **h != x.sha256) {
+            let m = format!("the interface of {:?} was learned from another file than the one pinned in the manifest", x.path);
+            return Err(Diagnostic::error("E610", m).at(at).types(h, &x.sha256));
+        }
+        let Some(data) = self.assets.bytes(&x.path).map_err(|d| d.at(at))? else { return Ok(false) };
+        let now = sha256_hex(&data);
+        if now != x.sha256 {
+            return Err(Diagnostic::error("E401", format!("{:?} is another file than the one whose interface was learned", x.path))
+                .at(at)
+                .types(&x.sha256, now)
+                .fix(format!("run `tdl schema learn {}`", x.path), None));
+        }
+        Ok(true)
     }
 
     /// A shader and everything it includes, main file first. Each file needs its own manifest entry.
@@ -245,6 +292,10 @@ pub fn components(g: &mut Graph, m: &mut OriginMap, t: &Target) -> Res<()> {
             id = c;
         }
     }
+    let own = |n: &Node| tdc_ir::graph::is_component(&n.id) && !n.inputs.is_empty();
+    for (i, n) in g.nodes.iter().enumerate().filter(|x| own(x.1)) {
+        homes.entry(n.id.clone()).or_insert(i);
+    }
     if homes.is_empty() || !g.blockers.is_empty() {
         return Ok(());
     }
@@ -284,13 +335,34 @@ pub fn components(g: &mut Graph, m: &mut OriginMap, t: &Target) -> Res<()> {
     let mut known: BTreeMap<String, (String, String)> =
         g.nodes.iter().map(|n| (n.id.clone(), (n.family.clone(), n.name.clone()))).collect();
     known.extend(g.externals.iter().map(|(n, f)| (format!("{EXTERNAL}{n}"), (f.clone(), n.clone()))));
+    // What a component from a file gives at a connector has the family of that connector.
+    let from: BTreeMap<String, String> =
+        g.nodes.iter().filter(|n| t.tox(&n.class).is_some()).map(|n| (n.id.clone(), n.class.clone())).collect();
     let mut b = Borders::default();
     let mut readers: BTreeMap<String, String> = BTreeMap::new();
+    let gives = |w: &Wire| match from.get(&w.src) {
+        Some(class) => t.outlet(class, w.out as usize).unwrap_or(""),
+        None => known.get(&w.src).map_or("", |k| &k.0),
+    };
+    // Connectors that the program asks for come first and in its order, those of an outer component before those of an inner one.
+    let mut asked: Vec<(String, Vec<Wire>)> = vec![];
+    for n in g.nodes.iter_mut().filter(|n| own(n)) {
+        asked.push((n.id.clone(), std::mem::take(&mut n.inputs).into_iter().flatten().collect()));
+    }
+    asked.sort_by_key(|x| x.0.matches("/@").count());
+    for (home, wires) in &asked {
+        // An optimization may have made two of them one, which needs one connector.
+        for w in wires {
+            let at = b.lead(w, gives(w), Some(home), home)?;
+            readers.entry(at.src).or_insert_with(|| home.clone());
+        }
+        g.ordered.insert(home.clone());
+    }
     for n in &mut g.nodes {
         let dest = container(&n.id).map(String::from);
         let dest = dest.as_deref();
         for w in n.inputs.iter_mut().flatten().filter(|w| container(&w.src) != dest) {
-            let kind = known.get(&w.src).map_or("", |k| &k.0);
+            let kind = gives(w);
             *w = b.lead(w, kind, dest, &n.id)?;
             readers.entry(w.src.clone()).or_insert_with(|| n.id.clone());
         }
@@ -310,6 +382,11 @@ pub fn components(g: &mut Graph, m: &mut OriginMap, t: &Target) -> Res<()> {
             };
             match d {
                 Driver::Reference { target } => drop(inner(target)?),
+                Driver::References { targets } => {
+                    for t in targets {
+                        inner(t)?;
+                    }
+                }
                 Driver::Expression { expr, reads, source } if source == "td-expr" || source == "channel" => {
                     for r in reads {
                         if let Some((old, new)) = inner(r)? {
@@ -320,6 +397,12 @@ pub fn components(g: &mut Graph, m: &mut OriginMap, t: &Target) -> Res<()> {
                 }
                 _ => {}
             }
+        }
+    }
+    // The references of a component itself were led through borders as well.
+    for c in &mut first {
+        if let Some(n) = g.nodes.iter().find(|n| n.id == c.id) {
+            *c = n.clone();
         }
     }
     // Connectors get their numbers in the order in which the program needs them.
@@ -356,6 +439,7 @@ pub fn components(g: &mut Graph, m: &mut OriginMap, t: &Target) -> Res<()> {
     g.nodes.iter_mut().flat_map(|n| n.inputs.iter_mut().flatten()).for_each(|w| *w = outside(w));
     g.generated
         .extend(homes.into_keys().filter(|h| g.node(h).is_none()).collect::<Vec<_>>().into_iter().chain(last.iter().map(|n| n.id.clone())));
+    g.edges.extend(last.iter().map(|n| n.id.clone()));
     g.nodes.retain(|n| !first.iter().any(|f| f.id == n.id));
     first.append(&mut g.nodes);
     first.append(&mut last);
@@ -423,6 +507,8 @@ pub fn lower(p: &Program, t: &Target, policy: &Policy, root: &str, files: BTreeM
         blockers: vec![],
         pulses: vec![],
         generated: Default::default(),
+        edges: Default::default(),
+        ordered: Default::default(),
         optimized: None,
     };
     let mut l = Lower { p, t, policy, g, map: OriginMap { files, ..Default::default() }, phys: BTreeMap::new() };
@@ -708,9 +794,26 @@ impl Lower<'_> {
                 let Some(init) = init.filter(|i| matches!(&i.rhs, Rhs::Prim(op, _) if op == "black-like")) else {
                     return Err(self.unsupported(b, "a state initializer other than `black-like`"));
                 };
+                // The image that the state is like gives the size, and is shown while the loop is reset.
+                let like = match &init.rhs {
+                    Rhs::Prim(_, a) => a.first().and_then(|a| if let Atom::Val(v) = a { Some(self.wire(*v)) } else { None }),
+                    _ => None,
+                };
                 let (next, id) = (self.wire(*next).src, cell.id.clone());
+                // TouchDesigner shows this input in the first frame, so it has to be black itself.
+                let start = match (like, self.t.black().cloned()) {
+                    (Some(w), Some(k)) => {
+                        let at = format!("{id}/start");
+                        let n = self.push(b, at.clone(), &k.class, vec![Some(w)], "lower.state.feedback")?;
+                        for (p, v) in &k.values {
+                            self.derived(b, n, p, v.clone(), "lower.state.feedback");
+                        }
+                        Some(Wire { src: at, out: 0 })
+                    }
+                    (w, _) => w,
+                };
                 let first = self.map.entries.len();
-                let (n, r) = self.operation(b, id.clone(), "frame-delay", vec![], "lower.state.feedback")?;
+                let (n, r) = self.operation(b, id.clone(), "frame-delay", vec![start], "lower.state.feedback")?;
                 self.map.entries[first].logical.push(init.path.clone());
                 let param = &r.operands["source"];
                 self.g.nodes[n].params.insert(param.clone(), Driver::Reference { target: next });
@@ -752,7 +855,15 @@ impl Lower<'_> {
         if is_root(id) {
             return format!("^{}", from.matches('/').count() + 1);
         }
-        relative(from, &id.strip_prefix(EXTERNAL).map_or_else(|| node_name(id), str::to_string))
+        let to = id.strip_prefix(EXTERNAL).map_or_else(|| node_name(id), str::to_string);
+        if to == from && tdc_ir::graph::is_component(id) {
+            return ".".into();
+        }
+        // A component around the operator is its parent under any name, also when somebody renames it or saves it as a file.
+        if from.starts_with(&format!("{to}/")) {
+            return format!("^{}", from[to.len()..].matches('/').count());
+        }
+        relative(from, &to)
     }
 
     /// Refuses operators and parameters that would activate code without a manifest entry.
@@ -769,9 +880,27 @@ impl Lower<'_> {
                 &b.origin.span,
             );
         }
-        let Some(c) = self.t.catalog.classes.get(&x.class) else { return Ok(()) };
+        if !self.t.catalog.classes.contains_key(&x.class) {
+            return Ok(());
+        }
         for (k, v, at) in &x.params {
-            let kind = c.params.get(k).map_or(tdc_schema::schema::ParKind::Unknown, |p| self.t.catalog.kind(p));
+            let nothing = match v {
+                PVal::KeepObserved | PVal::ResetToDefault => true,
+                PVal::Set(Atom::Lit(Lit::Str(s), _)) => s.trim().is_empty(),
+                _ => false,
+            };
+            if !nothing && self.t.loads(&x.class, k) && self.policy.level < Level::Open {
+                let m = format!(
+                    "policy `{}` does not permit {}.{k}: TouchDesigner would load a file of its own computer, which nobody checked",
+                    self.policy.level.name(),
+                    x.class
+                );
+                return Err(Diagnostic::error("E610", m)
+                    .at(&at.span)
+                    .path(&b.path)
+                    .fix("put the file into the project and run `tdl schema learn FILE.tox`", None));
+            }
+            let kind = self.t.kind(&x.class, k);
             if !matches!(v, PVal::KeepObserved | PVal::ResetToDefault) && self.t.adapters.code.carries_code(&x.class, k, &kind) {
                 return deny(format!("{}.{k} holds or selects code that no manifest entry covers", x.class), &at.span);
             }
@@ -784,6 +913,12 @@ impl Lower<'_> {
         let inputs = x.inputs.iter().map(|i| i.as_ref().map(|p| self.port(p))).collect();
         let n = self.push(b, b.path.clone(), &x.class, inputs, "lower.native")?;
         self.g.nodes[n].after = x.after.iter().map(|v| self.wire(*v).src).collect();
+        if let Some(f) = self.t.tox(&x.class).cloned() {
+            if !self.policy.component(&f, &b.origin.span)? {
+                self.note(format!("{}: the file {} is not here; its learned interface was used", b.path, f.path));
+            }
+            self.derived(b, n, tdc_ir::graph::TOX, Value::String(f.field()), "lower.tox");
+        }
         let level = self.t.adapters.capability(&x.class);
         if level == tdc_schema::schema::Capability::KnownSchema {
             self.note(format!("{}: only declared fields of {} are known", b.path, x.class));
@@ -817,6 +952,7 @@ impl Lower<'_> {
                 return Ok(());
             }
             PVal::Ref(v) => Driver::Reference { target: self.wire(*v).src },
+            PVal::Refs(v) => Driver::References { targets: v.iter().map(|v| self.wire(*v).src).collect() },
             PVal::KeepObserved => Driver::KeepObserved,
             PVal::ResetToDefault => Driver::ResetToDefault,
             PVal::TdExpr { reads, body } => {

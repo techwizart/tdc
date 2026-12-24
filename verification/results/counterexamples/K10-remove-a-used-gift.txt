@@ -1,0 +1,24 @@
+negative control K10-remove-a-used-gift: own.rs: '} else if g.untouched && !g.used {' -> '} else if g.untouched {'
+
+assertion failed: what != Gift::Goes || g.fresh || g.untouched && !g.used && asks
+
+/// Test generated for harness `k10_own::k10_only_untouched_gifts_of_the_host_go` 
+///
+/// Check for `assertion`: "assertion failed: what != Gift::Goes || g.fresh || g.untouched && !g.used && asks"
+
+#[test]
+fn kani_concrete_playback_k10_only_untouched_gifts_of_the_host_go_10110285883632299245() {
+    let concrete_vals: Vec<Vec<u8>> = vec![
+        // 0
+        vec![0],
+        // 1
+        vec![1],
+        // 1
+        vec![1],
+        // 0
+        vec![0],
+        // 1
+        vec![1],
+    ];
+    kani::concrete_playback_run(concrete_vals, k10_only_untouched_gifts_of_the_host_go);
+}

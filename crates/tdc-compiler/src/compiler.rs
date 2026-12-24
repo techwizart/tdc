@@ -6,11 +6,11 @@ use std::collections::BTreeMap;
 use tdc_backend::lower::{Policy, components, lower};
 use tdc_ir::graph::{Graph, OriginMap};
 use tdc_ir::ir::Program;
-use tdc_ir::validate::{Certificate, validate};
+use tdc_ir::validate::{Certificate, drawn, settings, validate};
 use tdc_optimizer::{OptLevel, Options, Report, finish, optimize};
 use tdc_schema::canon::sha256_hex;
 use tdc_schema::schema::Target;
-use tdc_syntax::diag::{Diagnostic, Res};
+use tdc_syntax::diag::{Diagnostic, Res, Severity};
 use tdc_syntax::expand::{Budget, Sources, load};
 use tdc_syntax::syntax::Name;
 use tdc_types::types::Gid;
@@ -30,6 +30,8 @@ pub struct Logical {
     pub program: Program,
     pub certificate: Certificate,
     pub warnings: Vec<Diagnostic>,
+    /// What only the host can tell. No mistake, also not in strict mode.
+    pub notes: Vec<Diagnostic>,
     /// SHA-256 of every source file that took part.
     pub files: BTreeMap<String, String>,
     /// Absent at O0.
@@ -67,6 +69,9 @@ impl Job<'_> {
         let (program, more) = elaborate(&unit, &gid, self.target, &self.budget)?;
         warnings.extend(more);
         let certificate = validate(&program, self.target, self.strict)?;
+        warnings.extend(drawn(&program, self.target));
+        let (notes, more): (Vec<_>, Vec<_>) = settings(&program, self.target)?.into_iter().partition(|d| d.severity == Severity::Note);
+        warnings.extend(more);
         if self.strict
             && let Some(w) = warnings.first()
         {
@@ -74,7 +79,7 @@ impl Job<'_> {
             w.severity = Diagnostic::error("E401", "").severity;
             return Err(Box::new(w));
         }
-        Ok(Logical { program, certificate, warnings, files: rec.files.into_inner(), optimization: None })
+        Ok(Logical { program, certificate, warnings, notes, files: rec.files.into_inner(), optimization: None })
     }
 
     pub fn native(&self, policy: &Policy, root: &str) -> Res<Native> {

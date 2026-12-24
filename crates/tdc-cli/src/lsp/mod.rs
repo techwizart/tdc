@@ -275,7 +275,7 @@ impl Server {
         let r = p.optimizer().and_then(|o| p.native_job(&job, &o));
         let (messages, built) = match r {
             Ok(n) => {
-                let v = n.logical.warnings.iter().chain(&n.graph.blockers).cloned().collect();
+                let v = n.logical.warnings.iter().chain(&n.logical.notes).chain(&n.graph.blockers).cloned().collect();
                 (all(v), Some(Built::new(&file, &text, n)))
             }
             Err(d) => (all(vec![*d]), None),
@@ -384,7 +384,7 @@ impl Server {
                 });
             }
         }
-        let w = World { text, items: &items, catalog: &p.target.catalog, foreign: &self.foreign, modules: modules(&p.roots), imports };
+        let w = World { text, items: &items, target: &p.target, foreign: &self.foreign, modules: modules(&p.roots), imports };
         Some(f(&w))
     }
 
@@ -720,6 +720,7 @@ fn modules(roots: &Roots) -> Vec<String> {
     }
     let mut out = vec![];
     roots.dirs.iter().for_each(|d| walk(&roots.base.join(d), "", 0, &mut out));
+    out.extend(crate::project::LIBRARY.iter().map(|m| m.0.to_string()));
     out.sort();
     out.dedup();
     out

@@ -195,6 +195,33 @@ fn a_changed_catalog_is_caught_by_the_lock() {
 }
 
 #[test]
+fn corrections_reach_every_command_and_keep_old_locks() {
+    let d = demo();
+    let old = tempfile::tempdir().unwrap();
+    for f in ["default.json", "td-2025.33550-windows.json", "adapters/stage-a.json"] {
+        put(old.path(), f, &read(&format!("schemas/{f}")));
+    }
+    let schemas = old.path().to_str().unwrap();
+    let text = "(module main)\n(defpatch main []\n  (let [where (td/noiseCHOP :id \"where\")\n        dots (td/geometryCOMP :id \"dots\" :instanceop (ref where))]\n    (outputs :dots dots)))\n";
+    put(d.path(), "src/main.tdl", text);
+    // A lock from a time without corrections stays valid, and the program that was refused then is accepted now.
+    assert_eq!(tdl(d.path(), &["--schemas", schemas, "lock"]).code, 0);
+    assert_eq!(tdl(d.path(), &["--schemas", schemas, "check"]).json()["diagnostics"][0]["code"], "E210");
+    let r = tdl(d.path(), &["check"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    let r = tdl(d.path(), &["schema", "conflicts"]).json();
+    assert_eq!((r["ok"].clone(), r["discrepancies"].clone()), (json!(true), json!(646)));
+    assert!(r["references"].as_array().unwrap().iter().any(|g| g["parameters"].to_string().contains("geometryCOMP.instanceop")));
+    let r = tdl(d.path(), &["schema", "inspect", "geometryCOMP", "instanceop"]).json();
+    assert_eq!(
+        (&r["takes"]["declared"], &r["takes"]["evidence"], &r["declared"]["type"]),
+        (&json!("SOP"), &json!("inferred"), &json!("ParSOP"))
+    );
+    let r = tdl(d.path(), &["schema", "show", "geometryCOMP"]);
+    assert!(r.out.contains("(ref CHOP, DAT, POP, SOP or TOP)"), "{}", r.out);
+}
+
+#[test]
 fn full_cycle_with_conflict_pin_and_release() {
     let d = demo();
     let dir = d.path();

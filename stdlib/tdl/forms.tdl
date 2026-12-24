@@ -14,16 +14,19 @@
     ((_ [item items] term)
      (fold (fn [total item] (+ total term)) 0.0 items))))
 
-(defn delayed [[name Str] [source (Ref TOP)]] TOP
-  (td/feedbackTOP :id name :top source))
+; `start` gives the size and is shown while the loop is reset. Without this wire TouchDesigner makes an image of 128 x 128.
+(defn delayed [[name Str] [start TOP] [source (Ref TOP)]] TOP
+  (td/feedbackTOP :id name :inputs [start] :top source))
 
-; Runs `step` with `previous` bound to the result of the last frame. The operators are
+; `(with-feedback name start [previous] step)` runs `step` with `previous` bound to the result of the last frame. The operators are
 ; `feedback/NAME` and `trail/NAME`: a call under a binder opens the path segment, so `step` must
 ; be a call that names its operator `:id name`. The delay is the reference in `feedbackTOP.top`,
-; which the adapter lists in `delayed_params`; there is no wire back.
+; which the adapter lists in `delayed_params`; there is no wire back. `start` must not depend on the result.
 (define-syntax with-feedback
   (syntax-rules ()
     ((_ name [previous] step)
-     (rec [[feedback TOP] (delayed name (ref trail))
+     (assert false "with-feedback needs the image that starts the loop and gives its size: (with-feedback name start [previous] step)" (external "start" TOP)))
+    ((_ name start [previous] step)
+     (rec [[feedback TOP] (delayed name start (ref trail))
            [trail TOP] (let [previous feedback] step)]
        trail))))

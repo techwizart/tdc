@@ -8,6 +8,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tdc_ir::graph::{Driver, EXTERNAL, Graph, Node};
+use tdc_ir::graph::{FLAG, container};
 use tdc_ir::kernel::cook::{Link, Tri, both};
 
 /// How the contracts are read.
@@ -236,7 +237,16 @@ impl Network {
         for (i, x) in g.nodes.iter().enumerate() {
             let c = r.contracts.of(&x.class, &x.family);
             let mut e = Reader { r, c: c.clone(), cap, class: &x.class, node: x, level: Level::ExperimentallyVerified, unknown: vec![] };
-            let flags = r.flags.get(&x.id).copied().unwrap_or_default();
+            // A scenario may switch what the program says about an operator. A component passes bypass on to everything in it.
+            let on = |n: &Node, flag: &str, v: bool| matches!(n.params.get(flag), Some(Driver::Constant { value }) if *value == v);
+            let around = || std::iter::successors(container(&x.id), |c| container(c)).filter_map(|c| g.node(c));
+            let own = |n: &Node| {
+                let set = |name: &str| on(n, &format!("{FLAG}{name}"), true);
+                r.flags.get(&n.id).copied().unwrap_or_else(|| Flags { lock: set("lock"), bypass: set("bypass") })
+            };
+            let mut flags = own(x);
+            flags.bypass |= around().any(|c| own(c).bypass);
+            let frozen = around().any(|c| on(c, &format!("{FLAG}allowCooking"), false));
             let mut o = n.ops[i].clone();
             o.moving = e.decide("time", &c.time, |t| match t {
                 Time::Never => Tri::No,
@@ -291,7 +301,7 @@ impl Network {
                 Some(Driver::Constant { value }) => value.as_f64().filter(|v| v.is_finite() && *v > 0.0),
                 _ => None,
             };
-            let still = flags.lock || !r.cooking;
+            let still = flags.lock || frozen || !r.cooking;
             o.through = !still && (flags.bypass || through == Tri::Yes);
             if through == Tri::Maybe && c.through.is_some() && !o.through && e.unknown.iter().any(|u| u == "through") {
                 o.runs = both(o.runs, Tri::Maybe);
@@ -315,9 +325,9 @@ impl Network {
                     n.depend(g, &w.src, i, Kind::Wire, format!("in.{s}"), asks, tells, false);
                 }
             }
-            for (p, d) in &x.params {
+            for (p, d) in x.params.iter().filter(|p| !p.0.starts_with('@')) {
                 let (kind, sources): (Kind, Vec<&str>) = match d {
-                    Driver::Reference { target } => (Kind::Reference, vec![target]),
+                    Driver::Reference { .. } | Driver::References { .. } => (Kind::Reference, d.sources()),
                     Driver::Expression { reads, .. } => (Kind::Expression, reads.iter().map(String::as_str).collect()),
                     Driver::Bind { target, .. } => (Kind::Bind, vec![target]),
                     Driver::Export { source, .. } => (Kind::Export, vec![source]),

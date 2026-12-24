@@ -36,6 +36,20 @@ pub struct Object {
     /// Consumers outside the managed set. `None` means that nobody checked.
     #[serde(default)]
     pub consumers: Option<Vec<String>>,
+    /// Switches as they stand now, by the name of the host. Those that the program manages are fields in `params` too; the others are not
+    /// hashed, because a program that does not name them does not depend on them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub flags: BTreeMap<String, bool>,
+    /// Custom parameters of a component from a file: their kind, whether somebody moved them, who reads them. Not hashed; the host looks again
+    /// before it replaces the component.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub interface: BTreeMap<String, Value>,
+    /// True when operators appeared or went inside a component from a file. That is no edit of the program.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inside_changed: bool,
+    /// Digest of the names inside a component from a file. A plan that removes the component names it, so that nothing goes unseen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inside: Option<String>,
     /// Sampled values. Never compared and never hashed.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub evaluated: BTreeMap<String, Value>,
@@ -177,8 +191,8 @@ impl Snapshot {
             f.insert(format!("in.{i}"), v);
         }
         for (k, v) in &o.params {
-            let kind = t.catalog.classes.get(&o.class).and_then(|c| c.params.get(k)).map(|p| t.catalog.kind(p));
-            f.insert(format!("par.{k}"), self.driver(&o.name, v, kind, ids));
+            let kind = t.catalog.classes.get(&o.class).filter(|c| c.params.contains_key(k)).map(|_| t.kind(&o.class, k));
+            f.insert(format!("par.{k}"), self.driver(&o.name, v, kind, ids, t.several(&o.class, k)));
         }
         if let Some(c) = &o.content {
             f.insert("content".into(), json!(c));
@@ -186,10 +200,18 @@ impl Snapshot {
         f
     }
 
-    fn driver(&self, at: &str, v: &Value, kind: Option<ParKind>, ids: &Ids) -> Value {
+    /// `several` says that a reference may hold more than one operator, or a pattern, which stays a text.
+    fn driver(&self, at: &str, v: &Value, kind: Option<ParKind>, ids: &Ids, several: bool) -> Value {
         let known = |n: &str| ids.get(local(n, &self.root)).cloned();
         match v["mode"].as_str() {
             Some("constant") => match (kind, &v["value"]) {
+                (Some(ParKind::Ref(_)), Value::String(s)) if several && tdc_schema::resolve::is_pattern(s) => {
+                    json!({"mode": "constant", "value": s})
+                }
+                (Some(ParKind::Ref(_)), Value::String(s)) if several && s.split_whitespace().count() > 1 => {
+                    let id = |w: &str| known(w).unwrap_or_else(|| format!("{EXTERNAL}{w}"));
+                    json!({"mode": "references", "targets": s.split_whitespace().map(id).collect::<Vec<_>>()})
+                }
                 (Some(ParKind::Ref(_)), Value::String(s)) if !s.is_empty() => {
                     let id = known(s).unwrap_or_else(|| format!("{EXTERNAL}{s}"));
                     json!({"mode": "reference", "target": id})
@@ -199,8 +221,8 @@ impl Snapshot {
             },
             Some("expression") => json!({"mode": "expression", "expr": v["expr"]}),
             Some("bind") => {
-                let parts = v["expr"].as_str().and_then(|e| e.strip_prefix("op('")?.split_once("').par."));
-                match parts.and_then(|(n, p)| Some((known(&tdc_ir::graph::resolve(at, n))?, p))) {
+                let parts = v["expr"].as_str().and_then(|e| e.split_once(".par."));
+                match parts.and_then(|(n, p)| Some((known(&tdc_ir::graph::called(at, n)?)?, p))) {
                     Some((id, p)) => json!({"mode": "bind", "target": id, "param": p}),
                     None => json!({"mode": "opaque", "raw": v}),
                 }
@@ -220,6 +242,11 @@ impl Snapshot {
         self.objects.iter().map(|o| (ids[&o.name].clone(), self.fields(o, &ids, t))).collect()
     }
 
+    /// Logical id of an object, if nobody doubts it.
+    pub fn by_logical<'a>(&self, o: &'a Object) -> Option<&'a str> {
+        o.logical_id.as_deref().filter(|_| self.synthetic_identity || o.owner.as_ref() == Some(&owner_tag(&self.project)))
+    }
+
     /// Object that carries a logical id, if its ownership is confirmed (or the snapshot is synthetic).
     pub fn by_id(&self, id: &str) -> Option<&Object> {
         let owner = owner_tag(&self.project);
@@ -227,7 +254,8 @@ impl Snapshot {
     }
 }
 
-fn local<'a>(name: &'a str, root: &str) -> &'a str {
+/// Name of an operator from the root, for a name or a full path.
+pub fn local<'a>(name: &'a str, root: &str) -> &'a str {
     name.strip_prefix(root).and_then(|r| r.strip_prefix('/')).unwrap_or(name)
 }
 
@@ -241,8 +269,12 @@ pub fn physical_at(at: &str, v: &Value, name: &dyn Fn(&str) -> String) -> Value 
     let text = |k: &str| name(v[k].as_str().unwrap_or_default());
     match v["mode"].as_str() {
         Some("reference") => json!({"mode": "constant", "value": text("target")}),
+        Some("references") => {
+            let all = v["targets"].as_array().into_iter().flatten().map(|t| name(t.as_str().unwrap_or_default()));
+            json!({"mode": "constant", "value": all.collect::<Vec<_>>().join(" ")})
+        }
         Some("bind") => {
-            json!({"mode": "bind", "expr": format!("op('{}').par.{}", tdc_ir::graph::relative(at, &text("target")), v["param"].as_str().unwrap_or_default())})
+            json!({"mode": "bind", "expr": format!("{}.par.{}", tdc_ir::graph::call(at, &text("target")), v["param"].as_str().unwrap_or_default())})
         }
         Some("export") => json!({"mode": "export", "source": text("source"), "channel": v["channel"]}),
         Some("opaque") => v["raw"].clone(),

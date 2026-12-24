@@ -114,6 +114,13 @@ pub(crate) fn bind(c: &mut Checker, bs: &[Syn]) -> Res<Vec<Control>> {
         let host = host_name(&name.text)
             .ok_or_else(|| n.error("E202", format!("`{}` cannot name a control; use letters, digits and `-`", name.text)))?;
         let (kind, args, options, ty) = form_of(c, form, &out)?;
+        if let Some(k) = out.iter().find(|k| k.binder == name.text) {
+            let d = n.error("E202", format!("`{}` names two controls, and the second would hide the first", name.text));
+            // One with parts and one without can stand side by side in the host, where both have this name.
+            let apart = parts(k.kind).is_empty() != parts(kind).is_empty();
+            let more = if apart { format!("; `{}-` keeps the name in TouchDesigner", name.text) } else { String::new() };
+            return Err(d.fix(format!("give the second another name{more}"), None));
+        }
         let own = if parts(kind).is_empty() { vec![host.clone()] } else { parts(kind).iter().map(|p| format!("{host}{p}")).collect() };
         take(n, own)?;
         let label = name.text.replace(['-', '_'], " ");
@@ -197,7 +204,11 @@ fn form_of(c: &mut Checker, s: &Syn, before: &[Control]) -> Res<Form> {
                 kind,
                 start,
                 options,
-                live(Ty::Ref(if PICKS.contains(&what) && what != "PanelCOMP" { "OP".into() } else { what.replace("Panel", "") })),
+                live(Ty::Ref(match what {
+                    "Object" => "ObjectCOMP".into(),
+                    "TOPMulti" => "TOP".into(),
+                    w => w.into(),
+                })),
             )
         }
         _ => return Err(bad(&format!("`{head}` does not take {} values", args.len()))),
@@ -240,6 +251,111 @@ pub(crate) fn describe(k: &Control, v: &[Lit], choices: &[String]) -> Result<Val
         _ => o["default"] = v.first().map_or(json!(""), Lit::json),
     }
     Ok(o)
+}
+
+/// The inverse of `bind` and `describe`: the brackets that make these controls, or `None` if no program can. `taken` are names that would hide
+/// others in the body.
+pub fn print(text: &str, taken: &dyn Fn(&str) -> bool) -> Option<String> {
+    use tdc_syntax::syntax::quote;
+    let rows: Vec<Value> = serde_json::from_str(text).ok()?;
+    let float = |v: &Value| {
+        let x = v.as_f64()?;
+        let f = Lit::F32(x as f32);
+        (f.finite() && f.json().as_f64() == Some(x)).then(|| format!("{x:?}"))
+    };
+    let label_of = |n: &str| {
+        let l = n.replace(['-', '_'], " ");
+        l[..1].to_uppercase() + &l[1..]
+    };
+    let mut out: Vec<String> = vec![];
+    let mut names: BTreeMap<String, String> = BTreeMap::new();
+    let mut binders: Vec<String> = vec![];
+    let mut page: Option<&str> = None;
+    for r in &rows {
+        let o = r.as_object()?;
+        let (name, label, kind) = (o.get("name")?.as_str()?, o.get("label")?.as_str()?, o.get("kind")?.as_str()?);
+        let on = o.get("page").and_then(Value::as_str);
+        if on != page {
+            out.push(format!(":page {}", quote(on?)));
+            page = on;
+        }
+        if kind == "header" {
+            let plain: String = label.chars().filter(char::is_ascii_alphanumeric).collect();
+            if name != format!("Header{}", plain.to_lowercase()) || label.trim().is_empty() {
+                return None;
+            }
+            out.push(format!(":header {}", quote(label)));
+            continue;
+        }
+        let word = |n: &str| n.starts_with(|c: char| c.is_ascii_alphabetic()) && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+        let nice = label.to_lowercase().replace(' ', "-");
+        let nice = Some(nice).filter(|n| word(n) && host_name(n).as_deref() == Some(name));
+        let mut binder = nice.unwrap_or_else(|| name.to_lowercase());
+        while taken(&binder) || binders.contains(&binder) {
+            binder.push('-');
+        }
+        if !word(&binder) || host_name(&binder).as_deref() != Some(name) {
+            return None;
+        }
+        binders.push(binder.clone());
+        let head = KINDS.iter().find(|k| k.1 == if kind == "int" { "float" } else { kind })?;
+        let start = o.get("default");
+        let mut form = format!("({}", head.0);
+        let mut used = vec!["name", "label", "kind", "page"];
+        match kind {
+            "int" | "float" => {
+                for k in ["default", "min", "max"] {
+                    let v = o.get(k)?;
+                    let v = if kind == "int" { v.as_i64()?.to_string() } else { float(v)? };
+                    form += &format!(" {v}");
+                }
+                used.extend(["default", "min", "max"]);
+            }
+            "toggle" => form += &format!(" {}", start?.as_bool()?),
+            "pulse" | "momentary" => {}
+            "choice" | "combo" => {
+                let all = o.get("choices")?.as_array()?.iter().map(|c| c.as_str().map(quote)).collect::<Option<Vec<_>>>()?;
+                form += &format!(" {} [{}]", quote(start?.as_str()?), all.join(" "));
+                used.push("choices");
+            }
+            _ if !head.2.is_empty() => {
+                let all = start?.as_array().filter(|a| a.len() == head.2.len())?;
+                form += &format!(" {}", all.iter().map(float).collect::<Option<Vec<_>>>()?.join(" "));
+            }
+            _ => {
+                if kind == "pick" {
+                    form += &format!(" {}", o.get("of")?.as_str()?);
+                    used.push("of");
+                }
+                let text = start?.as_str()?;
+                if !text.is_empty() {
+                    form += &format!(" {}", quote(text));
+                }
+            }
+        }
+        if !matches!(kind, "pulse" | "momentary") {
+            used.push("default");
+        }
+        if label != label_of(&binder) {
+            form += &format!(" :label {}", quote(label));
+        }
+        for (k, v) in o.iter().filter(|x| !used.contains(&x.0.as_str())) {
+            let v = match (k.as_str(), v) {
+                ("help", Value::String(t)) => quote(t),
+                ("line" | "locked", Value::Bool(b)) => b.to_string(),
+                ("clamp", Value::Bool(b)) if kind == "float" || !head.2.is_empty() => b.to_string(),
+                ("min" | "max", v) if !head.2.is_empty() => format!("{:?}", v.as_f64()?),
+                ("enable", Value::String(n)) => names.get(n)?.clone(),
+                _ => return None,
+            };
+            form += &format!(" :{k} {v}");
+        }
+        if matches!(kind, "toggle" | "momentary") {
+            names.insert(name.into(), binder.clone());
+        }
+        out.push(format!("{binder} {form})"));
+    }
+    (!rows.is_empty()).then(|| format!("[{}]", out.join(" ")))
 }
 
 /// Puts what a control or another expression stands for in the place where a body names it.

@@ -1,0 +1,41 @@
+(module instances)
+; A field of 4096 boxes with waves running through it. The boxes are one shape that the graphics card draws 4096 times:
+; a Geometry COMP takes one instance from every sample of a CHOP. `src/pixels.tdl` does the same with the pixels of an image.
+
+(defpatch main []
+  (component [speed (slider 0.15 0.0 1.0 :help "Waves per second")
+              height (slider 0.5 0.0 2.0)
+              size (slider 0.12 0.02 0.3)
+              tint (color 0.35 0.7 1.0)]
+    (let [; Clock. A Speed CHOP adds up its input; without the input it stands still.
+          one (td/constantCHOP :id "one" :const0name "step" :const0value 1.0)
+          clock (td/speedCHOP :id "clock" :inputs [one] :speed speed)
+
+          ; Places. 4096 samples, 64 in a row. The column repeats 64 times, the row grows once from front to back.
+          column (td/patternCHOP :id "column" :channelname "tx" :length 4096 :wavetype "rampcyclic" :numcycles 64.0
+                   :fromrange1 0.0 :fromrange2 1.0 :torange1 -6.0 :torange2 6.0)
+          row (td/patternCHOP :id "row" :channelname "tz" :length 4096 :wavetype "rampcyclic" :numcycles 1.0
+                   :fromrange1 0.0 :fromrange2 1.0 :torange1 -6.0 :torange2 6.0)
+
+          ; Waves. 67 cycles over 64 rows: the crests lie at an angle. The clock moves them. The second channel is the same wave as brightness.
+          wave (td/patternCHOP :id "wave" :channelname "ty" :length 4096 :wavetype "sin" :numcycles 67.0 :phase (channel clock 0) :amp height)
+          light (td/patternCHOP :id "light" :channelname "shade" :length 4096 :wavetype "sin" :numcycles 67.0 :phase (channel clock 0)
+                  :fromrange1 -1.0 :fromrange2 1.0 :torange1 0.2 :torange2 1.0)
+          places (td/mergeCHOP :id "places" :inputs [column wave row light])
+
+          ; Scene. One box, one material, two lamps, one camera.
+          skin (td/phongMAT :id "skin" :diffr (get tint :r) :diffg (get tint :g) :diffb (get tint :b))
+          boxes (component :class geometryCOMP :initial :empty :material (ref skin)
+                   :instancing true :instancecountmode "oplength" :instanceop (ref places)
+                   :instancetx "tx" :instancety "ty" :instancetz "tz"
+                   :instancer "shade" :instanceg "shade" :instanceb "shade"
+                   (td/boxSOP :id "box" :sizex size :sizey size :sizez size :flags {:render true :display true}))
+          key (td/lightCOMP :id "key" :tx 6.0 :ty 9.0 :tz 6.0)
+          fill (td/lightCOMP :id "fill" :tx -8.0 :ty 4.0 :tz -2.0 :dimmer 0.4)
+          cam (td/cameraCOMP :id "cam" :ty 5.0 :tz 10.0 :rx -27.0)
+
+          ; Picture.
+          view (td/renderTOP :id "view" :camera (ref cam) :geometry (ref boxes) :lights [(ref key) (ref fill)]
+                 :resolutionw 1280 :resolutionh 720)
+          out (td/nullTOP :id "out1" :inputs [view])]
+      (outputs :image out))))
