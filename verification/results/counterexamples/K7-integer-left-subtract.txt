@@ -1,0 +1,18 @@
+negative control K7-integer-left-subtract: identity.rs: 'Arith::Add => k == 0,\n        Arith::Mul => k == 1,\n        Arith::Sub | Arith::Div => false,' -> 'Arith::Add | Arith::Sub => k == 0,\n        Arith::Mul => k == 1,\n        Arith::Div => false,'
+
+assertion failed: !neutral_left_int(Arith::Sub, k) && !neutral_left_int(Arith::Div, k)
+
+/// Test generated for harness `k7_identity::k7_i64` 
+///
+/// Check for `assertion`: "assertion failed: !neutral_left_int(Arith::Sub, k) && !neutral_left_int(Arith::Div, k)"
+
+#[test]
+fn kani_concrete_playback_k7_i64_16796488734236956378() {
+    let concrete_vals: Vec<Vec<u8>> = vec![
+        // -1
+        vec![255, 255, 255, 255, 255, 255, 255, 255],
+        // 0
+        vec![0, 0, 0, 0, 0, 0, 0, 0],
+    ];
+    kani::concrete_playback_run(concrete_vals, k7_i64);
+}

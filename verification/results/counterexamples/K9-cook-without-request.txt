@@ -1,0 +1,32 @@
+negative control K9-cook-without-request: cook.rs: 'let c = if p.through { Tri::No } else { both(both(p.wanted, p.runs), v) };' -> 'let c = if p.through { Tri::No } else { both(p.runs, v) };'
+
+assertion failed: r.cook[k] == sure(cooked[k] == Some(true))
+
+/// Test generated for harness `k9_cook::k9_passes_follow_the_documented_recursion` 
+///
+/// Check for `assertion`: "assertion failed: r.cook[k] == sure(cooked[k] == Some(true))"
+
+#[test]
+fn kani_concrete_playback_k9_passes_follow_the_documented_recursion_11452043250121354927() {
+    let concrete_vals: Vec<Vec<u8>> = vec![
+        // 0
+        vec![0],
+        // 0
+        vec![0],
+        // 0
+        vec![0],
+        // 0
+        vec![0],
+        // 1
+        vec![1],
+        // 1
+        vec![1],
+        // 1
+        vec![1],
+        // 0
+        vec![0],
+        // 0
+        vec![0],
+    ];
+    kani::concrete_playback_run(concrete_vals, k9_passes_follow_the_documented_recursion);
+}

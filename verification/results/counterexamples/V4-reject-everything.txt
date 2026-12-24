@@ -1,0 +1,13 @@
+negative control V4-reject-everything: rank.rs: 'if ranks.len() != n {\n        return false;' -> 'if true {\n        return false;'
+
+error: postcondition not satisfied
+  --> crates/tdc-ir/src/kernel/rank.rs:27:9
+   |
+27 |         ok == valid_ranks(n as int, edges@, ranks@),
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ failed this postcondition
+...
+30 |         return false;
+   |         ------------ at this exit
+
+error: aborting due to 1 previous error
+

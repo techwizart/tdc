@@ -1,0 +1,19 @@
+negative control V1-lose-live-edit: merge.rs: 'Decision::TakeLive => Some(live),' -> 'Decision::TakeLive => Some(base),'
+
+error: postcondition not satisfied
+  --> crates/tdc-ir/src/kernel/merge.rs:81:9
+   |
+81 |           author == base ==> r == Some(live),
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ failed this postcondition
+...
+88 | /     match merge_field(base, author, live) {
+89 | |         Decision::Keep => Some(base),
+90 | |         Decision::TakeAuthor => Some(author),
+91 | |         Decision::TakeLive => Some(base),
+92 | |         Decision::Converged => Some(author),
+93 | |         Decision::Conflict => None,
+94 | |     }
+   | |_____- at the end of the function body
+
+error: aborting due to 1 previous error
+

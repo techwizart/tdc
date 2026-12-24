@@ -1,0 +1,20 @@
+negative control V3-deny-everything: authz.rs: 'None => Outcome::Fresh,' -> 'None => Outcome::Denied(Deny::NothingToDo),'
+
+error: postcondition not satisfied
+   --> crates/tdc-ir/src/kernel/authz.rs:194:9
+    |
+194 | /         o == Outcome::Fresh <==> (prior == Prior::None && request_hash == f.plan_hash
+195 | |             && write_permitted(*f, ts@)),
+    | |________________________________________^ failed this postcondition
+...
+205 | /     match prior {
+206 | |         Prior::Acknowledged { hash } => {
+207 | |             if hash == request_hash { Outcome::Replay } else { Outcome::ReusedId }
+208 | |         },
+...   |
+224 | |         },
+225 | |     }
+    | |_____- at the end of the function body
+
+error: aborting due to 1 previous error
+

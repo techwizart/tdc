@@ -1,0 +1,48 @@
+{
+  "format": "tdxn",
+  "version": "2.2",
+  "generator": "tdl-spec/0.2",
+  "td_build": "2025.33550",
+  "network_path": "/project1/tdl_sandbox",
+  "options": {
+    "include_dat_content": false
+  },
+  "operators": [
+    {
+      "name": "source1",
+      "type": "constantCHOP",
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "const0value": 0.25
+      }
+    },
+    {
+      "name": "scale1",
+      "type": "mathCHOP",
+      "position": [
+        240,
+        0
+      ],
+      "inputs": [
+        "source1"
+      ],
+      "parameters": {
+        "gain": 3.0
+      }
+    },
+    {
+      "name": "result1",
+      "type": "nullCHOP",
+      "position": [
+        480,
+        0
+      ],
+      "inputs": [
+        "scale1"
+      ]
+    }
+  ]
+}

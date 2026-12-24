@@ -1,0 +1,30 @@
+negative control K5-partial-as-complete: journal.rs: '(Phase::Sent, Event::AckPartial) => Phase::Partial,' -> '(Phase::Sent, Event::AckPartial) => Phase::Acknowledged,'
+
+assertion failed: !(partial && e.base_advanced)
+
+/// Test generated for harness `k5_journal::k5_base_needs_evidence_and_no_blind_resend` 
+///
+/// Check for `assertion`: "assertion failed: !(partial && e.base_advanced)"
+
+#[test]
+fn kani_concrete_playback_k5_base_needs_evidence_and_no_blind_resend_7856524325446606134() {
+    let concrete_vals: Vec<Vec<u8>> = vec![
+        // 0
+        vec![0],
+        // 0
+        vec![0],
+        // 0
+        vec![0],
+        // 0
+        vec![0],
+        // 192
+        vec![192],
+        // 128
+        vec![128],
+        // 1
+        vec![1],
+        // 0
+        vec![0],
+    ];
+    kani::concrete_playback_run(concrete_vals, k5_base_needs_evidence_and_no_blind_resend);
+}

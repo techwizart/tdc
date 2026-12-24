@@ -1,0 +1,15 @@
+{
+  "format": "tdl.plan.fixture/1",
+  "root": "/project1/tdl_sandbox",
+  "operations": [
+    {
+      "kind": "SetParam",
+      "id": "main/scale1",
+      "expected_type": "mathCHOP",
+      "field": "gain",
+      "mode": "constant",
+      "before": 2.0,
+      "after": 3.0
+    }
+  ]
+}

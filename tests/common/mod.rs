@@ -1,0 +1,185 @@
+#![allow(dead_code)]
+pub mod rig;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use tdl::diag::{Diagnostic, Res};
+use tdl::expand::Budget;
+use tdl::ir::Program;
+use tdl::schema::Target;
+use tdl::syntax::Name;
+use tdl::types::Gid;
+
+pub fn root() -> PathBuf {
+    // The tests belong to `tdc-cli` but live at the root of the workspace.
+    Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("workspace root").to_path_buf()
+}
+
+pub fn target() -> &'static Target {
+    static T: OnceLock<Target> = OnceLock::new();
+    T.get_or_init(|| {
+        Target::load(&root().join("schemas/td-2025.33550-windows.json"), &root().join("schemas/adapters/stage-a.json"))
+            .expect("target loads")
+    })
+}
+
+pub fn read(p: &str) -> String {
+    std::fs::read_to_string(root().join(p)).unwrap_or_else(|e| panic!("{p}: {e}"))
+}
+
+pub fn compile_with(text: &str, libs: &BTreeMap<String, String>, patch: &str) -> Res<(Program, Vec<Diagnostic>)> {
+    let budget = Budget::default();
+    let m = tdl::expand::load("test.tdl", text, libs, &budget)?;
+    let (unit, mut w) = tdl::check::check(&m, target())?;
+    let gid = Gid { module: unit.root.clone(), name: Name::plain(patch) };
+    let (p, more) = tdl::elab::elaborate(&unit, &gid, target(), &budget)?;
+    tdl::validate::validate(&p, target(), false)?;
+    w.extend(more);
+    Ok((p, w))
+}
+
+pub fn compile(text: &str) -> Res<Program> {
+    compile_with(text, &BTreeMap::new(), "main").map(|x| x.0)
+}
+
+/// Compiles a `main` patch from its parameters and body.
+pub fn patch(params: &str, body: &str) -> Res<Program> {
+    compile(&format!("(module t)\n(defpatch main [{params}]\n  {body})"))
+}
+
+#[track_caller]
+pub fn code<T>(r: Res<T>) -> String {
+    match r {
+        Ok(_) => panic!("expected a diagnostic"),
+        Err(d) => d.code.clone(),
+    }
+}
+
+#[track_caller]
+pub fn ok<T>(r: Res<T>) -> T {
+    r.unwrap_or_else(|d| panic!("{d}\n{}", serde_json::to_string_pretty(&*d).unwrap()))
+}
+
+pub fn lags(p: &Program) -> usize {
+    p.bindings.iter().filter(|b| matches!(b.rhs, tdl::ir::Rhs::Lag { .. })).count()
+}
+
+pub const ROOT: &str = "/project1/tdl_sandbox";
+
+pub fn native_with(text: &str, level: tdl::lower::Level, rules: &[&str], assets: BTreeMap<String, String>) -> Res<tdl::compiler::Native> {
+    let libs = BTreeMap::new();
+    let rules = rules.iter().map(|p| tdl::lower::AssetRule { path: p.to_string(), sha256: None, includes: vec![] }).collect();
+    let policy = tdl::lower::Policy { level, rules, assets: &assets };
+    tdl::compiler::Job { file: "test.tdl", text, sources: &libs, patch: "main", target: target(), budget: Budget::default(), strict: false }
+        .native(&policy, ROOT)
+}
+
+pub fn graph(text: &str) -> tdl::graph::Graph {
+    ok(native_with(text, tdl::lower::Level::Native, &[], BTreeMap::new())).graph
+}
+
+/// Author, base and host of one synchronized project. The host is a model.
+pub struct World {
+    pub live: tdl::snapshot::Snapshot,
+    pub base: tdl::sync::Base,
+    pub handles: u64,
+    /// New operators come with settings of their own, as on a real host.
+    pub factory: bool,
+}
+
+impl World {
+    pub fn new(g: &tdl::graph::Graph) -> World {
+        World::start(g, false)
+    }
+
+    pub fn start(g: &tdl::graph::Graph, factory: bool) -> World {
+        let live = tdl::snapshot::Snapshot::empty(ROOT, "p1", "s1", "2025.33550");
+        let base = tdl::sync::Base::confirm(
+            &tdl::graph::Graph { nodes: vec![], outputs: vec![], ..g.clone() },
+            &Default::default(),
+            &live,
+            target(),
+        );
+        let mut w = World { live, base, handles: 0, factory };
+        ok(w.sync(g, &Default::default()));
+        w
+    }
+
+    pub fn merge(&self, g: &tdl::graph::Graph, d: &tdl::sync::Decisions) -> tdl::sync::Merged {
+        ok(tdl::sync::merge(&self.base, g, &self.live, d, target()))
+    }
+
+    /// Pull, plan, modeled apply and read-back. All approvals are granted.
+    pub fn sync(&mut self, g: &tdl::graph::Graph, d: &tdl::sync::Decisions) -> Res<tdl::plan::Plan> {
+        let m = self.merge(g, d);
+        m.require_clean()?;
+        let none = Default::default();
+        let r = tdl::plan::Request { graph: &m.graph, live: &self.live, target: target(), deletes: &m.deletes, approvals: &none };
+        let first = tdl::plan::build(&r)?;
+        let p = tdl::plan::build(&tdl::plan::Request { approvals: &first.approvals_required, ..r })?;
+        self.live = tdl::plan::apply_model(&self.live, &p, target(), &mut self.handles)?;
+        if self.factory {
+            for id in p.created() {
+                let o = self.object(&id);
+                if o.class.ends_with("CHOP") {
+                    o.params.insert("autoexportroot".into(), serde_json::json!({"mode": "expression", "expr": "parent()"}));
+                }
+            }
+        }
+        let bad = p.verify(&self.live, target());
+        assert!(bad.is_empty(), "read-back: {bad:?}");
+        self.base = tdl::sync::Base::confirm(g, &m.overrides, &self.live, target()).learn(Some(&self.base), &p.created());
+        let again = self.merge(g, &Default::default());
+        assert!(again.conflicts.is_empty(), "{:?}", again.conflicts);
+        let p2 = tdl::plan::build(&tdl::plan::Request {
+            graph: &again.graph,
+            live: &self.live,
+            target: target(),
+            deletes: &again.deletes,
+            approvals: &none,
+        })?;
+        assert!(p2.operations.is_empty(), "replan is not empty: {:?}", p2.operations);
+        Ok(p)
+    }
+
+    pub fn object(&mut self, id: &str) -> &mut tdl::snapshot::Object {
+        self.live.objects.iter_mut().find(|o| o.logical_id.as_deref() == Some(id)).unwrap_or_else(|| panic!("no {id}"))
+    }
+
+    pub fn edit(&mut self, id: &str, param: &str, v: f64) {
+        self.object(id).params.insert(param.into(), serde_json::json!({"mode": "constant", "value": v}));
+    }
+
+    pub fn value(&mut self, id: &str, param: &str) -> f64 {
+        self.object(id).params[param]["value"].as_f64().unwrap()
+    }
+}
+
+/// A copy of the libraries, examples and schemas with neutral settings. The `tdl.toml` at the repository root belongs to
+/// the user: it may name another host or catalog.
+#[allow(dead_code)]
+pub fn workspace() -> &'static std::path::Path {
+    fn copy(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for f in std::fs::read_dir(from).unwrap().map(Result::unwrap) {
+            let at = to.join(f.file_name());
+            if f.file_name() == ".tdl" {
+            } else if f.file_type().unwrap().is_dir() {
+                copy(&f.path(), &at);
+            } else {
+                std::fs::copy(f.path(), at).unwrap();
+            }
+        }
+    }
+    static DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let d = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(concat!("workspace-", env!("CARGO_CRATE_NAME")));
+        let _ = std::fs::remove_dir_all(&d);
+        for k in ["stdlib", "examples", "schemas", "tests/suites"] {
+            copy(&root().join(k), &d.join(k));
+        }
+        let settings = "[project]\nid = \"5d9b7a0e-7f0e-4b58-8a77-0c7f3b3f2a01\"\nmain = \"examples/stage.tdl\"\nmodules = [\"stdlib\", \"examples\"]\n\n[target.stage]\nroot = \"/project1/tdl_sandbox\"\n";
+        std::fs::write(d.join("tdl.toml"), settings).unwrap();
+        d
+    })
+}

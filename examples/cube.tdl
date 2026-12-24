@@ -1,0 +1,11 @@
+(module stage.cube)
+(defn envelope [[audio (Signal F32)]] (Signal F32)
+  (-> audio (abs) (clamp 0.0 1.0)
+      (lag :key "env" :attack (seconds 0.035) :release (seconds 0.32))))
+
+(defpatch main [[audio (Signal F32)]]
+  (let [e (envelope audio)
+        w (+ 1.0 (* e 0.55))
+        h (+ 1.0 (* e 2.2))]
+    (outputs :body (td/boxSOP :id "body" :sizex w :sizey h :sizez w)
+             :glow e)))

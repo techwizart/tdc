@@ -1,0 +1,124 @@
+{
+  "base_revision": "<base_revision>",
+  "plan": {
+    "approvals": [],
+    "approvals_required": [],
+    "base_revision": "<base_revision>",
+    "build": "2025.33550",
+    "format": "tdl.plan/1",
+    "intent": "<intent>",
+    "notes": [],
+    "operations": [
+      {
+        "content": null,
+        "expected_type": "constantCHOP",
+        "id": "main/source1",
+        "inputs": [],
+        "kind": "CreateNode",
+        "name": "source1",
+        "params": {
+          "const0value": {
+            "mode": "constant",
+            "value": 0.25
+          }
+        },
+        "position": [
+          0,
+          0
+        ]
+      },
+      {
+        "content": null,
+        "expected_type": "mathCHOP",
+        "id": "main/scale1",
+        "inputs": [
+          {
+            "out": 0,
+            "src": "main/source1"
+          }
+        ],
+        "kind": "CreateNode",
+        "name": "scale1",
+        "params": {
+          "gain": {
+            "mode": "constant",
+            "value": 2.0
+          }
+        },
+        "position": [
+          240,
+          0
+        ]
+      },
+      {
+        "content": null,
+        "expected_type": "nullCHOP",
+        "id": "main/result1",
+        "inputs": [
+          {
+            "out": 0,
+            "src": "main/scale1"
+          }
+        ],
+        "kind": "CreateNode",
+        "name": "result1",
+        "params": {},
+        "position": [
+          480,
+          0
+        ]
+      }
+    ],
+    "policy": "open",
+    "preconditions": {},
+    "project": "cd86f61b-83ca-442d-ac85-3c21fdd3410a",
+    "pulses": [],
+    "removed": [],
+    "result": {
+      "main/result1": {
+        "class": "nullCHOP",
+        "in.0": {
+          "out": 0,
+          "src": "main/scale1"
+        },
+        "name": "result1"
+      },
+      "main/scale1": {
+        "class": "mathCHOP",
+        "in.0": {
+          "out": 0,
+          "src": "main/source1"
+        },
+        "name": "scale1",
+        "par.gain": {
+          "mode": "constant",
+          "value": 2.0
+        }
+      },
+      "main/source1": {
+        "class": "constantCHOP",
+        "name": "source1",
+        "par.const0value": {
+          "mode": "constant",
+          "value": 0.25
+        }
+      }
+    },
+    "root": "/project1/tdl_sandbox",
+    "root_object": {
+      "handle": "<handle>",
+      "owner": "tdl:cd86f61b-83ca-442d-ac85-3c21fdd3410a"
+    },
+    "session": "<session>",
+    "state": {},
+    "synthetic_identity": false,
+    "target": "<target>"
+  },
+  "plan_hash": "<plan_hash>",
+  "project": "cd86f61b-83ca-442d-ac85-3c21fdd3410a",
+  "protocol": "tdl.host/1",
+  "request_id": "<request_id>",
+  "root": "/project1/tdl_sandbox",
+  "session": "<session>",
+  "target": "<target>"
+}

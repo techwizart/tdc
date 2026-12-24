@@ -1,0 +1,10 @@
+negative control V7-lose-pending-reason: cook.rs: 'let mut v = p.pending;' -> 'let mut v = Tri::No;'
+
+error: invariant not satisfied before loop
+   --> crates/tdc-ir/src/kernel/cook.rs:405:17
+    |
+405 |                 is_due(links@, sent@, p.pending, k as int, first, i as int, v),
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 1 previous error
+

@@ -1,0 +1,485 @@
+{
+ "tool": "kani",
+ "version": "0.68.0",
+ "cbmc": "6.11.0 (cbmc-6.11.0)",
+ "rustc": "rustc 1.100.0-nightly (8925ea358 2026-08-20)",
+ "command": "scripts/verify-kani.sh",
+ "tool_command": ".tools/kani/bin/cargo-kani kani --target-dir verification/kani/target -Z unstable-options --harness-timeout 1800s --export-json verification/results/kani.raw.log -j 6 --output-format terse",
+ "kind": "bounded exhaustive",
+ "elapsed_s": 139.6,
+ "outcome": "pass",
+ "failures": [],
+ "proofs": [
+  {
+   "id": "K1",
+   "production_symbols": [
+    "kernel::slice::validate_slice"
+   ],
+   "statement": "A slice is accepted if and only if node ids are unique, every wire endpoint exists, known families agree, slots and outputs are in range and slots of one target strictly increase.",
+   "bounds": "0..3 nodes, 0..3 wires, 5 ids, 3 families or unknown, slot and output values 0..2, capacity 0..2 or unknown",
+   "outcome": "verified",
+   "counterexample": null,
+   "elapsed_s": 72.039,
+   "harnesses": [
+    {
+     "harness": "k1_slice::k1_three_nodes_three_wires",
+     "outcome": "verified",
+     "unwind": 5,
+     "unwinding_assertions": 0,
+     "covers_satisfied": 8,
+     "covers_expected": 8,
+     "properties": 259,
+     "elapsed_s": 6.096
+    },
+    {
+     "harness": "k1_slice::k1_two_nodes_two_wires",
+     "outcome": "verified",
+     "unwind": 5,
+     "unwinding_assertions": 0,
+     "covers_satisfied": 8,
+     "covers_expected": 8,
+     "properties": 259,
+     "elapsed_s": 3.549
+    },
+    {
+     "harness": "k1_slice::k1_other_sizes",
+     "outcome": "verified",
+     "unwind": 5,
+     "unwinding_assertions": 0,
+     "covers_satisfied": 1,
+     "covers_expected": 1,
+     "properties": 722,
+     "elapsed_s": 62.394
+    }
+   ]
+  },
+  {
+   "id": "K2",
+   "production_symbols": [
+    "kernel::edits::is_comparable",
+    "kernel::edits::diff_entries",
+    "kernel::edits::apply_entries"
+   ],
+   "statement": "For two states over the same sorted keys, the generated edits applied to the source give the target, touch exactly the changed fields and leave nothing to edit; an edit whose key or old value does not match is refused.",
+   "bounds": "0, 1, 2 and 3 fields; keys and values are arbitrary u64",
+   "outcome": "verified",
+   "counterexample": null,
+   "elapsed_s": 282.136,
+   "harnesses": [
+    {
+     "harness": "k2_edits::k2_three_fields_no_edits",
+     "outcome": "verified",
+     "unwind": 5,
+     "unwinding_assertions": 0,
+     "covers_satisfied": 1,
+     "covers_expected": 1,
+     "properties": 517,
+     "elapsed_s": 5.633
+    },
+    {
+     "harness": "k2_edits::k2_three_fields_one_edit",
+     "outcome": "verified",
+     "unwind": 5,
+     "unwinding_assertions": 0,
+     "covers_satisfied": 1,
+     "covers_expected": 1,
+     "properties": 517,
+     "elapsed_s": 45.954
+    },
+    {
+     "harness": "k2_edits::k2_three_fields_two_edits",
+     "outcome": "verified",
+     "unwind": 5,
+     "unwinding_assertions": 0,
+     "covers_satisfied": 1,
+     "covers_expected": 1,
+     "properties": 517,
+     "elapsed_s": 73.558
+    },
+    {
+     "harness": "k2_edits::k2_three_fields_three_edits",
+     "outcome": "verified",
+     "unwind": 5,
+     "unwinding_assertions": 0,
+     "covers_satisfied": 1,
+     "covers_expected": 1,
+     "properties": 517,
+     "elapsed_s": 93.804
+    },
+    {
+     "harness": "k2_edits::k2_smaller_domains",
+     "outcome": "verified",
+     "unwind": 5,
+     "unwinding_assertions": 0,
+     "covers_satisfied": 6,
+     "covers_expected": 6,
+     "properties": 832,
+     "elapsed_s": 59.564
+    },
+    {
+     "harness": "k2_edits::k2_case_split_is_exhaustive",
+     "outcome": "verified",
+     "unwind": 5,
+     "unwinding_assertions": 0,
+     "covers_satisfied": 4,
+     "covers_expected": 4,
+     "properties": 399,
+     "elapsed_s": 2.44
+    },
+    {
+     "harness": "k2_edits::k2_changed_source_is_refused",
+     "outcome": "verified",
+     "unwind": 5,
+     "unwinding_assertions": 0,
+     "covers_satisfied": 2,
+     "covers_expected": 2,
+     "properties": 441,
+     "elapsed_s": 1.183
+    }
+   ]
+  },
+  {
+   "id": "K3",
+   "production_symbols": [
+    "kernel::merge::resolve_field",
+    "kernel::merge::merge_field"
+   ],
+   "statement": "One-sided and identical edits survive, divergent edits conflict, independent slots merge, protected and pinned fields never lose a live edit silently.",
+   "bounds": "arbitrary u64 values, all flag combinations; two slots",
+   "outcome": "verified",
+   "counterexample": null,
+   "elapsed_s": 0.453,
+   "harnesses": [
+    {
+     "harness": "k3_merge::k3_one_sided_identical_divergent",
+     "outcome": "verified",
+     "unwind": null,
+     "unwinding_assertions": 0,
+     "covers_satisfied": 4,
+     "covers_expected": 4,
+     "properties": 190,
+     "elapsed_s": 0.149
+    },
+    {
+     "harness": "k3_merge::k3_independent_slots_merge",
+     "outcome": "verified",
+     "unwind": null,
+     "unwinding_assertions": 0,
+     "covers_satisfied": 1,
+     "covers_expected": 1,
+     "properties": 184,
+     "elapsed_s": 0.103
+    },
+    {
+     "harness": "k3_merge::k3_protected_pinned_and_masked",
+     "outcome": "verified",
+     "unwind": null,
+     "unwinding_assertions": 0,
+     "covers_satisfied": 4,
+     "covers_expected": 4,
+     "properties": 190,
+     "elapsed_s": 0.201
+    }
+   ]
+  },
+  {
+   "id": "K4",
+   "production_symbols": [
+    "kernel::authz::decide",
+    "kernel::authz::authorize_fresh"
+   ],
+   "statement": "A fresh write is authorized if and only if the request is unseen and every identity, revision, scope, capability, approval and ownership fact holds; an acknowledged identical replay adds no write and a reused id with other content is rejected.",
+   "bounds": "all request facts arbitrary; 0..2 targets; two submissions",
+   "outcome": "verified",
+   "counterexample": null,
+   "elapsed_s": 7.353,
+   "harnesses": [
+    {
+     "harness": "k4_authz::k4_empty_plan_is_never_fresh",
+     "outcome": "verified",
+     "unwind": 7,
+     "unwinding_assertions": 0,
+     "covers_satisfied": 1,
+     "covers_expected": 1,
+     "properties": 957,
+     "elapsed_s": 0.659
+    },
+    {
+     "harness": "k4_authz::k4_one_target",
+     "outcome": "verified",
+     "unwind": 7,
+     "unwinding_assertions": 0,
+     "covers_satisfied": 16,
+     "covers_expected": 16,
+     "properties": 971,
+     "elapsed_s": 4.205
+    },
+    {
+     "harness": "k4_authz::k4_two_targets",
+     "outcome": "verified",
+     "unwind": 7,
+     "unwinding_assertions": 0,
+     "covers_satisfied": 2,
+     "covers_expected": 2,
+     "properties": 959,
+     "elapsed_s": 1.99
+    },
+    {
+     "harness": "k4_authz::k4_replay_adds_no_write",
+     "outcome": "verified",
+     "unwind": 4,
+     "unwinding_assertions": 0,
+     "covers_satisfied": 2,
+     "covers_expected": 2,
+     "properties": 456,
+     "elapsed_s": 0.499
+    }
+   ]
+  },
+  {
+   "id": "K5",
+   "production_symbols": [
+    "kernel::journal::start",
+    "kernel::journal::step"
+   ],
+   "statement": "No event sequence sends twice, confirms after a partial result, or advances the base without a matching read-back; a lost acknowledgement never allows a second send.",
+   "bounds": "every sequence of 6 events from a new entry",
+   "outcome": "verified",
+   "counterexample": null,
+   "elapsed_s": 0.957,
+   "harnesses": [
+    {
+     "harness": "k5_journal::k5_base_needs_evidence_and_no_blind_resend",
+     "outcome": "verified",
+     "unwind": 8,
+     "unwinding_assertions": 0,
+     "covers_satisfied": 5,
+     "covers_expected": 5,
+     "properties": 161,
+     "elapsed_s": 0.957
+    }
+   ]
+  },
+  {
+   "id": "K6",
+   "production_symbols": [
+    "kernel::rank::accept_temporal",
+    "kernel::rank::instantaneous",
+    "kernel::rank::produce_ranks",
+    "kernel::rank::check_ranks"
+   ],
+   "statement": "A temporal graph is accepted if and only if transitive closure of its non-delayed dependencies has no cycle; F13 is rejected.",
+   "bounds": "3 nodes; 4 instantaneous edges, or 3 with one delayed edge first or last, or 2 with any delay flags",
+   "outcome": "verified",
+   "counterexample": null,
+   "elapsed_s": 42.644,
+   "harnesses": [
+    {
+     "harness": "k6_temporal::k6_acceptance_matches_reachability",
+     "outcome": "verified",
+     "unwind": 6,
+     "unwinding_assertions": 0,
+     "covers_satisfied": 2,
+     "covers_expected": 2,
+     "properties": 606,
+     "elapsed_s": 12.474
+    },
+    {
+     "harness": "k6_temporal::k6_delayed_edge_breaks_only_its_own_cycles",
+     "outcome": "verified",
+     "unwind": 6,
+     "unwinding_assertions": 0,
+     "covers_satisfied": 2,
+     "covers_expected": 2,
+     "properties": 606,
+     "elapsed_s": 15.998
+    },
+    {
+     "harness": "k6_temporal::k6_all_delay_flags",
+     "outcome": "verified",
+     "unwind": 6,
+     "unwinding_assertions": 3,
+     "covers_satisfied": 2,
+     "covers_expected": 2,
+     "properties": 609,
+     "elapsed_s": 11.758
+    },
+    {
+     "harness": "k6_temporal::k6_f13",
+     "outcome": "verified",
+     "unwind": 6,
+     "unwinding_assertions": 0,
+     "covers_satisfied": 1,
+     "covers_expected": 1,
+     "properties": 445,
+     "elapsed_s": 2.414
+    }
+   ]
+  },
+  {
+   "id": "K7",
+   "production_symbols": [
+    "kernel::identity::neutral_right",
+    "kernel::identity::neutral_left",
+    "kernel::identity::neutral_right_int",
+    "kernel::identity::neutral_left_int",
+    "kernel::identity::clamp_covers"
+   ],
+   "statement": "Whenever the optimizer treats a literal as neutral, or an outer clamp as redundant, the operation returns its other operand unchanged: the same bits, or NaN for NaN. The unary rules (double negation, sign before abs, repeated abs and floor, F32 through F64, equal operands of min and max) hold in the same sense.",
+   "bounds": "all F32, F64 and i64 values and literals; ordered F32 clamp bounds. The arithmetic is stated in the harness; its agreement with scalar::apply is tested, not proved",
+   "outcome": "verified",
+   "counterexample": null,
+   "elapsed_s": 9.78,
+   "harnesses": [
+    {
+     "harness": "k7_identity::k7_add_and_subtract_f32",
+     "outcome": "verified",
+     "unwind": null,
+     "unwinding_assertions": 0,
+     "covers_satisfied": 5,
+     "covers_expected": 5,
+     "properties": 16,
+     "elapsed_s": 0.558
+    },
+    {
+     "harness": "k7_identity::k7_multiply_and_divide_f32",
+     "outcome": "verified",
+     "unwind": null,
+     "unwinding_assertions": 0,
+     "covers_satisfied": 3,
+     "covers_expected": 3,
+     "properties": 8,
+     "elapsed_s": 0.14
+    },
+    {
+     "harness": "k7_identity::k7_f64",
+     "outcome": "verified",
+     "unwind": null,
+     "unwinding_assertions": 0,
+     "covers_satisfied": 2,
+     "covers_expected": 2,
+     "properties": 12,
+     "elapsed_s": 7.758
+    },
+    {
+     "harness": "k7_identity::k7_i64",
+     "outcome": "verified",
+     "unwind": null,
+     "unwinding_assertions": 0,
+     "covers_satisfied": 2,
+     "covers_expected": 2,
+     "properties": 53,
+     "elapsed_s": 0.143
+    },
+    {
+     "harness": "k7_identity::k7_nested_clamps",
+     "outcome": "verified",
+     "unwind": null,
+     "unwinding_assertions": 0,
+     "covers_satisfied": 3,
+     "covers_expected": 3,
+     "properties": 16,
+     "elapsed_s": 0.214
+    },
+    {
+     "harness": "k7_identity::k7_unary_and_equal_operands",
+     "outcome": "verified",
+     "unwind": null,
+     "unwinding_assertions": 0,
+     "covers_satisfied": 2,
+     "covers_expected": 2,
+     "properties": 7,
+     "elapsed_s": 0.138
+    },
+    {
+     "harness": "k7_identity::k7_floor_is_idempotent",
+     "outcome": "verified",
+     "unwind": 4,
+     "unwinding_assertions": 0,
+     "covers_satisfied": 1,
+     "covers_expected": 1,
+     "properties": 2,
+     "elapsed_s": 0.829
+    }
+   ]
+  },
+  {
+   "id": "K8",
+   "production_symbols": [
+    "kernel::fuse::fuse"
+   ],
+   "statement": "Whenever fuse accepts a pair, one operator applies the same steps to the same operands and rounds at the same places as the two operators do. For an outer operator with exactly one linear step every refusal is necessary. A constant minus a value equals the negated value plus the constant.",
+   "bounds": "up to 3 linear steps per operator; an operator that rounds as described in the harness, which was measured on one host build; sums and differences for all F32 pairs that do not make NaN. Products are covered by an argument and a test, not by a proof",
+   "outcome": "verified",
+   "counterexample": null,
+   "elapsed_s": 65.976,
+   "harnesses": [
+    {
+     "harness": "k8_fuse::k8_same_steps_same_roundings",
+     "outcome": "verified",
+     "unwind": 8,
+     "unwinding_assertions": 1,
+     "covers_satisfied": 4,
+     "covers_expected": 4,
+     "properties": 28,
+     "elapsed_s": 0.281
+    },
+    {
+     "harness": "k8_fuse::k8_a_constant_minus_a_value",
+     "outcome": "verified",
+     "unwind": null,
+     "unwinding_assertions": 0,
+     "covers_satisfied": 2,
+     "covers_expected": 2,
+     "properties": 6,
+     "elapsed_s": 4.338
+    },
+    {
+     "harness": "k8_fuse::k8_one_sum_in_double",
+     "outcome": "verified",
+     "unwind": null,
+     "unwinding_assertions": 0,
+     "covers_satisfied": 1,
+     "covers_expected": 1,
+     "properties": 5,
+     "elapsed_s": 61.357
+    }
+   ]
+  },
+  {
+   "id": "K9",
+   "production_symbols": [
+    "kernel::cook::demand",
+    "kernel::cook::pass",
+    "kernel::cook::left"
+   ],
+   "statement": "With settled facts, the demand pass and the cook pass give the same requests and cooks as the recursion that the help describes: a requested operator first requests its inputs, and cooks if one of them cooked or if it has another reason. With open facts, two passes in a row, with new reasons in between, cover every way in which the facts can turn out.",
+   "bounds": "3 operators and all acyclic graphs on them; in the first harness a dependency that gives a reason is also requested. About the model, not about TouchDesigner",
+   "outcome": "verified",
+   "counterexample": null,
+   "elapsed_s": 33.362,
+   "harnesses": [
+    {
+     "harness": "k9_cook::k9_passes_follow_the_documented_recursion",
+     "outcome": "verified",
+     "unwind": 5,
+     "unwinding_assertions": 1,
+     "covers_satisfied": 3,
+     "covers_expected": 3,
+     "properties": 868,
+     "elapsed_s": 9.184
+    },
+    {
+     "harness": "k9_cook::k9_two_passes_cover_what_can_happen",
+     "outcome": "verified",
+     "unwind": 5,
+     "unwinding_assertions": 1,
+     "covers_satisfied": 2,
+     "covers_expected": 2,
+     "properties": 956,
+     "elapsed_s": 24.178
+    }
+   ]
+  }
+ ]
+}

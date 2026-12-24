@@ -1,0 +1,4 @@
+(py-expr F32
+  :source (asset "expr/scale.pyexpr")
+  :reads [(param (ref control) :Gain)]
+  :reason "Existing component exposes a custom control")

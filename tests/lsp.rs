@@ -1,0 +1,300 @@
+//! The language server, driven over standard input and output as an editor does it.
+use serde_json::{Value, json};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+const PROGRAM: &str = r#"(module t)
+; A bar that follows a level. It has a face.
+(define-syntax bar
+  (syntax-rules ()
+    ((_ level gain)
+     (component
+       (let [size (td/mathCHOP :id "size" :inputs [level] :gain gain)
+             face (td/nullCHOP :id "face" :inputs [size])]
+         {:size size :face face})))))
+(defpatch main []
+  (let [level (td/constantCHOP :id "level" :const0value 0.5)
+        a (bar level 2.0)
+        image (td/constantTOP :id "image")
+        out (td/nullCHOP :id "out" :inputs [(get a :face)])]
+    (outputs :v out)))
+"#;
+
+struct Editor {
+    child: Child,
+    to: ChildStdin,
+    from: BufReader<ChildStdout>,
+    next: u64,
+    uri: String,
+    messages: Vec<Value>,
+}
+
+impl Editor {
+    fn open(text: &str, extra: &[(&str, &str)]) -> (Editor, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        for (n, t) in extra {
+            let p = dir.path().join(n);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, t).unwrap();
+        }
+        let file = dir.path().join("a b.tdl");
+        std::fs::write(&file, text).unwrap();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_tdl"))
+            .arg("lsp")
+            .env("TDL_SCHEMAS", root.join("schemas"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (to, from) = (child.stdin.take().unwrap(), BufReader::new(child.stdout.take().unwrap()));
+        let uri = format!("file://{}/a%20b.tdl", dir.path().canonicalize().unwrap().display());
+        let mut e = Editor { child, to, from, next: 0, uri: uri.clone(), messages: vec![] };
+        let r = e.ask(
+            "initialize",
+            json!({"capabilities": {"general": {"positionEncodings": ["utf-16", "utf-8"]}}, "initializationOptions": {"live": true}}),
+        );
+        assert_eq!(r["capabilities"]["positionEncoding"], "utf-8");
+        e.tell("initialized", json!({}));
+        e.tell("textDocument/didOpen", json!({"textDocument": {"uri": uri, "languageId": "tdl", "version": 1, "text": text}}));
+        (e, dir)
+    }
+
+    fn send(&mut self, v: Value) {
+        let s = v.to_string();
+        write!(self.to, "Content-Length: {}\r\n\r\n{s}", s.len()).unwrap();
+        self.to.flush().unwrap();
+    }
+
+    fn tell(&mut self, method: &str, params: Value) {
+        self.send(json!({"jsonrpc": "2.0", "method": method, "params": params}));
+    }
+
+    fn read(&mut self) -> Value {
+        let mut n = 0;
+        loop {
+            let mut l = String::new();
+            assert!(self.from.read_line(&mut l).unwrap() > 0, "the server ended");
+            if l.trim().is_empty() {
+                break;
+            }
+            n = l.trim().strip_prefix("Content-Length: ").unwrap().parse().unwrap();
+        }
+        let mut b = vec![0; n];
+        self.from.read_exact(&mut b).unwrap();
+        serde_json::from_slice(&b).unwrap()
+    }
+
+    fn ask(&mut self, method: &str, params: Value) -> Value {
+        self.next += 1;
+        let id = self.next;
+        self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        loop {
+            let m = self.read();
+            if m["id"] == json!(id) {
+                assert!(m["error"].is_null(), "{m}");
+                return m["result"].clone();
+            }
+            self.messages.push(m);
+        }
+    }
+
+    fn change(&mut self, text: &str) {
+        let uri = self.uri.clone();
+        self.tell("textDocument/didChange", json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": text}]}));
+    }
+
+    /// Messages about the file after the next pause in typing.
+    fn problems(&mut self) -> Vec<Value> {
+        loop {
+            let m = self.read();
+            if m["method"] == "textDocument/publishDiagnostics" && m["params"]["uri"] == json!(self.uri) {
+                return m["params"]["diagnostics"].as_array().unwrap().clone();
+            }
+        }
+    }
+
+    /// Asks at the place marked with `|`, after sending the text without the mark.
+    fn at(&mut self, method: &str, marked: &str) -> Value {
+        let i = marked.find('|').expect("a mark");
+        let text = marked.replacen('|', "", 1);
+        self.change(&text);
+        let line = text[..i].matches('\n').count();
+        let col = i - text[..i].rfind('\n').map_or(0, |x| x + 1);
+        let uri = self.uri.clone();
+        self.ask(method, json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": col}}))
+    }
+
+    fn labels(&mut self, marked: &str) -> Vec<String> {
+        let mut v: Vec<(String, String)> = self.at("textDocument/completion", marked)["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| (i["sortText"].as_str().unwrap().into(), i["label"].as_str().unwrap().into()))
+            .collect();
+        v.sort();
+        v.into_iter().map(|x| x.1).collect()
+    }
+}
+
+impl Drop for Editor {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn with(old: &str, new: &str) -> String {
+    assert_eq!(PROGRAM.matches(old).count(), 1, "{old}");
+    PROGRAM.replace(old, new)
+}
+
+#[test]
+fn errors_come_and_go_while_typing() {
+    let (mut e, _d) = Editor::open(PROGRAM, &[]);
+    assert!(e.problems().iter().all(|d| d["severity"] != 1));
+    e.change(&with(":const0value 0.5", ":const0valu 0.5"));
+    let v = e.problems();
+    let d = v.iter().find(|d| d["severity"] == 1).expect("an error");
+    assert_eq!((d["code"].as_str(), d["range"]["start"]["line"].as_u64()), (Some("E302"), Some(10)));
+    if !d["data"].is_null() {
+        let uri = e.uri.clone();
+        let a =
+            e.ask("textDocument/codeAction", json!({"textDocument": {"uri": uri}, "range": d["range"], "context": {"diagnostics": [d]}}));
+        assert_eq!(a[0]["edit"]["changes"][&uri][0]["newText"], ":const0value");
+    }
+    e.change(PROGRAM);
+    assert!(e.problems().iter().all(|d| d["severity"] != 1));
+    // An open form is reported and does not stop the server.
+    e.change("(module t)\n(defpatch main []\n  (let [a (");
+    assert_eq!(e.problems()[0]["code"], "E102");
+}
+
+#[test]
+fn suggestions_know_the_place() {
+    let (mut e, _d) = Editor::open(PROGRAM, &[]);
+    let all = e.labels(&with("(bar level 2.0)", "(b|"));
+    assert_eq!(all[0], "bar");
+    assert!(all.iter().any(|x| x == "td/mathCHOP") && all.iter().any(|x| x == "component"));
+    let p = e.labels(&with(":gain gain", ":|"));
+    assert!(p.iter().any(|x| x == ":gain") && p.iter().any(|x| x == ":chopop"), "{p:?}");
+    // Parameters that are there already are not offered again.
+    assert!(!p.iter().any(|x| x == ":id" || x == ":inputs"), "{p:?}");
+    let m = e.labels(&with(":gain gain", ":chopop |"));
+    assert!(m.iter().any(|x| x == "\"add\""), "{m:?}");
+    let m = e.labels(&with(":gain gain", ":chopop \"a|\""));
+    assert!(m.iter().any(|x| x == "add") && !m.iter().any(|x| x.starts_with('"')), "{m:?}");
+    // Fields of a record that a macro makes.
+    assert_eq!(e.labels(&with("(get a :face)", "(get a :|)")), [":face", ":size"]);
+    // Wires prefer the family of the operator, and later names are not visible.
+    let w = e.labels(&with("[(get a :face)]", "[|]"));
+    assert!(w.iter().position(|x| x == "level") < w.iter().position(|x| x == "image"), "{w:?}");
+    assert!(!w.iter().any(|x| x == "out"));
+    // Inside a macro its own names count.
+    let g = e.labels(&with(":gain gain", ":gain |"));
+    assert!(g.iter().any(|x| x == "gain") && g.iter().any(|x| x.starts_with("(td-expr")), "{g:?}");
+    assert!(e.labels("(module t)\n|").iter().any(|x| x == "defpatch"));
+    assert!(e.labels("(module t)\n(defn f [[x |]] F32 x)").iter().any(|x| x == "F32"));
+    assert!(e.labels("; (|").is_empty() || !e.labels("; (|").iter().any(|x| x == "bar"));
+}
+
+#[test]
+fn modules_are_suggested_and_followed() {
+    let lib = "(module lib.shapes)\n; Twice a number.\n(defn twice [[x F32]] F32 (* x 2.0))\n";
+    let text = "(module t)\n(use lib.shapes :as s)\n(defpatch main [] (let [a (td/constantCHOP :id \"a\" :const0value (s/twice 1.0))] (outputs :v a)))\n";
+    let (mut e, d) = Editor::open(text, &[("lib/shapes.tdl", lib)]);
+    assert!(e.problems().iter().all(|d| d["severity"] != 1));
+    assert_eq!(e.labels(&text.replace("lib.shapes :as", "| :as")), ["a b", "lib.shapes"]);
+    assert!(e.labels(&text.replace("(s/twice 1.0)", "(s|")).iter().any(|x| x == "s/twice"));
+    let r = e.at("textDocument/definition", &text.replace("s/twice", "s/tw|ice"));
+    assert!(r["uri"].as_str().unwrap().ends_with("lib/shapes.tdl"), "{r}");
+    assert_eq!(r["range"]["start"], json!({"line": 2, "character": 6}));
+    let uri = format!("file://{}/lib/shapes.tdl", d.path().canonicalize().unwrap().display());
+    // An unsaved change of a module counts for the file that uses it.
+    e.tell(
+        "textDocument/didOpen",
+        json!({"textDocument": {"uri": uri, "languageId": "tdl", "version": 1, "text": lib.replace("twice", "double")}}),
+    );
+    e.change(text);
+    assert_eq!(e.problems()[0]["code"], "E201");
+}
+
+#[test]
+fn help_definitions_arguments_and_outline() {
+    let (mut e, _d) = Editor::open(PROGRAM, &[]);
+    let hover = |e: &mut Editor, t: String| e.at("textDocument/hover", &t)["contents"]["value"].as_str().unwrap_or_default().to_string();
+    assert!(hover(&mut e, with("(bar level 2.0)", "(b|ar level 2.0)")).contains("follows a level"));
+    assert!(hover(&mut e, with("td/constantTOP", "td/cons|tantTOP")).contains("Constant TOP"));
+    assert!(hover(&mut e, with(":const0value", ":const0|value")).contains("number"));
+    assert!(hover(&mut e, with("(get a :face)", "(g|et a :face)")).contains("record"));
+    let r = e.at("textDocument/definition", &with("(bar level 2.0)", "(bar le|vel 2.0)"));
+    assert_eq!(r["range"]["start"], json!({"line": 10, "character": 8}));
+    let s = e.at("textDocument/signatureHelp", &with("(bar level 2.0)", "(bar level |2.0)"));
+    assert_eq!((s["signatures"][0]["label"].as_str(), s["activeParameter"].as_u64()), (Some("(bar level gain)"), Some(1)));
+    let uri = e.uri.clone();
+    e.change(PROGRAM);
+    let o = e.ask("textDocument/documentSymbol", json!({"textDocument": {"uri": uri}}));
+    let names: Vec<&str> = o[1]["children"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect();
+    assert_eq!((o[0]["name"].as_str(), names), (Some("bar"), vec!["level", "a", "image", "out"]));
+}
+
+#[test]
+fn operators_under_the_cursor_have_their_network_names() {
+    let (mut e, _d) = Editor::open(PROGRAM, &[]);
+    e.problems();
+    let mut under = |old: &str, new: &str| {
+        let t = with(old, new);
+        let i = t.find('|').unwrap();
+        let (line, col) = (t[..i].matches('\n').count(), i - t[..i].rfind('\n').unwrap() - 1);
+        let uri = e.uri.clone();
+        e.ask("workspace/executeCommand", json!({"command": "tdl.operators", "arguments": [{"textDocument": {"uri": uri}, "position": {"line": line, "character": col}}]}))
+    };
+    assert_eq!(under("[level (td", "[le|vel (td"), json!(["level"]));
+    assert_eq!(under(":const0value 0.5", ":const0value 0|.5"), json!(["level"]));
+    assert_eq!(under("(bar level 2.0)", "(bar le|vel 2.0)"), json!(["level"]));
+    assert_eq!(under("a (bar", "|a (bar"), json!(["a"]));
+    assert_eq!(under("[size (td", "[si|ze (td"), json!(["a/size"]));
+}
+
+#[test]
+fn positions_agree_in_both_encodings() {
+    let (mut e, _d) = Editor::open("(module t)\n", &[]);
+    let t = "(module t)\n(defpatch main [] (let [a (td/constantCHOP :id \"über 𝄞\" |)] (outputs :v a)))";
+    assert!(e.labels(t).iter().any(|x| x == ":const0value"));
+}
+
+#[test]
+fn a_list_of_known_names_is_no_mistake() {
+    let text = |v: &str| {
+        format!(
+            "(module t)\n(defpatch main [] (let [a (td/constantCHOP :id \"a\") p (td/choptoPOP :id \"p\" :chop (ref a) :attrscope \"{v}\")] (outputs :v p)))\n"
+        )
+    };
+    let (mut e, _d) = Editor::open(&text("P N"), &[]);
+    assert_eq!(e.problems(), Vec::<Value>::new());
+    e.change(&text("P Q"));
+    assert_eq!(e.problems()[0]["code"], "W311");
+}
+
+#[test]
+fn learned_operators_are_suggested() {
+    let file = |build: &str| {
+        json!({"format": "tdl.custom/1", "build": build, "classes": {"beatfinderCHOP": {"label": "Beat Finder", "family": "CHOP", "custom": true,
+            "min_inputs": 1, "max_inputs": 1, "outputs": 1, "params": {"Method": {"type": "ParMenu", "label": "Method", "page": "Beat", "style": "Menu",
+            "menu": ["energy", "flux"], "default": "energy"}}}}})
+        .to_string()
+    };
+    let text = "(module t)\n(defpatch main [] (let [a (td/constantCHOP :id \"a\") b (td/beatfinderCHOP :id \"b\" :inputs [a] :Method \"flux\")] (outputs :v b)))\n";
+    let (mut e, _d) = Editor::open(text, &[("custom-operators.json", &file("2025.33550"))]);
+    assert_eq!(e.problems(), Vec::<Value>::new());
+    assert!(e.labels(&text.replace("td/beatfinderCHOP", "beat|")).iter().any(|x| x == "td/beatfinderCHOP"));
+    assert_eq!(e.labels(&text.replace("\"flux\"", "\"|\"")), ["energy", "flux"]);
+    let h = e.at("textDocument/hover", &text.replace(":Method", ":Me|thod"));
+    assert!(h["contents"]["value"].as_str().unwrap().contains("as TouchDesigner tells"), "{h}");
+    // One input is needed, and two do not fit.
+    e.change(&text.replace("[a]", "[a a]"));
+    assert_eq!(e.problems()[0]["code"], "E320");
+    let (mut e, _d) = Editor::open(text, &[("custom-operators.json", &file("2020.1"))]);
+    let p = e.problems();
+    assert!(p[0]["code"] == "E401" && p[0]["message"].as_str().unwrap().contains("learn"), "{p:?}");
+}

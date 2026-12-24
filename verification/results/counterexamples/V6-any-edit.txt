@@ -1,0 +1,13 @@
+negative control V6-any-edit: share.rs: 'live != base && live != author\n}' -> 'live != base\n}'
+
+error: postcondition not satisfied
+   --> crates/tdc-ir/src/kernel/share.rs:130:9
+    |
+130 |         r == (live != base && live != author),
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ failed this postcondition
+...
+134 |     live != base
+    |     ------------ at the end of the function body
+
+error: aborting due to 1 previous error
+

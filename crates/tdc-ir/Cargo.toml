@@ -1,0 +1,18 @@
+[package]
+name = "tdc-ir"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+tdc-syntax.workspace = true
+tdc-schema.workspace = true
+tdc-types.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+vstd.workspace = true
+
+[lints]
+workspace = true

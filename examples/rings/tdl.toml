@@ -1,0 +1,16 @@
+# Five rings that pulse one after another. Set `url` to the address of your bridge. Setup: docs/BRIDGE.md
+[project]
+id = "569fdfdd-fdba-435c-a22a-1a791ae93f8a"
+main = "src/main.tdl"
+
+[target.stage]
+root = "/project1/rings"
+catalog = "2025.33550-windows"
+adapters = "stage-a"
+# Permits writes from this side. The bridge has its own switch, and both must be on.
+mutations = true
+
+[target.stage.host]
+profile = "touchdesigner"
+url = "http://192.168.1.100:9876/mcp"
+timeout_ms = 10000

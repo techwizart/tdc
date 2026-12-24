@@ -1,0 +1,10 @@
+negative control V6-forget-who-stays: share.rs: 'c[k].stays\n            } else {' -> 'c[b].stays\n            } else {'
+
+error: invariant not satisfied at end of loop body
+  --> crates/tdc-ir/src/kernel/share.rs:57:13
+   |
+57 |             forall|m: int| 0 <= m < k && (#[trigger] c@[m]).key == c@[i as int].key ==> before(c@, b as int, m),
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 1 previous error
+

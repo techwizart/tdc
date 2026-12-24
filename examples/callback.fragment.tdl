@@ -1,0 +1,11 @@
+(extern envelope-vendor
+  :kind :python-callback
+  :operator :scriptCHOP
+  :asset "scripts/vendor.py"
+  :entry "onCook"
+  :inputs [CHOP] :outputs [CHOP]
+  :state :opaque :effects [:host-code :read-input]
+  :reason "Vendor channel decoding")
+
+(let [decoded (envelope-vendor raw :id "decode")]
+  (outputs :decoded decoded))

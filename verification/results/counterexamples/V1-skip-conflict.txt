@@ -1,0 +1,19 @@
+negative control V1-skip-conflict: merge.rs: '} else if author == live {' -> '} else if author == live || live != base {'
+
+error: postcondition not satisfied
+  --> crates/tdc-ir/src/kernel/merge.rs:60:9
+   |
+60 |           decision_matches_table::<u64>(base, author, live, d),
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ failed this postcondition
+...
+64 | /     if !author_changed && !live_changed {
+65 | |         Decision::Keep
+66 | |     } else if author_changed && !live_changed {
+67 | |         Decision::TakeAuthor
+...  |
+73 | |         Decision::Conflict
+74 | |     }
+   | |_____- at the end of the function body
+
+error: aborting due to 1 previous error
+

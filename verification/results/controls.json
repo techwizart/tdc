@@ -1,0 +1,631 @@
+{
+ "kind": "negative controls on mutated copies",
+ "command": "scripts/verify-controls.sh",
+ "versions": {
+  "kani": "0.68.0",
+  "verus": "0.2026.12.13.c2ee748"
+ },
+ "elapsed_s": 501.9,
+ "regressions_on_production": 39,
+ "expected": 47,
+ "outcome": "pass",
+ "failures": [],
+ "controls": [
+  {
+   "id": "K1-double-writer",
+   "proof": "K1",
+   "file": "crates/tdc-ir/src/kernel/slice.rs",
+   "target": "k1_slice::k1_two_nodes_two_wires",
+   "outcome": "refuted",
+   "violated": [
+    "assertion failed: r.is_ok() == good"
+   ],
+   "counterexample": "verification/results/counterexamples/K1-double-writer.txt",
+   "regression": "double_writer_is_rejected",
+   "elapsed_s": 41.6
+  },
+  {
+   "id": "K1-family",
+   "proof": "K1",
+   "file": "crates/tdc-ir/src/kernel/slice.rs",
+   "target": "k1_slice::k1_two_nodes_two_wires",
+   "outcome": "refuted",
+   "violated": [
+    "assertion failed: r.is_ok() == good"
+   ],
+   "counterexample": "verification/results/counterexamples/K1-family.txt",
+   "regression": "family_mismatch_is_rejected_both_ways",
+   "elapsed_s": 22.7
+  },
+  {
+   "id": "K2-one-direction",
+   "proof": "K2",
+   "file": "crates/tdc-ir/src/kernel/edits.rs",
+   "target": "k2_edits::k2_smaller_domains",
+   "outcome": "refuted",
+   "violated": [
+    "assertion failed: o[i].key == t[i].key && o[i].value == t[i].value",
+    "assertion failed: o[i].key == t[i].key && o[i].value == t[i].value",
+    "assertion failed: o[i].key == t[i].key && o[i].value == t[i].value"
+   ],
+   "counterexample": "verification/results/counterexamples/K2-one-direction.txt",
+   "regression": "decreasing_values_are_edited",
+   "elapsed_s": 69.9
+  },
+  {
+   "id": "K2-stale-old-value",
+   "proof": "K2",
+   "file": "crates/tdc-ir/src/kernel/edits.rs",
+   "target": "k2_edits::k2_changed_source_is_refused",
+   "outcome": "refuted",
+   "violated": [
+    "assertion failed: r.is_some() == matches"
+   ],
+   "counterexample": "verification/results/counterexamples/K2-stale-old-value.txt",
+   "regression": "stale_old_value_is_refused",
+   "elapsed_s": 6.2
+  },
+  {
+   "id": "K3-skip-conflict",
+   "proof": "K3",
+   "file": "crates/tdc-ir/src/kernel/merge.rs",
+   "target": "k3_merge::k3_one_sided_identical_divergent",
+   "outcome": "refuted",
+   "violated": [
+    "assertion failed: r == Resolution::Divergent"
+   ],
+   "counterexample": "verification/results/counterexamples/K3-skip-conflict.txt",
+   "regression": "divergent_edits_conflict",
+   "elapsed_s": 2.1
+  },
+  {
+   "id": "K3-protected",
+   "proof": "K3",
+   "file": "crates/tdc-ir/src/kernel/merge.rs",
+   "target": "k3_merge::k3_protected_pinned_and_masked",
+   "outcome": "refuted",
+   "violated": [
+    "assertion failed: r == Resolution::Protected"
+   ],
+   "counterexample": "verification/results/counterexamples/K3-protected.txt",
+   "regression": "protected_field_reports_the_author_change",
+   "elapsed_s": 2.2
+  },
+  {
+   "id": "K4-ignore-session",
+   "proof": "K4",
+   "file": "crates/tdc-ir/src/kernel/authz.rs",
+   "target": "k4_authz::k4_one_target",
+   "outcome": "refuted",
+   "violated": [
+    "assertion failed: f.session_expected == f.session_live && f.base_revision == f.live_revision"
+   ],
+   "counterexample": "verification/results/counterexamples/K4-ignore-session.txt",
+   "regression": "stale_session_is_denied",
+   "elapsed_s": 22.1
+  },
+  {
+   "id": "K4-ignore-revision",
+   "proof": "K4",
+   "file": "crates/tdc-ir/src/kernel/authz.rs",
+   "target": "k4_authz::k4_one_target",
+   "outcome": "refuted",
+   "violated": [
+    "assertion failed: f.session_expected == f.session_live && f.base_revision == f.live_revision"
+   ],
+   "counterexample": "verification/results/counterexamples/K4-ignore-revision.txt",
+   "regression": "stale_revision_is_denied",
+   "elapsed_s": 22.0
+  },
+  {
+   "id": "K4-ignore-handle",
+   "proof": "K4",
+   "file": "crates/tdc-ir/src/kernel/authz.rs",
+   "target": "k4_authz::k4_one_target",
+   "outcome": "refuted",
+   "violated": [
+    "assertion failed: t.handle_expected == t.handle_live && t.class_expected == t.class_live"
+   ],
+   "counterexample": "verification/results/counterexamples/K4-ignore-handle.txt",
+   "regression": "substituted_handle_is_denied",
+   "elapsed_s": 22.4
+  },
+  {
+   "id": "K4-ignore-capability",
+   "proof": "K4",
+   "file": "crates/tdc-ir/src/kernel/authz.rs",
+   "target": "k4_authz::k4_one_target",
+   "outcome": "refuted",
+   "violated": [
+    "assertion failed: f.cap_conditional_write && f.cap_object_identity && f.cap_status"
+   ],
+   "counterexample": "verification/results/counterexamples/K4-ignore-capability.txt",
+   "regression": "missing_identity_capability_is_denied",
+   "elapsed_s": 21.4
+  },
+  {
+   "id": "K4-ignore-owner",
+   "proof": "K4",
+   "file": "crates/tdc-ir/src/kernel/authz.rs",
+   "target": "k4_authz::k4_one_target",
+   "outcome": "refuted",
+   "violated": [
+    "assertion failed: t.owner_confirmed && t.owner_expected == t.owner_live"
+   ],
+   "counterexample": "verification/results/counterexamples/K4-ignore-owner.txt",
+   "regression": "unconfirmed_owner_is_denied",
+   "elapsed_s": 21.9
+  },
+  {
+   "id": "K4-reused-id",
+   "proof": "K4",
+   "file": "crates/tdc-ir/src/kernel/authz.rs",
+   "target": "k4_authz::k4_replay_adds_no_write",
+   "outcome": "refuted",
+   "violated": [
+    "assertion failed: second == Outcome::ReusedId"
+   ],
+   "counterexample": "verification/results/counterexamples/K4-reused-id.txt",
+   "regression": "reused_id_with_other_content_is_rejected",
+   "elapsed_s": 3.5
+  },
+  {
+   "id": "K5-partial-as-complete",
+   "proof": "K5",
+   "file": "crates/tdc-ir/src/kernel/journal.rs",
+   "target": "k5_journal::k5_base_needs_evidence_and_no_blind_resend",
+   "outcome": "refuted",
+   "violated": [
+    "assertion failed: !(partial && e.base_advanced)"
+   ],
+   "counterexample": "verification/results/counterexamples/K5-partial-as-complete.txt",
+   "regression": "partial_acknowledgement_never_confirms",
+   "elapsed_s": 4.4
+  },
+  {
+   "id": "K5-advance-on-mismatch",
+   "proof": "K5",
+   "file": "crates/tdc-ir/src/kernel/journal.rs",
+   "target": "k5_journal::k5_base_needs_evidence_and_no_blind_resend",
+   "outcome": "refuted",
+   "violated": [
+    "assertion failed: !e.base_advanced || (matched && writes == 1)",
+    "assertion failed: !(partial && e.base_advanced)"
+   ],
+   "counterexample": "verification/results/counterexamples/K5-advance-on-mismatch.txt",
+   "regression": "mismatching_read_back_keeps_the_base",
+   "elapsed_s": 4.3
+  },
+  {
+   "id": "K5-resend-after-restart",
+   "proof": "K5",
+   "file": "crates/tdc-ir/src/kernel/journal.rs",
+   "target": "k5_journal::k5_base_needs_evidence_and_no_blind_resend",
+   "outcome": "refuted",
+   "violated": [
+    "assertion failed: !lost && !partial"
+   ],
+   "counterexample": "verification/results/counterexamples/K5-resend-after-restart.txt",
+   "regression": "restart_after_send_does_not_allow_resend",
+   "elapsed_s": 4.3
+  },
+  {
+   "id": "K6-one-delayed-edge-is-enough",
+   "proof": "K6",
+   "file": "crates/tdc-ir/src/kernel/rank.rs",
+   "target": "k6_temporal::k6_f13",
+   "outcome": "refuted",
+   "violated": [
+    "assertion failed: accept_temporal(3,\n&[d(0, 1, false), d(1, 0, false), d(1, 2, false), d(2, 0, true)]).is_none()"
+   ],
+   "counterexample": "verification/results/counterexamples/K6-one-delayed-edge-is-enough.txt",
+   "regression": "f13_other_delayed_edge_does_not_help",
+   "elapsed_s": 2.7
+  },
+  {
+   "id": "K6-self-loop",
+   "proof": "K6",
+   "file": "crates/tdc-ir/src/kernel/rank.rs",
+   "target": "k6_temporal::k6_all_delay_flags",
+   "outcome": "refuted",
+   "violated": [
+    "assertion failed: accepted != cyclic(N, deps)"
+   ],
+   "counterexample": "verification/results/counterexamples/K6-self-loop.txt",
+   "regression": "self_loop_is_rejected_and_delayed_self_loop_is_not",
+   "elapsed_s": 33.0
+  },
+  {
+   "id": "V1-skip-conflict",
+   "proof": "V1",
+   "file": "crates/tdc-ir/src/kernel/merge.rs",
+   "target": "merge::merge_field",
+   "outcome": "refuted",
+   "violated": [
+    "postcondition not satisfied"
+   ],
+   "counterexample": "verification/results/counterexamples/V1-skip-conflict.txt",
+   "regression": "divergent_edits_conflict",
+   "elapsed_s": 2.8
+  },
+  {
+   "id": "V1-lose-live-edit",
+   "proof": "V1",
+   "file": "crates/tdc-ir/src/kernel/merge.rs",
+   "target": "merge::merged_value",
+   "outcome": "refuted",
+   "violated": [
+    "postcondition not satisfied"
+   ],
+   "counterexample": "verification/results/counterexamples/V1-lose-live-edit.txt",
+   "regression": "live_only_edit_survives",
+   "elapsed_s": 2.7
+  },
+  {
+   "id": "V2-one-direction",
+   "proof": "V2",
+   "file": "crates/tdc-ir/src/kernel/edits.rs",
+   "target": "edits::diff_entries",
+   "outcome": "refuted",
+   "violated": [
+    "invariant not satisfied at end of loop body"
+   ],
+   "counterexample": "verification/results/counterexamples/V2-one-direction.txt",
+   "regression": "decreasing_values_are_edited",
+   "elapsed_s": 2.7
+  },
+  {
+   "id": "V2-write-unchanged",
+   "proof": "V2",
+   "file": "crates/tdc-ir/src/kernel/edits.rs",
+   "target": "edits::diff_entries",
+   "outcome": "refuted",
+   "violated": [
+    "invariant not satisfied at end of loop body"
+   ],
+   "counterexample": "verification/results/counterexamples/V2-write-unchanged.txt",
+   "regression": "equal_values_are_not_edited",
+   "elapsed_s": 2.7
+  },
+  {
+   "id": "V2-stale-old-value",
+   "proof": "V2",
+   "file": "crates/tdc-ir/src/kernel/edits.rs",
+   "target": "edits::apply_entries",
+   "outcome": "refuted",
+   "violated": [
+    "assertion failed"
+   ],
+   "counterexample": "verification/results/counterexamples/V2-stale-old-value.txt",
+   "regression": "stale_old_value_is_refused",
+   "elapsed_s": 3.0
+  },
+  {
+   "id": "V3-ignore-owner",
+   "proof": "V3",
+   "file": "crates/tdc-ir/src/kernel/authz.rs",
+   "target": "authz::check_target",
+   "outcome": "refuted",
+   "violated": [
+    "postcondition not satisfied"
+   ],
+   "counterexample": "verification/results/counterexamples/V3-ignore-owner.txt",
+   "regression": "unconfirmed_owner_is_denied",
+   "elapsed_s": 2.7
+  },
+  {
+   "id": "V3-ignore-capability",
+   "proof": "V3",
+   "file": "crates/tdc-ir/src/kernel/authz.rs",
+   "target": "authz::check_request",
+   "outcome": "refuted",
+   "violated": [
+    "postcondition not satisfied"
+   ],
+   "counterexample": "verification/results/counterexamples/V3-ignore-capability.txt",
+   "regression": "missing_identity_capability_is_denied",
+   "elapsed_s": 2.8
+  },
+  {
+   "id": "V3-deny-everything",
+   "proof": "V3",
+   "file": "crates/tdc-ir/src/kernel/authz.rs",
+   "target": "authz::decide",
+   "outcome": "refuted",
+   "violated": [
+    "postcondition not satisfied"
+   ],
+   "counterexample": "verification/results/counterexamples/V3-deny-everything.txt",
+   "regression": "justified_request_is_fresh",
+   "elapsed_s": 2.8
+  },
+  {
+   "id": "V4-nonstrict-rank",
+   "proof": "V4",
+   "file": "crates/tdc-ir/src/kernel/rank.rs",
+   "target": "rank::check_ranks",
+   "outcome": "refuted",
+   "violated": [
+    "invariant not satisfied at end of loop body"
+   ],
+   "counterexample": "verification/results/counterexamples/V4-nonstrict-rank.txt",
+   "regression": "certificate_must_be_strict_on_every_edge",
+   "elapsed_s": 2.8
+  },
+  {
+   "id": "V4-skip-first-edge",
+   "proof": "V4",
+   "file": "crates/tdc-ir/src/kernel/rank.rs",
+   "target": "rank::check_ranks",
+   "outcome": "refuted",
+   "violated": [
+    "invariant not satisfied before loop",
+    "invariant not satisfied before loop"
+   ],
+   "counterexample": "verification/results/counterexamples/V4-skip-first-edge.txt",
+   "regression": "certificate_must_be_strict_on_every_edge",
+   "elapsed_s": 2.7
+  },
+  {
+   "id": "V4-reject-everything",
+   "proof": "V4",
+   "file": "crates/tdc-ir/src/kernel/rank.rs",
+   "target": "rank::check_ranks",
+   "outcome": "refuted",
+   "violated": [
+    "postcondition not satisfied"
+   ],
+   "counterexample": "verification/results/counterexamples/V4-reject-everything.txt",
+   "regression": "certificate_must_be_strict_on_every_edge",
+   "elapsed_s": 2.8
+  },
+  {
+   "id": "V4-drop-self-loops",
+   "proof": "V4",
+   "file": "crates/tdc-ir/src/kernel/rank.rs",
+   "target": "rank::instantaneous",
+   "outcome": "refuted",
+   "violated": [
+    "invariant not satisfied at end of loop body"
+   ],
+   "counterexample": "verification/results/counterexamples/V4-drop-self-loops.txt",
+   "regression": "self_loop_is_rejected_and_delayed_self_loop_is_not",
+   "elapsed_s": 2.8
+  },
+  {
+   "id": "K7-add-positive-zero",
+   "proof": "K7",
+   "file": "crates/tdc-ir/src/kernel/identity.rs",
+   "target": "k7_identity::k7_add_and_subtract_f32",
+   "outcome": "refuted",
+   "violated": [
+    "assertion failed: !add || same32(x + k, x)"
+   ],
+   "counterexample": "verification/results/counterexamples/K7-add-positive-zero.txt",
+   "regression": "adding_positive_zero_is_not_neutral",
+   "elapsed_s": 3.2
+  },
+  {
+   "id": "K7-subtract-any-zero",
+   "proof": "K7",
+   "file": "crates/tdc-ir/src/kernel/identity.rs",
+   "target": "k7_identity::k7_add_and_subtract_f32",
+   "outcome": "refuted",
+   "violated": [
+    "assertion failed: !sub || same32(x - k, x)"
+   ],
+   "counterexample": "verification/results/counterexamples/K7-subtract-any-zero.txt",
+   "regression": "subtracting_negative_zero_is_not_neutral",
+   "elapsed_s": 3.1
+  },
+  {
+   "id": "K7-clamp-one-side",
+   "proof": "K7",
+   "file": "crates/tdc-ir/src/kernel/identity.rs",
+   "target": "k7_identity::k7_nested_clamps",
+   "outcome": "refuted",
+   "violated": [
+    "assertion failed: !covers || same32(clamp(once, c, d), once)"
+   ],
+   "counterexample": "verification/results/counterexamples/K7-clamp-one-side.txt",
+   "regression": "a_tighter_outer_clamp_is_not_covered",
+   "elapsed_s": 1.7
+  },
+  {
+   "id": "K7-integer-left-subtract",
+   "proof": "K7",
+   "file": "crates/tdc-ir/src/kernel/identity.rs",
+   "target": "k7_identity::k7_i64",
+   "outcome": "refuted",
+   "violated": [
+    "assertion failed: !neutral_left_int(Arith::Sub, k) && !neutral_left_int(Arith::Div, k)"
+   ],
+   "counterexample": "verification/results/counterexamples/K7-integer-left-subtract.txt",
+   "regression": "one_over_x_is_not_x",
+   "elapsed_s": 2.0
+  },
+  {
+   "id": "K8-two-linear-steps",
+   "proof": "K8",
+   "file": "crates/tdc-ir/src/kernel/fuse.rs",
+   "target": "k8_fuse::k8_same_steps_same_roundings",
+   "outcome": "refuted",
+   "violated": [
+    "assertion failed: !ok || chain == one"
+   ],
+   "counterexample": "verification/results/counterexamples/K8-two-linear-steps.txt",
+   "regression": "two_linear_steps_are_not_one",
+   "elapsed_s": 2.4
+  },
+  {
+   "id": "K8-ignore-rounding",
+   "proof": "K8",
+   "file": "crates/tdc-ir/src/kernel/fuse.rs",
+   "target": "k8_fuse::k8_same_steps_same_roundings",
+   "outcome": "refuted",
+   "violated": [
+    "assertion failed: !ok || chain == one"
+   ],
+   "counterexample": "verification/results/counterexamples/K8-ignore-rounding.txt",
+   "regression": "an_unmeasured_rounding_is_refused",
+   "elapsed_s": 2.4
+  },
+  {
+   "id": "K8-later-sign",
+   "proof": "K8",
+   "file": "crates/tdc-ir/src/kernel/fuse.rs",
+   "target": "k8_fuse::k8_same_steps_same_roundings",
+   "outcome": "refuted",
+   "violated": [
+    "assertion failed: !ok || chain == one"
+   ],
+   "counterexample": "verification/results/counterexamples/K8-later-sign.txt",
+   "regression": "a_later_sign_is_refused",
+   "elapsed_s": 2.4
+  },
+  {
+   "id": "V5-ignore-dependencies",
+   "proof": "V5",
+   "file": "crates/tdc-ir/src/kernel/live.rs",
+   "target": "live::check_live",
+   "outcome": "refuted",
+   "violated": [
+    "invariant not satisfied at end of loop body"
+   ],
+   "counterexample": "verification/results/counterexamples/V5-ignore-dependencies.txt",
+   "regression": "everything_behind_a_root_is_live",
+   "elapsed_s": 2.9
+  },
+  {
+   "id": "V5-ignore-roots",
+   "proof": "V5",
+   "file": "crates/tdc-ir/src/kernel/live.rs",
+   "target": "live::check_live",
+   "outcome": "refuted",
+   "violated": [
+    "invariant not satisfied at end of loop body"
+   ],
+   "counterexample": "verification/results/counterexamples/V5-ignore-roots.txt",
+   "regression": "everything_behind_a_root_is_live",
+   "elapsed_s": 2.8
+  },
+  {
+   "id": "V5-sparse-numbers",
+   "proof": "V5",
+   "file": "crates/tdc-ir/src/kernel/live.rs",
+   "target": "live::renumber",
+   "outcome": "refuted",
+   "violated": [
+    "invariant not satisfied at end of loop body",
+    "invariant not satisfied at end of loop body"
+   ],
+   "counterexample": "verification/results/counterexamples/V5-sparse-numbers.txt",
+   "regression": "renumbering_is_dense_and_ordered",
+   "elapsed_s": 2.8
+  },
+  {
+   "id": "V6-forget-who-stays",
+   "proof": "V6",
+   "file": "crates/tdc-ir/src/kernel/share.rs",
+   "target": "share::choose_best",
+   "outcome": "refuted",
+   "violated": [
+    "invariant not satisfied at end of loop body"
+   ],
+   "counterexample": "verification/results/counterexamples/V6-forget-who-stays.txt",
+   "regression": "whoever_must_stay_represents_the_group",
+   "elapsed_s": 2.8
+  },
+  {
+   "id": "V6-share-without-key",
+   "proof": "V6",
+   "file": "crates/tdc-ir/src/kernel/share.rs",
+   "target": "share::share",
+   "outcome": "refuted",
+   "violated": [
+    "invariant not satisfied at end of loop body"
+   ],
+   "counterexample": "verification/results/counterexamples/V6-share-without-key.txt",
+   "regression": "values_without_a_key_are_not_shared",
+   "elapsed_s": 2.8
+  },
+  {
+   "id": "V6-any-edit",
+   "proof": "V6",
+   "file": "crates/tdc-ir/src/kernel/share.rs",
+   "target": "share::ambiguous_edit",
+   "outcome": "refuted",
+   "violated": [
+    "postcondition not satisfied"
+   ],
+   "counterexample": "verification/results/counterexamples/V6-any-edit.txt",
+   "regression": "a_restored_shared_field_is_not_ambiguous",
+   "elapsed_s": 2.8
+  },
+  {
+   "id": "K9-cook-without-request",
+   "proof": "K9",
+   "file": "crates/tdc-ir/src/kernel/cook.rs",
+   "target": "k9_cook::k9_passes_follow_the_documented_recursion",
+   "outcome": "refuted",
+   "violated": [
+    "assertion failed: r.cook[k] == sure(cooked[k] == Some(true))"
+   ],
+   "counterexample": "verification/results/counterexamples/K9-cook-without-request.txt",
+   "regression": "nothing_cooks_without_a_request",
+   "elapsed_s": 50.3
+  },
+  {
+   "id": "K9-forget-open-cooks",
+   "proof": "K9",
+   "file": "crates/tdc-ir/src/kernel/cook.rs",
+   "target": "k9_cook::k9_two_passes_cover_what_can_happen",
+   "outcome": "refuted",
+   "violated": [
+    "assertion failed: ra.cook[k] == Tri::Maybe || ra.cook[k] == rc.cook[k]"
+   ],
+   "counterexample": "verification/results/counterexamples/K9-forget-open-cooks.txt",
+   "regression": "an_open_cook_leaves_an_open_reason",
+   "elapsed_s": 67.6
+  },
+  {
+   "id": "V7-certain-instead-of-open",
+   "proof": "V7",
+   "file": "crates/tdc-ir/src/kernel/cook.rs",
+   "target": "cook::both",
+   "outcome": "refuted",
+   "violated": [
+    "postcondition not satisfied"
+   ],
+   "counterexample": "verification/results/counterexamples/V7-certain-instead-of-open.txt",
+   "regression": "open_facts_never_become_certain",
+   "elapsed_s": 3.0
+  },
+  {
+   "id": "V7-lose-pending-reason",
+   "proof": "V7",
+   "file": "crates/tdc-ir/src/kernel/cook.rs",
+   "target": "cook::pass",
+   "outcome": "refuted",
+   "violated": [
+    "invariant not satisfied before loop"
+   ],
+   "counterexample": "verification/results/counterexamples/V7-lose-pending-reason.txt",
+   "regression": "a_pending_reason_is_kept",
+   "elapsed_s": 3.1
+  },
+  {
+   "id": "V7-demand-stops-early",
+   "proof": "V7",
+   "file": "crates/tdc-ir/src/kernel/cook.rs",
+   "target": "cook::demand",
+   "outcome": "refuted",
+   "violated": [
+    "invariant not satisfied at end of loop body"
+   ],
+   "counterexample": "verification/results/counterexamples/V7-demand-stops-early.txt",
+   "regression": "requests_reach_the_first_operator",
+   "elapsed_s": 3.2
+  }
+ ]
+}

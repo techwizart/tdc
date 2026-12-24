@@ -1,0 +1,9 @@
+(module visual)
+; An oscillator stands in for the level of an audio input. Replace `beat` by a real input later.
+(defpatch main []
+  (let [beat (td/lfoCHOP :id "beat" :frequency 1.0)
+        smooth (td/lagCHOP :id "smooth" :inputs [beat] :lag1 0.05 :lag2 0.3)
+        image (td/constantTOP :id "image" :colorr 1.0 :colorg 0.4 :colorb 0.1)
+        glow (td/levelTOP :id "glow" :inputs [image] :brightness1 (channel smooth 0))
+        result (td/nullTOP :id "result" :inputs [glow])]
+    (outputs :image result)))

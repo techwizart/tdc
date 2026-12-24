@@ -1,0 +1,11 @@
+{
+  "format": "tdl.cook-scenario/1",
+  "frames": 120,
+  "fps": 60,
+  "outputs": true,
+  "events": [
+    { "frame": 30, "set": { "id": "main/scale1", "param": "gain", "value": 3.0 } },
+    { "frame": 60, "play": false },
+    { "frame": 90, "play": true }
+  ]
+}

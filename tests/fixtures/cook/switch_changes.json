@@ -1,0 +1,205 @@
+{
+  "contracts": {
+    "name": "offline",
+    "revision": 1,
+    "sha256": "a519830fab32ab252ece2c6bf7a4772a4e2fe04afd5612ecb743dbb8c86a7467"
+  },
+  "evidence": "prediction of the offline model, never observed",
+  "format": "tdl.cook-fixture/1",
+  "graph": {
+    "blockers": [],
+    "build": "2025.33550",
+    "externals": {},
+    "format": "tdl.native/1",
+    "module": "m",
+    "nodes": [
+      {
+        "class": "lfoCHOP",
+        "family": "CHOP",
+        "id": "p",
+        "inputs": [],
+        "name": "p",
+        "params": {},
+        "position": [
+          0,
+          0
+        ]
+      },
+      {
+        "class": "lfoCHOP",
+        "family": "CHOP",
+        "id": "q",
+        "inputs": [],
+        "name": "q",
+        "params": {},
+        "position": [
+          0,
+          0
+        ]
+      },
+      {
+        "class": "constantCHOP",
+        "family": "CHOP",
+        "id": "i",
+        "inputs": [],
+        "name": "i",
+        "params": {},
+        "position": [
+          0,
+          0
+        ]
+      },
+      {
+        "class": "switchCHOP",
+        "family": "CHOP",
+        "id": "s",
+        "inputs": [
+          {
+            "out": 0,
+            "src": "p"
+          },
+          {
+            "out": 0,
+            "src": "q"
+          }
+        ],
+        "name": "s",
+        "params": {
+          "index": {
+            "mode": "constant",
+            "value": 0
+          }
+        },
+        "position": [
+          0,
+          0
+        ]
+      },
+      {
+        "class": "nullCHOP",
+        "family": "CHOP",
+        "id": "n",
+        "inputs": [
+          {
+            "out": 0,
+            "src": "s"
+          }
+        ],
+        "name": "n",
+        "params": {},
+        "position": [
+          0,
+          0
+        ]
+      }
+    ],
+    "outputs": [
+      [
+        "n",
+        [
+          {
+            "out": 0,
+            "src": "n"
+          }
+        ]
+      ]
+    ],
+    "patch": "main",
+    "policy": "open",
+    "pulses": [],
+    "root": "/project1/tdl_sandbox",
+    "target": "t",
+    "unresolved": []
+  },
+  "name": "switch_changes",
+  "predicted": {
+    "operators": {
+      "i": {
+        "cooks": {
+          "max": 0,
+          "min": 0
+        },
+        "trace": []
+      },
+      "n": {
+        "cooks": {
+          "max": 20,
+          "min": 20
+        },
+        "trace": [
+          [
+            0,
+            19,
+            "yes"
+          ]
+        ]
+      },
+      "p": {
+        "cooks": {
+          "max": 10,
+          "min": 10
+        },
+        "trace": [
+          [
+            0,
+            9,
+            "yes"
+          ]
+        ]
+      },
+      "q": {
+        "cooks": {
+          "max": 10,
+          "min": 10
+        },
+        "trace": [
+          [
+            10,
+            19,
+            "yes"
+          ]
+        ]
+      },
+      "s": {
+        "cooks": {
+          "max": 20,
+          "min": 20
+        },
+        "trace": [
+          [
+            0,
+            19,
+            "yes"
+          ]
+        ]
+      }
+    },
+    "total": {
+      "max": 60,
+      "min": 60
+    }
+  },
+  "scenario": {
+    "assume": {},
+    "cooking": true,
+    "events": [
+      {
+        "frame": 10,
+        "set": {
+          "id": "s",
+          "param": "index",
+          "value": 1
+        }
+      }
+    ],
+    "flags": {},
+    "format": "tdl.cook-scenario/1",
+    "fps": 60.0,
+    "frames": 20,
+    "inputs": {},
+    "outputs": true,
+    "roots": [],
+    "viewers": []
+  },
+  "trust": "inferred"
+}

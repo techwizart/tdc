@@ -1,0 +1,11 @@
+{
+  "name": "tdl-simulated",
+  "kind": "tdl-host",
+  "evidence": "model: implemented only by `tdl mock serve`; no deployed server offers these tools",
+  "tools": {
+    "hello": "tdl_sim_hello",
+    "snapshot": "tdl_sim_snapshot",
+    "apply": "tdl_sim_apply",
+    "status": "tdl_sim_status"
+  }
+}

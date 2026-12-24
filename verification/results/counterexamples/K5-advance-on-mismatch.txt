@@ -1,0 +1,33 @@
+negative control K5-advance-on-mismatch: journal.rs: 'if matches { Phase::Confirmed } else { Phase::Partial }' -> 'Phase::Confirmed'
+
+assertion failed: !e.base_advanced || (matched && writes == 1)
+assertion failed: !(partial && e.base_advanced)
+
+/// Test generated for harness `k5_journal::k5_base_needs_evidence_and_no_blind_resend` 
+///
+/// Check for `assertion`: "assertion failed: !e.base_advanced || (matched && writes == 1)"
+
+#[test]
+fn kani_concrete_playback_k5_base_needs_evidence_and_no_blind_resend_975021387318650984() {
+    let concrete_vals: Vec<Vec<u8>> = vec![
+        // 120
+        vec![120],
+        // 248
+        vec![248],
+        // 0
+        vec![0],
+        // 1
+        vec![1],
+        // 1
+        vec![1],
+        // 221
+        vec![221],
+        // 248
+        vec![248],
+        // 0
+        vec![0],
+        // 1
+        vec![1],
+    ];
+    kani::concrete_playback_run(concrete_vals, k5_base_needs_evidence_and_no_blind_resend);
+}

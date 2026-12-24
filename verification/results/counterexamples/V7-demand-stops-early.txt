@@ -1,0 +1,10 @@
+negative control V7-demand-stops-early: cook.rs: 'let v = either(d[l.from], both(d[l.to], l.asks));' -> 'let v = d[l.from];'
+
+error: invariant not satisfied at end of loop body
+   --> crates/tdc-ir/src/kernel/cook.rs:235:13
+    |
+235 |             demand_from(n as int, links@, own@, d@, i as int),
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 1 previous error
+

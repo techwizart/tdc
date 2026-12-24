@@ -1,0 +1,10 @@
+negative control V2-stale-old-value: edits.rs: 'if e[j].before != cur.value {' -> 'if false {'
+
+error: assertion failed
+   --> crates/tdc-ir/src/kernel/edits.rs:231:29
+    |
+231 |                     implies o@[a].value == e@[b].after && s@[a].value == e@[b].before by {
+    |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ assertion failed
+
+error: aborting due to 1 previous error
+

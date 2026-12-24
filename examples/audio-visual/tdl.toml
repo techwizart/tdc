@@ -1,0 +1,15 @@
+# A visual that follows a synthetic, audio-like signal. It needs no audio device. Setup: docs/BRIDGE.md
+[project]
+id = "3f4be6de-9c1d-4a53-9f5e-0c3a5e6f7d21"
+main = "src/main.tdl"
+
+[target.stage]
+root = "/project1/tdl_visual"
+catalog = "2025.33550-windows"
+adapters = "stage-a"
+mutations = true
+
+[target.stage.host]
+profile = "touchdesigner"
+url = "http://192.168.1.100:9876/mcp"
+timeout_ms = 10000

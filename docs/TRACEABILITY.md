@@ -1,0 +1,222 @@
+# Stage A traceability
+
+Evidence kinds. **T** test in this repository. **O** independent oracle or generated evidence. **K** bounded Kani result.
+**V** general Verus theorem. **M** modeled on the simulated host. **L** live check pending ([runbook](WINDOWS_RUNBOOK.md)).
+Assumption sources: *schema* (Windows catalog; the macOS catalog is a regression fixture), *adapter* (`schemas/adapters/stage-a.json`), *model* (this repository's simulator). No entry
+relies on a live observation. Tests are written `suite::name` and run with `cargo test --test suite name`; a test checks
+that every name in this file exists. Proof IDs are explained in [VERIFICATION.md](VERIFICATION.md).
+
+## A0: schema and toolchain (sections 6, 8)
+
+| Requirement | Code | Evidence | Open |
+|---|---|---|---|
+| Reproduce the reference catalogs. Windows: 692 classes, 20,704 fields, 4,271 menus with hints. macOS: 690, 20,667, 4,259 | `tools/schema/generate.sh`, `crates/tdc-schema/src/schema.rs` | T `schema::f01_counts_match_the_fixture_and_an_independent_count`; the script compares bytes with the reference | L: which declared operators exist at run time |
+| Switch platforms without rebuilding; platform is part of the key | `crates/tdc-schema/src/registry.rs`, `schemas/default.json` | T `platforms::one_binary_builds_the_same_network_for_both_platforms`, `platforms::a_manifest_selects_the_platform_per_target`, `platforms::the_platform_difference_is_exactly_known` | |
+| Operators only in data: constructors, lowering, models, code rules | `crates/tdc-schema/src/rules.rs`, `schemas/adapters/stage-a.json` | T `platforms::production_code_names_no_operator_count_or_platform`, `platforms::a_new_catalog_and_renamed_operators_need_no_new_compiler`, `platforms::bad_schema_directories_are_refused` | |
+| A host on another platform is refused | `crates/tdc-sync/src/plan.rs` | T `platforms::a_host_on_another_platform_is_refused` | L: whether a host reports its platform |
+| Hints stay hints, unknown stays unknown | `crates/tdc-schema/src/schema.rs`, `crates/tdc-compiler/src/native.rs` | T `schema::imported_facts_are_hints_and_menus_stay_open`, `schema::range_and_port_hints_do_not_reject`, `schema::unknown_facts_are_recorded_and_strict_mode_refuses_them` | L: real menus and ranges |
+| Unknown default is neither a value nor a reset | `crates/tdc-sync/src/plan.rs` | T `schema::an_unknown_default_is_neither_a_value_nor_a_reset` | |
+| Second catalog as data; diff of classes, menus, fields, units, defaults | `schema::diff` | T `schema::synthetic_v2_loads_as_data_and_the_diff_names_each_change` (synthetic) | |
+| Target mismatch blocks | `crates/tdc-sync/src/plan.rs`, `crates/tdc-cli/src/project.rs` | T `schema::a_graph_for_another_target_cannot_be_planned`, `cli::a_changed_catalog_is_caught_by_the_lock` | |
+| Stable fingerprints, malformed input | `crates/tdc-schema/src/schema.rs`, `crates/tdc-schema/src/canon.rs` | T `schema::fingerprints_survive_reload_and_key_order`, `schema::malformed_catalogs_and_adapters_are_rejected` | |
+
+## A1 and A2: vertical slice (sections 1.1, 3.1, 7.1)
+
+| Requirement | Code | Evidence | Open |
+|---|---|---|---|
+| Lossless CST, UTF-8 spans, CRLF, comments | `crates/tdc-syntax/src/syntax.rs` | T `acceptance::every_fixture_is_covered` (F02) | |
+| Stage example and rejected variants with distinct codes | `crates/tdc-compiler/src/check.rs`, `crates/tdc-compiler/src/native.rs` | T `language::stage_compiles_in_source_order`, `language::rejected_programs_have_distinct_codes` | |
+| Native graph validity | `kernel::slice`, `crates/tdc-ir/src/graph.rs` | K K1; T `tdxn::semantic_check_rejects_what_the_schema_accepts` | |
+| TDXN 2.2 output, schema and semantic checks | `crates/tdc-backend/src/tdxn.rs`, `tools/check_tdxn.py` | T `tdxn::stage_documents_equal_the_fixtures`, `cli::emitted_tdxn_matches_the_fixture`; O second validator in Python | L: import by a real server |
+| Exactly one SetParam 2 to 3, then an empty plan | `crates/tdc-sync/src/plan.rs`, `kernel::edits` | T `cli::plan_against_a_document_is_the_fixture_edit`; K K2; V V2 | |
+| Synthetic identity is explicit | `crates/tdc-backend/src/tdxn.rs`, `crates/tdc-sync/src/client.rs` | T `acceptance::changes_from_the_document_need_a_real_snapshot` | |
+| Deterministic build in different layouts | `crates/tdc-schema/src/canon.rs`, `crates/tdc-backend/src/lower.rs` | T `cli::build_is_deterministic_and_layout_independent`, `semantics::layout_and_names_of_definitions_do_not_change_the_native_graph` | |
+
+## A3: client and protocol (sections 12.5, 12.6)
+
+Everything in this table is M: it ran against the simulated host over MCP messages.
+
+| Requirement | Code | Evidence | Open |
+|---|---|---|---|
+| Transport boundary, capability discovery, malformed replies | `crates/tdc-sync/src/mcp.rs`, `crates/tdc-sync/src/client.rs` | T `protocol::malformed_servers_are_rejected`, `protocol::unusable_replies_are_unknown_not_success`, `protocol::http_transport_reads_json_and_event_streams` | L |
+| Fresh write only with session, revision, identity, owner, capability, approval | `kernel::authz` | V V3; K K4; T `protocol::f07_and_f25_changed_network_is_stale`, `protocol::f24_substituted_object_is_not_written`, `protocol::f27_stale_session_and_unconfirmed_owner`, `protocol::approval_covers_one_exact_plan` | L: which guarantees a real host gives |
+| Change between client check and write | `crates/tdc-simulator/src/mock.rs` | T `protocol::a_race_after_the_client_check_is_stopped_by_the_host` | L: atomicity in a host |
+| Durable journal, lost replies, restart, no blind retry | `kernel::journal`, `crates/tdc-sync/src/journal.rs` | K K5; T `protocol::crash_points_never_lose_or_repeat_a_write`, `protocol::f12_lost_reply_is_resolved_by_status_and_snapshot`, `protocol::f38_ambiguous_timeout_stays_unknown`, `protocol::damaged_journal_and_second_process_are_refused` | L |
+| Replay and reused IDs | `kernel::authz`, `crates/tdc-sync/src/client.rs` | T `protocol::f22_replay_returns_the_receipt_without_writes`, `protocol::f23_reused_id_with_another_plan` | L |
+| Partial batch and read-back mismatch keep the old base | `crates/tdc-sync/src/client.rs` | T `protocol::f26_partial_batch_and_read_back_mismatch` | L |
+| Occupied root, incomplete snapshot, missing guarantees | `crates/tdc-sync/src/client.rs`, `crates/tdc-sync/src/plan.rs` | T `protocol::f36_occupied_root_is_not_imported_into`, `protocol::partial_snapshots_do_not_allow_writes`, `protocol::f37_no_write_without_host_guarantees` | L |
+| Embody arguments | `client::embody_calls` | T `protocol::single_edit_maps_to_the_reviewed_embody_call` | L: never sent |
+| Mutations off by default | `crates/tdc-cli/src/project.rs` | T `cli::writes_are_disabled_by_default` | |
+| F28 | none | none | L only. `acceptance::scalar_sanity_for_the_stage_example` is arithmetic, not F28 |
+
+## A4: language and CPU model (sections 3, 4, 7, 11.1)
+
+| Requirement | Code | Evidence | Open |
+|---|---|---|---|
+| Evaluation once, left to right, sharing | `crates/tdc-compiler/src/elab.rs` | T `semantics::arguments_are_evaluated_once_from_left_to_right`, `language::cube_shares_one_envelope_and_computes_sizes` | |
+| F32 rounding, literals, overflow | `crates/tdc-types/src/scalar.rs` | T `semantics::every_operation_rounds_to_f32_and_folds_from_the_left`, `semantics::literals_take_the_expected_type_and_report_lost_digits`, `semantics::integer_overflow_and_division_by_zero_are_errors` | L: TD arithmetic |
+| Units and time domains | `crates/tdc-types/src/types.rs`, `crates/tdc-compiler/src/check.rs` | T `semantics::units_do_not_mix`, `semantics::time_domains_need_an_explicit_resample` | |
+| if, select, records, vectors, joins | `crates/tdc-compiler/src/check.rs`, `crates/tdc-compiler/src/elab.rs` | T `semantics::select_keeps_both_branches_and_if_keeps_one`, `semantics::vectors_records_and_joins`, `language::static_if_types_both_branches_but_elaborates_one` | |
+| Recursion, static loop size | `crates/tdc-compiler/src/check.rs` | T `acceptance::every_fixture_is_covered` (F03, F30) | |
+| Stable instance, state and loop identity | `crates/tdc-compiler/src/elab.rs` | T `semantics::f29_calls_are_identified_by_their_binder`, `semantics::f40_equal_loop_keys_stay_apart_and_survive_reordering`, `language::wall_has_twelve_stable_columns` | |
+| Lag, pulse, restart, demand | `crates/tdc-simulator/src/sim.rs` | T `semantics::f32_lag_pulse_restart_and_initial_value`, `semantics::only_the_demanded_part_is_evaluated` | L: lagCHOP |
+| One coefficient is one field | `crates/tdc-backend/src/lower.rs` | T `semantics::f05_a_coefficient_change_is_one_field`, `sync::cube_coefficient_changes_one_field` | L |
+| Origins in both directions, many to many | `crates/tdc-ir/src/graph.rs`, `crates/tdc-backend/src/lower.rs` | T `semantics::origins_answer_both_directions`, `semantics::origins_are_many_to_many`, `semantics::an_edit_has_no_inverse_unless_one_literal_explains_it`, `cli::explain_works_in_both_directions` | |
+
+## A5: import and synchronization (sections 12.1 to 12.4, 12.7)
+
+| Requirement | Code | Evidence | Open |
+|---|---|---|---|
+| Field decision table | `kernel::merge` | V V1; K K3; T `sync::divergent_edit_conflicts_and_each_choice_works` | |
+| Inheritance, pin, release, masking | `crates/tdc-sync/src/sync.rs` | T `sync::restoring_a_value_restores_inheritance`, `sync::a_pin_survives_program_changes`, `sync::a_released_field_belongs_to_the_user`, `sync::source_change_under_an_override_is_visible` | |
+| Slots, renames, tombstones, deletion evidence | `crates/tdc-sync/src/sync.rs` | T `sync::independent_slots_merge_and_equal_slots_conflict`, `sync::renames_keep_identity_and_substitutions_do_not`, `sync::manual_deletion_becomes_a_tombstone_and_partial_snapshots_prove_nothing`, `sync::deletion_needs_evidence` | L: identity in a real host |
+| State changes need approval | `crates/tdc-sync/src/plan.rs` | T `sync::state_changes_need_approval` | L: retention |
+| Generated edit histories against a separate reference model | `tests/histories.rs` | O `histories::extended_histories`, `histories::saved_histories_stay_fixed` | |
+| Import, opaque preservation, deterministic re-export | `crates/tdc-sync/src/import.rs`, `crates/tdc-backend/src/tdxn.rs` | T `tdxn::documents_survive_reading_and_the_second_round_is_a_fixed_point`, `tdxn::unknown_and_opaque_data_stays_in_the_overlay`, `cli::import_and_reuse` | L: real projects |
+| Write-back of one literal | `crates/tdc-sync/src/writeback.rs` | T `cli::full_cycle_with_conflict_pin_and_release`; `scripts/e2e.sh` | |
+
+## A6: time and REPL (sections 7.3, 13)
+
+| Requirement | Code | Evidence | Open |
+|---|---|---|---|
+| A possible cycle through an operator outside the program is reported; strict mode refuses it | `crates/tdc-ir/src/validate.rs` | T `temporal::a_cycle_through_an_external_operator_is_not_excluded` | L |
+| No instantaneous cycle, all references counted | `kernel::rank`, `crates/tdc-ir/src/validate.rs` | V V4; K K6; T `temporal::f13_a_delayed_edge_does_not_excuse_another_cycle`, `temporal::every_kind_of_reference_counts_as_an_edge` | L: which edges delay |
+| Simultaneous commit, initial values, reset | `crates/tdc-simulator/src/sim.rs` | T `temporal::f14_both_cells_read_the_previous_tick`, `temporal::undemanded_state_is_held_and_reset_restarts_it`, `temporal::state_moves_to_a_compatible_program_only` | L: feedbackTOP |
+| Effect order | `crates/tdc-ir/src/validate.rs` | T `temporal::f39_external_writes_need_an_order` | |
+| Bounded regions | `crates/tdc-compiler/src/elab.rs`, `crates/tdc-simulator/src/sim.rs` | T `temporal::iterate_runs_within_its_bound`, `temporal::iterate_has_no_native_backend` | no native backend |
+| REPL with failed redefinitions, plan, apply, undo | `crates/tdc-cli/src/repl.rs` | T `cli::repl_session_with_failed_redefinition`, `cli::repl_plans_and_applies_on_the_simulated_host` | |
+
+## A7 and A8: foreign code, modules, macros (sections 5, 9)
+
+| Requirement | Code | Evidence | Open |
+|---|---|---|---|
+| Drivers compared by mode and text | `crates/tdc-ir/src/graph.rs`, `crates/tdc-sync/src/sync.rs` | T `sync::drivers_are_compared_by_mode_and_text` | L: export and bind |
+| External text conflicts, unknown consumers | `crates/tdc-sync/src/plan.rs`, `crates/tdc-sync/src/sync.rs` | T `sync::external_text_conflicts_and_unknown_consumers_block` | |
+| Code never appears through constants or import | `crates/tdc-backend/src/lower.rs`, `crates/tdc-sync/src/import.rs` | T `tdxn::constant_strings_never_become_code`, `tdxn::code_is_kept_as_observed_and_never_printed` | |
+| Policy after expansion and after lowering | `crates/tdc-backend/src/lower.rs`, `crates/tdc-sync/src/plan.rs` | T `foreign::f15_each_level_permits_what_it_names`, `foreign::native_constructors_cannot_smuggle_code`, `foreign::policy_holds_for_the_plan_as_well` | |
+| Four parameter modes, one writer | `crates/tdc-ir/src/graph.rs` | T `foreign::four_drivers_stay_distinct_through_a_host`, `foreign::a_driver_kind_is_never_guessed_from_a_value` | L |
+| Typed expressions, escaping, renames, units | `crates/tdc-compiler/src/foreign.rs`, `crates/tdc-ir/src/graph.rs` | T `foreign::td_expr_accepts_only_its_small_grammar`, `foreign::names_in_generated_text_are_escaped`, `foreign::a_renamed_source_is_printed_again`, `foreign::units_of_expression_targets_must_be_set` | L: evaluation |
+| Declared files, includes, paths, exact bytes | `crates/tdc-backend/src/lower.rs` | T `foreign::an_asset_needs_a_rule_and_its_pinned_bytes`, `foreign::every_included_file_is_declared_and_checked`, `foreign::asset_paths_stay_inside_the_project`, `foreign::asset_bytes_are_kept` | |
+| Callback names and signatures | `crates/tdc-compiler/src/foreign.rs` | T `foreign::callbacks_need_the_right_name_and_signature` | L: callback behavior |
+| Shader interface, uniforms, inputs | `crates/tdc-backend/src/lower.rs` | T `foreign::uniforms_match_the_contract_in_both_directions`, `foreign::f16_a_uniform_without_a_binding_rule_is_refused`, `foreign::sampled_inputs_fit_the_declared_count` | L: compilation |
+| DAT ownership | `crates/tdc-sync/src/plan.rs` | T `foreign::f35_text_with_unknown_or_foreign_consumers_is_not_replaced`, `foreign::f18_text_changed_on_both_sides_is_a_conflict` | L |
+| Project code is never executed | whole crate | T `foreign::no_code_path_can_execute_foreign_code`, `foreign::building_a_project_with_a_hostile_script_leaves_no_trace` | |
+| Modules and dependency errors | `crates/tdc-syntax/src/expand.rs` | T `macros::modules_resolve_or_explain_why_not`, `macros::names_of_other_modules_need_an_alias` | |
+| Hygiene, literals, nested repetition, macros that define | `crates/tdc-syntax/src/expand.rs` | T `macros::introduced_binders_do_not_capture_caller_names`, `macros::literals_match_by_binding`, `macros::repetitions_nest_and_agree`, `macros::macros_define_functions_with_private_helpers` | |
+| Budgets, determinism, macro stack | `crates/tdc-syntax/src/expand.rs` | T `macros::budgets_stop_expansion_and_evaluation`, `macros::expansion_is_deterministic`, `macros::diagnostics_show_the_call_site_and_the_template` | |
+| No silent duplication of state | `crates/tdc-syntax/src/expand.rs`, `crates/tdc-compiler/src/elab.rs` | T `macros::stateful_and_effectful_arguments_are_not_duplicated`, `macros::f19_let_shares_one_state_and_clone_makes_two` | |
+| Seven library workloads | `stdlib/tdl/workloads.tdl` | O `workloads::controls_match_the_oracle`, `workloads::profile_appends_probes_and_keeps_the_originals`, `workloads::trails_match_the_oracle`, `workloads::bank_matches_the_oracle_and_normalizes_by_absolute_values`, `workloads::transition_pairs_by_name_and_smooths_the_progress`, `workloads::mapping_numbers_only_the_included_fields`, `workloads::project_connects_by_references_only` | L: operator mapping |
+
+## Code review of 23 December 2026
+
+| Finding | Correction | Regression |
+|---|---|---|
+| 1 Replaced operators during recovery | `crates/tdc-sync/src/plan.rs`, `crates/tdc-sync/src/sync.rs` | `review::r01_recovery_does_not_adopt_a_replaced_untouched_operator`, `review::r01_normal_acknowledgement_and_settlement_check_every_operator`, `review::r01_a_replacement_needs_a_named_decision`, `review::r01_lost_ownership_is_not_a_deletion` |
+| 2 Import output | `publish` in `crates/tdc-sync/src/journal.rs` | `review::r02_import_never_overwrites_user_files`, `review::r02_an_interrupted_import_is_completed_and_a_race_is_lost_cleanly`, and the property test `r02_publication_is_all_or_nothing` |
+| 3 Target during recovery | `observe` in `crates/tdc-sync/src/client.rs` | `review::r03_a_pending_request_is_not_confirmed_with_another_catalog`, `review::r03_apply_settle_and_host_platform_are_checked_too` |
+| 4 Embody interface | `schemas/adapters/hosts/embody.json` | `review::r04_embody_is_called_with_its_real_signature`, `review::r04_wrong_networks_errors_and_interfaces_are_refused` |
+| 5 Strict validation | `crates/tdc-backend/src/tdxn.rs` | `review::r05_strict_validation_uses_every_known_contract`, `review::r05_hints_and_gaps_stay_unknown` |
+| 6 Unknown operators | `crates/tdc-cli/src/main.rs` | `review::r06_unknown_operators_survive_import_plan_and_reexport`, `review::r06_an_owned_operator_of_unknown_class_is_never_deleted` |
+| 7 Readiness | `crates/tdc-cli/src/readiness.rs` | `review::r07_compiling_is_not_readiness`, `review::r07_only_a_full_plan_on_a_host_can_be_safe_and_it_says_modeled` |
+| 8 Cached fingerprint | `crates/tdc-schema/src/schema.rs`, with a compile-fail example | `review::r08_a_rebuilt_target_has_its_own_fingerprint` |
+| 9 Schema changes under one version | `crates/tdc-schema/src/schema.rs` | `review::r09_schema_changes_under_one_version_need_a_review` |
+| 10 Lock file | `crates/tdc-cli/src/project.rs` | `review::r10_the_old_lock_survives_until_the_new_one_is_complete` |
+| 11 Data-driven catalogs | `crates/tdc-schema/src/schema.rs` | `platforms::production_code_names_no_operator_count_or_platform`, `review::r11_a_new_build_says_what_to_do` |
+| 12 Empty optimizer crate | removed | none |
+| Generated protocol histories | `tests/review.rs` | `review::extended_protocol_histories` |
+
+## Invariants of section 15.2
+
+| No. | Evidence |
+|---|---|
+| 1 Same build, same fingerprint | `cli::build_is_deterministic_and_layout_independent`, `macros::expansion_is_deterministic` |
+| 2 Empty plan after read-back | `protocol::f06_create_change_and_empty_replan`, `histories::extended_histories`, V2 |
+| 3 No manual edit is lost; an unknown owner never allows deletion | `histories::extended_histories`, `sync::deletion_needs_evidence`, V1, V3 |
+| 4 Undo restores inheritance, a pin stays | `sync::restoring_a_value_restores_inheritance`, `sync::a_pin_survives_program_changes` |
+| 5 `native` blocks new code from source and macros | `acceptance::every_fixture_is_covered` (F15), `tdxn::constant_strings_never_become_code` |
+| 6 Origin and compatibility of effects and state are known | `semantics::origins_answer_both_directions`, `sync::state_changes_need_approval` |
+| 7 Missing simulation and unread parts are visible | `cli::simulation_and_suites`, `protocol::partial_snapshots_do_not_allow_writes` |
+| 8 No false success after a failure | `protocol::crash_points_never_lose_or_repeat_a_write`, K5 |
+
+## Excluded
+
+Section 10 is covered below. Live items are listed in the runbook.
+
+## Bridge for TouchDesigner (task text "plain HTTP bridge")
+
+The Python tests are in `tests/bridge` and run with `scripts/bridge-test.sh`. All of them use a stand-in for the TouchDesigner API.
+
+| Requirement | Code | Evidence | Open |
+|---|---|---|---|
+| Same canonical text and hashes on both sides | `bridge/canon.py`, `tdc-schema/src/canon.rs` | **T** `bridge::canonical_form_agrees_with_the_python_host`, `test_host.py` Canonical, Golden | none |
+| HTTP checks before any work, bounds, deadlines, no TouchDesigner object in a worker | `server.py`, `protocol.py`, `dispatcher.py` | **T** `test_host.py` Http, Dispatch; the stand-in reports access from other threads | **L** paused timeline, real frame callback |
+| Anonymous by default, optional token, no redirect, private addresses only | `mcp.rs`, `project.rs`, `config.py` | **T** `test_cli.py` Everyday, Token, Addresses; `test_host.py` Redirect | none |
+| Conditional writes, replay, partial result, recovery, replaced operators | `apply.py`, `journal.py`, `client.rs` | **T** `test_cli.py` Everyday, Trouble; `test_host.py` Records | **L** |
+| Host-side permission | removed at the request of the owner (bridge 2.0) | the network, the optional token and `mutations` limit access; `test_cli.py` Open | none |
+| Install, upgrade, disable, remove, adopt | `install.py`, `manage.py` | **T** `test_host.py` Installer; `test_cli.py` Adoption | **L**; the firewall script was never executed |
+| Conformance steps 1 to 7, visual example, token test | `scripts/windows-conformance.py` | **T** the script itself runs in `test_conformance.py` | **L** all steps |
+
+## Optimizer (Stage B0 to B2)
+
+| Requirement | Code | Evidence | Open |
+|---|---|---|---|
+| O0 is the default and unchanged | `compiler.rs`, `project.rs` | **T** `optimizer::o0_is_the_reference_and_o1_is_deterministic_and_idempotent`, `optimizer::examples_keep_their_operators` | none |
+| Scalar rules hold for every value | `kernel/identity.rs`, `rules.rs` | **K** K7; **T** `optimizer::every_rule_fires_and_keeps_every_value`, `optimizer::unsound_or_inexact_rewrites_do_not_happen` | the arithmetic of TouchDesigner |
+| Same values and state as O0 | `logical.rs` | **O** `optimizer::generated_programs_behave_the_same`, `optimizer::extended_differential_run` | modeled operators only |
+| Only pure, unneeded, computed values go | `facts.rs`, `kernel/live.rs` | **V** V5; **T** `optimizer::dead_code_goes_only_when_it_is_pure_and_computed`, `optimizer::operands_with_state_operators_or_failures_are_not_dropped` | none |
+| Operators, state, drivers, outputs and foreign code stay | `lib.rs` (`contract`) | **T** `optimizer::a_driven_parameter_stays_driven`, `optimizer::feedback_and_state_survive`, `optimizer::foreign_and_external_parts_are_untouched` | none |
+| Manual edits keep their meaning | `project.rs`, `physical.rs` | **T** `optimizer::an_override_keeps_its_operator_and_all_readers`, `optimizer::write_back_refuses_a_literal_that_would_remove_its_operator_or_that_is_shared`, `optimizer::removal_from_a_live_network_needs_an_approval` | **L** |
+| Provenance and reports | `report.rs`, `physical.rs` | **T** `optimizer::removed_values_can_be_traced`, `optimizer::command_line_and_configuration` | none |
+
+## Optimizer (Stage B3 to B6)
+
+| Requirement | Code | Evidence | Open |
+|---|---|---|---|
+| Equal pure computations share one operator, F20 | `native.rs`, `kernel/share.rs` | **V** V6; **T** `sharing::equal_computations_share_one_operator`, `sharing::different_computations_stay_apart`, `sharing::state_authored_operators_and_outputs_are_never_shared` | that equal keys mean equal computations is tested |
+| Operators are combined only with the same result | `native.rs`, `kernel/fuse.rs`, `gen_adapters.py` | **K** K8; **T** `sharing::operators_are_combined_only_where_the_result_is_exact`, `sharing::two_roundings_are_never_folded_into_one`; measured live | one build, one computer |
+| Splitting, stable choice, little churn | `native.rs`, `sync.rs` | **T** `sharing::diverging_definitions_split_and_meet_again`, `sharing::a_new_equal_value_does_not_move_the_shared_operator` | none |
+| Edits of shared and combined operators | `sync.rs` | **T** `sharing::an_edit_of_a_shared_operator_needs_a_decision`, `sharing::an_edit_of_a_combined_operator_finds_its_value`, `sharing::manual_values_move_with_their_field`; measured live | none |
+| Reviewed change of the level | `client.rs`, `project.rs` | **T** `sharing::changing_the_level_is_a_reviewed_migration`, `scripts/e2e.sh`; measured live | none |
+| Settings of the host are no edits | `sync.rs` | **T** `sharing::settings_of_the_host_are_no_manual_edits`; found live | networks from earlier versions |
+| Same network behavior through edits and migrations | all | **O** `sharing::edits_and_migrations_keep_the_meaning_of_the_network`, `sharing::extended_histories` | modeled operators only |
+
+## Offline cook model (stage C0 to C3)
+
+"Open" always includes the comparison with a real build, which is Stage C4.
+
+| Requirement | Code | Evidence | Open |
+|---|---|---|---|
+| C0 contracts with evidence levels, generated from the help | `tdc-cook/src/contract.rs`, `gen_cook.py` | **T** `cook::a_level_needs_its_evidence`, `cook::documentation_of_another_build_is_only_a_hint` | inferred facts |
+| C0 coverage of the whole catalog | `contract.rs` | **T** `cook::coverage_counts_every_class_and_claims_no_measurement` | open classes, listed by `tdl cook coverage` |
+| C1 dependencies of every kind, demand and reasons apart | `network.rs`, `kernel/cook.rs` | **V** V7; **K** K9; **T** `cook::references_expressions_and_exports_carry_requests_and_reasons`, `cook::a_reason_waits_for_a_request`, `cook::a_name_in_a_text_may_be_a_dependency` | patterns in text parameters |
+| C1 shared operators, reuse, several requests | `simulate.rs` | **T** `cook::shared_operators_cook_once_per_frame`, `cook::a_second_request_in_a_frame_finds_nothing_new`, `cook::a_result_is_used_until_something_changes` | none |
+| C1 unknown facts give ranges that hold | `network.rs`, `simulate.rs` | **V** V7; **O** `cook::ranges_hold_however_the_open_facts_turn_out`; **T** `cook::unknown_behavior_is_a_range_and_is_named`, `cook::what_lies_outside_stays_open` | none |
+| C2 frames, pause, skipped frames, slices, state | `simulate.rs`, `scenario.rs` | **T** `cook::time_slices_follow_the_timeline`, `cook::feedback_reads_the_previous_frame`; **O** `cook::known_networks_cook_as_the_help_words_it` | none |
+| C2 determinism, termination, large graphs | `network.rs` | **T** `cook::equal_runs_and_reordered_rows_give_equal_counts`, `cook::a_cycle_within_a_frame_ends_and_stays_open`, `cook::a_long_chain_needs_no_deep_stack` | none |
+| C3 branches, barriers, flags, outputs, processors | `network.rs`, `values.rs`, `analyze.rs` | **T** `cook::an_inactive_branch_does_not_cook`, `cook::the_help_does_not_say_that_inactive_branches_rest`, `cook::a_selective_null_stops_cooks_without_news`, `cook::selective_and_always_ask_without_a_reader`, `cook::flags_stop_and_forward`, `cook::output_operators_ask_for_themselves`, `cook::processor_boundaries_name_the_wait` | none |
+| Commands and reports, O0 against O1 | `analyze.rs`, `main.rs` | **T** `cli::cook_commands`, `cook::explanations_name_the_path_and_the_reason`, `cook::both_levels_agree_about_authored_operators` | none |
+| Fixtures for a comparison | `tests/fixtures/cook` | **T** `cook::fixtures_hold_the_current_prediction` | all of them |
+
+## Components
+
+| Requirement | Where | Evidence | Open |
+|---|---|---|---|
+| Operators stand in their component, wires stay inside | `elab.rs`, `lower.rs` `components`, `graph.rs` `check_components` | **T** `components::a_component_holds_its_operators_and_wires_stay_inside`, `components::wires_pass_every_border_on_their_way`, `components::a_component_needs_a_name`, `components::equal_computations_in_two_components_stay_apart`, `components::programs_without_components_do_not_change` | TDXN export |
+| Names are relative to the reader | `graph.rs` `relative`, `resolve`; `introspect.py` | **T** `components::names_are_relative_to_the_component`; `test_cli.py` Components | none |
+| Components are made first, removed last, and only when empty | `plan.rs`, `apply.py` | **T** `components::a_component_is_made_first_and_removed_last`, `components::a_component_with_work_of_a_person_is_not_removed`; `test_cli.py` Components | none |
+
+## Editor
+
+| Requirement | Where | Evidence | Open |
+|---|---|---|---|
+| Messages of the compiler while typing, repairs | `lsp/mod.rs` | **T** `lsp::errors_come_and_go_while_typing`, `lsp::a_list_of_known_names_is_no_mistake` | only the first error of a file |
+| Suggestions by place, through macros and records | `lsp/suggest.rs`, `lsp/tree.rs` | **T** `lsp::suggestions_know_the_place`, `lsp::modules_are_suggested_and_followed` | records from functions of other modules |
+| Help, definitions, arguments, outline | `lsp/suggest.rs`, `lsp/words.rs` | **T** `lsp::help_definitions_arguments_and_outline` | none |
+| Code and operators in the network agree | `lsp/mod.rs` | **T** `lsp::operators_under_the_cursor_have_their_network_names`, `lsp::positions_agree_in_both_encodings` | none |
+| Values from TouchDesigner are only read | `lsp/live.rs`, `repl.rs` | checked by hand with Neovim and build 2025.33230 | no automatic test |
+
+## Custom operators
+
+| Requirement | Where | Evidence | Open |
+|---|---|---|---|
+| Plugins are learned from the host and used like built-in operators | `custom.rs`, `project.rs`, `main.rs` `learn`, `introspect.py` `describe` | **T** `lsp::learned_operators_are_suggested`; `test_cli.py` Plugins; live with five Essentia CHOPs on build 2025.33230: a 440 Hz tone was heard as 438.3 Hz | none |

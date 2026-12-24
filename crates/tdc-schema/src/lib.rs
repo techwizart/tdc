@@ -1,0 +1,7 @@
+//! Versioned operator catalogs, adapter contracts and canonical JSON.
+#![allow(clippy::result_large_err)]
+pub mod canon;
+pub mod custom;
+pub mod registry;
+pub mod rules;
+pub mod schema;

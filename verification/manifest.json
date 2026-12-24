@@ -1,0 +1,909 @@
+{
+ "format": "tdl.verification.manifest/1",
+ "versions": {
+  "kani": "0.68.0",
+  "cbmc": "6.11.0",
+  "verus": "0.2026.12.13.c2ee748",
+  "vstd": "0.0.0-2026-12-13-1030",
+  "rust": "1.93.0"
+ },
+ "timeouts_s": {
+  "kani_harness": 1800,
+  "kani_control": 600,
+  "kani_playback": 40,
+  "verus": 300
+ },
+ "kani_jobs": 6,
+ "verus_verified_total": 139,
+ "proofs": [
+  {
+   "id": "K1",
+   "tool": "kani",
+   "symbols": [
+    "kernel::slice::validate_slice"
+   ],
+   "statement": "A slice is accepted if and only if node ids are unique, every wire endpoint exists, known families agree, slots and outputs are in range and slots of one target strictly increase.",
+   "scope": "0..3 nodes, 0..3 wires, 5 ids, 3 families or unknown, slot and output values 0..2, capacity 0..2 or unknown",
+   "harnesses": [
+    {
+     "name": "k1_slice::k1_three_nodes_three_wires",
+     "covers": 8,
+     "unwind": 5,
+     "min_properties": 259
+    },
+    {
+     "name": "k1_slice::k1_two_nodes_two_wires",
+     "covers": 8,
+     "unwind": 5,
+     "min_properties": 259
+    },
+    {
+     "name": "k1_slice::k1_other_sizes",
+     "covers": 1,
+     "unwind": 5,
+     "min_properties": 722
+    }
+   ]
+  },
+  {
+   "id": "K2",
+   "tool": "kani",
+   "symbols": [
+    "kernel::edits::is_comparable",
+    "kernel::edits::diff_entries",
+    "kernel::edits::apply_entries"
+   ],
+   "statement": "For two states over the same sorted keys, the generated edits applied to the source give the target, touch exactly the changed fields and leave nothing to edit; an edit whose key or old value does not match is refused.",
+   "scope": "0, 1, 2 and 3 fields; keys and values are arbitrary u64",
+   "harnesses": [
+    {
+     "name": "k2_edits::k2_three_fields_no_edits",
+     "covers": 1,
+     "unwind": 5,
+     "min_properties": 517
+    },
+    {
+     "name": "k2_edits::k2_three_fields_one_edit",
+     "covers": 1,
+     "unwind": 5,
+     "min_properties": 517
+    },
+    {
+     "name": "k2_edits::k2_three_fields_two_edits",
+     "covers": 1,
+     "unwind": 5,
+     "min_properties": 517
+    },
+    {
+     "name": "k2_edits::k2_three_fields_three_edits",
+     "covers": 1,
+     "unwind": 5,
+     "min_properties": 517
+    },
+    {
+     "name": "k2_edits::k2_smaller_domains",
+     "covers": 6,
+     "unwind": 5,
+     "min_properties": 832
+    },
+    {
+     "name": "k2_edits::k2_case_split_is_exhaustive",
+     "covers": 4,
+     "unwind": 5,
+     "min_properties": 399
+    },
+    {
+     "name": "k2_edits::k2_changed_source_is_refused",
+     "covers": 2,
+     "unwind": 5,
+     "min_properties": 441
+    }
+   ]
+  },
+  {
+   "id": "K3",
+   "tool": "kani",
+   "symbols": [
+    "kernel::merge::resolve_field",
+    "kernel::merge::merge_field"
+   ],
+   "statement": "One-sided and identical edits survive, divergent edits conflict, independent slots merge, protected and pinned fields never lose a live edit silently.",
+   "scope": "arbitrary u64 values, all flag combinations; two slots",
+   "harnesses": [
+    {
+     "name": "k3_merge::k3_one_sided_identical_divergent",
+     "covers": 4,
+     "unwind": null,
+     "min_properties": 190
+    },
+    {
+     "name": "k3_merge::k3_independent_slots_merge",
+     "covers": 1,
+     "unwind": null,
+     "min_properties": 184
+    },
+    {
+     "name": "k3_merge::k3_protected_pinned_and_masked",
+     "covers": 4,
+     "unwind": null,
+     "min_properties": 190
+    }
+   ]
+  },
+  {
+   "id": "K4",
+   "tool": "kani",
+   "symbols": [
+    "kernel::authz::decide",
+    "kernel::authz::authorize_fresh"
+   ],
+   "statement": "A fresh write is authorized if and only if the request is unseen and every identity, revision, scope, capability, approval and ownership fact holds; an acknowledged identical replay adds no write and a reused id with other content is rejected.",
+   "scope": "all request facts arbitrary; 0..2 targets; two submissions",
+   "harnesses": [
+    {
+     "name": "k4_authz::k4_empty_plan_is_never_fresh",
+     "covers": 1,
+     "unwind": 7,
+     "min_properties": 957
+    },
+    {
+     "name": "k4_authz::k4_one_target",
+     "covers": 16,
+     "unwind": 7,
+     "min_properties": 971
+    },
+    {
+     "name": "k4_authz::k4_two_targets",
+     "covers": 2,
+     "unwind": 7,
+     "min_properties": 959
+    },
+    {
+     "name": "k4_authz::k4_replay_adds_no_write",
+     "covers": 2,
+     "unwind": 4,
+     "min_properties": 456
+    }
+   ]
+  },
+  {
+   "id": "K5",
+   "tool": "kani",
+   "symbols": [
+    "kernel::journal::start",
+    "kernel::journal::step"
+   ],
+   "statement": "No event sequence sends twice, confirms after a partial result, or advances the base without a matching read-back; a lost acknowledgement never allows a second send.",
+   "scope": "every sequence of 6 events from a new entry",
+   "harnesses": [
+    {
+     "name": "k5_journal::k5_base_needs_evidence_and_no_blind_resend",
+     "covers": 5,
+     "unwind": 8,
+     "min_properties": 161
+    }
+   ]
+  },
+  {
+   "id": "K6",
+   "tool": "kani",
+   "symbols": [
+    "kernel::rank::accept_temporal",
+    "kernel::rank::instantaneous",
+    "kernel::rank::produce_ranks",
+    "kernel::rank::check_ranks"
+   ],
+   "statement": "A temporal graph is accepted if and only if transitive closure of its non-delayed dependencies has no cycle; F13 is rejected.",
+   "scope": "3 nodes; 4 instantaneous edges, or 3 with one delayed edge first or last, or 2 with any delay flags",
+   "harnesses": [
+    {
+     "name": "k6_temporal::k6_acceptance_matches_reachability",
+     "covers": 2,
+     "unwind": 6,
+     "min_properties": 606
+    },
+    {
+     "name": "k6_temporal::k6_delayed_edge_breaks_only_its_own_cycles",
+     "covers": 2,
+     "unwind": 6,
+     "min_properties": 606
+    },
+    {
+     "name": "k6_temporal::k6_all_delay_flags",
+     "covers": 2,
+     "unwind": 6,
+     "min_properties": 609
+    },
+    {
+     "name": "k6_temporal::k6_f13",
+     "covers": 1,
+     "unwind": 6,
+     "min_properties": 445
+    }
+   ]
+  },
+  {
+   "id": "K7",
+   "tool": "kani",
+   "symbols": [
+    "kernel::identity::neutral_right",
+    "kernel::identity::neutral_left",
+    "kernel::identity::neutral_right_int",
+    "kernel::identity::neutral_left_int",
+    "kernel::identity::clamp_covers"
+   ],
+   "statement": "Whenever the optimizer treats a literal as neutral, or an outer clamp as redundant, the operation returns its other operand unchanged: the same bits, or NaN for NaN. The unary rules (double negation, sign before abs, repeated abs and floor, F32 through F64, equal operands of min and max) hold in the same sense.",
+   "scope": "all F32, F64 and i64 values and literals; ordered F32 clamp bounds. The arithmetic is stated in the harness; its agreement with scalar::apply is tested, not proved",
+   "harnesses": [
+    {
+     "name": "k7_identity::k7_add_and_subtract_f32",
+     "covers": 5,
+     "unwind": null,
+     "min_properties": 16
+    },
+    {
+     "name": "k7_identity::k7_multiply_and_divide_f32",
+     "covers": 3,
+     "unwind": null,
+     "min_properties": 8
+    },
+    {
+     "name": "k7_identity::k7_f64",
+     "covers": 2,
+     "unwind": null,
+     "min_properties": 12
+    },
+    {
+     "name": "k7_identity::k7_i64",
+     "covers": 2,
+     "unwind": null,
+     "min_properties": 53
+    },
+    {
+     "name": "k7_identity::k7_nested_clamps",
+     "covers": 3,
+     "unwind": null,
+     "min_properties": 16
+    },
+    {
+     "name": "k7_identity::k7_unary_and_equal_operands",
+     "covers": 2,
+     "unwind": null,
+     "min_properties": 7
+    },
+    {
+     "name": "k7_identity::k7_floor_is_idempotent",
+     "covers": 1,
+     "unwind": 4,
+     "min_properties": 2
+    }
+   ]
+  },
+  {
+   "id": "K8",
+   "tool": "kani",
+   "symbols": [
+    "kernel::fuse::fuse"
+   ],
+   "statement": "Whenever fuse accepts a pair, one operator applies the same steps to the same operands and rounds at the same places as the two operators do. For an outer operator with exactly one linear step every refusal is necessary. A constant minus a value equals the negated value plus the constant.",
+   "scope": "up to 3 linear steps per operator; an operator that rounds as described in the harness, which was measured on one host build; sums and differences for all F32 pairs that do not make NaN. Products are covered by an argument and a test, not by a proof",
+   "harnesses": [
+    {
+     "name": "k8_fuse::k8_same_steps_same_roundings",
+     "covers": 4,
+     "unwind": 8,
+     "min_properties": 20
+    },
+    {
+     "name": "k8_fuse::k8_a_constant_minus_a_value",
+     "covers": 2,
+     "unwind": null,
+     "min_properties": 3
+    },
+    {
+     "name": "k8_fuse::k8_one_sum_in_double",
+     "covers": 1,
+     "unwind": null,
+     "min_properties": 3
+    }
+   ]
+  },
+  {
+   "id": "K9",
+   "tool": "kani",
+   "symbols": [
+    "kernel::cook::demand",
+    "kernel::cook::pass",
+    "kernel::cook::left"
+   ],
+   "statement": "With settled facts, the demand pass and the cook pass give the same requests and cooks as the recursion that the help describes: a requested operator first requests its inputs, and cooks if one of them cooked or if it has another reason. With open facts, two passes in a row, with new reasons in between, cover every way in which the facts can turn out.",
+   "scope": "3 operators and all acyclic graphs on them; in the first harness a dependency that gives a reason is also requested. About the model, not about TouchDesigner",
+   "harnesses": [
+    {
+     "name": "k9_cook::k9_passes_follow_the_documented_recursion",
+     "covers": 3,
+     "unwind": 5,
+     "min_properties": 800
+    },
+    {
+     "name": "k9_cook::k9_two_passes_cover_what_can_happen",
+     "covers": 2,
+     "unwind": 5,
+     "min_properties": 850
+    }
+   ]
+  },
+  {
+   "id": "V1",
+   "tool": "verus",
+   "symbols": [
+    "kernel::merge::merge_field",
+    "kernel::merge::merged_value",
+    "kernel::merge::resolve_field"
+   ],
+   "statement": "merge_field equals the independent five-row table of spec 12.2 (total and exclusive) for all values; one-sided edits are preserved, identical changes converge, divergent changes yield no value. An injective encoding of any value type preserves the table.",
+   "scope": "all u64 encodings of comparable values; known, writable, unpinned fields (further clauses cover pins, overrides and protection)",
+   "functions": [
+    "merge::merge_field",
+    "merge::merged_value",
+    "merge::resolve_field",
+    "merge::table_is_total_and_exclusive",
+    "merge::encoding_preserves_table"
+   ]
+  },
+  {
+   "id": "V2",
+   "tool": "verus",
+   "symbols": [
+    "kernel::edits::diff_checked",
+    "kernel::edits::diff_entries",
+    "kernel::edits::apply_entries",
+    "kernel::edits::is_comparable"
+   ],
+   "statement": "For sequences of any length over the same strictly increasing keys: applying the generated edits gives the target; destinations are unique; every edit records the true old value, the target value and a real change; unchanged keys are never written; the self-diff is empty.",
+   "scope": "unbounded length, identical domain, known writable values, no topology change",
+   "functions": [
+    "edits::diff_checked",
+    "edits::diff_core",
+    "edits::diff_entries",
+    "edits::apply_entries",
+    "edits::is_comparable",
+    "edits::sorted_edits_are_unique",
+    "edits::sound_edits_skip_unchanged"
+   ]
+  },
+  {
+   "id": "V3",
+   "tool": "verus",
+   "symbols": [
+    "kernel::authz::decide",
+    "kernel::authz::authorize_fresh"
+   ],
+   "statement": "decide returns Fresh if and only if the request id is unseen, the content hash is the planned one and every request and target predicate holds; each missing predicate alone denies; a justified request is accepted; replay, reused id and unknown outcome are separate results.",
+   "scope": "any facts, any number of targets",
+   "functions": [
+    "authz::decide",
+    "authz::authorize_fresh",
+    "authz::check_request",
+    "authz::check_target",
+    "authz::each_missing_predicate_denies",
+    "authz::valid_request_is_accepted"
+   ]
+  },
+  {
+   "id": "V4",
+   "tool": "verus",
+   "symbols": [
+    "kernel::rank::check_ranks",
+    "kernel::rank::instantaneous",
+    "kernel::rank::accept_temporal"
+   ],
+   "statement": "check_ranks accepts exactly the valid certificates; every non-delayed dependency reaches the checker; an accepted graph has strictly increasing rank along every nonempty path of non-delayed dependencies, hence no instantaneous cycle, self-loops and disconnected components included.",
+   "scope": "any number of nodes and dependencies",
+   "functions": [
+    "rank::check_ranks",
+    "rank::instantaneous",
+    "rank::accept_temporal",
+    "rank::rank_increases",
+    "rank::accepted_implies_acyclic",
+    "rank::self_loop_has_no_certificate",
+    "rank::accepts_witness",
+    "rank::produce_ranks"
+   ]
+  },
+  {
+   "id": "V5",
+   "tool": "verus",
+   "symbols": [
+    "kernel::live::live_set",
+    "kernel::live::check_live",
+    "kernel::live::renumber"
+   ],
+   "statement": "live_set returns only sets that contain every root and everything a kept value needs along any chain of declared dependencies; renumber maps the kept values one to one and in order onto 0..count.",
+   "scope": "any number of values and dependencies",
+   "functions": [
+    "live::live_set",
+    "live::check_live",
+    "live::needs_are_live",
+    "live::renumber",
+    "live::mark"
+   ]
+  },
+  {
+   "id": "J1",
+   "tool": "verus",
+   "symbols": [
+    "kernel::journal::step"
+   ],
+   "statement": "Supplementary to K5: one step keeps the entry well formed, sends only from Prepared and advances the base only on matching read-back with write evidence.",
+   "scope": "any reachable entry",
+   "functions": [
+    "journal::step",
+    "journal::start"
+   ]
+  },
+  {
+   "id": "V6",
+   "tool": "verus",
+   "symbols": [
+    "kernel::share::share",
+    "kernel::share::ambiguous_edit"
+   ],
+   "statement": "share gives every value a representative with an equal key that represents itself; a value that has to stay or takes no part keeps itself; equal values that may go end up at one representative. ambiguous_edit holds exactly when an observation differs from both the confirmed and the intended value.",
+   "scope": "any number of values; equality of keys is given, not proved to mean equality of computations",
+   "functions": [
+    "share::share",
+    "share::choose_best",
+    "share::best_is_unique",
+    "share::ambiguous_edit"
+   ]
+  },
+  {
+   "id": "V7",
+   "tool": "verus",
+   "symbols": [
+    "kernel::cook::demand",
+    "kernel::cook::pass",
+    "kernel::cook::left"
+   ],
+   "statement": "Demand of every operator is exactly the strongest of its own demand and what its readers pass on. Its reason is exactly the strongest of the pending one and what arrives, and it cooks exactly as far as request, permission and reason allow. If every fact of one run covers the fact of another, so do the demand, the reasons, the cooks and what remains for the next pass.",
+   "scope": "any number of operators and dependencies in a verified order. Delayed and cyclic dependencies are added by the caller, which is tested, not proved. About the model, not about TouchDesigner",
+   "functions": [
+    "cook::demand",
+    "cook::demand_step",
+    "cook::pass",
+    "cook::pass_step",
+    "cook::demand_covers",
+    "cook::pass_covers",
+    "cook::left_covers",
+    "cook::cooks_are_justified",
+    "cook::in_order"
+   ]
+  }
+ ],
+ "controls": [
+  {
+   "id": "K1-double-writer",
+   "proof": "K1",
+   "file": "slice.rs",
+   "old": "wires[p].slot >= wire.slot",
+   "new": "wires[p].slot > wire.slot",
+   "regression": "double_writer_is_rejected",
+   "harness": "k1_slice::k1_two_nodes_two_wires"
+  },
+  {
+   "id": "K1-family",
+   "proof": "K1",
+   "file": "slice.rs",
+   "old": "&& src.family != dst.input_family",
+   "new": "&& src.family > dst.input_family",
+   "regression": "family_mismatch_is_rejected_both_ways",
+   "harness": "k1_slice::k1_two_nodes_two_wires"
+  },
+  {
+   "id": "K2-one-direction",
+   "proof": "K2",
+   "file": "edits.rs",
+   "old": "        if s[i].value != t[i].value {\n            let ghost old_e",
+   "new": "        if s[i].value < t[i].value {\n            let ghost old_e",
+   "regression": "decreasing_values_are_edited",
+   "harness": "k2_edits::k2_smaller_domains"
+  },
+  {
+   "id": "K2-stale-old-value",
+   "proof": "K2",
+   "file": "edits.rs",
+   "old": "if e[j].before != cur.value {",
+   "new": "if false {",
+   "regression": "stale_old_value_is_refused",
+   "harness": "k2_edits::k2_changed_source_is_refused"
+  },
+  {
+   "id": "K3-skip-conflict",
+   "proof": "K3",
+   "file": "merge.rs",
+   "old": "} else if author == live {",
+   "new": "} else if author == live || live != base {",
+   "regression": "divergent_edits_conflict",
+   "harness": "k3_merge::k3_one_sided_identical_divergent"
+  },
+  {
+   "id": "K3-protected",
+   "proof": "K3",
+   "file": "merge.rs",
+   "old": "if f.live == f.base && f.author == f.author_base {",
+   "new": "if f.live == f.base {",
+   "regression": "protected_field_reports_the_author_change",
+   "harness": "k3_merge::k3_protected_pinned_and_masked"
+  },
+  {
+   "id": "K4-ignore-session",
+   "proof": "K4",
+   "file": "authz.rs",
+   "old": "if f.session_expected == 0 || f.session_expected != f.session_live {",
+   "new": "if f.session_expected == 0 {",
+   "regression": "stale_session_is_denied",
+   "harness": "k4_authz::k4_one_target"
+  },
+  {
+   "id": "K4-ignore-revision",
+   "proof": "K4",
+   "file": "authz.rs",
+   "old": "if f.base_revision == 0 || f.base_revision != f.live_revision {",
+   "new": "if f.base_revision == 0 {",
+   "regression": "stale_revision_is_denied",
+   "harness": "k4_authz::k4_one_target"
+  },
+  {
+   "id": "K4-ignore-handle",
+   "proof": "K4",
+   "file": "authz.rs",
+   "old": "if t.handle_expected == 0 || t.handle_expected != t.handle_live",
+   "new": "if t.handle_expected == 0",
+   "regression": "substituted_handle_is_denied",
+   "harness": "k4_authz::k4_one_target"
+  },
+  {
+   "id": "K4-ignore-capability",
+   "proof": "K4",
+   "file": "authz.rs",
+   "old": "if !(f.cap_conditional_write && f.cap_object_identity && f.cap_status) {",
+   "new": "if !(f.cap_conditional_write && f.cap_status) {",
+   "regression": "missing_identity_capability_is_denied",
+   "harness": "k4_authz::k4_one_target"
+  },
+  {
+   "id": "K4-ignore-owner",
+   "proof": "K4",
+   "file": "authz.rs",
+   "old": "if !t.owner_confirmed || t.owner_expected == 0",
+   "new": "if t.owner_expected == 0",
+   "regression": "unconfirmed_owner_is_denied",
+   "harness": "k4_authz::k4_one_target"
+  },
+  {
+   "id": "K4-reused-id",
+   "proof": "K4",
+   "file": "authz.rs",
+   "old": "if hash == request_hash { Outcome::Replay } else { Outcome::ReusedId }",
+   "new": "Outcome::Replay",
+   "regression": "reused_id_with_other_content_is_rejected",
+   "harness": "k4_authz::k4_replay_adds_no_write"
+  },
+  {
+   "id": "K5-partial-as-complete",
+   "proof": "K5",
+   "file": "journal.rs",
+   "old": "(Phase::Sent, Event::AckPartial) => Phase::Partial,",
+   "new": "(Phase::Sent, Event::AckPartial) => Phase::Acknowledged,",
+   "regression": "partial_acknowledgement_never_confirms",
+   "harness": "k5_journal::k5_base_needs_evidence_and_no_blind_resend"
+  },
+  {
+   "id": "K5-advance-on-mismatch",
+   "proof": "K5",
+   "file": "journal.rs",
+   "old": "if matches { Phase::Confirmed } else { Phase::Partial }",
+   "new": "Phase::Confirmed",
+   "regression": "mismatching_read_back_keeps_the_base",
+   "harness": "k5_journal::k5_base_needs_evidence_and_no_blind_resend"
+  },
+  {
+   "id": "K5-resend-after-restart",
+   "proof": "K5",
+   "file": "journal.rs",
+   "old": "(Phase::Sent, Event::Restart) => Phase::Unknown,",
+   "new": "(Phase::Sent, Event::Restart) => Phase::Prepared,",
+   "regression": "restart_after_send_does_not_allow_resend",
+   "harness": "k5_journal::k5_base_needs_evidence_and_no_blind_resend"
+  },
+  {
+   "id": "K6-one-delayed-edge-is-enough",
+   "proof": "K6",
+   "file": "rank.rs",
+   "old": "    let edges = instantaneous(deps);\n",
+   "new": "    let mut q: usize = 0;\n    while q < deps.len() {\n        if deps[q].delayed { return Some(Vec::new()); }\n        q += 1;\n    }\n    let edges = instantaneous(deps);\n",
+   "regression": "f13_other_delayed_edge_does_not_help",
+   "harness": "k6_temporal::k6_f13"
+  },
+  {
+   "id": "K6-self-loop",
+   "proof": "K6",
+   "file": "rank.rs",
+   "old": "        if !d.delayed {",
+   "new": "        if !d.delayed && d.from != d.to {",
+   "regression": "self_loop_is_rejected_and_delayed_self_loop_is_not",
+   "harness": "k6_temporal::k6_all_delay_flags"
+  },
+  {
+   "id": "V1-skip-conflict",
+   "proof": "V1",
+   "file": "merge.rs",
+   "old": "} else if author == live {",
+   "new": "} else if author == live || live != base {",
+   "regression": "divergent_edits_conflict",
+   "function": "merge::merge_field"
+  },
+  {
+   "id": "V1-lose-live-edit",
+   "proof": "V1",
+   "file": "merge.rs",
+   "old": "Decision::TakeLive => Some(live),",
+   "new": "Decision::TakeLive => Some(base),",
+   "regression": "live_only_edit_survives",
+   "function": "merge::merged_value"
+  },
+  {
+   "id": "V2-one-direction",
+   "proof": "V2",
+   "file": "edits.rs",
+   "old": "        if s[i].value != t[i].value {\n            let ghost old_e",
+   "new": "        if s[i].value < t[i].value {\n            let ghost old_e",
+   "regression": "decreasing_values_are_edited",
+   "function": "edits::diff_entries"
+  },
+  {
+   "id": "V2-write-unchanged",
+   "proof": "V2",
+   "file": "edits.rs",
+   "old": "        if s[i].value != t[i].value {\n            let ghost old_e",
+   "new": "        if true {\n            let ghost old_e",
+   "regression": "equal_values_are_not_edited",
+   "function": "edits::diff_entries"
+  },
+  {
+   "id": "V2-stale-old-value",
+   "proof": "V2",
+   "file": "edits.rs",
+   "old": "if e[j].before != cur.value {",
+   "new": "if false {",
+   "regression": "stale_old_value_is_refused",
+   "function": "edits::apply_entries"
+  },
+  {
+   "id": "V3-ignore-owner",
+   "proof": "V3",
+   "file": "authz.rs",
+   "old": "if !t.owner_confirmed || t.owner_expected == 0",
+   "new": "if t.owner_expected == 0",
+   "regression": "unconfirmed_owner_is_denied",
+   "function": "authz::check_target"
+  },
+  {
+   "id": "V3-ignore-capability",
+   "proof": "V3",
+   "file": "authz.rs",
+   "old": "if !(f.cap_conditional_write && f.cap_object_identity && f.cap_status) {",
+   "new": "if !(f.cap_conditional_write && f.cap_status) {",
+   "regression": "missing_identity_capability_is_denied",
+   "function": "authz::check_request"
+  },
+  {
+   "id": "V3-deny-everything",
+   "proof": "V3",
+   "file": "authz.rs",
+   "old": "None => Outcome::Fresh,",
+   "new": "None => Outcome::Denied(Deny::NothingToDo),",
+   "regression": "justified_request_is_fresh",
+   "function": "authz::decide"
+  },
+  {
+   "id": "V4-nonstrict-rank",
+   "proof": "V4",
+   "file": "rank.rs",
+   "old": "if ranks[e.0] >= ranks[e.1] {",
+   "new": "if ranks[e.0] > ranks[e.1] {",
+   "regression": "certificate_must_be_strict_on_every_edge",
+   "function": "rank::check_ranks"
+  },
+  {
+   "id": "V4-skip-first-edge",
+   "proof": "V4",
+   "file": "rank.rs",
+   "old": "    let mut i: usize = 0;\n    while i < edges.len()\n        invariant\n            ranks@.len() == n,",
+   "new": "    let mut i: usize = 1;\n    while i < edges.len()\n        invariant\n            ranks@.len() == n,",
+   "regression": "certificate_must_be_strict_on_every_edge",
+   "function": "rank::check_ranks"
+  },
+  {
+   "id": "V4-reject-everything",
+   "proof": "V4",
+   "file": "rank.rs",
+   "old": "    if ranks.len() != n {\n        return false;",
+   "new": "    if true {\n        return false;",
+   "regression": "certificate_must_be_strict_on_every_edge",
+   "function": "rank::check_ranks"
+  },
+  {
+   "id": "V4-drop-self-loops",
+   "proof": "V4",
+   "file": "rank.rs",
+   "old": "        if !d.delayed {",
+   "new": "        if !d.delayed && d.from != d.to {",
+   "regression": "self_loop_is_rejected_and_delayed_self_loop_is_not",
+   "function": "rank::instantaneous"
+  },
+  {
+   "id": "K7-add-positive-zero",
+   "proof": "K7",
+   "file": "identity.rs",
+   "old": "/// `x op k` is `x`. `x + 0.0` is not: it turns -0.0 into 0.0. An F32 literal may be passed as F64, which is exact.\npub fn neutral_right(op: Arith, k: f64) -> bool {\n    match op {\n        Arith::Add => k.to_bits() == NEGATIVE_ZERO,",
+   "new": "pub fn neutral_right(op: Arith, k: f64) -> bool {\n    match op {\n        Arith::Add => k == 0.0,",
+   "regression": "adding_positive_zero_is_not_neutral",
+   "harness": "k7_identity::k7_add_and_subtract_f32"
+  },
+  {
+   "id": "K7-subtract-any-zero",
+   "proof": "K7",
+   "file": "identity.rs",
+   "old": "Arith::Sub => k.to_bits() == 0,",
+   "new": "Arith::Sub => k == 0.0,",
+   "regression": "subtracting_negative_zero_is_not_neutral",
+   "harness": "k7_identity::k7_add_and_subtract_f32"
+  },
+  {
+   "id": "K7-clamp-one-side",
+   "proof": "K7",
+   "file": "identity.rs",
+   "old": "outer.0 <= inner.0 && inner.1 <= outer.1",
+   "new": "outer.0 <= inner.0",
+   "regression": "a_tighter_outer_clamp_is_not_covered",
+   "harness": "k7_identity::k7_nested_clamps"
+  },
+  {
+   "id": "K7-integer-left-subtract",
+   "proof": "K7",
+   "file": "identity.rs",
+   "old": "        Arith::Add => k == 0,\n        Arith::Mul => k == 1,\n        Arith::Sub | Arith::Div => false,",
+   "new": "        Arith::Add | Arith::Sub => k == 0,\n        Arith::Mul => k == 1,\n        Arith::Div => false,",
+   "regression": "one_over_x_is_not_x",
+   "harness": "k7_identity::k7_i64"
+  },
+  {
+   "id": "K8-two-linear-steps",
+   "proof": "K8",
+   "file": "fuse.rs",
+   "old": "outer.linear == 1 && inner.linear == 0",
+   "new": "outer.linear == 1",
+   "regression": "two_linear_steps_are_not_one",
+   "harness": "k8_fuse::k8_same_steps_same_roundings"
+  },
+  {
+   "id": "K8-ignore-rounding",
+   "proof": "K8",
+   "file": "fuse.rs",
+   "old": "(inner.fold != Fold::Rounding || fold_rounds)",
+   "new": "(inner.fold != Fold::Rounding || fold_rounds || true)",
+   "regression": "an_unmeasured_rounding_is_refused",
+   "harness": "k8_fuse::k8_same_steps_same_roundings"
+  },
+  {
+   "id": "K8-later-sign",
+   "proof": "K8",
+   "file": "fuse.rs",
+   "old": "!outer.sign && outer.fold",
+   "new": "outer.fold",
+   "regression": "a_later_sign_is_refused",
+   "harness": "k8_fuse::k8_same_steps_same_roundings"
+  },
+  {
+   "id": "V5-ignore-dependencies",
+   "proof": "V5",
+   "file": "live.rs",
+   "old": "        if live[e.1] && !live[e.0] {\n            return false;\n        }\n        j += 1;",
+   "new": "        j += 1;",
+   "regression": "everything_behind_a_root_is_live",
+   "function": "live::check_live"
+  },
+  {
+   "id": "V5-ignore-roots",
+   "proof": "V5",
+   "file": "live.rs",
+   "old": "        if roots[i] && !live[i] {\n            return false;\n        }\n",
+   "new": "",
+   "regression": "everything_behind_a_root_is_live",
+   "function": "live::check_live"
+  },
+  {
+   "id": "V5-sparse-numbers",
+   "proof": "V5",
+   "file": "live.rs",
+   "old": "        let at = kept.len();",
+   "new": "        let at = i;",
+   "regression": "renumbering_is_dense_and_ordered",
+   "function": "live::renumber"
+  },
+  {
+   "id": "V6-forget-who-stays",
+   "proof": "V6",
+   "file": "share.rs",
+   "old": "                c[k].stays\n            } else {",
+   "new": "                c[b].stays\n            } else {",
+   "regression": "whoever_must_stay_represents_the_group",
+   "function": "share::choose_best"
+  },
+  {
+   "id": "V6-share-without-key",
+   "proof": "V6",
+   "file": "share.rs",
+   "old": "if x.key != 0 && !x.stays {",
+   "new": "if !x.stays {",
+   "regression": "values_without_a_key_are_not_shared",
+   "function": "share::share"
+  },
+  {
+   "id": "V6-any-edit",
+   "proof": "V6",
+   "file": "share.rs",
+   "old": "    live != base && live != author\n}",
+   "new": "    live != base\n}",
+   "regression": "a_restored_shared_field_is_not_ambiguous",
+   "function": "share::ambiguous_edit"
+  },
+  {
+   "id": "K9-cook-without-request",
+   "proof": "K9",
+   "file": "cook.rs",
+   "old": "let c = if p.through { Tri::No } else { both(both(p.wanted, p.runs), v) };",
+   "new": "let c = if p.through { Tri::No } else { both(p.runs, v) };",
+   "regression": "nothing_cooks_without_a_request",
+   "harness": "k9_cook::k9_passes_follow_the_documented_recursion"
+  },
+  {
+   "id": "K9-forget-open-cooks",
+   "proof": "K9",
+   "file": "cook.rs",
+   "old": "        Tri::Maybe => Tri::Maybe,\n        Tri::Yes => Tri::No,\n    }\n}\n\n/// `to` depends on `from`.",
+   "new": "        Tri::Maybe => Tri::No,\n        Tri::Yes => Tri::No,\n    }\n}\n\n/// `to` depends on `from`.",
+   "regression": "an_open_cook_leaves_an_open_reason",
+   "harness": "k9_cook::k9_two_passes_cover_what_can_happen"
+  },
+  {
+   "id": "V7-certain-instead-of-open",
+   "proof": "V7",
+   "file": "cook.rs",
+   "old": "        (Tri::Yes, Tri::Yes) => Tri::Yes,\n        _ => Tri::Maybe,",
+   "new": "        _ => Tri::Yes,",
+   "regression": "open_facts_never_become_certain",
+   "function": "cook::both"
+  },
+  {
+   "id": "V7-lose-pending-reason",
+   "proof": "V7",
+   "file": "cook.rs",
+   "old": "        let mut v = p.pending;",
+   "new": "        let mut v = Tri::No;",
+   "regression": "a_pending_reason_is_kept",
+   "function": "cook::pass"
+  },
+  {
+   "id": "V7-demand-stops-early",
+   "proof": "V7",
+   "file": "cook.rs",
+   "old": "let v = either(d[l.from], both(d[l.to], l.asks));",
+   "new": "let v = d[l.from];",
+   "regression": "requests_reach_the_first_operator",
+   "function": "cook::demand"
+  }
+ ]
+}

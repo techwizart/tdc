@@ -1,0 +1,126 @@
+[package]
+name = "tdc-cli"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Typed Lisp for TouchDesigner: command line, REPL and the `tdl` library"
+autotests = false
+
+# The library keeps the module paths of the former single package.
+[lib]
+name = "tdl"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tdl"
+path = "src/main.rs"
+
+[dependencies]
+tdc-syntax.workspace = true
+tdc-schema.workspace = true
+tdc-types.workspace = true
+tdc-ir.workspace = true
+tdc-backend.workspace = true
+tdc-optimizer.workspace = true
+tdc-compiler.workspace = true
+tdc-sync.workspace = true
+tdc-simulator.workspace = true
+tdc-cook.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+serde_yaml_ng.workspace = true
+tempfile.workspace = true
+
+[[test]]
+name = "acceptance"
+path = "../../tests/acceptance.rs"
+
+[[test]]
+name = "cli"
+path = "../../tests/cli.rs"
+
+[[test]]
+name = "foreign"
+path = "../../tests/foreign.rs"
+
+[[test]]
+name = "histories"
+path = "../../tests/histories.rs"
+
+[[test]]
+name = "language"
+path = "../../tests/language.rs"
+
+[[test]]
+name = "macros"
+path = "../../tests/macros.rs"
+
+[[test]]
+name = "platforms"
+path = "../../tests/platforms.rs"
+
+[[test]]
+name = "protocol"
+path = "../../tests/protocol.rs"
+
+[[test]]
+name = "review"
+path = "../../tests/review.rs"
+
+[[test]]
+name = "schema"
+path = "../../tests/schema.rs"
+
+[[test]]
+name = "semantics"
+path = "../../tests/semantics.rs"
+
+[[test]]
+name = "sync"
+path = "../../tests/sync.rs"
+
+[[test]]
+name = "tdxn"
+path = "../../tests/tdxn.rs"
+
+[[test]]
+name = "temporal"
+path = "../../tests/temporal.rs"
+
+[[test]]
+name = "workloads"
+path = "../../tests/workloads.rs"
+
+[lints]
+workspace = true
+
+[[test]]
+name = "bridge"
+path = "../../tests/bridge.rs"
+
+[[test]]
+name = "optimizer"
+path = "../../tests/optimizer.rs"
+
+[[test]]
+name = "sharing"
+path = "../../tests/sharing.rs"
+
+[[test]]
+name = "cook"
+path = "../../tests/cook.rs"
+
+[[test]]
+name = "components"
+path = "../../tests/components.rs"
+
+[[test]]
+name = "lsp"
+path = "../../tests/lsp.rs"

@@ -1,0 +1,15 @@
+(module meters)
+; Eight bars of a level meter. Every column takes the same rectified and scaled signal, and a label shows the headroom.
+; `tdl build examples/meters.tdl --patch meters --opt-level O1 --emit optimization` shows what the optimizer does with it.
+(defn level [[v (Signal F32)] [gain F32]] (Signal F32) (* (abs v) gain))
+(defn headroom [[v (Signal F32)]] (Signal F32) (- 1.0 v))
+
+(defn column [[i Int] [audio (Signal F32)] [floor-level (Signal F32)]] SOP
+  (let [raw (level audio 2.0)
+        lifted (* (max raw floor-level) (/ 1.0 (f32 (+ i 1))))
+        free (headroom raw)]
+    (td/boxSOP :id "bar" :sizex 0.8 :sizey lifted :sizez free :tx (f32 i))))
+
+(defpatch meters [[audio (Signal F32)] [floor-level (Signal F32)]]
+  (let [bars (for [i (range 8) :key i] (column i audio floor-level))]
+    (outputs :bars (separate-ports bars))))

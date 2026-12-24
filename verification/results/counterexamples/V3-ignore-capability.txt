@@ -1,0 +1,13 @@
+negative control V3-ignore-capability: authz.rs: 'if !(f.cap_conditional_write && f.cap_object_identity && f.cap_status) {' -> 'if !(f.cap_conditional_write && f.cap_status) {'
+
+error: postcondition not satisfied
+   --> crates/tdc-ir/src/kernel/authz.rs:122:9
+    |
+122 |         r is None <==> request_ok(*f),
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ failed this postcondition
+...
+142 |     None
+    |     ---- at the end of the function body
+
+error: aborting due to 1 previous error
+

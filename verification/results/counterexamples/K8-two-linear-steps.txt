@@ -1,0 +1,28 @@
+negative control K8-two-linear-steps: fuse.rs: 'outer.linear == 1 && inner.linear == 0' -> 'outer.linear == 1'
+
+assertion failed: !ok || chain == one
+
+/// Test generated for harness `k8_fuse::k8_same_steps_same_roundings` 
+///
+/// Check for `assertion`: "assertion failed: !ok || chain == one"
+
+#[test]
+fn kani_concrete_playback_k8_same_steps_same_roundings_10896697552164278287() {
+    let concrete_vals: Vec<Vec<u8>> = vec![
+        // 2
+        vec![2],
+        // 3
+        vec![3],
+        // 0
+        vec![0],
+        // 0
+        vec![0],
+        // 1
+        vec![1],
+        // 0
+        vec![0],
+        // 1
+        vec![1],
+    ];
+    kani::concrete_playback_run(concrete_vals, k8_same_steps_same_roundings);
+}

@@ -1,0 +1,24 @@
+negative control K2-stale-old-value: edits.rs: 'if e[j].before != cur.value {' -> 'if false {'
+
+assertion failed: r.is_some() == matches
+
+/// Test generated for harness `k2_edits::k2_changed_source_is_refused` 
+///
+/// Check for `assertion`: "assertion failed: r.is_some() == matches"
+
+#[test]
+fn kani_concrete_playback_k2_changed_source_is_refused_12041876100976585803() {
+    let concrete_vals: Vec<Vec<u8>> = vec![
+        // 18446744073709551615ul
+        vec![255, 255, 255, 255, 255, 255, 255, 255],
+        // 18446744073709551615ul
+        vec![255, 255, 255, 255, 255, 255, 255, 255],
+        // 1ul
+        vec![1, 0, 0, 0, 0, 0, 0, 0],
+        // 18446744073709551614ul
+        vec![254, 255, 255, 255, 255, 255, 255, 255],
+        // 18446744073709551615ul
+        vec![255, 255, 255, 255, 255, 255, 255, 255],
+    ];
+    kani::concrete_playback_run(concrete_vals, k2_changed_source_is_refused);
+}

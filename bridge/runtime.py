@@ -1,0 +1,228 @@
+"""One running bridge per TouchDesigner process: settings, journal, dispatcher, listener and session."""
+import os
+import secrets
+import sys
+import threading
+import time
+
+from . import PROTOCOL, VERSION, apply, introspect, journal, protocol, server, settings, snapshot
+from .dispatcher import Dispatcher
+
+# Survives a reload of the modules, so that a second start finds and stops the first.
+SLOT = "_tdl_bridge_runtime"
+
+
+def running():
+    return getattr(sys, SLOT, None)
+
+
+def stop():
+    r = running()
+    if r is not None:
+        r.close()
+
+
+def session_for(comp):
+    """The same name for as long as this component object lives in this process."""
+    memory = getattr(sys, SLOT + "_session", None)
+    if memory is not None:
+        name, anchor, number = memory
+        try:
+            if anchor.valid and anchor.id == number and comp.id == number:
+                return name
+        except Exception:  # noqa: BLE001 - a reference into a closed project
+            pass
+    name = "td-" + secrets.token_hex(8)
+    setattr(sys, SLOT + "_session", (name, comp, comp.id))
+    return name
+
+
+class Runtime:
+    def __init__(self, td, comp, values, state=None):
+        if not td.isMainThread():
+            raise RuntimeError("start the bridge on the main thread")
+        stop()
+        self.settings, self.state = values, state or settings.state_dir()
+        self.lines, self._log_lock = [], threading.Lock()
+        # Projects and roots that clients asked for, for the local console.
+        self.scopes = {}
+        token = values.token()
+        self.host = introspect.Host(td, comp, session_for(comp))
+        self.facts = self.host.facts()
+        self.journal = journal.Journal(os.path.join(self.state, "journal.sqlite"))
+        self.dispatcher = Dispatcher(values.limits["queue"], td.isMainThread)
+        self.applier = apply.Applier(self.host, values, self.journal)
+        self.started = time.time()
+        calls = {
+            "tdl_hello": self._hello,
+            "tdl_snapshot": self._snapshot,
+            "tdl_apply": self._apply,
+            "tdl_status": self._status,
+            "tdl_classes": self._classes,
+            "tdl_observe": self._observe,
+            "tdl_layout": self._layout,
+        }
+        try:
+            self.listener = server.Listener(values, token, protocol.Service(calls), self.log)
+        except Exception:
+            self.journal.close()
+            raise
+        setattr(sys, SLOT, self)
+        mode = "a shared token over plain HTTP" if token else "no authentication"
+        self.log("listening on http://%s%s with %s" % (self.listener.authority, server.PATH, mode))
+
+    def log(self, text):
+        line = "%s %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), text)
+        with self._log_lock:
+            self.lines = self.lines[-199:] + [line]
+            try:
+                path = os.path.join(self.state, "bridge.log")
+                if os.path.exists(path) and os.path.getsize(path) > 1 << 20:
+                    os.replace(path, path + ".1")
+                with open(path, "a", encoding="utf-8") as f:
+                    f.write(line + "\n")
+            except OSError:
+                pass
+
+    def pump(self):
+        """Called by the callback of the bridge component, once per frame, on the main thread."""
+        return self.dispatcher.pump()
+
+    def _on_main(self, work):
+        return self.dispatcher.submit(work, self.settings.limits["request_ms"] / 1000)
+
+    def _scope(self, a):
+        try:
+            s = settings.Scope(a["project"], a["root"])
+        except settings.SettingsError as e:
+            raise protocol.ToolError(str(e)) from None
+        if a["session"] != self.host.session:
+            raise protocol.ToolError("the session has ended; connect again")
+        self.scopes[(s.project, s.root)] = s
+        return s
+
+    # ---- tools
+
+    def _hello(self, a):
+        protocol.hello(a)
+
+        facts = self._on_main(self.host.facts)
+        return {
+            "protocol": PROTOCOL,
+            "session": self.host.session,
+            "build": facts["build"],
+            "platform": facts["platform"],
+            "modeled": facts["modeled"],
+            "capabilities": {"conditional_write": True, "object_identity": True, "status": True, "components": True, "component_wires": True},
+            "bridge": {
+                "version": VERSION, "authentication": "token" if self.settings.token_env else "none", "listen": self.listener.authority,
+                "dispatcher": self.dispatcher.health(), "limits": self.settings.limits,
+            },  # fmt: skip
+        }
+
+    def _snapshot(self, a):
+        s = self._scope(a)
+
+        def work():
+            problem = self.host.root_problem(s)
+            if problem:
+                raise protocol.ToolError("%s %s" % (s.root, problem))
+            return snapshot.build(self.host, s, self.settings.limits).snapshot
+
+        return self._on_main(work)
+
+    def _apply(self, a):
+        def work():
+            r = self.applier.run(a)
+            self.log("request %s: %s, %d operations" % (a["request_id"][:128], r["outcome"], len(r["results"])))
+            return r
+
+        try:
+            return self._on_main(work)
+        except apply.Unresolved as e:
+            raise protocol.ToolError(str(e)) from None
+
+    def _status(self, a):
+        # The journal is the arbiter between a late write and this answer, so no trip to the main thread is needed.
+        if not all(protocol.session_name(a[k]) for k in ("request_id", "session", "plan_hash")):
+            raise protocol.ToolError("malformed request")
+        state, more = self.journal.status(self.host.session, a["session"], a["request_id"], a["plan_hash"])
+        return dict({"request_id": a["request_id"], "plan_hash": a["plan_hash"], "status": state}, **more)
+
+    def _observe(self, a):
+        s = self._scope(a)
+        names, samples = a["names"], a.get("samples", 0)
+        if not 1 <= len(names) <= 16 or not all(isinstance(n, str) and settings.valid_path(n) for n in names) or not 0 <= samples <= 64:
+            raise protocol.ToolError("name 1 to 16 operators and at most 64 samples")
+
+        def work():
+            view = snapshot.build(self.host, s, self.settings.limits)
+            for n in names:
+                if n not in view.objects:
+                    raise protocol.ToolError("no operator %s in %s" % (n, s.root))
+                if a.get("cook") and view.objects[n]["logical_id"] is None:
+                    raise protocol.ToolError("%s is not managed by this project, so it is not cooked on request" % n)
+            return [self.host.look(s, n, samples, bool(a.get("cook")), bool(a.get("preview"))) for n in names]
+
+        return {"session": self.host.session, "root": s.root, "operators": self._on_main(work)}
+
+    def _classes(self, a):
+        if a["session"] != self.host.session:
+            raise protocol.ToolError("the session has ended")
+        names = a.get("names")
+        if names is None:
+            return self._on_main(lambda: self.host.classes(self.settings.limits["scan_operators"]))
+        if not 1 <= len(names) <= 16 or not all(isinstance(n, str) and settings.valid_name(n) for n in names):
+            raise protocol.ToolError("name 1 to 16 classes")
+
+        def work():
+            found, failed = {}, {}
+            for n in names:
+                try:
+                    found[n] = self.host.describe(n)
+                except introspect.HostError as e:
+                    failed[n] = str(e)
+            return {"classes": found, "failed": failed}
+
+        return self._on_main(work)
+
+    def _layout(self, a):
+        s = self._scope(a)
+        whole = lambda v, n: isinstance(v, list) and len(v) == n and all(type(x) is int and abs(x) < 10**6 for x in v)  # noqa: E731
+        good = all(whole(p, 2) for p in a["positions"].values()) and all(
+            isinstance(n, dict) and all(isinstance(n.get(k), str) for k in ("key", "title", "text")) and whole(n.get("box"), 4)
+            and isinstance(n.get("in", ""), str)
+            and isinstance(n.get("color"), list) and len(n["color"]) == 3 for n in a["notes"]
+        )  # fmt: skip
+        if not good:
+            raise protocol.ToolError("malformed positions or notes")
+
+        def work():
+            problem = self.host.root_problem(s)
+            if problem or self.host.root(s) is None:
+                raise protocol.ToolError("%s %s" % (s.root, problem or "does not exist"))
+            v = self.host.arrange(s, a["positions"], a["notes"])
+            self.log("sorted %d operators, %d notes" % (v["moved"], v["notes"]))
+            return v
+
+        return self._on_main(work)
+
+    # ---- local console
+
+    def report(self):
+        """What a person needs to see on the Windows side. Holds no secret."""
+        return {
+            "version": VERSION, "listening": self.listener.alive(), "address": "http://%s%s" % (self.listener.authority, server.PATH),
+            "authentication": "token" if self.settings.token_env else "none", "session": self.host.session, "facts": self.facts,
+            "state": self.state, "dispatcher": self.dispatcher.health(), "counts": dict(self.listener.counts),
+            "roots": sorted(s.root for s in self.scopes.values()),
+            "recent_requests": self.journal.recent(5), "log": self.lines[-10:],
+        }  # fmt: skip
+
+    def close(self):
+        self.dispatcher.close()
+        self.listener.close()
+        self.journal.close()
+        if running() is self:
+            setattr(sys, SLOT, None)
+

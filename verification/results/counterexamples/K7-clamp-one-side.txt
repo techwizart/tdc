@@ -1,0 +1,24 @@
+negative control K7-clamp-one-side: identity.rs: 'outer.0 <= inner.0 && inner.1 <= outer.1' -> 'outer.0 <= inner.0'
+
+assertion failed: !covers || same32(clamp(once, c, d), once)
+
+/// Test generated for harness `k7_identity::k7_nested_clamps` 
+///
+/// Check for `assertion`: "assertion failed: !covers || same32(clamp(once, c, d), once)"
+
+#[test]
+fn kani_concrete_playback_k7_nested_clamps_18020156094527024615() {
+    let concrete_vals: Vec<Vec<u8>> = vec![
+        // +inf
+        vec![0, 0, 128, 127],
+        // 0
+        vec![0, 0, 0, 0],
+        // 1.307794e+5
+        vec![180, 109, 255, 71],
+        // 0
+        vec![0, 0, 0, 0],
+        // 8132.572266
+        vec![148, 36, 254, 69],
+    ];
+    kani::concrete_playback_run(concrete_vals, k7_nested_clamps);
+}

@@ -1,0 +1,26 @@
+negative control K6-self-loop: rank.rs: 'if !d.delayed {' -> 'if !d.delayed && d.from != d.to {'
+
+assertion failed: accepted != cyclic(N, deps)
+
+/// Test generated for harness `k6_temporal::k6_all_delay_flags` 
+///
+/// Check for `assertion`: "assertion failed: accepted != cyclic(N, deps)"
+
+#[test]
+fn kani_concrete_playback_k6_all_delay_flags_3001491414284952532() {
+    let concrete_vals: Vec<Vec<u8>> = vec![
+        // 0
+        vec![0],
+        // 0
+        vec![0],
+        // 2
+        vec![2],
+        // 2
+        vec![2],
+        // 2
+        vec![2],
+        // 2
+        vec![2],
+    ];
+    kani::concrete_playback_run(concrete_vals, k6_all_delay_flags);
+}
