@@ -118,7 +118,9 @@ A changed value behind a Selective Null is known only if everything before it is
 
 JSON, see `examples/cook/scenario.json`. Fields: `frames`, `fps`, `outputs`, `roots`, `viewers`, `flags`, `cooking`, `inputs`, `assume`
 (`"lagCHOP.timeslice": false`), `events`. Events: `set`, `touch`, `request`, `force`, `viewer`, `flags`, `cooking`, `play`, `skip`. An event
-with `"pass": 1` belongs to a second round of requests in the same frame.
+with `"pass": 1` belongs to a second round of requests in the same frame. For operators that `flags` does not
+name, `:bypass` and `:lock` of the program count; `:allow-cooking` always does. A component passes bypass and `:allow-cooking false` on to everything in it. The
+lock of a component does not lock the operators in it.
 
 ## What it does not see
 

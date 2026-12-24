@@ -7,7 +7,8 @@ import threading
 import time
 import unittest
 
-from rig import ROOT, TDL, Rig, install, quiet, td  # isort: skip
+from rig import ROOT, TDL, Rig, fake_td, install, quiet, td  # isort: skip
+from test_tox import pulse  # isort: skip
 
 SCRIPT = os.path.join(ROOT, "scripts", "windows-conformance.py")
 
@@ -38,8 +39,9 @@ class Conformance(Rig):
                 if tag in skip:
                     p.stdin.write("skip\n")
                 else:
-                    if not look:
-                        getattr(self, "do_" + tag.replace("-", "_").replace(".", "_"))()
+                    act = getattr(self, ("see_" if look else "do_") + tag.replace("-", "_").replace(".", "_"), None if look else ())
+                    if act != None:  # noqa: E711
+                        act()
                     p.stdin.write("y\n" if look else "\n")
                 p.stdin.flush()
             time.sleep(0.001)
@@ -109,6 +111,74 @@ class Conformance(Rig):
     def test_a_skipped_action_is_never_a_pass(self):
         code, v = self.drive(skip=("gain-2.5",))
         self.assertEqual((code, v["result"], self.results(v)["4"]), (3, "incomplete", "skipped"))
+
+
+class ConformanceComponents(Conformance):
+    """The person, and the few results that the stand-in cannot calculate: what a render, a drawing and a wave look like.
+    It also does not calculate the expression that reads a control."""
+
+    test_smoke_needs_nobody = test_a_skipped_action_is_never_a_pass = None
+    OPEN = "/project1/tdl_conformance"
+
+    def setUp(self):
+        super().setUp()
+        self.drawn, self.time, real = 0.0, 0, fake_td.OP._value
+
+        def value(o):
+            if o.OPType == "toptoCHOP":
+                box = self.op("world/boxes")
+                return self.drawn if box is None else (int(self.op("world/places").par.length.val) if box.par.instancing.val else 1) / 256
+            if o.name == "both":
+                self.time += 1
+                return float(self.time)
+            if o.name == "scale":
+                return self.op("src").par.const0value.val * self.op("box").par.Gain.val
+            return real(o)
+
+        fake_td.OP._value = value
+        self.addCleanup(setattr, fake_td.OP, "_value", real)
+
+    def op(self, name=None):
+        return td.op(self.OPEN if name is None else self.OPEN + "/" + name)
+
+    def do_stroke(self):
+        self.op("easel").par.Edit.val, self.drawn = True, 0.05
+
+    def do_save_first(self):
+        self.assertIn("Depth", [p.name for p in self.op("pulse").customPars])
+
+    def do_save_second(self):
+        self.assertIn("Note", [p.name for p in self.op("pulse").customPars])
+        for name, gain in (("first", 2.0), ("second", 3.0)):
+            with open(os.path.join(self.tmp, "work", "tdl_conformance", "parts", name + ".tox"), "wb") as f:
+                f.write(pulse(gain=gain))
+
+    def do_depth(self):
+        self.op("slow").par.Depth.val = 0.9
+
+    def do_own_work(self):
+        b = self.op("box")
+        b.par.Gain.val = 1.5
+        b.appendCustomPage("Mine").appendFloat("Own")
+        b.par.Own.val = 0.7
+        b.create("noiseCHOP", "mine")
+
+    def see_own_page(self):
+        self.assertEqual((self.op("box").par.Own.val, self.op("box/mine").OPType), (0.7, "noiseCHOP"))
+
+    def do_remove(self):
+        self.op().destroy()
+
+    def test_the_whole_script(self):
+        code, v = self.drive("--components", self.url, "--catalog", "2025.33550-windows")
+        self.assertEqual((code, self.results(v)), (0, {str(i): "passed" for i in range(1, 10)}), self.log[-5000:])
+        self.assertIn("not live evidence", v["evidence"])
+        self.assertIsNone(self.op())
+
+    def test_a_skipped_file_step_still_cleans_up(self):
+        code, v = self.drive("--components", self.url, "--catalog", "2025.33550-windows", skip=("save-first",))
+        self.assertEqual((code, v["result"], self.results(v)["6"], self.results(v)["9"]), (3, "incomplete", "skipped", "passed"), self.log[-3000:])
+        self.assertIsNone(self.op())
 
 
 class ConformanceVisual(Conformance):

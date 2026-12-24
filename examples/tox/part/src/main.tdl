@@ -1,0 +1,11 @@
+(module part)
+; A small component to save as a .tox: it lets a level breathe. One input, one output, two parameters.
+(defpatch main []
+  (let [level (td/constantCHOP :id "level" :const0name "level" :const0value 1.0)
+        pulse (component [speed (slider 1.0 0.0 8.0 :help "Waves per second")
+                          depth (slider 0.5 0.0 1.0 :help "How deep the level falls")]
+                (let [wave (td/lfoCHOP :id "wave" :frequency speed :amp (td-expr F32 :body (* 0.5 depth)) :offset (td-expr F32 :body (- 1.0 (* 0.5 depth))))]
+                  (td/mathCHOP :id "breathing" :inputs [level wave] :chopop "mul")))
+        ; A component gets an output when something reads it.
+        shown (td/nullCHOP :id "shown" :inputs [pulse])]
+    (outputs :pulse shown)))

@@ -1,4 +1,6 @@
 """One running bridge per TouchDesigner process: settings, journal, dispatcher, listener and session."""
+import base64
+import hashlib
 import os
 import secrets
 import sys
@@ -59,7 +61,10 @@ class Runtime:
             "tdl_apply": self._apply,
             "tdl_status": self._status,
             "tdl_classes": self._classes,
+            "tdl_asset": self._asset,
+            "tdl_component": self._component,
             "tdl_observe": self._observe,
+            "tdl_ownership": self._ownership,
             "tdl_layout": self._layout,
         }
         try:
@@ -113,7 +118,8 @@ class Runtime:
             "build": facts["build"],
             "platform": facts["platform"],
             "modeled": facts["modeled"],
-            "capabilities": {"conditional_write": True, "object_identity": True, "status": True, "components": True, "component_wires": True, "blocks": True},
+            "capabilities": {"conditional_write": True, "object_identity": True, "status": True, "components": True, "component_wires": True, "blocks": True, "ownership": True,
+                             "flags": True, "lists": True, "personal": True, "tox": True},  # fmt: skip
             "bridge": {
                 "version": VERSION, "authentication": "token" if self.settings.token_env else "none", "listen": self.listener.authority,
                 "dispatcher": self.dispatcher.health(), "limits": self.settings.limits,
@@ -183,6 +189,60 @@ class Runtime:
                 except introspect.HostError as e:
                     failed[n] = str(e)
             return {"classes": found, "failed": failed}
+
+        return self._on_main(work)
+
+    def _asset(self, a):
+        """Keeps a file for a later request. Nothing is loaded here."""
+        if a["session"] != self.host.session:
+            raise protocol.ToolError("the session has ended")
+        try:
+            data = base64.b64decode(a["data"], validate=True)
+        except (ValueError, TypeError):
+            raise protocol.ToolError("the file is not valid base64") from None
+        if hashlib.sha256(data).hexdigest() != a["sha256"]:
+            raise protocol.ToolError("the file does not have the hash that was announced")
+
+        def work():
+            try:
+                self.host.keep(a["sha256"], data, self.settings.limits)
+            except introspect.HostError as e:
+                raise protocol.ToolError(str(e)) from None
+
+        self._on_main(work)
+        return {"sha256": a["sha256"], "bytes": len(data)}
+
+    def _component(self, a):
+        """Loads a file that was given before into the throw-away component and describes what came. Its code may run, so it needs a yes."""
+        if a["session"] != self.host.session:
+            raise protocol.ToolError("the session has ended")
+        if a["approval"] != introspect.load_token(a["path"], a["sha256"]):
+            raise protocol.ToolError("loading %s is not approved" % a["path"])
+
+        def work():
+            self.log("loads %s (%s) to describe it" % (a["path"][:200], a["sha256"][:12]))
+            try:
+                return self.host.probe_tox(a["sha256"])["about"]
+            except introspect.HostError as e:
+                raise protocol.ToolError("%s: %s" % (a["path"], e)) from None
+            finally:
+                self.host.release(a["sha256"])
+
+        return self._on_main(work)
+
+    def _ownership(self, a):
+        s = self._scope(a)
+
+        def work():
+            view, out = snapshot.build(self.host, s, self.settings.limits), {}
+            names = view.names()
+            for i, text in a["controls"].items():
+                name = names.get(i) or (introspect.ROOT if i.count("/") == 1 and i.endswith("/@") else None)
+                try:
+                    out[i] = {} if name is None else self.host.ownership(s, name, text, view.controls)
+                except (ValueError, TypeError) as e:
+                    raise protocol.ToolError("%s: %s" % (i, e)) from None
+            return {"components": out}
 
         return self._on_main(work)
 

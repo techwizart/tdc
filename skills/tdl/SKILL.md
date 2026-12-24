@@ -24,15 +24,23 @@ are JSON: read them whole. Do not add or search other directories for the compil
 | Family | For |
 |---|---|
 | CHOP | numbers over time: control, animation, audio, devices, timing, logic |
-| TOP | images: flat graphics, video, mixing, filters. A GLSL TOP for anything calculated per pixel (section 6) |
+| TOP | images: generate, video, mix, filter, color, feedback |
 | POP | geometry on the graphics card: many points or copies, particles, deformation. SOP: the same on the processor, small or needed elsewhere |
-| MAT, COMP | surfaces, scenes, panels, structure |
+| MAT, COMP | surfaces, scenes with camera and light, instances, panels, structure |
 | DAT | text, tables, protocols, web, scripts |
 
-Prefer the operator that was made for the job over a chain that imitates it: `tdl schema find WORD [FAMILY]` searches
+Go through this order and stop at the first that reaches the points of section 1:
+
+1. One operator that was made for the job.
+2. A few connected operators; for things in space points and copies, or a scene.
+3. Code (section 6), only for the part that operators cannot do. Say in one sentence what they cannot do here, and tell the user. A person can look into operators and
+   change them; code is a closed box to most.
+
+These mix: also beside code, color, mixing, glow, trails and everything that follows a signal stay operators. `tdl schema find WORD [FAMILY]` searches
 names of operators and parameters, `tdl schema show CLASS CLASS ...` describes them. If the first means does
 not reach the points of section 1, change the means instead of adding corrections. A plugin is an operator too: `tdl schema learn --list` shows what is installed,
 `tdl schema learn` makes it usable; keep `custom-operators.json` with the project.
+A `.tox` in the project works the same way after `tdl schema learn FILE.tox`. It may run code: ask the person before you approve `load:`.
 
 ## 3. Work in small steps
 
@@ -84,8 +92,19 @@ not reach the points of section 1, change the means instead of adding correction
   `(channel :x "name")`, `+ - * /`, `abs`, `min`, `max`. Everything else is a job for operators.
 - `(ref op)` names an operator in a parameter. `(port op 1)` is another output, `(none)` an empty input.
 - `(component expr)` puts what `expr` makes into a box with the `let` name. It gives its last value, or several as a record, `{:a a :b b}`, read with `(get box :a)`.
+- A box of another class holds a network too: `(component :class geometryCOMP :initial :empty :material (ref skin) :ry (channel spin 0) (td/spherePOP :id "shape" :flags {:render true :display true}))`. Its parameters
+  stand before the body. On a wire the name means what the body gives; in `(ref ball)` it is the component where one fits, such as `:geometry` of a Render TOP.
+- `:flags {:render true :display true}` on the shape makes it visible; without it a Render TOP draws nothing of it. `:initial :empty` removes the torus that TouchDesigner puts in.
+  Heed the warning W320. Further flags: `:bypass`, `:lock`, `:viewer`, and `:allow-cooking` on components.
 - Several values in one operator: numbered parameters go on as far as needed, `:const0name "x" :const0value a :const1name "y" :const1value b`. The number of blocks
   is set for you.
+- A clock that counts seconds is a Speed CHOP with a Constant CHOP of 1 as its **input**. Without the input it stands still.
+- Many equal objects in a scene: instances of one Geometry COMP, not copies. `:instancing true :instancecountmode "oplength" :instanceop (ref places) :instancetx "tx"
+  :instancety "ty" :instancetz "tz"` draws the shape once for every sample of a CHOP, pixel of an image or point. Heed W321 and W322.
+- `check` lists under `runtime_facts` what only TouchDesigner can tell, for example a parameter whose mode you did not set. Set the mode if you mean it.
+- `:camera`, `:geometry`, `:lights` and similar take several: `:lights [(ref key) (ref fill)]`.
+- Something that people use with the mouse: `(use tdl.panel :as mouse)`, then `(mouse/pointer (ref glass) (ref size) mode "best")` gives place, stroke and dragging as channels
+  on the picture. `glass` is a transparent Container COMP above the one that shows the picture. Feedback loops need an image as input, which gives the size.
 - Repetition: a macro, used once per instance with its own `let` name. Its inner operators must be names of a `let` in the macro, with plain ids; the last one gets no
   id. This makes `low_filter` and `low`, `high_filter` and `high`. No `_` in the names at the use:
 
@@ -139,7 +158,7 @@ redesign before sending. Do not restructure an existing network without asking; 
 
 ## 6. Code: shaders and scripts
 
-Use code when operators do not reach the goal, not to avoid looking for one. Code stays in a file of the project and is declared; the compiler makes the operator and
+The exception, after the order in section 2. Code stays in a file of the project and is declared; the compiler makes the operator and
 its Text DAT. That a Text DAT has no text parameter does not mean that code cannot be sent.
 
 Limits of a pixel shader: **at most 3 inputs**, all TOPs; up to 32 uniforms of type `F32` or `(Vec 2 F32)` to `(Vec 4 F32)`. A uniform takes a number, a signal, a
@@ -148,21 +167,17 @@ control or a `td-expr`, so knobs and channels go in directly. Only many values a
 ```lisp
 (module coded)
 (extern shade :kind :glsl-pixel :operator :glslTOP :asset "shaders/shade.frag" :inputs [TOP] :outputs [TOP]
-  :uniforms {:uTime F32 :uAmount F32 :uTint (Vec 3 F32)}
-  :alpha :opaque :color-space :linear :resolution :input0 :reason "calculated per pixel")
+  :uniforms {:uAmount F32 :uTint (Vec 3 F32)}
+  :alpha :opaque :color-space :linear :resolution :input0 :reason "what operators cannot do here")
 (defpatch main []
   (component [amount (slider 0.5 0.0 1.0) tint (color 1.0 0.5 0.2)]
-    (let [; The first input decides the size of the image.
-          size (td/constantTOP :id "size" :outputresolution "custom" :resolutionw 1280 :resolutionh 720)
-          one (td/constantCHOP :id "one" :const0name "t" :const0value 1.0)
-          clock (td/speedCHOP :id "clock" :inputs [one])
-          image (shade size :id "image" :uTime (channel clock 0) :uAmount amount :uTint [(get tint :r) (get tint :g) (get tint :b)])]
+    (let [source (td/noiseTOP :id "source")   ; the first input decides the size of the image
+          image (shade source :id "image" :uAmount amount :uTint [(get tint :r) (get tint :g) (get tint :b)])]
       (outputs :image image))))
 ```
 
-- In the shader: `uniform float uTime;` for each uniform, `out vec4 fragColor;`, `vUV.st`, `texture(sTD2DInputs[0], vUV.st)`, the size `uTDOutputInfo.res.zw`, and
+- In the shader: `uniform float uAmount;` for each uniform, `out vec4 fragColor;`, `vUV.st`, `texture(sTD2DInputs[0], vUV.st)`, the size `uTDOutputInfo.res.zw`, and
   `fragColor = TDOutputSwizzle(color);`. Pixels of a data image: `texelFetch(sTD2DInputs[1], ivec2(i, 0), 0)`.
-- A clock that counts seconds is a Speed CHOP **with an input** of 1, as above. Without the input it stands still.
 - TouchDesigner compiles the shader, and `tdl verify` names each error with file and line. Start with a small shader that works, and grow it in steps. After a change
   the first image is black for a moment, so look again after two or three seconds.
 - Other kinds: `:glsl-compute`, `:glsl-material` (no uniforms yet), `:python-callback` for Script operators, with `:entry "onCook"`. They compile, but nobody has tried
@@ -175,6 +190,7 @@ Compiled, sent, without errors, and right are four different things.
 1. **Right after the first send, and after every larger change: `tdl verify`.** It asks **every** operator, takes some seconds and says:
    - `errors` and `warnings`, with the lines of a shader that does not compile; `small_images`: images that probably have no source;
    - `network_is_the_program`: false means that something was not sent;
+   - `not_in_the_program`: operators in your boxes that you did not make, such as the torus in a new Geometry COMP. They render too;
    - `outputs`, whether the image `moves`; `signals` that `move`, `stand_still` or are `only_zero`. Constants stand still rightly. A clock or an image that should move
      and does not, or a source that is only zero, is the first thing to repair, before any work on the look.
    Do not say "no errors" after looking at a few operators.
@@ -203,6 +219,6 @@ At the end report which points are reached, which are not, and which nobody has 
 ## 9. Rules
 
 - The component `root` belongs to this project; everything else in TouchDesigner belongs to the user. Try ideas in a project with its own `id` and `root`.
-- Deletions (`delete:`) and resets (`state:`) need an approval: `tdl send --approve TOKEN`, with the tokens that `send` names. Name them to the user first; work done by hand inside is lost.
+- Deletions (`delete:`), resets (`state:`, `reset:`) and taking over a parameter that a person made (`adopt:`) need an approval: `tdl send --approve TOKEN`, with the tokens that `send` names. Name them to the user first; work done by hand inside is lost.
 - The user commits.
 - A new project: `tdl new DIR URL`, run by the user. `tdl new .` in a project brings this text up to date. One root per project.

@@ -4,7 +4,7 @@
  "command": "scripts/verify-verus.sh",
  "tool_command": ".tools/verus/verus-x86-linux/verus --crate-type=lib --edition=2024 --no-cheating --triggers-mode silent --output-json --time-expanded crates/tdc-ir/src/kernel/mod.rs",
  "kind": "general theorem",
- "elapsed_s": 2.8,
+ "elapsed_s": 2.6,
  "verified": 139,
  "errors": 0,
  "audit": {
@@ -18,6 +18,7 @@
    "crates/tdc-ir/src/kernel/live.rs",
    "crates/tdc-ir/src/kernel/merge.rs",
    "crates/tdc-ir/src/kernel/mod.rs",
+   "crates/tdc-ir/src/kernel/own.rs",
    "crates/tdc-ir/src/kernel/rank.rs",
    "crates/tdc-ir/src/kernel/share.rs",
    "crates/tdc-ir/src/kernel/slice.rs"
@@ -26,7 +27,8 @@
   "not_verified_by_verus": [
    "crates/tdc-ir/src/kernel/slice.rs (K1 only)",
    "crates/tdc-ir/src/kernel/identity.rs (K7 only)",
-   "crates/tdc-ir/src/kernel/fuse.rs (K8 only)"
+   "crates/tdc-ir/src/kernel/fuse.rs (K8 only)",
+   "crates/tdc-ir/src/kernel/own.rs (K10 only)"
   ]
  },
  "outcome": "pass",
@@ -44,32 +46,32 @@
    "scope": "all u64 encodings of comparable values; known, writable, unpinned fields (further clauses cover pins, overrides and protection)",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 0.013,
+   "elapsed_s": 0.015,
    "functions": [
     {
      "function": "merge::merge_field",
      "outcome": "verified",
-     "elapsed_s": 0.002016
+     "elapsed_s": 0.002811
     },
     {
      "function": "merge::merged_value",
      "outcome": "verified",
-     "elapsed_s": 0.002764
+     "elapsed_s": 0.003016
     },
     {
      "function": "merge::resolve_field",
      "outcome": "verified",
-     "elapsed_s": 0.003703
+     "elapsed_s": 0.003678
     },
     {
      "function": "merge::table_is_total_and_exclusive",
      "outcome": "verified",
-     "elapsed_s": 0.002051
+     "elapsed_s": 0.002117
     },
     {
      "function": "merge::encoding_preserves_table",
      "outcome": "verified",
-     "elapsed_s": 0.002488
+     "elapsed_s": 0.003176
     }
    ]
   },
@@ -86,42 +88,42 @@
    "scope": "unbounded length, identical domain, known writable values, no topology change",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 0.839,
+   "elapsed_s": 0.661,
    "functions": [
     {
      "function": "edits::diff_checked",
      "outcome": "verified",
-     "elapsed_s": 0.005392
+     "elapsed_s": 0.003538
     },
     {
      "function": "edits::diff_core",
      "outcome": "verified",
-     "elapsed_s": 0.029798
+     "elapsed_s": 0.024974
     },
     {
      "function": "edits::diff_entries",
      "outcome": "verified",
-     "elapsed_s": 0.130495
+     "elapsed_s": 0.108618
     },
     {
      "function": "edits::apply_entries",
      "outcome": "verified",
-     "elapsed_s": 0.646303
+     "elapsed_s": 0.499738
     },
     {
      "function": "edits::is_comparable",
      "outcome": "verified",
-     "elapsed_s": 0.014455
+     "elapsed_s": 0.014403
     },
     {
      "function": "edits::sorted_edits_are_unique",
      "outcome": "verified",
-     "elapsed_s": 0.004474
+     "elapsed_s": 0.003106
     },
     {
      "function": "edits::sound_edits_skip_unchanged",
      "outcome": "verified",
-     "elapsed_s": 0.008067
+     "elapsed_s": 0.006581
     }
    ]
   },
@@ -136,37 +138,37 @@
    "scope": "any facts, any number of targets",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 0.038,
+   "elapsed_s": 0.034,
    "functions": [
     {
      "function": "authz::decide",
      "outcome": "verified",
-     "elapsed_s": 0.004011
+     "elapsed_s": 0.004992
     },
     {
      "function": "authz::authorize_fresh",
      "outcome": "verified",
-     "elapsed_s": 0.013204
+     "elapsed_s": 0.012887
     },
     {
      "function": "authz::check_request",
      "outcome": "verified",
-     "elapsed_s": 0.005947
+     "elapsed_s": 0.004083
     },
     {
      "function": "authz::check_target",
      "outcome": "verified",
-     "elapsed_s": 0.003109
+     "elapsed_s": 0.002814
     },
     {
      "function": "authz::each_missing_predicate_denies",
      "outcome": "verified",
-     "elapsed_s": 0.005552
+     "elapsed_s": 0.004504
     },
     {
      "function": "authz::valid_request_is_accepted",
      "outcome": "verified",
-     "elapsed_s": 0.005882
+     "elapsed_s": 0.005053
     }
    ]
   },
@@ -182,47 +184,47 @@
    "scope": "any number of nodes and dependencies",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 0.094,
+   "elapsed_s": 0.089,
    "functions": [
     {
      "function": "rank::check_ranks",
      "outcome": "verified",
-     "elapsed_s": 0.014517
+     "elapsed_s": 0.014058
     },
     {
      "function": "rank::instantaneous",
      "outcome": "verified",
-     "elapsed_s": 0.017893
+     "elapsed_s": 0.015787
     },
     {
      "function": "rank::accept_temporal",
      "outcome": "verified",
-     "elapsed_s": 0.007799
+     "elapsed_s": 0.006841
     },
     {
      "function": "rank::rank_increases",
      "outcome": "verified",
-     "elapsed_s": 0.016832
+     "elapsed_s": 0.017088
     },
     {
      "function": "rank::accepted_implies_acyclic",
      "outcome": "verified",
-     "elapsed_s": 0.003648
+     "elapsed_s": 0.003113
     },
     {
      "function": "rank::self_loop_has_no_certificate",
      "outcome": "verified",
-     "elapsed_s": 0.002816
+     "elapsed_s": 0.002173
     },
     {
      "function": "rank::accepts_witness",
      "outcome": "verified",
-     "elapsed_s": 0.007698
+     "elapsed_s": 0.007714
     },
     {
      "function": "rank::produce_ranks",
      "outcome": "verified",
-     "elapsed_s": 0.023225
+     "elapsed_s": 0.022018
     }
    ]
   },
@@ -238,32 +240,32 @@
    "scope": "any number of values and dependencies",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 0.053,
+   "elapsed_s": 0.059,
    "functions": [
     {
      "function": "live::live_set",
      "outcome": "verified",
-     "elapsed_s": 0.00347
+     "elapsed_s": 0.004078
     },
     {
      "function": "live::check_live",
      "outcome": "verified",
-     "elapsed_s": 0.013886
+     "elapsed_s": 0.013445
     },
     {
      "function": "live::needs_are_live",
      "outcome": "verified",
-     "elapsed_s": 0.011526
+     "elapsed_s": 0.011862
     },
     {
      "function": "live::renumber",
      "outcome": "verified",
-     "elapsed_s": 0.01458
+     "elapsed_s": 0.019267
     },
     {
      "function": "live::mark",
      "outcome": "verified",
-     "elapsed_s": 0.009283
+     "elapsed_s": 0.010588
     }
    ]
   },
@@ -277,17 +279,17 @@
    "scope": "any reachable entry",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 0.01,
+   "elapsed_s": 0.009,
    "functions": [
     {
      "function": "journal::step",
      "outcome": "verified",
-     "elapsed_s": 0.007531
+     "elapsed_s": 0.007357
     },
     {
      "function": "journal::start",
      "outcome": "verified",
-     "elapsed_s": 0.002591
+     "elapsed_s": 0.001972
     }
    ]
   },
@@ -302,27 +304,27 @@
    "scope": "any number of values; equality of keys is given, not proved to mean equality of computations",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 0.04,
+   "elapsed_s": 0.034,
    "functions": [
     {
      "function": "share::share",
      "outcome": "verified",
-     "elapsed_s": 0.016314
+     "elapsed_s": 0.015599
     },
     {
      "function": "share::choose_best",
      "outcome": "verified",
-     "elapsed_s": 0.020859
+     "elapsed_s": 0.016048
     },
     {
      "function": "share::best_is_unique",
      "outcome": "verified",
-     "elapsed_s": 0.002182
+     "elapsed_s": 0.001997
     },
     {
      "function": "share::ambiguous_edit",
      "outcome": "verified",
-     "elapsed_s": 0.000147
+     "elapsed_s": 0.00018
     }
    ]
   },
@@ -338,52 +340,52 @@
    "scope": "any number of operators and dependencies in a verified order. Delayed and cyclic dependencies are added by the caller, which is tested, not proved. About the model, not about TouchDesigner",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 0.766,
+   "elapsed_s": 0.687,
    "functions": [
     {
      "function": "cook::demand",
      "outcome": "verified",
-     "elapsed_s": 0.025356
+     "elapsed_s": 0.020113
     },
     {
      "function": "cook::demand_step",
      "outcome": "verified",
-     "elapsed_s": 0.052361
+     "elapsed_s": 0.041583
     },
     {
      "function": "cook::pass",
      "outcome": "verified",
-     "elapsed_s": 0.098085
+     "elapsed_s": 0.07412
     },
     {
      "function": "cook::pass_step",
      "outcome": "verified",
-     "elapsed_s": 0.171224
+     "elapsed_s": 0.162518
     },
     {
      "function": "cook::demand_covers",
      "outcome": "verified",
-     "elapsed_s": 0.039839
+     "elapsed_s": 0.036822
     },
     {
      "function": "cook::pass_covers",
      "outcome": "verified",
-     "elapsed_s": 0.325404
+     "elapsed_s": 0.308143
     },
     {
      "function": "cook::left_covers",
      "outcome": "verified",
-     "elapsed_s": 0.005849
+     "elapsed_s": 0.004479
     },
     {
      "function": "cook::cooks_are_justified",
      "outcome": "verified",
-     "elapsed_s": 0.032798
+     "elapsed_s": 0.024353
     },
     {
      "function": "cook::in_order",
      "outcome": "verified",
-     "elapsed_s": 0.015539
+     "elapsed_s": 0.014421
     }
    ]
   }

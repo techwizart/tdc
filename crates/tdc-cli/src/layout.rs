@@ -68,12 +68,7 @@ struct Block {
 /// Operators whose output or value a node uses.
 fn needs(n: &Node) -> Vec<&str> {
     let wires = n.inputs.iter().flatten().map(|w| w.src.as_str());
-    let reads = n.params.values().flat_map(|d| match d {
-        Driver::Reference { target } | Driver::Bind { target, .. } => vec![target.as_str()],
-        Driver::Export { source, .. } => vec![source.as_str()],
-        Driver::Expression { reads, .. } => reads.iter().map(String::as_str).collect(),
-        _ => vec![],
-    });
+    let reads = n.params.values().flat_map(Driver::sources);
     wires.chain(reads).collect()
 }
 

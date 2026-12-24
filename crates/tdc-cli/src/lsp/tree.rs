@@ -188,12 +188,29 @@ fn pairs<'t>(text: &'t str, v: &'t Item) -> Vec<Local<'t>> {
     v.items.chunks(2).filter_map(one).collect()
 }
 
+fn option_before(text: &str, items: &[Item], i: usize) -> bool {
+    i > 0 && items[i - 1].text(text).starts_with(':')
+}
+
+/// Value of an option such as `:class` in a form.
+pub fn option<'t>(text: &'t str, f: &'t Item, name: &str) -> Option<&'t Item> {
+    let i = f.items.iter().position(|x| x.shape == Shape::Atom && x.text(text) == name)?;
+    f.items.get(i + 1)
+}
+
 /// Names that a form binds for its body.
 pub fn binds<'t>(text: &'t str, f: &'t Item) -> Vec<Local<'t>> {
     let word = |n: &'t Item| Local { name: n.text(text), at: n.span(), form: None };
     let vector = |i: usize| f.items.get(i).filter(|v| v.shape == Shape::Vector);
     match f.head(text) {
-        Some("let" | "rec" | "iterate" | "component") => vector(1).map_or(vec![], |v| pairs(text, v)),
+        Some("let" | "rec" | "iterate") => vector(1).map_or(vec![], |v| pairs(text, v)),
+        Some("component") => {
+            let before = f.items.get(1..f.items.len().saturating_sub(1)).unwrap_or_default();
+            let controls = before.iter().enumerate().find(|(i, x)| x.shape == Shape::Vector && !option_before(text, before, *i));
+            let mut v = controls.map_or(vec![], |(_, v)| pairs(text, v));
+            v.extend(option(text, f, ":as").map(word));
+            v
+        }
         Some("fn") => vector(1).map_or(vec![], |v| v.items.iter().filter(|x| x.shape == Shape::Atom).map(word).collect()),
         Some("for") => vector(1).and_then(|v| v.items.first()).map(word).into_iter().collect(),
         Some("defn" | "defpatch") => vector(2)
@@ -232,6 +249,16 @@ pub fn locals<'t>(text: &'t str, chain: &[&'t Item], at: usize) -> Vec<Local<'t>
 
 /// Follows names, `let`, `component`, records and macros to the form that decides what a value is.
 pub fn settle<'t>(text: &'t str, defs: &[Def<'t>], env: &mut Vec<Local<'t>>, x: &'t Item, depth: usize) -> Option<&'t Item> {
+    follow(text, defs, env, x, depth, false)
+}
+
+/// The component form that a value comes from.
+pub fn component<'t>(text: &'t str, defs: &[Def<'t>], env: &mut Vec<Local<'t>>, x: &'t Item) -> Option<&'t Item> {
+    follow(text, defs, env, x, 0, true).filter(|f| f.head(text) == Some("component"))
+}
+
+/// With `whole` a component is an end of its own.
+fn follow<'t>(text: &'t str, defs: &[Def<'t>], env: &mut Vec<Local<'t>>, x: &'t Item, depth: usize, whole: bool) -> Option<&'t Item> {
     if depth > 40 {
         return None;
     }
@@ -239,23 +266,24 @@ pub fn settle<'t>(text: &'t str, defs: &[Def<'t>], env: &mut Vec<Local<'t>>, x: 
         let i = env.iter().rposition(|l| l.name == x.text(text))?;
         let form = env[i].form?;
         env.truncate(i);
-        return settle(text, defs, env, form, depth + 1);
+        return follow(text, defs, env, form, depth + 1, whole);
     }
     let Some(head) = x.head(text) else { return Some(x) };
     match head {
         "let" | "rec" => {
             env.extend(binds(text, x));
-            settle(text, defs, env, x.items.last()?, depth + 1)
+            follow(text, defs, env, x.items.last()?, depth + 1, whole)
         }
+        "component" if whole => Some(x),
         "component" => {
             env.extend(binds(text, x));
-            settle(text, defs, env, x.items.last()?, depth + 1)
+            follow(text, defs, env, x.items.last()?, depth + 1, whole)
         }
-        "clone" | "assert" => settle(text, defs, env, x.items.last()?, depth + 1),
+        "clone" | "assert" => follow(text, defs, env, x.items.last()?, depth + 1, whole),
         "get" => {
             let r = settle(text, defs, env, x.items.get(1)?, depth + 1)?;
             let key = x.items.get(2)?.text(text);
-            settle(text, defs, env, field(text, r, key)?, depth + 1)
+            follow(text, defs, env, field(text, r, key)?, depth + 1, whole)
         }
         _ => {
             let Some(d) = defs.iter().find(|d| d.kind == "define-syntax" && d.name == head) else { return Some(x) };
@@ -263,7 +291,7 @@ pub fn settle<'t>(text: &'t str, defs: &[Def<'t>], env: &mut Vec<Local<'t>>, x: 
             let (p, t) = rules(text, d.form).find(|r| r.0.items.len() == x.items.len()).or_else(|| rules(text, d.form).next())?;
             let given = p.items.iter().skip(1).zip(args);
             env.extend(given.map(|(n, a)| Local { name: n.text(text), at: n.span(), form: Some(a) }));
-            settle(text, defs, env, t, depth + 1)
+            follow(text, defs, env, t, depth + 1, whole)
         }
     }
 }

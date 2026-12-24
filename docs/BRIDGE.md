@@ -72,6 +72,54 @@ tdl verify
 For work on the bridge itself: `scripts/bridge-smoke.sh` creates three operators in an empty component, repeats a request and loses a reply. `scripts/windows-conformance.py` runs a longer check with about ten manual actions and writes `conformance-report.json`;
 `--visual --project examples/audio-visual` sends a small audio-like visual.
 
+**Components, checked as a whole.** Open a new, empty TouchDesigner project with the bridge, then on the computer with `tdl`, in the tdc repository:
+
+```sh
+scripts/windows-conformance.py --components http://192.168.1.100:9876/mcp
+```
+
+It works in `/project1/tdl_conformance`, a component of its own, and tells you when to paste a few lines into the Textport and what to look at. Enter
+means done, `skip` leaves a step out and never counts as passed. The first four steps need nobody.
+
+| Step | What it proves |
+|---|---|
+| 2 | A Geometry COMP inside a component is created and rendered. The brightness of the picture is calculated and measured |
+| 3 | 4, then 8 hardware instances: one changed parameter each, same operators, the picture has the expected brightness |
+| 4 | Snapshot, import, an empty plan at O0 and O1, one edit of the imported program |
+| 5 | A stroke drawn on the panel by mouse, measured, still there after a change of the program |
+| 6 | Two components from a `.tox`, then a new version of the file: values set by hand stay. You save two files and copy them over |
+| 7 | A control, a page and an operator made by hand stay; the program cannot remove them without a yes |
+| 8 | A lost reply is resolved without a second write; the project is saved, closed and opened, and goes on with one change |
+| 9 | You remove the component; nothing is left |
+
+The result is in `conformance-report.json`. If a step fails, that file says why; the copy of the project stays in `.tdl/conformance-DATE`.
+The sections below do the same by hand with the examples, and add what only a person sees.
+
+For scenes and hardware instances: set `url` in `examples/instances/tdl.toml`, then in that directory `tdl send`, `tdl verify out1` (the image `moves`, no errors) and
+`tdl observe out1 --cook --preview look.jpg` (a field of boxes with waves). A second `tdl send` must send nothing. `tdl check src/pixels.tdl` is the same with an image as source.
+
+For panels: the same with `examples/paint`. Then open the viewer of `/project1/paint/easel` and check by hand:
+
+1. Edit off: the place of the mouse with any button pressed turns the scene, and it stays where it was released.
+2. The button in the viewer and the parameter Edit switch each other.
+3. Edit on: a ring follows the mouse exactly and disappears outside of the picture. Set W of `easel` to 1600 and then H to 1000: the picture gets a border, and the ring
+   still follows. `tdl sync release main/easel/@ w` and `h`, then `tdl send`, give the size back.
+4. The left button draws; fast strokes have no gaps; a quick click leaves a dot. Leaving the window with the button down and coming back draws no line across the picture.
+   While the button is down and the mouse rests, the stroke does not grow, and `start` and `stop` of `hand_stroke` are 0.
+5. Erase, soften and Clear work. After `tdl send` with another `:diffr` of `skin` the drawing is still there.
+   Without a hand on the mouse, in the Textport, one line after the other with a moment between them: `g = op('/project1/paint/easel'); g.par.Edit = True`,
+   `g.interactMouse(0.2, 0.3, left=True)`, `g.interactMouse(0.8, 0.6, left=True)`, `g.interactMouse(0.8, 0.6)`. This draws one straight stroke;
+   `op('/project1/paint/easel/hand_stroke')` shows its channels.
+6. With Viewer Active on, the same works in the node viewer. Switching it by hand gives no change in `tdl send --dry-run`.
+
+For components from files: follow `examples/tox/README.md`. Then check in TouchDesigner:
+
+1. `slow` and `fast` stand in `/project1/tox`, both with the parameters `Speed` and `Depth`, and `tdl verify` shows that `both` moves.
+2. Set `Depth` of `slow` by hand and add an operator inside `fast`. `tdl send --dry-run` reports nothing to do.
+3. Change `part/` (for example another start value of `Depth`), save the `.tox` again, learn it and send. `Depth` of `slow` keeps your value, the wires are
+   there, the names are the same, and nothing named `pulse` is left beside them.
+4. An expression elsewhere that reads `op('/project1/tox/slow').par.Depth` still works after step 3.
+
 ## 4. Every day
 
 TouchDesigner starts the bridge with the project. In the project directory:
@@ -100,6 +148,7 @@ Edits made by hand in TouchDesigner:
 | Give a field back to the program | `tdl sync release main/scale1 gain` |
 | Move the value into the source text | `tdl sync write-back main/scale1 gain` |
 | Remove an operator that the program no longer has | `tdl send` names the approval, then `tdl send --approve delete:main/NAME` |
+| A control has the name of a parameter made by hand | `tdl send --approve adopt:ID#Name` takes it over with its value |
 | No answer after `send` or `apply` (exit 5, E720) | `tdl recover`. Never send again first |
 | All operators are gone: deleted by hand, or the project was not saved | `tdl send`; everything is created again |
 | TouchDesigner or the project was reopened | `tdl doctor` shows the new session. Look at the network, then `tdl sync adopt --confirm-session SESSION` |
@@ -142,8 +191,13 @@ The log is `%LOCALAPPDATA%\tdl-bridge\bridge.log`, the request record is `journa
 - **Your work.** Before the first change the bridge checks, in one step on the main thread, that the network is the one the plan was made for:
   same session, same objects, same old values. Operators that you made are not touched. A component is deleted only if it holds nothing
   but what TouchDesigner put there itself.
+- **Files with components.** A `.tox` is kept in memory until a request with your approval for exactly this file loads it. The program manages the parameters and
+  wires of such a component; what is inside is never read or changed. Deleting it, or replacing it by
+  another version, also loses what somebody changed inside; the plan says so. A path in `externaltox` is loaded unchecked and needs its own approval.
 - **No rollback.** When TouchDesigner refuses an operation in the middle, the bridge stops and reports `partial` with the operations
-  that took effect. The confirmed base on Linux stays as it was.
+  that took effect. The confirmed base on Linux stays as it was. Run `tdl send` again: within the same session the next plan goes on with the operators
+  that the stopped request had made, and shows what you changed in the meantime as your edits.
+  Two edits of these new operators cannot be told from an unfinished request, so the program's value wins: a value set back to its default, and a changed flag.
 - **Internal state.** An object that keeps its identity can still lose internal state, for example the memory of a feedback or lag operator.
 - **Scope.** The direct children of the component, and the contents of components that the program made with `(component ...)`. What is
   inside other components is counted and otherwise left alone. A component with an operator of yours in it is not deleted.

@@ -1,0 +1,9 @@
+(module tox)
+; `td/pulseCOMP` is the component in parts/pulse.tox. `tdl schema learn parts/pulse.tox` makes the name known. Both boxes come from the same
+; file; their parameters and wires are the program's, what is inside belongs to the file.
+(defpatch main []
+  (let [level (td/constantCHOP :id "level" :const0name "level" :const0value 1.0)
+        slow (td/pulseCOMP :id "slow" :inputs [level] :Speed 0.5)
+        fast (td/pulseCOMP :id "fast" :inputs [level] :Speed 4.0 :Depth 0.2)
+        both (td/mathCHOP :id "both" :inputs [slow fast] :chopop "mul")]
+    (outputs :both both)))

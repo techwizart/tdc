@@ -71,6 +71,30 @@ name = "protocol"
 path = "../../tests/protocol.rs"
 
 [[test]]
+name = "agree"
+path = "../../tests/agree.rs"
+
+[[test]]
+name = "instances"
+path = "../../tests/instances.rs"
+
+[[test]]
+name = "panel"
+path = "../../tests/panel.rs"
+
+[[test]]
+name = "roundtrip"
+path = "../../tests/roundtrip.rs"
+
+[[test]]
+name = "tox"
+path = "../../tests/tox.rs"
+
+[[test]]
+name = "resolve"
+path = "../../tests/resolve.rs"
+
+[[test]]
 name = "review"
 path = "../../tests/review.rs"
 

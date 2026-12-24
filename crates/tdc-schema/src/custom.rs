@@ -1,4 +1,5 @@
-//! Operator classes that a running TouchDesigner described, such as plugins. They extend the catalog of one project.
+//! Operator classes that a running TouchDesigner described: plugins, and components from `.tox` files. They extend the catalog of one project.
+use crate::resolve::{Contents, Keeps, Proof};
 use crate::schema::{Capability, Catalog, Class, Contract, Evidence, Fact, Menu, Param, Target};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -6,6 +7,8 @@ use std::collections::BTreeMap;
 use tdc_syntax::diag::{Diagnostic, Res};
 
 pub const FORMAT: &str = "tdl.custom/1";
+/// The same with components from files. Written only when there are some, so that earlier versions still read all other lists.
+pub const FORMAT2: &str = "tdl.custom/2";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -14,6 +17,61 @@ pub struct Custom {
     /// Build that described the classes.
     pub build: String,
     pub classes: BTreeMap<String, Learned>,
+    /// Components from files, by the name that a program uses.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub components: BTreeMap<String, Tox>,
+}
+
+/// The public side of a component from a file. What is inside belongs to the file: nothing here describes it, and nobody reads or changes it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tox {
+    /// Relative to the project.
+    pub path: String,
+    /// Of the file whose interface this is.
+    pub sha256: String,
+    /// Build that described it.
+    pub build: String,
+    /// Class of the component in TouchDesigner.
+    pub class: String,
+    /// Families of its connectors, in order. Empty text where the host did not say.
+    pub inputs: Vec<String>,
+    pub outputs: Vec<String>,
+    /// Its custom parameters. The others are those of `class`.
+    pub interface: Learned,
+}
+
+/// What `Target` keeps about a component from a file.
+#[derive(Clone, Debug)]
+pub(crate) struct Sourced {
+    pub tox: Tox,
+    pub keeps: Keeps,
+}
+
+impl Tox {
+    /// What a person approves before the file may run in TouchDesigner.
+    pub fn approval(path: &str, sha256: &str) -> String {
+        format!("load:{path}#{sha256}")
+    }
+
+    /// Text of the field that says which file an operator comes from.
+    pub fn field(&self) -> String {
+        serde_json::json!({"base": self.class, "path": self.path, "sha256": self.sha256}).to_string()
+    }
+
+    /// Path and hash from such a text.
+    pub fn read(field: &str) -> Option<(String, String)> {
+        let v: Value = serde_json::from_str(field).ok()?;
+        Some((v["path"].as_str()?.into(), v["sha256"].as_str()?.into()))
+    }
+}
+
+/// Name of the class for a file, such as `pulseCOMP` for `parts/pulse.tox`.
+pub fn class_name(path: &str) -> String {
+    let stem = path.rsplit('/').next().unwrap_or(path).rsplit_once('.').map_or(path, |x| x.0);
+    let clean: String = stem.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+    let lead = if clean.starts_with(|c: char| c.is_ascii_alphabetic()) { "" } else { "x" };
+    format!("{lead}{clean}COMP")
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -45,11 +103,28 @@ pub struct Told {
     pub range: Option<[Value; 2]>,
 }
 
+/// Whether a project with this catalog can open what was learned from the same build. The rest waits to be learned again. `t` may hold an
+/// earlier version of the list.
+pub fn check(c: &Custom, t: &Target) -> Res<()> {
+    let build = &t.catalog.build;
+    let mut c = c.clone();
+    c.components.retain(|_, x| x.build == *build);
+    if c.build != *build {
+        (c.build, c.classes) = (build.clone(), BTreeMap::new());
+    }
+    let (mut catalog, mut adapters) = t.clone().into_parts();
+    for n in c.components.keys().chain(c.classes.keys()) {
+        catalog.classes.remove(n);
+        adapters.classes.remove(n);
+    }
+    c.extend(Target::new(catalog, adapters)?).map(|_| ())
+}
+
 impl Custom {
     pub fn parse(text: &str) -> Res<Custom> {
         let c: Custom =
             serde_json::from_str(text).map_err(|e| Diagnostic::error("E401", format!("invalid list of custom operators: {e}")))?;
-        if c.format != FORMAT {
+        if c.format != FORMAT && c.format != FORMAT2 {
             return Err(Diagnostic::error("E401", format!("unsupported format `{}` of custom operators", c.format)));
         }
         Ok(c)
@@ -63,6 +138,44 @@ impl Custom {
             return Err(Diagnostic::error("E401", m).fix("run `tdl schema learn` again", None));
         }
         let source = format!("TouchDesigner {}", self.build);
+        let mut tox = BTreeMap::new();
+        for (name, x) in &self.components {
+            let bad = |m: String| Err(Diagnostic::error("E401", format!("component {name} from {}: {m}", x.path)));
+            if x.build != catalog.build {
+                return Err(Diagnostic::error(
+                    "E401",
+                    format!("{} was learned from build {}, the catalog describes {}", x.path, x.build, catalog.build),
+                )
+                .fix(format!("run `tdl schema learn {}` again", x.path), None));
+            }
+            if catalog.classes.contains_key(name) || self.classes.contains_key(name) || !name.ends_with("COMP") {
+                return bad("its name is taken by an operator, or does not end with COMP; learn it with another `--as NAME`".into());
+            }
+            let Some(base) = catalog.classes.get(&x.class).filter(|c| c.family == "COMP") else {
+                return bad(format!("{} is no component class of the catalog", x.class));
+            };
+            if let Some(p) = x.interface.params.values().find(|p| !known(&catalog, &p.ty)) {
+                return bad(format!("it has a parameter of unknown type {}", p.ty));
+            }
+            let source = format!("{} in TouchDesigner {}", x.path, x.build);
+            let mut class = x.interface.class(&source);
+            // Everything that the class has, and what the file adds.
+            let mut params = base.params.clone();
+            params.extend(class.params.iter().map(|(k, v)| (k.clone(), v.clone())));
+            (class.parent, class.file, class.params, class.groups) = (x.class.clone(), "tox".into(), params, base.groups.clone());
+            catalog.classes.insert(name.clone(), class);
+            adapters.classes.insert(name.clone(), x.interface.contract(&source));
+            let keeps = Keeps {
+                classes: vec![name.clone()],
+                contents: Contents::Own,
+                draws: vec![],
+                drawn_by: vec![],
+                brings: None,
+                evidence: Proof::Confirmed,
+                source: format!("what is inside belongs to the file {}", x.path),
+            };
+            tox.insert(name.clone(), Sourced { tox: x.clone(), keeps });
+        }
         for (name, k) in &self.classes {
             if !name.ends_with(&k.family) || k.family.is_empty() {
                 return Err(Diagnostic::error("E401", format!("custom operator {name} does not belong to family `{}`", k.family)));
@@ -74,25 +187,9 @@ impl Custom {
                 return Err(Diagnostic::error("E401", format!("custom operator {name} has a parameter of unknown type {}", p.ty)));
             }
             catalog.classes.insert(name.clone(), k.class(&source));
-            let small = |n: u32| u8::try_from(n).ok();
-            let contract = Contract {
-                capability: Capability::StructuralRules,
-                evidence: source.clone(),
-                min_inputs: small(k.min_inputs).unwrap_or(0),
-                max_inputs: small(k.max_inputs),
-                input_family: None,
-                outputs: small(k.outputs).unwrap_or(1),
-                effects: vec![],
-                // Nothing tells whether a plugin remembers something, so a change of it needs an approval like that of any unknown operator.
-                stateful: true,
-                delayed_params: vec![],
-                units: BTreeMap::new(),
-                state_safe_params: vec![],
-                model: None,
-            };
-            adapters.classes.entry(name.clone()).or_insert(contract);
+            adapters.classes.entry(name.clone()).or_insert_with(|| k.contract(&source));
         }
-        Target::new(catalog, adapters)
+        Ok(Target::new(catalog, adapters)?.with_tox(tox))
     }
 }
 
@@ -101,6 +198,25 @@ fn known(c: &Catalog, ty: &str) -> bool {
 }
 
 impl Learned {
+    fn contract(&self, source: &str) -> Contract {
+        let small = |n: u32| u8::try_from(n).ok();
+        Contract {
+            capability: Capability::StructuralRules,
+            evidence: source.into(),
+            min_inputs: small(self.min_inputs).unwrap_or(0),
+            max_inputs: small(self.max_inputs),
+            input_family: None,
+            outputs: small(self.outputs).unwrap_or(1),
+            effects: vec![],
+            // Nothing tells whether a plugin remembers something, so a change of it needs an approval like that of any unknown operator.
+            stateful: true,
+            delayed_params: vec![],
+            units: BTreeMap::new(),
+            state_safe_params: vec![],
+            model: None,
+        }
+    }
+
     fn class(&self, source: &str) -> Class {
         let fact =
             |v: &Value| Some(Fact { value: v.clone(), evidence: Evidence::Observed, source: source.into() }).filter(|f| !f.value.is_null());

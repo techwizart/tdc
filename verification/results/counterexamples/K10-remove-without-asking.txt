@@ -1,0 +1,28 @@
+negative control K10-remove-without-asking: own.rs: '(Fate::Remove, f.moved || f.used)' -> '(Fate::Remove, f.used)'
+
+assertion failed: what != Fate::Remove && what != Fate::Reset
+
+/// Test generated for harness `k10_own::k10_nothing_of_a_person_is_lost_without_a_yes` 
+///
+/// Check for `assertion`: "assertion failed: what != Fate::Remove && what != Fate::Reset"
+
+#[test]
+fn kani_concrete_playback_k10_nothing_of_a_person_is_lost_without_a_yes_3470261183382194725() {
+    let concrete_vals: Vec<Vec<u8>> = vec![
+        // 0
+        vec![0],
+        // 1
+        vec![1],
+        // 0
+        vec![0],
+        // 1
+        vec![1],
+        // 0
+        vec![0],
+        // 1
+        vec![1],
+        // 0
+        vec![0],
+    ];
+    kani::concrete_playback_run(concrete_vals, k10_nothing_of_a_person_is_lost_without_a_yes);
+}

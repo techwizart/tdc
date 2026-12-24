@@ -4,7 +4,7 @@
 //! bound only by a binder with the same marks; otherwise it refers to the top level of the module
 //! that defines the macro. Macros are defined at module top level only.
 use crate::diag::{Diagnostic, Res, Span};
-use crate::syntax::{Cst, Mark, Name, Node, Origin, Syn};
+use crate::syntax::{ComponentForm, Cst, Mark, Name, Node, Origin, Syn};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
@@ -422,6 +422,33 @@ impl Expander<'_> {
         Ok(f.with(Node::List(v)))
     }
 
+    /// Expands name/value pairs. Returns them with the names that the body sees.
+    fn bindings(&mut self, s: &Syn, head: &str, env: &Env, depth: usize) -> Res<(Syn, Env)> {
+        // `(name value)` in binder position groups a pair, so macros can repeat bindings.
+        let mut flat = vec![];
+        for b in s.vector().expect("the caller passes a vector") {
+            match b.list() {
+                Some(pair) if flat.len() % 2 == 0 && pair.len() == 2 => flat.extend(pair.iter().cloned()),
+                _ => flat.push(b.clone()),
+            }
+        }
+        if flat.len() % 2 != 0 {
+            return Err(s.error("E103", "bindings are name/value pairs"));
+        }
+        let mut inner = env.clone();
+        if head == "rec" {
+            inner.extend(binders(&flat.iter().step_by(2).cloned().collect::<Vec<_>>()).cloned());
+        }
+        let mut v = vec![];
+        for b in flat.chunks(2) {
+            let scope = if head == "iterate" { env } else { &inner };
+            let e = self.expr(&b[1], &scope.clone(), depth)?;
+            v.extend([b[0].clone(), e]);
+            inner.extend(binders(&b[..1]).cloned());
+        }
+        Ok((s.with(Node::Vector(v)), inner))
+    }
+
     fn expr(&mut self, s: &Syn, env: &Env, depth: usize) -> Res<Syn> {
         self.count(s)?;
         let items = match &s.node {
@@ -458,35 +485,29 @@ impl Expander<'_> {
                 }
                 self.expr(&acc, env, depth)
             }
-            "component" if items.len() == 2 => self.children(s, 1, env, depth),
-            "let" | "rec" | "iterate" | "component" => {
-                let Some(bs) = items.get(1).and_then(Syn::vector) else {
+            "component" => {
+                let f = ComponentForm::read(s)?;
+                let (controls, mut inner) = match f.controls {
+                    Some(v) => self.bindings(v, "component", env, depth).map(|(v, inner)| (Some(v), inner))?,
+                    None => (None, env.clone()),
+                };
+                inner.extend(f.option("as").and_then(Syn::sym).cloned());
+                let mut out = vec![items[0].clone()];
+                for (k, at, v) in &f.options {
+                    out.push((*at).clone());
+                    // These two are a class and a new name, not values.
+                    out.push(if matches!(*k, "class" | "as") { (*v).clone() } else { self.expr(v, &inner, depth)? });
+                }
+                out.extend(controls);
+                out.push(self.expr(f.body, &inner, depth)?);
+                Ok(s.with(Node::List(out)))
+            }
+            "let" | "rec" | "iterate" => {
+                let Some(bs) = items.get(1).filter(|b| b.vector().is_some()) else {
                     return Err(s.error("E103", format!("`{}` needs a binding vector", h.text)));
                 };
-                // `(name value)` in binder position groups a pair, so macros can repeat bindings.
-                let mut flat = vec![];
-                for b in bs {
-                    match b.list() {
-                        Some(pair) if flat.len() % 2 == 0 && pair.len() == 2 => flat.extend(pair.iter().cloned()),
-                        _ => flat.push(b.clone()),
-                    }
-                }
-                let bs = &flat;
-                if bs.len() % 2 != 0 {
-                    return Err(items[1].error("E103", "bindings are name/value pairs"));
-                }
-                let mut inner = env.clone();
-                if h.text == "rec" {
-                    inner.extend(binders(&bs.iter().step_by(2).cloned().collect::<Vec<_>>()).cloned());
-                }
-                let mut v = vec![];
-                for b in bs.chunks(2) {
-                    let scope = if h.text == "iterate" { env } else { &inner };
-                    let e = self.expr(&b[1], &scope.clone(), depth)?;
-                    v.extend([b[0].clone(), e]);
-                    inner.extend(binders(&b[..1]).cloned());
-                }
-                let mut out = vec![items[0].clone(), items[1].with(Node::Vector(v))];
+                let (bs, inner) = self.bindings(bs, &h.text, env, depth)?;
+                let mut out = vec![items[0].clone(), bs];
                 for x in &items[2..] {
                     out.push(self.expr(x, &inner, depth)?);
                 }

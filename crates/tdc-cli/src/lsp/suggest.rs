@@ -1,7 +1,8 @@
 //! What an editor shows at one place of a program: suggestions, help, arguments and definitions.
-use super::tree::{Def, Item, Local, Shape, chain, defs, keys, locals, settle};
-use super::words::{RESERVED, WORDS, Word, keywords, word};
-use crate::schema::{Catalog, Class, Evidence, ParKind, Param};
+use super::tree::{Def, Item, Local, Shape, chain, component, defs, keys, locals, option, settle};
+use super::words::{COMPONENT, Keywords, RESERVED, WORDS, Word, keywords, word};
+use crate::resolve::{Contents, Fit, Flag, Proof, any_of};
+use crate::schema::{Class, Evidence, ParKind, Param, Target};
 use crate::types::FAMILIES;
 use std::ops::Range;
 
@@ -17,7 +18,7 @@ pub struct Import {
 pub struct World<'a> {
     pub text: &'a str,
     pub items: &'a [Item],
-    pub catalog: &'a Catalog,
+    pub target: &'a Target,
     /// Operators in the live component that the program does not own: name and class.
     pub foreign: &'a [(String, String)],
     pub modules: Vec<String>,
@@ -67,14 +68,18 @@ fn kind_name(k: &ParKind) -> String {
         ParKind::Str => "text".into(),
         ParKind::Menu | ParKind::OpenMenu => "menu".into(),
         ParKind::Pulse => "pulse".into(),
-        ParKind::Ref(x) => format!("(ref {x})"),
+        ParKind::Ref(x) => format!("(ref {})", any_of(x)),
         ParKind::Unknown => "unknown".into(),
     }
 }
 
-fn param_help(class: &str, name: &str, p: &Param, c: &Catalog) -> String {
+fn flag_help(f: &Flag) -> String {
+    format!("**:{}** flag\n\n{}\n\n{}", f.name, f.about, f.source)
+}
+
+fn param_help(class: &str, name: &str, p: &Param, t: &Target) -> String {
     let label = p.label.as_ref().map_or(String::new(), |l| format!(" ({l})"));
-    let mut s = format!("**:{name}**{label} of `{class}`: {}\n\nPage {}", kind_name(&c.kind(p)), p.page);
+    let mut s = format!("**:{name}**{label} of `{class}`: {}\n\nPage {}", kind_name(&t.kind(class, name)), p.page);
     if let Some(m) = &p.menu {
         s += &format!("\n\nMenu: {}", m.values.iter().map(|v| format!("`\"{v}\"`")).collect::<Vec<_>>().join(" "));
     }
@@ -84,7 +89,33 @@ fn param_help(class: &str, name: &str, p: &Param, c: &Catalog) -> String {
             s += &format!("\n\n{what}: `{}` ({how})", f.value);
         }
     }
-    p.conflicts.iter().for_each(|x| s += &format!("\n\nNote: {x}"));
+    if t.several(class, name) {
+        s += "\n\nTakes several operators, `[(ref a) (ref b)]`, or a pattern of names, `\"geo* ^geo7\"`";
+    }
+    for r in t.settings(class, name) {
+        let mode = r.when.as_ref().map(|w| (&w.param, w.is.iter().map(|v| format!("`{v}`")).collect::<Vec<_>>().join(" or ")));
+        if let (Some(a), Some(b), false) = (r.min, r.max, r.runtime) {
+            let only = mode.as_ref().map_or(String::new(), |(p, is)| format!(" while `:{p}` is {is}"));
+            s += &format!("\n\nFrom {a} to {b}{only}");
+        }
+        if let Some(o) = &r.not_above {
+            s += &format!("\n\nNot greater than `:{o}`");
+        }
+        if let Some(o) = r.needs.first() {
+            let v = r.value.iter().map(|v| format!("`{v}`")).collect::<Vec<_>>().join(" or ");
+            s += &format!("\n\n{v} needs `:{o}`");
+        }
+        if let Some((p, is)) = mode.filter(|_| !r.ranged()) {
+            s += &format!("\n\nCounts only while `:{p}` is {is}");
+        }
+    }
+    // Differences that are settled are no news for the reader.
+    for f in t.findings_of(class, name, p).iter().filter(|f| f.resolution == "unresolved") {
+        s += &format!("\n\nNote: {}; {}", f.conflict, f.why);
+    }
+    if RESERVED.iter().any(|r| r.0.strip_prefix(':') == Some(name)) {
+        s += &format!("\n\nWritten `:pars {{:{name} ...}}`, because `:{name}` is a word of the language");
+    }
     s
 }
 
@@ -147,8 +178,45 @@ impl<'a> World<'a> {
 
     /// Class of the operator form, if the form makes an operator.
     fn class_of(&self, f: &Item) -> Option<(&'a str, &'a Class)> {
-        let (k, v) = self.catalog.classes.get_key_value(f.head(self.text)?.strip_prefix("td/")?)?;
+        let (k, v) = self.target.catalog.classes.get_key_value(f.head(self.text)?.strip_prefix("td/")?)?;
         Some((k, v))
+    }
+
+    /// Class of the component that a `component` form makes.
+    fn component_class(&self, f: &Item) -> Option<(&'a str, &'a Class)> {
+        if f.head(self.text) != Some("component") {
+            return None;
+        }
+        let named = option(self.text, f, ":class").map(|c| c.text(self.text));
+        let class = named.or_else(|| self.target.adapters.lowering.get("component").map(|r| r.class.as_str()))?;
+        self.target.catalog.classes.get_key_value(class.strip_prefix("td/").unwrap_or(class)).map(|(k, v)| (k.as_str(), v))
+    }
+
+    /// Class whose parameters a form sets, and the keywords that are not parameters there.
+    fn owner(&self, f: &Item) -> Option<(&'a str, &'a Class, Keywords)> {
+        let operator = self.class_of(f).map(|(n, c)| (n, c, RESERVED));
+        operator.or_else(|| self.component_class(f).map(|(n, c)| (n, c, COMPONENT)))
+    }
+
+    /// The operator whose `:pars` record `p` is.
+    fn pars_of(&self, s: &Spot, p: &Item) -> Option<(&'a str, &'a Class)> {
+        self.record_of(s, p, ":pars")
+    }
+
+    /// The parameter whose list of operators `p` is.
+    fn list_of(&self, s: &Spot, p: &Item) -> Option<(&'a str, &'a String, &'a Param)> {
+        let f = s.around.len().checked_sub(2).and_then(|k| s.around.get(k)).filter(|_| p.shape == Shape::Vector)?;
+        let k = f.items.iter().position(|x| x.start == p.start)?.checked_sub(1)?;
+        let (class, c, _) = self.owner(f)?;
+        let (n, x) = c.params.get_key_value(f.items[k].text(self.text).strip_prefix(':')?)?;
+        self.target.several(class, n).then_some((class, n, x))
+    }
+
+    /// The operator or component that holds the record `p` behind this word.
+    fn record_of(&self, s: &Spot, p: &Item, word: &str) -> Option<(&'a str, &'a Class)> {
+        let f = s.around.len().checked_sub(2).and_then(|k| s.around.get(k)).filter(|_| p.shape == Shape::Record)?;
+        let k = f.items.iter().position(|x| x.start == p.start)?.checked_sub(1)?;
+        self.owner(f).filter(|_| f.items[k].text(self.text) == word).map(|o| (o.0, o.1))
     }
 
     fn made(&self) -> Vec<Def<'a>> {
@@ -177,21 +245,31 @@ impl<'a> World<'a> {
         let head = p.head(text).filter(|_| i > 0);
         let class = if i > 0 { self.class_of(p) } else { None };
         // The parameter whose value stands here.
-        let param = class.filter(|_| i.is_multiple_of(2)).and_then(|(c, k)| k.params.get(before(1)?.strip_prefix(':')?).map(|p| (c, p)));
+        let param = class
+            .filter(|_| i.is_multiple_of(2))
+            .or_else(|| self.component_class(p))
+            .and_then(|(c, k)| k.params.get_key_value(before(1)?.strip_prefix(':')?).map(|(n, p)| (c, n, p)))
+            .or_else(|| self.list_of(&s, p));
         let list = if s.word.is_some_and(|w| w.shape == Shape::Str) {
             match (head, param) {
                 (Some("external"), _) if i == 1 => {
                     self.foreign.iter().map(|(n, c)| offer(n, Sort::Value, format!("{c}, in TouchDesigner"), 0)).collect()
                 }
-                (_, Some((_, p))) => self.menu(p, false),
+                (_, Some((_, _, p))) => self.menu(p, false),
                 _ => vec![],
             }
+        } else if let Some((c, _)) = self.record_of(&s, p, ":flags") {
+            if i.is_multiple_of(2) { self.flags(c, p, &s) } else { ["true", "false"].map(|x| offer(x, Sort::Choice, "", 0)).into() }
+        } else if head == Some("component") && before(1) == Some(":initial") {
+            vec![offer(":empty", Sort::Choice, "without what TouchDesigner puts in", 0)]
         } else if typed.starts_with(':') || class.is_some() && i % 2 == 1 {
             self.keywords(&s, p, i, &made, &env)
         } else if i == 0 && p.shape == Shape::List {
             self.heads(&made)
-        } else if let Some((c, x)) = param {
-            self.values(c, x, &made, &env)
+        } else if let Some((c, n, x)) = param {
+            self.values(c, n, x, &made, &env)
+        } else if head == Some("component") && before(1) == Some(":class") {
+            self.components()
         } else if head == Some("use") && i == 1 {
             self.modules.iter().map(|m| offer(m, Sort::Module, "module", 0)).collect()
         } else if self.wants_type(&s, p, i) {
@@ -237,36 +315,80 @@ impl<'a> World<'a> {
         v.extend(inner.map(|w| Offer { doc: word_help(w), ..offer(w.name, Sort::Keyword, w.calls[0], 2) }));
         let class =
             |(n, c): (&String, &Class)| Offer { doc: class_help(n, c), ..offer(format!("td/{n}"), Sort::Class, c.family.clone(), 3) };
-        v.extend(self.catalog.classes.iter().map(class));
+        v.extend(self.target.catalog.classes.iter().map(class));
         v
+    }
+
+    /// Switches that a class has, except those that stand in the record already.
+    fn flags(&self, class: &str, p: &Item, s: &Spot) -> Vec<Offer> {
+        let used = |k: &str| p.items.iter().any(|x| s.word.is_none_or(|w| w.start != x.start) && x.text(self.text) == k);
+        let one = |f: &Flag| {
+            let label = format!(":{}", f.name);
+            let fit = self.target.has_flag(class, f);
+            let doc = flag_help(f);
+            (fit != Fit::No && !used(&label))
+                .then(|| Offer { doc, ..offer(label, Sort::Property, "flag", if fit == Fit::Yes { 0 } else { 2 }) })
+        };
+        self.target.flags().iter().filter_map(one).collect()
+    }
+
+    /// Classes that a program can fill, those that the help confirms first.
+    fn components(&self) -> Vec<Offer> {
+        let comps = self.target.catalog.classes.iter().filter(|c| c.1.family == "COMP");
+        let one = |(n, c): (&String, &Class)| {
+            let rank = match self.target.contents(n) {
+                Some(k) if k.contents == Contents::Own => return None,
+                Some(k) if k.evidence == Proof::Confirmed => 0,
+                Some(_) => 1,
+                None => 2,
+            };
+            Some(Offer { doc: class_help(n, c), ..offer(n, Sort::Class, "COMP", rank) })
+        };
+        comps.filter_map(one).collect()
     }
 
     fn keywords(&self, s: &Spot, p: &'a Item, i: usize, made: &[Def<'a>], env: &[Local<'a>]) -> Vec<Offer> {
         let text = self.text;
-        if let Some((name, c)) = self.class_of(p).filter(|_| i > 0) {
+        if let Some((name, c, words)) = self.owner(p).filter(|_| i > 0) {
             let used: Vec<&str> = p.items.iter().filter(|x| s.word.is_none_or(|w| w.start != x.start)).map(|x| x.text(text)).collect();
             let free = |k: &str| !used.contains(&k);
-            let mut v: Vec<Offer> = RESERVED
+            let mut v: Vec<Offer> = words
                 .iter()
                 .filter(|(k, _)| free(k))
                 .map(|(k, d)| Offer {
                     doc: d.to_string(),
-                    ..offer(*k, Sort::Keyword, "operator", if matches!(*k, ":id" | ":inputs") { 0 } else { 2 })
+                    ..offer(*k, Sort::Keyword, "operator", if matches!(*k, ":id" | ":inputs" | ":class") { 0 } else { 2 })
                 })
                 .collect();
             for (n, x) in &c.params {
                 let label = format!(":{n}");
-                if free(&label) {
+                if RESERVED.iter().chain(words).any(|r| r.0 == label) {
+                    if free(":pars") {
+                        v.push(Offer {
+                            doc: param_help(name, n, x, self.target),
+                            snippet: Some(format!(":pars {{:{n} $0}}")),
+                            ..offer(format!(":pars {{:{n} ...}}"), Sort::Property, kind_name(&self.target.kind(name, n)), 1)
+                        });
+                    }
+                } else if free(&label) {
                     let rank = if x.page == "Common" { 3 } else { 1 };
                     v.push(Offer {
-                        doc: param_help(name, n, x, self.catalog),
-                        ..offer(label, Sort::Property, kind_name(&self.catalog.kind(x)), rank)
+                        doc: param_help(name, n, x, self.target),
+                        ..offer(label, Sort::Property, kind_name(&self.target.kind(name, n)), rank)
                     });
                 }
             }
             return v;
         }
         let property = |k: &str, d: &str| offer(k, Sort::Property, d, 0);
+        if let Some((name, c)) = self.pars_of(s, p) {
+            let one = |(n, x): (&String, &Param)| {
+                let own = RESERVED.iter().any(|r| r.0.strip_prefix(':') == Some(n));
+                let o = offer(format!(":{n}"), Sort::Property, kind_name(&self.target.kind(name, n)), if own { 0 } else { 1 });
+                Offer { doc: param_help(name, n, x, self.target), ..o }
+            };
+            return c.params.iter().map(one).collect();
+        }
         match p.head(text) {
             Some("get") => {
                 let env = &mut env.to_vec();
@@ -278,8 +400,8 @@ impl<'a> World<'a> {
                     p.items.get(1).filter(|r| r.head(text) == Some("ref")).and_then(|r| self.end(made, env, r.items.get(1)?.text(text)));
                 let found = target.and_then(|t| self.class_of(t));
                 let one = |(n, x): (&String, &Param), c: &str| Offer {
-                    doc: param_help(c, n, x, self.catalog),
-                    ..property(&format!(":{n}"), &kind_name(&self.catalog.kind(x)))
+                    doc: param_help(c, n, x, self.target),
+                    ..property(&format!(":{n}"), &kind_name(&self.target.kind(c, n)))
                 };
                 found.map_or(vec![], |(c, k)| k.params.iter().map(|x| one(x, c)).collect())
             }
@@ -309,20 +431,32 @@ impl<'a> World<'a> {
         v
     }
 
-    fn family(&self, class: &str) -> &'a str {
-        self.catalog.classes.get(class).map_or("", |c| c.family.as_str())
+    /// Class of the component that a name stands for.
+    fn home(&self, made: &[Def<'a>], env: &[Local<'a>], name: &str) -> Option<&'a str> {
+        let i = env.iter().rposition(|l| l.name == name)?;
+        let f = component(self.text, made, &mut env[..i].to_vec(), env[i].form?)?;
+        self.component_class(f).map(|c| c.0)
     }
 
-    fn values(&self, class: &str, p: &Param, made: &[Def<'a>], env: &[Local<'a>]) -> Vec<Offer> {
+    fn family(&self, class: &str) -> &'a str {
+        self.target.catalog.classes.get(class).map_or("", |c| c.family.as_str())
+    }
+
+    fn values(&self, class: &str, name: &str, p: &Param, made: &[Def<'a>], env: &[Local<'a>]) -> Vec<Offer> {
         let mut v = self.menu(p, true);
-        let kind = self.catalog.kind(p);
+        let kind = self.target.kind(class, name);
         let ops = self.operators(made, env);
         match &kind {
             ParKind::Bool => v.extend(["true", "false"].map(|x| offer(x, Sort::Choice, "", 0))),
-            ParKind::Ref(want) => {
+            ParKind::Ref(_) => {
                 for (n, c) in &ops {
-                    if c.is_none_or(|c| self.catalog.is_a(c, want)) {
-                        v.push(offer(format!("(ref {n})"), Sort::Variable, c.unwrap_or("not known"), if c.is_some() { 0 } else { 2 }));
+                    let home = self.home(made, env, n);
+                    // A component may stand for itself or for the operator that it gives.
+                    let whole = home.filter(|h| self.target.fit(class, name, h) == Fit::Yes);
+                    let c = whole.or(*c).or(home);
+                    let fit = c.map_or(Fit::Open, |c| self.target.fit(class, name, c));
+                    if fit != Fit::No {
+                        v.push(offer(format!("(ref {n})"), Sort::Variable, c.unwrap_or("not known"), if fit == Fit::Yes { 0 } else { 2 }));
                     }
                 }
             }
@@ -403,19 +537,30 @@ impl<'a> World<'a> {
         let t = x.text(self.text);
         let made = self.made();
         let help = if let Some(n) = t.strip_prefix("td/") {
-            class_help(n, self.catalog.classes.get(n)?)
+            class_help(n, self.target.catalog.classes.get(n)?)
         } else if let Some(k) = t.strip_prefix(':') {
             let p = s.parent()?;
-            match self.class_of(p) {
-                Some((c, class)) => match class.params.get(k) {
-                    Some(x) => param_help(c, k, x, self.catalog),
-                    None => RESERVED.iter().find(|r| r.0 == t)?.1.into(),
+            if self.record_of(&s, p, ":flags").is_some() {
+                return Some((x.span(), flag_help(self.target.flags().iter().find(|f| f.name == k)?)));
+            }
+            match self.owner(p) {
+                Some((c, class, words)) => match class.params.get(k) {
+                    Some(x) if !words.iter().any(|r| r.0 == t) => param_help(c, k, x, self.target),
+                    x => {
+                        let own = words.iter().find(|r| r.0 == t)?.1;
+                        let also =
+                            x.map_or(String::new(), |_| format!("\n\nThe parameter `{k}` of `{c}` is written `:pars {{:{k} ...}}`."));
+                        format!("{own}{also}")
+                    }
                 },
                 None => word_help(word(p.head(self.text)?)?),
             }
         } else if let Some(l) = locals(self.text, &s.around, self.text.len()).iter().rfind(|l| l.name == t) {
             let end = self.end(&made, &locals(self.text, &s.around, self.text.len()), t);
-            let what = end.and_then(|e| e.head(self.text)).map_or(String::new(), |h| format!("\n\nMakes `{h}`"));
+            let mut what = end.and_then(|e| e.head(self.text)).map_or(String::new(), |h| format!("\n\nMakes `{h}`"));
+            if let Some(c) = self.home(&made, &locals(self.text, &s.around, self.text.len()), t) {
+                what += &format!("\n\nIn a component of the class `{c}`");
+            }
             let first = l.form.map_or("argument", |f| f.text(self.text).lines().next().unwrap_or_default());
             format!("```tdl\n{t}  {first}\n```{what}")
         } else if let Some(d) = made.iter().find(|d| d.name == t) {

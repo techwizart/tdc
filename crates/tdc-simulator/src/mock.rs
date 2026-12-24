@@ -291,7 +291,7 @@ impl Host {
                         if path != self.state.snapshot.root {
                             return tool(json!({"error": format!("COMP not found: {path}")}));
                         }
-                        let doc = tdc_backend::tdxn::document(&self.state.snapshot, "tdl-simulated-host");
+                        let doc = tdc_backend::tdxn::export(&self.state.snapshot, "tdl-simulated-host", Some(&self.target));
                         doc.map_or_else(
                             |e| ok(json!({"content": [{"type": "text", "text": e.to_string()}], "isError": true})),
                             |d| tool(json!({"tdn": d})),

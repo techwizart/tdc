@@ -8,7 +8,10 @@
     "apply": "tdl_apply",
     "status": "tdl_status",
     "observe": "tdl_observe",
+    "ownership": "tdl_ownership",
     "layout": "tdl_layout",
-    "classes": "tdl_classes"
+    "classes": "tdl_classes",
+    "asset": "tdl_asset",
+    "component": "tdl_component"
   }
 }

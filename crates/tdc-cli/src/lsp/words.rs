@@ -27,8 +27,8 @@ pub const WORDS: &[Word] = &[
     w("clone", &["\"key\" value"], "Copies a value with state on purpose."),
     w(
         "component",
-        &["value", "[name (slider start min max) ...] value"],
-        "Puts all operators of the value into a component of its own, named by its `let` name. Controls in brackets become custom parameters.",
+        &["value", "[name (slider start min max) ...] value", ":class CLASS :initial :empty :flags {} :parameter 1.0 [controls] value"],
+        "Puts all operators of the value into a component of its own, named by its `let` name. Controls in brackets become custom parameters. `:class` chooses another class of component, whose parameters are written like those of an operator. A wire takes what the value gives; `(ref name)` means the component where a component fits.",
     ),
     w("slider", &["start min max :clamp true"], "Control of a component: a number that a person moves. Whole numbers make steps."),
     w("toggle", &["true"], "Control of a component: on or off."),
@@ -144,13 +144,31 @@ pub const WORDS: &[Word] = &[
     w("assert", &["condition \"message\" value"], "Stops the build with the message unless the condition holds."),
 ];
 
+/// Keywords with their help.
+pub type Keywords = &'static [(&'static str, &'static str)];
+
 /// Keywords of operators that are not parameters.
-pub const RESERVED: &[(&str, &str)] = &[
+pub const RESERVED: Keywords = &[
     (":id", "Name of the operator. It keeps its identity when the program around it changes."),
     (":inputs", "Wires, in order: [a b]."),
     (":pars", "Parameters whose names are reserved words: {:id \"1\"}."),
+    (":flags", "Switches of the operator: {:render true :display true}. One that is not named stays as it is."),
     (":after", "Operators that have to be done first."),
     (":resource", "A device or file that only one operator may use."),
+];
+
+/// Keywords of components that are not parameters.
+pub const COMPONENT: Keywords = &[
+    (":class", "Class of the component, such as one for 3D objects or for panels. Without it: a plain one."),
+    (":id", "Name of the component, instead of its `let` name."),
+    (":as", "A name for the component itself, for use in its body: `:as self`, then `(param (ref self) :tx)`."),
+    (":pars", "Parameters whose names are words of the language: {:id \"1\"}."),
+    (":flags", "Switches of the component: {:render true :allow-cooking false}. One that is not named stays as it is."),
+    (
+        ":inputs",
+        "Connectors in this order, for everything named, also if only code in the component reads it: [clock beat]. Rarely needed.",
+    ),
+    (":initial", "`:initial :empty` removes what TouchDesigner itself puts into a new component, such as a first shape."),
 ];
 
 pub fn word(name: &str) -> Option<&'static Word> {

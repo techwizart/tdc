@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_backend::snapshot::{Object, Snapshot};
-use tdc_ir::graph::{Content, Driver, Fields, Graph, Node, Place, Wire};
+use tdc_ir::graph::{Content, Driver, EXTERNAL, Fields, Graph, Node, Place, Wire, container, folder_of, relative, resolve};
 use tdc_ir::kernel::merge::{FieldFacts, Resolution, resolve_field};
 use tdc_ir::kernel::share::ambiguous_edit;
 use tdc_optimizer::{OptLevel, Options};
@@ -67,21 +67,72 @@ impl Overrides {
                 set_field(n, k, &o.value);
             }
         }
+        // A component that got another name takes everything in it along.
+        let mut new: BTreeMap<String, String> = BTreeMap::new();
+        let mut order: Vec<usize> = (0..g.nodes.len()).collect();
+        order.sort_by_key(|i| g.nodes[*i].id.matches("/@").count());
+        for i in order {
+            let n = &mut g.nodes[i];
+            if let Some(home) = container(&n.id).and_then(|c| new.get(c)) {
+                n.name = format!("{home}/{}", leaf(&n.name));
+            }
+            new.insert(n.id.clone(), n.name.clone());
+        }
         // Generated expressions print operator names, so a renamed source is printed again.
-        let new: BTreeMap<String, String> = g.nodes.iter().map(|n| (n.id.clone(), n.name.clone())).collect();
-        for d in g.nodes.iter_mut().flat_map(|n| n.params.values_mut()) {
-            if let Driver::Expression { expr, reads, .. } = d {
-                for r in reads.iter() {
-                    if let (Some(a), Some(b)) = (old.get(r), new.get(r))
-                        && a != b
-                    {
-                        *expr = expr.replace(&format!("op('{a}')"), &format!("op('{b}')"));
+        if old.iter().any(|(id, a)| new.get(id).is_some_and(|b| a != b)) {
+            for n in &mut g.nodes {
+                let (from, to) = (old[&n.id].as_str(), n.name.as_str());
+                for d in n.params.values_mut() {
+                    if let Driver::Expression { expr, reads, .. } = d {
+                        let at = |x: &str| reads.iter().find(|r| old.get(*r).is_some_and(|a| a == x)).and_then(|r| new.get(r)).cloned();
+                        *expr = readdress(expr, from, to, &at);
                     }
                 }
             }
         }
         g
     }
+}
+
+fn leaf(name: &str) -> &str {
+    name.rsplit('/').next().unwrap_or(name)
+}
+
+/// Prints the operators that code names by `op('NAME')` again, for an operator that was called `from` and is called `to` now. `new` gives the
+/// present name of an operator by its earlier one.
+fn readdress(code: &str, from: &str, to: &str, new: &dyn Fn(&str) -> Option<String>) -> String {
+    const CALL: &str = "op('";
+    let (mut out, mut rest) = (String::new(), code);
+    while let Some((before, after)) = rest.split_once(CALL) {
+        let (name, tail) = after.split_at(after.find('\'').unwrap_or(after.len()));
+        out.push_str(before);
+        out.push_str(CALL);
+        match new(&resolve(from, name)) {
+            Some(n) => out.push_str(&relative(to, &n)),
+            None => out.push_str(name),
+        }
+        rest = tail;
+    }
+    out + rest
+}
+
+/// The program with the connectors of its components where they are already: as in the program that was sent last, else as in the network.
+/// Every plan starts from it, so that a new reader changes no wire that others use.
+pub fn steady(author: &Graph, before: Option<&Graph>, live: &Snapshot) -> Graph {
+    let mut g = author.clone();
+    g.keep_connectors(&|n| {
+        let key = n.params.keys().next()?;
+        if let Some(b) = before.and_then(|b| b.node(&n.id)) {
+            return match b.params.get(key)? {
+                Driver::Constant { value } => value.as_f64(),
+                _ => None,
+            };
+        }
+        let o = live.by_id(&n.id)?;
+        // A setting that a host does not list holds its default, the first place.
+        o.params.get(key).map_or(Some(0.0), |v| v["value"].as_f64())
+    });
+    g
 }
 
 /// Whole input list as one value, used when slot counts differ.
@@ -112,6 +163,10 @@ pub struct Known {
     pub name: String,
     pub class: String,
     pub handle: Option<String>,
+    /// Switches at the read-back, also those that the program does not manage. A program that names one later can tell then whether a
+    /// person moved it in between.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub flags: BTreeMap<String, bool>,
 }
 
 /// Last state that was confirmed by a read-back. Replaced as a whole and never edited.
@@ -134,6 +189,44 @@ pub struct Base {
 }
 
 impl Base {
+    /// Earlier versions kept a list or a pattern as one reference to an operator with that strange name. Read again today, the same text has
+    /// another form, which must not look like an edit.
+    fn modern(&self, t: &Target) -> Option<Base> {
+        let ids: BTreeMap<&str, &str> = self.objects.iter().map(|(id, k)| (k.name.as_str(), id.as_str())).collect();
+        let new = |id: &str, key: &str, v: &Value| -> Option<Value> {
+            let text = v["target"].as_str().filter(|_| v["mode"] == "reference")?.strip_prefix(EXTERNAL)?;
+            let class = &self.objects.get(id)?.class;
+            if !t.several(class, key.strip_prefix("par.")?) {
+                return None;
+            }
+            if tdc_schema::resolve::is_pattern(text) {
+                return Some(json!({"mode": "constant", "value": text}));
+            }
+            let one = |w: &str| {
+                let w = w.strip_prefix(&self.root).and_then(|r| r.strip_prefix('/')).unwrap_or(w);
+                ids.get(w).map_or_else(|| format!("{EXTERNAL}{w}"), |i| i.to_string())
+            };
+            let all: Vec<String> = text.split_whitespace().map(one).collect();
+            (all.len() > 1).then(|| json!({"mode": "references", "targets": all}))
+        };
+        let mut b: Option<Base> = None;
+        for (id, f) in &self.confirmed {
+            for (k, v) in f {
+                if let Some(v) = new(id, k, v) {
+                    b.get_or_insert_with(|| self.clone()).confirmed.get_mut(id)?.insert(k.clone(), v);
+                }
+            }
+        }
+        for (id, f) in &self.overrides.fields {
+            for (k, o) in f {
+                if let Some(v) = new(id, k, &o.value) {
+                    b.get_or_insert_with(|| self.clone()).overrides.set(id, k, v, o.pin);
+                }
+            }
+        }
+        b
+    }
+
     pub fn confirm(author: &Graph, overrides: &Overrides, live: &Snapshot, t: &Target) -> Base {
         let ids = live.ids();
         // An operator that carries our tag but is not part of the program stays unknown, so a later program
@@ -158,7 +251,12 @@ impl Base {
                 .collect(),
             objects: managed
                 .iter()
-                .map(|o| (ids[&o.name].clone(), Known { name: o.name.clone(), class: o.class.clone(), handle: o.handle.clone() }))
+                .map(|o| {
+                    (
+                        ids[&o.name].clone(),
+                        Known { name: o.name.clone(), class: o.class.clone(), handle: o.handle.clone(), flags: o.flags.clone() },
+                    )
+                })
                 .collect(),
             factory: BTreeMap::new(),
         }
@@ -177,6 +275,77 @@ impl Base {
             }
         }
         self
+    }
+
+    /// The base for the plan that follows an interrupted request. `made` are the handles of the operators that the host created for it, `author` and
+    /// `result` its program and what it promised. Such an operator counts as ours as far as it got: what still rests is set by the next plan, and
+    /// a value that is neither at rest nor promised is somebody's edit. `None` if nothing of the request is there. Never saved as it is.
+    pub fn resume(
+        base: Option<&Base>,
+        (author, overrides): (&Graph, &Overrides),
+        result: &BTreeMap<String, Fields>,
+        made: &BTreeMap<String, String>,
+        live: &Snapshot,
+        t: &Target,
+    ) -> Option<Base> {
+        let ids = live.ids();
+        let none = || Graph {
+            nodes: vec![],
+            outputs: vec![],
+            generated: BTreeSet::new(),
+            edges: BTreeSet::new(),
+            ordered: BTreeSet::new(),
+            ..author.clone()
+        };
+        let mut b = base
+            .cloned()
+            .unwrap_or_else(|| Base { overrides: overrides.clone(), ..Base::confirm(&none(), &Overrides::default(), live, t) });
+        let mut found = false;
+        let same = |a: &Value, b: &Value| tdc_schema::canon::canonical(a) == tdc_schema::canon::canonical(b);
+        for n in &author.nodes {
+            let Some(o) = live.by_id(&n.id).filter(|o| o.handle.is_some() && o.handle.as_ref() == made.get(&n.id)) else { continue };
+            let Some(want) = result.get(&n.id).filter(|_| !b.objects.contains_key(&n.id)) else { continue };
+            let have = live.fields(o, &ids, t);
+            let (mut node, mut seen) = (n.clone(), have.clone());
+            for (k, w) in want.iter().filter(|x| x.0 != "class" && x.0 != "name") {
+                let now = observed(o, &have, k);
+                let rest = match k.split_once('.') {
+                    // Nobody knows how the switches of a new operator stood, so the program decides.
+                    Some(("par", p)) if p.starts_with(tdc_ir::graph::FLAG) => now.clone().unwrap_or_default(),
+                    Some(("par", _)) => crate::plan::default_value(),
+                    Some(_) => Value::Null,
+                    None => json!(""),
+                };
+                let at_rest = now.as_ref().is_none_or(|v| same(v, &rest)) && !now.as_ref().is_some_and(|v| same(v, w));
+                if at_rest {
+                    if let Some(p) = k.strip_prefix("par.") {
+                        node.params.remove(p);
+                    } else {
+                        set_field(&mut node, k, &rest);
+                    }
+                } else if !now.is_some_and(|v| same(&v, w)) {
+                    seen.insert(k.clone(), w.clone());
+                }
+            }
+            let name = want.get("name").and_then(Value::as_str).unwrap_or(&o.name).to_string();
+            seen.insert("name".into(), json!(name));
+            seen.insert("defaults_observed".into(), json!(o.defaults_observed));
+            b.confirmed.insert(n.id.clone(), seen);
+            b.objects.insert(n.id.clone(), Known { name, class: o.class.clone(), handle: o.handle.clone(), flags: o.flags.clone() });
+            let sets = [
+                (&author.generated, &mut b.author.generated),
+                (&author.edges, &mut b.author.edges),
+                (&author.ordered, &mut b.author.ordered),
+            ];
+            for (from, to) in sets {
+                if from.contains(&n.id) {
+                    to.insert(n.id.clone());
+                }
+            }
+            b.author.nodes.push(node);
+            found = true;
+        }
+        found.then_some(b)
     }
 
     /// Whether a person changed a setting of an operator that the program does not control.
@@ -332,6 +501,8 @@ pub type Decisions = BTreeMap<String, Choice>;
 #[derive(Clone, Debug)]
 pub struct Merged {
     pub graph: Graph,
+    /// The program as it was compared, with connectors that keep their places. It is what a new base has to hold.
+    pub author: Graph,
     pub overrides: Overrides,
     pub conflicts: Vec<Conflict>,
     pub deletes: BTreeSet<String>,
@@ -361,6 +532,49 @@ struct Merge<'a> {
 
 /// Old author value, confirmed value and observation of a field that moved.
 type Arrived = [Option<Value>; 3];
+
+/// Which names the components had and have, to tell what follows from a new name of a component.
+struct Names<'a> {
+    base: BTreeMap<&'a str, &'a str>,
+    live: BTreeMap<&'a str, &'a str>,
+    moved: bool,
+}
+
+impl<'a> Names<'a> {
+    fn new(base: &'a Base, live: &'a Snapshot) -> Names<'a> {
+        let was: BTreeMap<&str, &str> = base.objects.iter().map(|(id, k)| (id.as_str(), k.name.as_str())).collect();
+        let is: BTreeMap<&str, &str> = was.keys().filter_map(|id| live.by_id(id).map(|o| (*id, o.name.as_str()))).collect();
+        let moved = is.iter().any(|(id, n)| was[id] != *n);
+        Names { base: was, live: is, moved }
+    }
+
+    /// The name of an operator as if its component still had the name `home`.
+    fn within(names: &BTreeMap<&str, &str>, id: &str, name: &Value, home: Option<&str>) -> Option<Value> {
+        let (name, now) = (name.as_str()?, names.get(container(id)?)?);
+        let home = home.filter(|_| folder_of(name) == *now)?;
+        Some(json!(format!("{home}/{}", leaf(name))))
+    }
+
+    /// Code of the program with the names that the network had when it was confirmed. `was` are the names in that program.
+    fn confirmed(&self, id: &str, v: &Value, was: &BTreeMap<&str, &str>) -> Value {
+        let (Some(code), Some(from), Some(to)) = (v["expr"].as_str().filter(|_| v["mode"] == "expression"), was.get(id), self.base.get(id))
+        else {
+            return v.clone();
+        };
+        let at = |x: &str| was.iter().find(|n| *n.1 == x).and_then(|n| self.base.get(n.0)).map(|n| n.to_string());
+        json!({"mode": "expression", "expr": readdress(code, from, to, &at)})
+    }
+
+    /// Whether `live` is what `base` says after others got new names.
+    fn follows(&self, id: &str, base: &Value, live: &Value) -> bool {
+        let code = |v: &Value| v["expr"].as_str().filter(|_| v["mode"] == "expression").map(String::from);
+        let (Some(b), Some(l), Some(from), Some(to)) = (code(base), code(live), self.base.get(id), self.live.get(id)) else {
+            return false;
+        };
+        let at = |x: &str| self.base.iter().find(|n| *n.1 == x).and_then(|n| self.live.get(n.0)).map(|n| n.to_string());
+        self.moved && b != l && readdress(&b, from, to, &at) == l
+    }
+}
 
 impl Merge<'_> {
     fn conflict(&mut self, code: &str, reason: &str, id: &str, field: Option<&str>, v: [&Value; 3], choices: &[Choice]) {
@@ -501,8 +715,24 @@ pub fn merge(base: &Base, author: &Graph, live: &Snapshot, decisions: &Decisions
     if live.root != base.root || live.project != base.project {
         return Err(Diagnostic::error("E712", "the snapshot belongs to a different project or root"));
     }
+    let kept = steady(author, Some(&base.author), live);
+    // Switches that people move while they work say only how a new operator starts.
+    let mut open = kept.clone();
+    for n in open.nodes.iter_mut().filter(|n| live.by_id(&n.id).is_some()) {
+        n.params.retain(|k, _| !t.is_personal(k));
+    }
+    let author = &open;
+    let modern = base.modern(t);
+    let base = modern.as_ref().unwrap_or(base);
     let ids = live.ids();
     let old = base.author.all_fields();
+    let names = Names::new(base, live);
+    fn called(g: &Graph) -> BTreeMap<&str, &str> {
+        g.nodes.iter().map(|n| (n.id.as_str(), n.name.as_str())).collect()
+    }
+    let (named, named_before) = (called(author), called(&base.author));
+    // Only then does code of the program name operators otherwise than the network does.
+    let other_names = [&named, &named_before].iter().any(|m| m.iter().any(|(id, n)| names.base.get(id).is_some_and(|b| b != n)));
     let mut m = Merge {
         base,
         decisions,
@@ -571,7 +801,11 @@ pub fn merge(base: &Base, author: &Graph, live: &Snapshot, decisions: &Decisions
         }
         let have = live.fields(o, &ids, t);
         let defaults = b.get("defaults_observed") == Some(&json!(true));
-        let in_base = |k: &str| b.get(k).cloned().or_else(|| (k.starts_with("par.") && defaults).then(crate::plan::default_value));
+        // A base from before the switches says nothing about them, so what stands there now counts as unchanged.
+        let was_set = |k: &str| crate::plan::switch(&known.flags, k).or_else(|| crate::plan::switch(&o.flags, k));
+        let in_base = |k: &str| {
+            b.get(k).cloned().or_else(|| was_set(k)).or_else(|| (k.starts_with("par.") && defaults).then(crate::plan::default_value))
+        };
         // The operator belongs to the compiler, so a parameter that it set once and does not need now goes back.
         // Left alone, the old value would still take part in the result. So would a later block of a numbered list, such as one more channel.
         let mut returned = BTreeSet::new();
@@ -581,7 +815,12 @@ pub fn merge(base: &Base, author: &Graph, live: &Snapshot, decisions: &Decisions
         {
             // The same holds for a manual value of such a parameter: it stays a visible override.
             let manual: Vec<String> = m.previous.fields.get(id).into_iter().flat_map(BTreeMap::keys).cloned().collect();
-            for k in was.into_iter().flat_map(Fields::keys).chain(&manual).filter(|k| k.starts_with("par.") && (all || later(k))) {
+            for k in was
+                .into_iter()
+                .flat_map(Fields::keys)
+                .chain(&manual)
+                .filter(|k| k.starts_with("par.") && !tdc_ir::graph::is_state(&k["par.".len()..]) && (all || later(k)))
+            {
                 if !want.contains_key(k) {
                     want.insert(k.clone(), crate::plan::default_value());
                     returned.insert(k.clone());
@@ -617,7 +856,8 @@ pub fn merge(base: &Base, author: &Graph, live: &Snapshot, decisions: &Decisions
         // Slots of an operator with a known input count keep their meaning when one is empty. In a
         // variadic list an insertion shifts the others, so lists of different length merge as a whole.
         let fixed = t.adapters.classes.get(&n.class).is_some_and(|k| k.max_inputs.is_some());
-        let whole = lens.len() > 1 && !fixed;
+        // A manual order that was kept as a whole stays a whole.
+        let whole = !fixed && (lens.len() > 1 || m.previous.get(id, INPUTS).is_some());
         let slots = if whole || wires_settled { 0 } else { lens.last().copied().unwrap_or(0) };
         let slot = |l: &Option<Vec<Value>>, i: usize| l.as_ref().map(|l| l.get(i).cloned().unwrap_or(Value::Null));
         for i in 0..slots {
@@ -626,6 +866,17 @@ pub fn merge(base: &Base, author: &Graph, live: &Snapshot, decisions: &Decisions
         }
         if whole && !wires_settled {
             let [w0, b0, a1, l1] = lists.map(|l| l.map(Value::Array));
+            // Wires that a person changed one by one are a manual list now, so a new list of the program does not replace them unasked.
+            let one_by_one: Vec<(String, bool)> = (m.previous.fields.get(id).into_iter().flatten())
+                .filter(|f| f.0.starts_with("in."))
+                .map(|f| (f.0.clone(), f.1.pin))
+                .collect();
+            if !one_by_one.is_empty() {
+                for k in &one_by_one {
+                    m.previous.release(id, &k.0);
+                }
+                m.previous.set(id, INPUTS, b0.clone().unwrap_or_default(), one_by_one.iter().any(|k| k.1));
+            }
             m.field(id, INPUTS, w0.as_ref(), b0.as_ref(), &a1.unwrap_or_default(), l1.as_ref());
         }
         for (key, a) in &want {
@@ -634,9 +885,30 @@ pub fn merge(base: &Base, author: &Graph, live: &Snapshot, decisions: &Decisions
             }
             let default = crate::plan::default_value();
             let old = was.and_then(|w| w.get(key).or(returned.contains(key).then_some(&default)));
-            m.field(id, key, old, in_base(key).as_ref(), a, observed(o, &have, key).as_ref());
+            let seen = observed(o, &have, key);
+            // Only a request replaces the file of a component, so another one is no edit of a person. The program decides.
+            let mut before = if key.strip_prefix("par.") == Some(tdc_ir::graph::TOX) { seen.clone() } else { in_base(key) };
+            let mut seen = seen;
+            let mut old = old.cloned();
+            if key == "name" {
+                // The folder of a name belongs to the component around, which has a name of its own.
+                let home = container(id).and_then(|c| author.node(c)).map(|c| c.name.as_str());
+                let same = |n: &BTreeMap<&str, &str>, v: Option<Value>| v.map(|v| Names::within(n, id, &v, home).unwrap_or(v));
+                (old, before, seen) = (same(&named_before, old), same(&names.base, before), same(&names.live, seen));
+            } else if m.previous.get(id, key).is_none()
+                && let (Some(b), Some(l)) = (&before, &seen)
+                && names.follows(id, b, l)
+            {
+                seen = before.clone();
+            }
+            let mut a = a.clone();
+            if other_names && key != "name" {
+                (old, a) = (old.map(|v| names.confirmed(id, &v, &named_before)), names.confirmed(id, &a, &named));
+            }
+            let (a, old) = (&a, old.as_ref());
+            m.field(id, key, old, before.as_ref(), a, seen.as_ref());
         }
-        for key in was.into_iter().flat_map(Fields::keys).filter(|k| !want.contains_key(*k) && !k.starts_with("in.")) {
+        for key in was.into_iter().flat_map(Fields::keys).filter(|k| !want.contains_key(*k) && !k.starts_with("in.") && !t.is_personal(k)) {
             m.notes.push(format!("{id}.{key} is released: the current value stays and may differ from a clean build"));
         }
     }
@@ -645,7 +917,17 @@ pub fn merge(base: &Base, author: &Graph, live: &Snapshot, decisions: &Decisions
             continue;
         }
         let (Some(o), Some(b)) = (live.by_id(id), base.confirmed.get(id)) else { continue };
-        let have = live.fields(o, &ids, t);
+        let mut have = live.fields(o, &ids, t);
+        // What only follows from new names of others is no edit.
+        for (k, v) in &mut have {
+            let was = b.get(k);
+            if k == "name" {
+                let home = container(id).and_then(|c| names.base.get(c)).copied();
+                *v = Names::within(&names.live, id, v, home).unwrap_or(std::mem::take(v));
+            } else if was.is_some_and(|w| names.follows(id, w, v)) {
+                *v = was.cloned().unwrap_or_default();
+            }
+        }
         let same = base.objects.get(id).is_some_and(|k| k.handle == o.handle);
         // A host does not report trailing empty slots, so an absent slot equals an empty one.
         // Canonical text makes 2 and 2.0 equal, as everywhere else.
@@ -676,5 +958,5 @@ pub fn merge(base: &Base, author: &Graph, live: &Snapshot, decisions: &Decisions
         m.conflict("E510", "invalid_result", &id, None, [&null, &json!(e.message), &null], &[]);
     }
     debug_assert_eq!(m.overrides.apply(&program), graph);
-    Ok(Merged { graph, overrides: m.overrides, conflicts: m.conflicts, deletes, notes: m.notes })
+    Ok(Merged { graph, author: kept, overrides: m.overrides, conflicts: m.conflicts, deletes, notes: m.notes })
 }

@@ -5,12 +5,15 @@
     scripts/windows-conformance.py                         steps 1 to 7, pauses for the person at TouchDesigner
     scripts/windows-conformance.py --visual --project examples/audio-visual
     scripts/windows-conformance.py --token-test            optional, needs a configured token on both sides
+    scripts/windows-conformance.py --components URL        components, instances, panel, .tox, manual edits, import, recovery.
+                                                           Makes its own project; steps in docs/BRIDGE.md
 
 It needs a fresh, empty sandbox root. The project directory is copied, your files are not changed.
 Answer a pause with Enter when done, or with `skip`. A skipped or unanswered pause never counts as passed.
 """
 import argparse
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -85,12 +88,14 @@ class Relay:
 
 
 class Run:
+    folder = "project"
+
     def __init__(self, a):
         self.a, self.steps, self.commands, self.current = a, [], [], None
-        self.dir = Path(a.work) / "project"
+        self.dir = Path(a.work) / self.folder
         if self.dir.exists():
             sys.exit("%s exists already; choose a new --work directory" % self.dir)
-        shutil.copytree(a.project, self.dir, ignore=shutil.ignore_patterns(".tdl"))
+        self.prepare()
         self.toml = self.dir / "tdl.toml"
         m = re.search(r'(?m)^url = "http://([^/"]+)/mcp"', self.toml.read_text("utf-8"))
         if not m:
@@ -98,6 +103,9 @@ class Run:
         self.authority = m[1]
         self.main = self.dir / "src/main.tdl"
         self.facts = {}
+
+    def prepare(self):
+        shutil.copytree(self.a.project, self.dir, ignore=shutil.ignore_patterns(".tdl"))
 
     # ---- program
 
@@ -173,9 +181,9 @@ class Run:
         self.want(not o["errors"], "%s reports: %s" % (name, o["errors"]))
         return o["channels"][0]["values"][0]
 
-    def near(self, want, name="result1"):
+    def near(self, want, name="result1", within=1e-6):
         got = self.output(name)
-        self.want(got is not None and abs(got - want) <= 1e-6, "%s gives %r, expected %r" % (name, got, want))
+        self.want(got is not None and abs(got - want) <= within, "%s gives %r, expected %r" % (name, got, want))
         self.note("%s = %r" % (name, got))
 
     def gain(self):
@@ -432,7 +440,7 @@ class Run:
             "format": "tdl.conformance/1",
             "started": self.started,
             "finished": now(),
-            "mode": "smoke" if self.a.smoke else "token" if self.a.token_test else "visual" if self.a.visual else "full",
+            "mode": "components" if self.a.components else "smoke" if self.a.smoke else "token" if self.a.token_test else "visual" if self.a.visual else "full",
             # A stand-in host says so itself. Its results are never live evidence.
             "evidence": {"unknown": "live host", "modeled": "stand-in host, not live evidence"}.get(live, "no host was reached"),
             "result": "failed" if bad else "incomplete" if skipped else "passed",
@@ -466,6 +474,280 @@ class Run:
         return self.report()
 
 
+class Parts(Run):
+    """What components can do, in a project of its own. Every action in TouchDesigner is a few lines for the Textport."""
+
+    folder = "tdl_conformance"
+    root = "/project1/tdl_conformance"
+
+    # White boxes without light under a camera without perspective: the brightness of the picture is the part that they cover.
+    SCENE = """  (let [world (component :class baseCOMP
+                (let [skin (td/constantMAT :id "skin" :colorr 1.0 :colorg 1.0 :colorb 1.0)
+                      places (td/patternCHOP :id "places" :channelname "tx" :length LENGTH :wavetype "rampcyclic" :numcycles 1.0
+                               :fromrange1 0.0 :fromrange2 1.0 :torange1 -1.75 :torange2 1.75)
+                      boxes (component :class geometryCOMP :initial :empty :material (ref skin)
+                              :instancing INSTANCES :instancecountmode "oplength" :instanceop (ref places) :instancetx "tx"
+                              (td/boxSOP :id "box" :sizex 0.25 :sizey 0.25 :sizez 0.25 :flags {:render true :display true}))
+                      cam (td/cameraCOMP :id "cam" :tz 5.0 :projection "ortho" :orthowidth 4.0)]
+                  (td/renderTOP :id "view" :camera (ref cam) :geometry (ref boxes) :resolutionw 256 :resolutionh 256)))
+        mean (td/analyzeTOP :id "mean" :inputs [world] :op "average")
+        light (td/toptoCHOP :id "light" :downloadtype "immediate" :top (ref mean))]
+    (outputs :image world :light light))"""
+
+    HAND = """  (let [src (td/constantCHOP :id "src" :const0value VALUE)
+        box (component [CONTROLS]
+              (td/mathCHOP :id "scale" :inputs [src] :gain GAIN))
+        result (td/nullCHOP :id "result1" :inputs [box])]
+    (outputs :value result))"""
+    GAIN = "gain (slider 0.5 0.0 2.0)"
+
+    def prepare(self):
+        subprocess.run([self.a.tdl, "new", str(self.dir), self.a.components], check=True, stdout=subprocess.DEVNULL)
+        if self.a.catalog:
+            f = self.dir / "tdl.toml"
+            text = re.sub(r"(?m)^(catalog|adapters) = .*\n", "", f.read_text("utf-8"))
+            f.write_text(re.sub(r"(?m)^(root = .*)$", r'\1\ncatalog = "%s"' % self.a.catalog, text), "utf-8")
+
+    def agree(self):
+        """Sends with every approval that is asked for: nothing in this project is worth keeping."""
+        needs = self.plan_whole()["approvals_missing"]
+        if needs:
+            self.note("approved: " + ", ".join(needs))
+        return self.sync(*[x for t in needs for x in ("--approve", t)])
+
+    def plan_whole(self, *more):
+        return self.ok("plan", "--out", self.change, *more)
+
+    def handles(self):
+        return {n: o["handle"] for n, o in self.snapshot()[1].items()}
+
+    def same(self, before):
+        now = self.handles()
+        self.want(all(now.get(n) == h for n, h in before.items()), "an operator was replaced or lost: %s" % [n for n, h in before.items() if now.get(n) != h])
+
+    def textport(self, tag, text, more=""):
+        self.act(tag, "In the Textport of TouchDesigner paste:\n\n%s\n%s" % (text.replace("ROOT", self.root), more))
+
+    def scene(self, length=4, instances="true"):
+        self.source(self.SCENE.replace("LENGTH", str(length)).replace("INSTANCES", instances))
+
+    def near(self, want, name="result1", within=1e-6):
+        """A change can need another frame until it is in the picture."""
+        for _ in range(12):
+            got = self.output(name)
+            if got is not None and abs(got - want) <= within:
+                break
+            time.sleep(0.25)
+        super().near(want, name, within)
+
+    # Each box covers 1/256 of the picture.
+    def boxes(self, n):
+        self.near(n / 256, "light", 0.0008)
+
+    def nested(self):
+        self.scene(instances="false")
+        self.agree()
+        names = self.snapshot()[1]
+        self.want({"world", "world/boxes", "world/boxes/box"} <= set(names), "the nested components are not there: %s" % sorted(names))
+        self.settled()
+        self.boxes(1)
+
+    def instancing(self):
+        before = self.handles()
+        self.scene()
+        ops = self.agree()
+        self.want([(o["kind"], o.get("field")) for o in ops] == [("SetParam", "instancing")], "expected one change: %s" % json.dumps(ops)[:800])
+        self.boxes(4)
+        self.scene(8)
+        ops = self.agree()
+        self.want([(o["kind"], o.get("field")) for o in ops] == [("SetParam", "length")], "expected one change: %s" % json.dumps(ops)[:800])
+        self.boxes(8)
+        self.same(before)
+        self.settled()
+
+    def imported(self):
+        before = self.handles()
+        self.snapshot()
+        v = self.ok("import", str(self.dir / "live.json"), "--out", str(self.dir / "imported"))
+        self.main.write_text(Path(v["source"]).read_text("utf-8"), "utf-8")
+        for level in ("O0", "O1"):
+            ops = self.ok("--opt-level", level, "plan", "--out", self.change)["operations"]
+            self.want(ops == [], "the imported program differs at %s: %s" % (level, json.dumps(ops)[:800]))
+        text = self.main.read_text("utf-8")
+        self.want(":length 8" in text, "the imported program does not hold the number of boxes")
+        self.main.write_text(text.replace(":length 8", ":length 6"), "utf-8")
+        self.want(len(self.agree()) == 1, "one edit of the imported program made more than one change")
+        self.boxes(6)
+        self.same(before)
+        self.settled()
+
+    def panel(self):
+        shutil.copytree(HERE / "examples/paint/shaders", self.dir / "shaders")
+        text = (HERE / "examples/paint/src/main.tdl").read_text("utf-8")
+        # The drawing alone is measured, without the scene behind it.
+        for a, b in (
+            ("{:picture picture ", "{:picture picture :drawing drawing "),
+            ("        out (td/nullTOP", """        mean (td/analyzeTOP :id "mean" :inputs [(get easel :drawing)] :op "average")
+        light (td/toptoCHOP :id "light" :downloadtype "immediate" :top (ref mean))
+        out (td/nullTOP"""),
+            ("(outputs :image out)", "(outputs :image out :light light)"),
+        ):
+            self.want(a in text, "examples/paint has changed: %s" % a)
+            text = text.replace(a, b)
+        self.main.write_text(text, "utf-8")
+        self.agree()
+        self.settled()
+        self.near(0.0, "light")
+        self.textport(
+            "stroke",
+            """g = op('ROOT/easel'); g.par.Edit = True
+g.openViewer()
+run("args[0].interactMouse(0.2, 0.3, left=True)", g, delayFrames=30)
+run("args[0].interactMouse(0.8, 0.6, left=True)", g, delayFrames=40)
+run("args[0].interactMouse(0.8, 0.6)", g, delayFrames=50)""",
+            "\nand wait a second. The viewer has to be open: TouchDesigner calculates only what is shown.",
+        )
+        drawn = self.output("light")
+        self.want(0.02 < drawn < 0.12, "one stroke should cover about 5 percent of the picture, but `light` is %r" % drawn)
+        self.note("one stroke: %.4f" % drawn)
+        before = self.handles()
+        self.main.write_text(text.replace(":diffr 0.25", ":diffr 0.6"), "utf-8")
+        self.want(len(self.agree()) == 1, "one edit made more than one change")
+        self.near(drawn, "light", 0.002)
+        self.same(before)
+        self.settled()
+        self.see(
+            "hand",
+            "Open the viewer of %s/easel (right click, View...).\nEdit is on: does the left button draw exactly under the mouse, without gaps?\n"
+            "Edit off: does a pressed mouse turn the shape behind the drawing, and does the drawing stay?" % self.root,
+        )
+
+    def files(self):
+        part = (HERE / "examples/tox/part/src/main.tdl").read_text("utf-8")
+        self.main.write_text(part, "utf-8")
+        self.agree()
+        self.textport("save-first", "op('ROOT/pulse').save(r'C:\\tdl\\first.tox')", "\n(any directory that exists)")
+        second = part.replace("(slider 0.5 0.0 1.0", "(slider 0.25 0.0 1.0").replace("[speed (slider", '[note (text "")\n                          speed (slider')
+        self.want(second.count("note (text") == 1 and "slider 0.25" in second, "examples/tox/part has changed")
+        self.main.write_text(second, "utf-8")
+        self.agree()
+        parts = self.dir / "parts"
+        parts.mkdir()
+        self.textport("save-second", "op('ROOT/pulse').save(r'C:\\tdl\\second.tox')", "\nThen copy first.tox and second.tox to this computer, into\n%s" % parts)
+        for n in ("first", "second"):
+            self.want((parts / (n + ".tox")).is_file(), "%s/%s.tox is missing" % (parts, n))
+        self.learn("first")
+        shutil.copy(HERE / "examples/tox/src/main.tdl", self.main)
+        self.agree()
+        self.settled()
+        self.moves("both")
+        self.textport("depth", "op('ROOT/slow').par.Depth = 0.9")
+        self.learn("second")
+        self.agree()
+        self.settled()
+        now = self.snapshot()[1]
+        value = lambda n, p: now[n]["params"][p]["value"]  # noqa: E731
+        self.want(value("slow", "Depth") == 0.9, "the value set by hand was lost: %r" % value("slow", "Depth"))
+        self.want((value("slow", "Speed"), value("fast", "Speed"), value("fast", "Depth")) == (0.5, 4.0, 0.2), "a value of the program was lost")
+        self.want(sorted(now) == ["both", "fast", "level", "slow"], "something is left over: %s" % sorted(now))
+        self.moves("both")
+
+    def learn(self, name):
+        shutil.copy(self.dir / "parts" / (name + ".tox"), self.dir / "parts/pulse.tox")
+        sha = hashlib.sha256((self.dir / "parts/pulse.tox").read_bytes()).hexdigest()
+        v = self.ok("schema", "learn", "parts/pulse.tox", "--approve", "load:parts/pulse.tox#" + sha)
+        self.note("%s.tox: inputs %s, outputs %s, parameters %s" % (name, v["inputs"], v["outputs"], v["parameters"]))
+
+    def moves(self, name):
+        seen = [self.output(name) for _ in range(5)]
+        self.want(len(set(seen)) > 1, "%s stands still at %r" % (name, seen[0]))
+
+    def hand(self, value="1.0", controls=GAIN, gain="gain"):
+        self.source(self.HAND.replace("VALUE", value).replace("CONTROLS", controls).replace("GAIN", gain))
+
+    def manual(self):
+        self.hand()
+        self.agree()
+        self.near(0.5)
+        self.textport(
+            "own-work",
+            "b = op('ROOT/box'); b.par.Gain = 1.5; b.appendCustomPage('Mine').appendFloat('Own'); b.par.Own = 0.7; b.create(noiseCHOP, 'mine')",
+        )
+        self.near(1.5)
+        self.want("box/mine" in self.snapshot()[1], "the operator that was made by hand is not in the snapshot")
+        before = self.handles()
+        self.hand("2.0", self.GAIN.replace("0.5", "0.25") + " extra (toggle false)")
+        self.agree()
+        self.near(3.0)
+        self.same(before)
+        self.settled()
+        # A control that somebody moved goes only with a yes, and a component with an operator of a person never.
+        self.hand("2.0", "extra (toggle false)", "1.0")
+        needs = self.plan_whole()["approvals_missing"]
+        self.want(any(t.startswith("delete:") and t.endswith("#Gain") for t in needs), "the loss of Gain is not asked for: %s" % needs)
+        self.fails(3, "#Gain", *self.arguments())
+        self.source('  (let [result (td/constantCHOP :id "result1b")] (outputs :value result))')
+        code, v = self.tdl("plan", "--out", self.change)
+        if code == 0:
+            code, v = self.tdl("plan", "--out", self.change, *[x for t in v["approvals_missing"] for x in ("--approve", t)])
+        if code == 0:
+            code, v = self.tdl(*self.arguments())
+        self.want(code == 3 and "main/box/@" in json.dumps(v), "a component with somebody's work in it could be deleted: exit %d %s" % (code, json.dumps(v)[:800]))
+        self.same(before)
+        self.hand("2.0", self.GAIN.replace("0.5", "0.25") + " extra (toggle false)")
+        self.settled()
+        self.near(3.0)
+        self.see("own-page", "Does %s/box still have the page Mine with Own = 0.7, and the Noise CHOP `mine` inside?" % self.root)
+
+    def recovery(self):
+        relay, direct = Relay(self.authority), self.toml.read_text("utf-8")
+        before = self.handles()
+        controls = self.GAIN.replace("0.5", "0.25") + " extra (toggle false)"
+        try:
+            self.toml.write_text(direct.replace("http://%s/mcp" % self.authority, relay.url), "utf-8")
+            self.hand("3.0", controls)
+            self.plan()
+            relay.drop = True
+            self.fails(5, "E720", *self.arguments())
+            relay.drop = False
+            self.want(self.ok("recover")["requests"][0]["phase"] == "confirmed", "the lost reply was not resolved")
+        finally:
+            relay.close()
+            self.toml.write_text(direct, "utf-8")
+        self.want(relay.dropped == 1, "the write was sent %d times" % relay.dropped)
+        self.settled()
+        self.near(4.5)
+        self.same(before)
+        self.act("reopen", "Save this disposable project under a new name, close TouchDesigner and open the saved project.")
+        self.fails(3, "earlier host session", "doctor")
+        self.fails(3, "E712", "plan")
+        self.ok("sync", "adopt", "--confirm-session", self.tdl("doctor")[1]["session"])
+        self.settled()
+        self.near(4.5)
+        self.hand("4.0", controls)
+        self.want(len(self.agree()) == 1, "one edit after opening the project again made more than one change")
+        self.near(6.0)
+
+    def remove(self):
+        self.textport("remove", "op('ROOT').destroy()")
+        self.want(self.tdl("doctor")[1]["operators"] == {"managed": 0, "other": 0}, "the component is still there")
+
+    def all(self):
+        self.started = now()
+        if self.step(1, "connection, own component is empty", self.connect):
+            # Each step brings its own program, so a failure does not hide the next one.
+            good = self.step(2, "nested Geometry COMP: created and rendered", self.nested)
+            good = good and self.step(3, "hardware instances: one change each, same objects", self.instancing)
+            if good:
+                self.step(4, "import: the same network, an empty plan, one edit", self.imported)
+            self.step(5, "panel: a stroke by mouse, kept through a change", self.panel)
+            self.step(6, ".tox: learned, used twice, a new version", self.files)
+            if self.step(7, "values, pages and operators made by hand stay", self.manual):
+                self.step(8, "lost reply, reopened project", self.recovery)
+            self.step(9, "cleaning up", self.remove)
+        return self.report()
+
+
 def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 
@@ -477,6 +759,8 @@ def main():
     p.add_argument("--work", help="new directory for the copied project and its state")
     p.add_argument("--report", default="conformance-report.json")
     p.add_argument("--other-catalog", default="2025.33550-macos-arm64", help="a catalog that does not belong to the host")
+    p.add_argument("--components", metavar="URL", help="address of the bridge")
+    p.add_argument("--catalog", help="with --components: catalog of the build, if it is not the usual one")
     p.add_argument("--smoke", action="store_true")
     p.add_argument("--visual", action="store_true")
     p.add_argument("--token-test", action="store_true")
@@ -487,7 +771,7 @@ def main():
     a.tdl, a.report = str(Path(a.tdl).resolve()), str(Path(a.report).resolve())
     a.work = a.work or str(HERE / ".tdl" / ("conformance-" + time.strftime("%Y%m%d-%H%M%S")))
     os.makedirs(a.work, exist_ok=True)
-    sys.exit(Run(a).all())
+    sys.exit((Parts if a.components else Run)(a).all())
 
 
 if __name__ == "__main__":

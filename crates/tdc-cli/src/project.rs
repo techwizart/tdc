@@ -164,7 +164,14 @@ pub struct Lock {
     pub optimizer: Option<String>,
 }
 
-/// Directories that hold modules. `a.b` is `a/b.tdl` in the first root that has it.
+/// The library that comes with the program. A project may replace a module by a file of the same name.
+pub const LIBRARY: &[(&str, &str)] = &[
+    ("tdl.forms", include_str!("../../../stdlib/tdl/forms.tdl")),
+    ("tdl.panel", include_str!("../../../stdlib/tdl/panel.tdl")),
+    ("tdl.workloads", include_str!("../../../stdlib/tdl/workloads.tdl")),
+];
+
+/// Directories that hold modules. `a.b` is `a/b.tdl` in the first root that has it, or a module of the library.
 pub struct Roots {
     pub base: PathBuf,
     pub dirs: Vec<PathBuf>,
@@ -176,10 +183,11 @@ impl Sources for Roots {
         if !name.split('.').all(|p| !p.is_empty() && p.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_')) {
             return None;
         }
-        self.dirs.iter().find_map(|d| {
+        let own = self.dirs.iter().find_map(|d| {
             let shown = d.join(&rel);
             Some((shown.display().to_string(), std::fs::read_to_string(self.base.join(&shown)).ok()?))
-        })
+        });
+        own.or_else(|| LIBRARY.iter().find(|m| m.0 == name).map(|m| (format!("stdlib/{}", rel.display()), m.1.to_string())))
     }
 }
 
@@ -209,6 +217,8 @@ pub struct Options {
     pub adapters: Option<PathBuf>,
     /// Only for writing a new lock: the existing one is not compared.
     pub ignore_lock: bool,
+    /// Only for learning operators: what was learned from another build is left out instead of refused.
+    pub learning: bool,
 }
 
 pub fn read_file(p: &Path) -> Res<String> {
@@ -247,20 +257,30 @@ pub fn load_target(schemas: Option<&Path>, dir: &Path, catalog: Option<&Path>, a
 pub const CUSTOM: &str = "custom-operators.json";
 
 /// Adds the custom operators of a project, if it has any.
-fn with_custom(dir: &Path, t: Target) -> Res<Target> {
+fn with_custom(dir: &Path, t: Target, learning: bool) -> Res<Target> {
     let p = dir.join(CUSTOM);
     if !p.is_file() {
         return Ok(t);
     }
-    crate::custom::Custom::parse(&read_file(&p)?)?.extend(t)
+    let c = crate::custom::Custom::parse(&read_file(&p)?)?;
+    if learning && (c.build != t.catalog.build || c.components.values().any(|x| x.build != t.catalog.build)) {
+        return Ok(t);
+    }
+    c.extend(t)
 }
 
-/// Adds what is known about the inputs of operators, if the schema directory has it. Projects with their own catalog files use it too.
-fn with_ports(schemas: Option<&Path>, dir: &Path, t: Target) -> Res<Target> {
-    match registry(schemas, dir).ok().map(|r| r.dir.join("ports.json")).filter(|p| p.is_file()) {
-        Some(p) => Ok(t.with_ports(tdc_schema::schema::Ports::parse(&read_file(&p)?)?)),
-        None => Ok(t),
+/// Adds what is known about inputs and references beyond the catalog, if the schema directory has it. Projects with their own catalog files
+/// use it too. None of it is part of the fingerprint, so lock files stay valid.
+fn with_facts(schemas: Option<&Path>, dir: &Path, mut t: Target) -> Res<Target> {
+    let Ok(r) = registry(schemas, dir) else { return Ok(t) };
+    let ports = r.dir.join("ports.json");
+    if ports.is_file() {
+        t = t.with_ports(tdc_schema::schema::Ports::parse(&read_file(&ports)?)?);
     }
+    Ok(match r.contracts()? {
+        Some(c) => t.with_contracts(&c),
+        None => t,
+    })
 }
 
 /// A file named in the manifest is relative to the project. A key stays as it is.
@@ -324,8 +344,8 @@ impl Project {
         }
         let pick = |flag: &Option<PathBuf>, v: &Option<PathBuf>| flag.clone().or_else(|| own(&dir, v));
         let (catalog, adapters) = (pick(&o.catalog, &info.catalog), pick(&o.adapters, &info.adapters));
-        let target = with_custom(&dir, load_target(o.schemas.as_deref(), &dir, catalog.as_deref(), adapters.as_deref())?)?;
-        let target = with_ports(o.schemas.as_deref(), &dir, target)?;
+        let target = with_custom(&dir, load_target(o.schemas.as_deref(), &dir, catalog.as_deref(), adapters.as_deref())?, o.learning)?;
+        let target = with_facts(o.schemas.as_deref(), &dir, target)?;
         let roots = Roots { base: dir.clone(), dirs: manifest.project.modules.clone() };
         let p = Project { dir, manifest, name, target, roots, schemas: o.schemas.clone(), decisions: Decisions::new() };
         if !o.ignore_lock {
@@ -369,7 +389,7 @@ impl Project {
         let mut l = Lock { abi: ABI.into(), targets: BTreeMap::new(), optimizer: optimizer::ruleset(self.manifest.optimization.level) };
         for (n, i) in &self.manifest.target {
             let (c, a) = (own(&self.dir, &i.catalog), own(&self.dir, &i.adapters));
-            let t = with_custom(&self.dir, load_target(self.schemas.as_deref(), &self.dir, c.as_deref(), a.as_deref())?)?;
+            let t = with_custom(&self.dir, load_target(self.schemas.as_deref(), &self.dir, c.as_deref(), a.as_deref())?, false)?;
             l.targets.insert(n.clone(), t.fingerprint());
         }
         write_atomic(&self.dir.join("tdl.lock"), toml::to_string(&l).expect("serializable").as_bytes())?;

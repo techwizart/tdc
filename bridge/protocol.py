@@ -39,6 +39,22 @@ TOOLS = {
         {"session": TEXT, "names": {"type": "array", "items": TEXT, "maxItems": 16}},
         ["session"],
     ),
+    "tdl_asset": (
+        "Gives the bridge a file, as base64 with its SHA-256. It is kept in memory for a later request and not loaded.",
+        {"session": TEXT, "sha256": TEXT, "data": {"type": "string"}},
+        ["session", "sha256", "data"],
+    ),
+    "tdl_component": (
+        "Loads a .tox that was given with tdl_asset into a throw-away component and describes its parameters and connectors. Code in it may run, "
+        "so the approval has to name the file and its hash.",
+        {"session": TEXT, "path": TEXT, "sha256": TEXT, "approval": TEXT},
+        ["session", "path", "sha256", "approval"],
+    ),
+    "tdl_ownership": (
+        "Who made the custom parameters of components, and what a new list of controls would mean for them. Changes nothing.",
+        {"session": TEXT, "project": TEXT, "root": TEXT, "controls": OBJECT},
+        ["session", "project", "root", "controls"],
+    ),
     "tdl_layout": (
         "Moves operators of the project in the network editor and replaces its notes. Calculated values do not change.",
         {"session": TEXT, "project": TEXT, "root": TEXT, "positions": OBJECT, "notes": {"type": "array", "items": OBJECT, "maxItems": 500}},

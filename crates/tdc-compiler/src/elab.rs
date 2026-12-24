@@ -7,6 +7,7 @@
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
+use tdc_ir::graph::INSIDE;
 use tdc_ir::ir::*;
 use tdc_schema::schema::{ParKind, Target, nearest};
 use tdc_syntax::diag::{Diagnostic, Res, Span};
@@ -32,6 +33,32 @@ enum V {
     State(usize),
     Ports(Vec<VId>),
     Outputs(Vec<(String, V)>),
+    /// What the body of a component gives, with the component.
+    Comp(Rc<Home>, Box<V>),
+}
+
+impl V {
+    /// The value without the component that it comes from.
+    fn plain(self) -> V {
+        match self {
+            V::Comp(_, v) => v.plain(),
+            v => v,
+        }
+    }
+    fn peel(&self) -> &V {
+        match self {
+            V::Comp(_, v) => v.peel(),
+            v => v,
+        }
+    }
+}
+
+/// A component of the program. Its operator is made at once if the program says something about it, else when something refers to it.
+#[derive(Debug)]
+struct Home {
+    path: String,
+    class: Option<String>,
+    origin: Rc<Origin>,
 }
 
 #[derive(Debug)]
@@ -75,6 +102,10 @@ struct Elab<'a> {
     globals: HashMap<Gid, V>,
     forwards: HashMap<VId, V>,
     externs: BTreeMap<String, Extern>,
+    /// Operators of components, by path.
+    homes: HashMap<String, VId>,
+    /// Paths of all components so far, and whether they have options or controls.
+    places: HashMap<String, bool>,
     in_region: bool,
     independent: std::collections::BTreeSet<String>,
     warnings: Vec<Diagnostic>,
@@ -102,6 +133,8 @@ pub fn elaborate(unit: &Unit, patch: &Gid, target: &Target, budget: &Budget) -> 
         globals: HashMap::new(),
         forwards: HashMap::new(),
         externs: BTreeMap::new(),
+        homes: HashMap::new(),
+        places: HashMap::new(),
         in_region: false,
         independent: Default::default(),
         warnings: vec![],
@@ -218,7 +251,7 @@ impl Elab<'_> {
     }
 
     fn atom(&self, v: &V, e: &Expr) -> Res<Atom> {
-        match v {
+        match v.peel() {
             V::Dyn(i) => Ok(Atom::Val(*i)),
             V::Port(i, 0) => Ok(Atom::Val(*i)),
             V::Lit(l) => {
@@ -240,6 +273,11 @@ impl Elab<'_> {
 
     /// Evaluates operand `i` of the current form.
     fn arg(&mut self, i: usize, e: &Expr, env: &mut Vec<V>) -> Res<V> {
+        self.raw_arg(i, e, env).map(V::plain)
+    }
+
+    /// Like `arg`, for forms that pass a value on: a component stays recognizable.
+    fn raw_arg(&mut self, i: usize, e: &Expr, env: &mut Vec<V>) -> Res<V> {
         self.at(i.to_string(), |s| s.eval(e, env))
     }
 
@@ -329,7 +367,7 @@ impl Elab<'_> {
 
     /// Stable label of a collection item, taken from its data rather than its position.
     fn item_key(&mut self, v: &V, i: usize, at: &Rc<Origin>) -> String {
-        let text = match v {
+        let text = match v.peel() {
             V::Lit(l) => Some(l.to_string()),
             V::Kw(k) => Some(k.clone()),
             V::Dyn(d) | V::Port(d, _) | V::Ref(d) => match &self.labels[d] {
@@ -357,14 +395,14 @@ impl Elab<'_> {
     }
 
     fn op_of(&self, v: &V, e: &Expr) -> Res<VId> {
-        match v {
+        match v.peel() {
             V::Dyn(i) | V::Port(i, _) | V::Ref(i) => Ok(*i),
             _ => self.fail("E210", "expected an operator", &e.origin),
         }
     }
 
     fn port(&self, v: &V, e: &Expr) -> Res<PortRef> {
-        match v {
+        match v.peel() {
             V::Dyn(i) => Ok(PortRef { node: *i, out: 0 }),
             V::Port(i, o) => Ok(PortRef { node: *i, out: *o }),
             _ => self.fail("E320", "a wire needs an operator output", &e.origin),
@@ -404,7 +442,7 @@ impl Elab<'_> {
     }
 
     fn lit(&self, v: &V, e: &Expr) -> Res<Lit> {
-        match v {
+        match v.peel() {
             V::Lit(l) => Ok(l.clone()),
             V::Kw(k) => Ok(Lit::Str(k.clone())),
             V::Qty(_, x) => Ok(Lit::F32(*x)),
@@ -494,20 +532,20 @@ impl Elab<'_> {
                     let scope = Scope { prefix: self.scope.prefix.clone(), binder: Some(n.clone()) };
                     let v = self.within(scope, |s| s.eval(x, env))?;
                     // Following the names defined so far must not lead back to this one.
-                    match v {
-                        V::Dyn(t) | V::Port(t, _) if self.resolve(t, 0).0 != id => self.forwards.insert(id, v),
+                    match v.plain() {
+                        v @ (V::Dyn(t) | V::Port(t, _)) if self.resolve(t, 0).0 != id => self.forwards.insert(id, v),
                         _ => return self.fail("E410", format!("`{n}` is defined only in terms of itself"), &x.origin),
                     };
                 }
                 self.eval(body, env)?
             }
             Kind::Call(id, args) => {
-                let v = args.iter().enumerate().map(|(i, a)| self.arg(i, a, env)).collect::<Res<Vec<_>>>()?;
+                let v = args.iter().enumerate().map(|(i, a)| self.raw_arg(i, a, env)).collect::<Res<Vec<_>>>()?;
                 self.call(id, v, at)?
             }
             Kind::Apply(f, args) => {
-                let f = self.eval(f, env)?;
-                let v = args.iter().enumerate().map(|(i, a)| self.arg(i, a, env)).collect::<Res<Vec<_>>>()?;
+                let f = self.eval(f, env)?.plain();
+                let v = args.iter().enumerate().map(|(i, a)| self.raw_arg(i, a, env)).collect::<Res<Vec<_>>>()?;
                 self.apply(&f, v, at)?
             }
             Kind::If(c, a, b) => match self.arg(0, c, env)? {
@@ -522,7 +560,7 @@ impl Elab<'_> {
                 let mut out = vec![];
                 for x in items {
                     env.push(x);
-                    let k = self.eval(key, env)?;
+                    let k = self.eval(key, env)?.plain();
                     let k = match &k {
                         V::Lit(Lit::Int(i)) => format!("i:{i}"),
                         V::Lit(Lit::Str(s)) => format!("s:{}", escape(s)),
@@ -542,7 +580,7 @@ impl Elab<'_> {
                 V::List(out)
             }
             Kind::Record(v) => V::Rec(v.iter().map(|(k, x)| Ok((k.clone(), self.at(k.clone(), |s| s.eval(x, env))?))).collect::<Res<_>>()?),
-            Kind::List(v) => V::List(v.iter().enumerate().map(|(i, x)| self.arg(i, x, env)).collect::<Res<_>>()?),
+            Kind::List(v) => V::List(v.iter().enumerate().map(|(i, x)| self.raw_arg(i, x, env)).collect::<Res<_>>()?),
             Kind::Get(r, k) => match self.arg(0, r, env)? {
                 V::Rec(m) => {
                     m.get(k).cloned().ok_or_else(|| Diagnostic::error("E201", format!("record has no field `:{k}`")).at(&at.span))?
@@ -579,25 +617,43 @@ impl Elab<'_> {
                 self.clone = held;
                 r?
             }
-            Kind::Component(controls, x) => {
-                let base = self.base();
+            Kind::Component(c) => {
+                let base = match &c.id {
+                    Some(x) => {
+                        let v = self.at("id", |s| s.eval(x, env))?;
+                        let t = self.text(&v, x)?;
+                        if t.is_empty() {
+                            return self.fail("E202", "the id of a component cannot be empty", &x.origin);
+                        }
+                        format!("{}/{}", self.scope.prefix, escape(&t))
+                    }
+                    None => self.base(),
+                };
+                let home = Home { path: format!("{base}/{INSIDE}"), class: c.class.clone(), origin: at.clone() };
+                let depth = env.len();
                 // Directly in the patch it is the component of the whole project.
-                if !base.contains('/') && self.calls.is_empty() && !controls.is_empty() {
-                    let depth = env.len();
-                    let own = self.controls(&format!("{base}/{}", tdc_ir::graph::INSIDE), controls, env, at);
-                    let r = own.and_then(|()| self.eval(x, env));
+                if !base.contains('/') && self.calls.is_empty() && !c.controls.is_empty() && !c.named {
+                    let own = self.component(&home, c, env);
+                    let r = own.and_then(|()| self.eval(&c.body, env));
                     env.truncate(depth);
                     return r;
                 }
                 if !base.contains('/') {
                     return self.fail("E103", "a component takes its name from `let`: write `[name (component ...)]`", at);
                 }
-                let scope = Scope { prefix: format!("{base}/{}", tdc_ir::graph::INSIDE), binder: None };
-                let depth = env.len();
-                let own = self.controls(&scope.prefix, controls, env, at);
-                let r = own.and_then(|()| self.within(scope, |s| s.eval(x, env)));
+                // Inside another component, but without a name of its own.
+                if c.named && base.ends_with(INSIDE) {
+                    return self.fail("E103", "a component takes its name from `let` or from `:id`: write `[name (component ...)]`", at);
+                }
+                let special = c.named || !c.controls.is_empty();
+                if self.places.insert(home.path.clone(), special).is_some_and(|before| before || special) {
+                    return self.fail("E202", format!("two components would have the path `{base}`; give each its own name or `:id`"), at);
+                }
+                let scope = Scope { prefix: home.path.clone(), binder: None };
+                let own = self.component(&home, c, env);
+                let r = own.and_then(|()| self.within(scope, |s| s.eval(&c.body, env)));
                 env.truncate(depth);
-                r?
+                V::Comp(Rc::new(home), Box::new(r?.plain()))
             }
             Kind::TdExpr { reads, body } => {
                 let mut r: Vec<(String, VId)> = vec![];
@@ -636,7 +692,7 @@ impl Elab<'_> {
                 }
                 let mut us = vec![];
                 for (n, u) in uniforms {
-                    let v = self.at(n.clone(), |s| s.eval(u, env))?;
+                    let v = self.at(n.clone(), |s| s.eval(u, env))?.plain();
                     us.push((
                         n.clone(),
                         match &v {
@@ -669,16 +725,14 @@ impl Elab<'_> {
         })
     }
 
-    /// Makes the component of these controls and puts their values into the environment.
-    fn controls(&mut self, home: &str, controls: &[Control], env: &mut Vec<V>, at: &Rc<Origin>) -> Res<()> {
-        if controls.is_empty() {
+    /// Makes the operator of a component, which holds its parameters and controls, and puts the names for the body into the environment.
+    fn component(&mut self, home: &Home, c: &Component, env: &mut Vec<V>) -> Res<()> {
+        if c.controls.is_empty() && !c.named {
             return Ok(());
         }
-        let Some(class) = self.target.adapters.lowering.get("component").map(|r| r.class.clone()) else {
-            return self.fail("E460", "no rule for `component`", at);
-        };
+        let at = &home.origin;
         let mut list = vec![];
-        for k in controls {
+        for k in &c.controls {
             let (mut lits, mut choices) = (vec![], vec![]);
             for (i, x) in k.args.iter().enumerate() {
                 match self.arg(i, x, env)? {
@@ -691,26 +745,103 @@ impl Elab<'_> {
                 Err(m) => return Err(Diagnostic::error("E211", m).at(&k.span)),
             }
         }
-        let text = serde_json::Value::from(list).to_string();
-        let params = vec![(tdc_ir::graph::CONTROLS.to_string(), PVal::Set(Atom::Lit(Lit::Str(text), None)), at.clone())];
-        let ty = Ty::Op(class.clone());
-        let n = Native { class, inputs: vec![], params, after: vec![], resource: None };
-        let id = self.emit(Rhs::Native(n), ty, vec![], Label::Exact(home.into()), at)?;
+        let id = self.home(home)?;
         let read = |p: String| V::Driver(PVal::TdExpr { reads: vec![("c".into(), id)], body: PyAst::Param("c".into(), p) });
-        env.extend(controls.iter().filter(|k| !k.binder.is_empty()).map(|k| match crate::controls::parts(k.kind) {
+        env.extend(c.controls.iter().filter(|k| !k.binder.is_empty()).map(|k| match crate::controls::parts(k.kind) {
             [] => read(k.name.clone()),
             parts => V::Rec(parts.iter().map(|p| (p.to_string(), read(format!("{}{p}", k.name)))).collect()),
         }));
+        if c.bound {
+            env.push(V::Ref(id));
+        }
+        // Its parameters may read its controls, so the operator exists before their values.
+        let mut params = vec![];
+        if !list.is_empty() {
+            let text = serde_json::Value::from(list).to_string();
+            params.push((tdc_ir::graph::CONTROLS.to_string(), PVal::Set(Atom::Lit(Lit::Str(text), None)), at.clone()));
+        }
+        let class = self.home_class(home)?;
+        let name = home.path.trim_end_matches(INSIDE).trim_end_matches('/');
+        let (prefix, binder) = name.rsplit_once('/').unwrap_or((name, ""));
+        let scope = Scope { prefix: prefix.into(), binder: Some(tdc_ir::ir::unescape(binder)) };
+        let inputs = match &c.inputs {
+            Some(x) => {
+                let all = self.wires(x, env)?;
+                if (1..all.len()).any(|i| all[..i].contains(&all[i])) {
+                    let m = "`:inputs` of a component names an operator twice; one connector serves every reader in it";
+                    return self.fail("E202", m, &x.origin);
+                }
+                all
+            }
+            None => vec![],
+        };
+        let own = self.within(scope, |s| {
+            let one = |(k, x): &(String, Expr)| {
+                let v = s.at(k.clone(), |s| s.eval(x, env))?;
+                s.menu(&class, k, &v, x)?;
+                Ok((k.clone(), s.pval(&v, x)?, x.origin.clone()))
+            };
+            c.params.iter().map(one).collect::<Res<Vec<_>>>()
+        })?;
+        params.extend(own);
+        // What its parameters need stands before it, what is in it comes after it.
+        let i = self.bindings.iter().position(|b| b.id == id).expect("just made");
+        let mut made = self.bindings.remove(i);
+        if let Rhs::Native(n) = &mut made.rhs {
+            (n.params, n.inputs) = (params, inputs);
+        }
+        self.bindings.push(made);
         Ok(())
+    }
+
+    fn home_class(&self, home: &Home) -> Res<String> {
+        let rule = || self.target.adapters.lowering.get("component").map(|r| r.class.clone());
+        home.class.clone().or_else(rule).map_or_else(|| self.fail("E460", "no rule for `component`", &home.origin), Ok)
+    }
+
+    /// The operator of a component.
+    fn home(&mut self, home: &Home) -> Res<VId> {
+        if let Some(id) = self.homes.get(&home.path) {
+            return Ok(*id);
+        }
+        let class = self.home_class(home)?;
+        let n = Native { class: class.clone(), inputs: vec![], params: vec![], after: vec![], resource: None };
+        let id = self.emit(Rhs::Native(n), Ty::Op(class), vec![], Label::Exact(home.path.clone()), &home.origin)?;
+        self.homes.insert(home.path.clone(), id);
+        Ok(id)
     }
 
     /// Value of a parameter.
     fn pval(&mut self, v: &V, x: &Expr) -> Res<PVal> {
-        Ok(match v {
+        Ok(match v.peel() {
             V::Ref(i) => PVal::Ref(*i),
+            V::List(all) => {
+                let one = |v: &V| if let V::Ref(i) = v.peel() { Some(*i) } else { None };
+                match all.iter().map(one).collect::<Option<Vec<_>>>() {
+                    Some(v) if v.is_empty() => {
+                        return self.fail("E210", "the list names no operator; leave the parameter out instead", &x.origin);
+                    }
+                    Some(v) if v.len() == 1 => PVal::Ref(v[0]),
+                    Some(v) => PVal::Refs(v),
+                    None => return self.fail("E210", "a list in a parameter holds only references, `(ref x)`", &x.origin),
+                }
+            }
             V::Driver(d) => d.clone(),
             v => PVal::Set(self.atom(v, x)?),
         })
+    }
+
+    /// Value of `:inputs`.
+    fn wires(&mut self, x: &Expr, env: &mut Vec<V>) -> Res<Vec<Option<tdc_ir::ir::PortRef>>> {
+        let V::List(v) = self.at("in", |s| s.eval(x, env))?.plain() else {
+            return self.fail("E320", "`:inputs` must be a static list of wires", &x.origin);
+        };
+        let mut inputs = vec![];
+        for (i, w) in v.iter().enumerate() {
+            let src = if let Kind::List(items) = &x.kind { items.get(i).unwrap_or(x) } else { x };
+            inputs.push(if matches!(w.peel(), V::Empty) { None } else { Some(self.port(w, src)?) });
+        }
+        Ok(inputs)
     }
 
     fn operator(&mut self, class: &str, a: &OpArgs, e: &Expr, env: &mut Vec<V>) -> Res<V> {
@@ -726,16 +857,10 @@ impl Elab<'_> {
             }
             None => None,
         };
-        let mut inputs = vec![];
-        if let Some(x) = &a.inputs {
-            let V::List(v) = self.at("in", |s| s.eval(x, env))? else {
-                return self.fail("E320", "`:inputs` must be a static list of wires", &x.origin);
-            };
-            for (i, w) in v.iter().enumerate() {
-                let src = if let Kind::List(items) = &x.kind { items.get(i).unwrap_or(x) } else { x };
-                inputs.push(if matches!(w, V::Empty) { None } else { Some(self.port(w, src)?) });
-            }
-        }
+        let inputs = match &a.inputs {
+            Some(x) => self.wires(x, env)?,
+            None => vec![],
+        };
         let mut params = vec![];
         for (k, x) in &a.params {
             let v = self.at(k.clone(), |s| s.eval(x, env))?;
@@ -745,7 +870,7 @@ impl Elab<'_> {
         }
         let mut after = vec![];
         if let Some(x) = &a.after {
-            let V::List(v) = self.at("after", |s| s.eval(x, env))? else {
+            let V::List(v) = self.at("after", |s| s.eval(x, env))?.plain() else {
                 return self.fail("E452", "`:after` is a list of operators", &x.origin);
             };
             for o in &v {
@@ -777,9 +902,18 @@ impl Elab<'_> {
 
     /// Compares a build-time menu key with the catalog. Only a closed menu rejects a value.
     fn menu(&mut self, class: &str, param: &str, v: &V, x: &Expr) -> Res<()> {
-        let (V::Lit(Lit::Str(key)) | V::Kw(key)) = v else { return Ok(()) };
+        let (V::Lit(Lit::Str(key)) | V::Kw(key)) = v.peel() else { return Ok(()) };
         let cat = &self.target.catalog;
         let Some(p) = cat.classes.get(class).and_then(|c| c.params.get(param)) else { return Ok(()) };
+        if cat.reference(p).is_some() {
+            if tdc_schema::resolve::is_pattern(key) {
+                return Ok(());
+            }
+            let m = format!("{key:?} is no pattern of names for {class}.{param}; it has no `*` or another sign of one");
+            return self.fail("E210", m, &x.origin).map_err(|d: Box<Diagnostic>| {
+                d.fix("name operators with `(ref x)`, several as `[(ref a) (ref b)]`; then they are checked and follow a new name", None)
+            });
+        }
         let d = match &p.menu {
             Some(m) if m.values.contains(key) => return Ok(()),
             // A text field with a menu also takes several of the names, such as "P N".
@@ -870,6 +1004,23 @@ impl Elab<'_> {
                     self.fail("E313", format!("assertion failed: {m}"), at)
                 }
             };
+        }
+        if matches!(name, "ref" | "component") {
+            let v = self.raw_arg(0, &args[0], env)?;
+            return Ok(match (name, v) {
+                ("component", V::Comp(home, _)) => V::Ref(self.home(&home)?),
+                ("component", V::List(all)) => {
+                    let mut out = vec![];
+                    for v in all {
+                        let V::Comp(home, _) = v else { return self.fail("E210", "this value does not come from a component", at) };
+                        out.push(V::Ref(self.home(&home)?));
+                    }
+                    V::List(out)
+                }
+                ("component", _) => return self.fail("E210", "this value does not come from a component", at),
+                (_, V::Comp(home, v)) => V::Comp(home, Box::new(V::Ref(self.op_of(&v, &args[0])?))),
+                (_, v) => V::Ref(self.op_of(&v, &args[0])?),
+            });
         }
         let v = args.iter().enumerate().map(|(i, a)| self.arg(i, a, env)).collect::<Res<Vec<_>>>()?;
         let list = |i: usize| {
@@ -964,7 +1115,7 @@ impl Elab<'_> {
             "filter" => {
                 let xs = list(1)?;
                 let keep = self.each(&v[0], &xs, at)?;
-                V::List(xs.into_iter().zip(keep).filter(|(_, k)| matches!(k, V::Lit(Lit::Bool(true)))).map(|x| x.0).collect())
+                V::List(xs.into_iter().zip(keep).filter(|(_, k)| matches!(k.peel(), V::Lit(Lit::Bool(true)))).map(|x| x.0).collect())
             }
             "sort-by" => {
                 let xs = list(1)?;
@@ -1048,7 +1199,6 @@ impl Elab<'_> {
                 }
                 V::Port(n, i as u32)
             }
-            "ref" => V::Ref(self.op_of(&v[0], &args[0])?),
             "param" => V::Param(self.op_of(&v[0], &args[0])?, self.text(&v[1], &args[1])?),
             "channel" => {
                 let o = self.op_of(&v[0], &args[0])?;
@@ -1164,7 +1314,7 @@ impl Elab<'_> {
     }
 
     fn output(&self, v: &V) -> Res<Out> {
-        Ok(match v {
+        Ok(match v.peel() {
             V::Dyn(i) => Out::Atom(Atom::Val(*i)),
             V::Port(i, o) => Out::Port(PortRef { node: *i, out: *o }),
             V::Lit(l) => Out::Atom(Atom::Lit(l.clone(), None)),

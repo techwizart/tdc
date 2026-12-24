@@ -1,6 +1,7 @@
 //! Name resolution and bidirectional type checking of expanded modules.
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+use tdc_schema::resolve::Fit;
 use tdc_schema::schema::{Target, nearest};
 use tdc_syntax::diag::{Diagnostic, Res, Span};
 use tdc_syntax::expand::{Modules, SPECIAL};
@@ -385,7 +386,14 @@ impl<'a> Checker<'a> {
 
     /// Checks `s` against an expected type.
     pub(crate) fn want(&mut self, s: &Syn, t: &Ty) -> Res<Expr> {
-        let e = self.infer(s, Some(t))?;
+        let e = self.infer_raw(s, Some(t))?;
+        let e = match t {
+            Ty::Ref(w) => {
+                let target = self.target;
+                self.choose(e, s, &|c| if target.catalog.is_a(c, w) { Fit::Yes } else { Fit::No })?
+            }
+            _ => self.choose(e, s, &|_| Fit::Yes)?,
+        };
         self.coerce(e, t, s)
     }
 
@@ -401,6 +409,12 @@ impl<'a> Checker<'a> {
 
     pub(crate) fn coerce(&mut self, mut e: Expr, t: &Ty, s: &Syn) -> Res<Expr> {
         if self.fits(&e.ty, t) {
+            if self.undecided(&e.ty, t) {
+                let m = "this holds a reference that may mean a component or the operator that it gives";
+                return Err(s
+                    .error("E210", m)
+                    .fix("write `(ref ...)` in the place that uses it, or let the component give a record, such as `{:out x}`", None));
+            }
             if let (Ty::Op(c), Ty::Fam(_)) = (&e.ty, t)
                 && !self.target.adapters.classes.contains_key(c)
             {
@@ -430,6 +444,7 @@ impl<'a> Checker<'a> {
         let family = |c: &str| self.target.catalog.classes.get(c).map(|k| k.family.clone());
         match (a, b) {
             _ if a == b => true,
+            (Ty::Comp { value, .. }, b) => self.fits(value, b),
             (a, Ty::Sig(t, _)) if a == &**t && !matches!(a, Ty::Sig(..)) => true,
             (Ty::Channel(x), Ty::Sig(y, d)) => x == y && d == FRAME,
             (Ty::Op(c), Ty::Fam(f)) => f == "OP" || family(c).as_deref() == Some(f),
@@ -444,12 +459,27 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Whether a list or record that was made earlier holds references to components for which both meanings fit.
+    fn undecided(&self, a: &Ty, b: &Ty) -> bool {
+        match (a, b) {
+            (Ty::Comp { class, named: true, value }, Ty::Ref(w)) => matches!(&**value, Ty::Ref(_)) && self.target.catalog.is_a(class, w),
+            (Ty::List(x), Ty::List(y)) | (Ty::Vec(_, x), Ty::Vec(_, y)) => self.undecided(x, y),
+            (Ty::Rec(x), Ty::Rec(y)) => y.iter().any(|(k, t)| x.get(k).is_some_and(|u| self.undecided(u, t))),
+            _ => false,
+        }
+    }
+
     pub(crate) fn join(&self, a: &Ty, b: &Ty) -> Option<Ty> {
         if self.fits(a, b) {
             return Some(b.clone());
         }
         if self.fits(b, a) {
             return Some(a.clone());
+        }
+        // Values of different components have only what they give in common.
+        let bare = (a.bare(), b.bare());
+        if (&bare.0, &bare.1) != (a, b) {
+            return self.join(&bare.0, &bare.1);
         }
         let fam = |t: &Ty| match t {
             Ty::Op(c) => self.target.catalog.classes.get(c).map(|k| k.family.clone()),
@@ -462,8 +492,49 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Infers a type. The hint only guides literals and empty collections.
+    /// Infers a type. The hint only guides literals and empty collections. A component counts as what its body gives.
     pub(crate) fn infer(&mut self, s: &Syn, hint: Option<&Ty>) -> Res<Expr> {
+        let e = self.infer_raw(s, hint)?;
+        self.choose(e, s, &|_| Fit::Yes)
+    }
+
+    /// Decides what a value that comes from a component means. A wire takes what the body gives. `(ref box)` may name the component or the
+    /// operator that it gives: `fit` says which of the two classes the place takes. Components without options always stood for their value.
+    pub(crate) fn choose(&mut self, mut e: Expr, s: &Syn, fit: &dyn Fn(&str) -> Fit) -> Res<Expr> {
+        let Ty::Comp { class, named, value } = &e.ty else { return Ok(e) };
+        if let Ty::Ref(inner) = &**value {
+            let rank = |c: &str| match fit(c) {
+                Fit::Yes => 2,
+                Fit::Open => 1,
+                Fit::No => 0,
+            };
+            let (a, b) = (rank(inner), rank(class));
+            if b > a {
+                return Ok(self.component_of(e, s));
+            }
+            if *named && a == b && a > 0 {
+                let m = format!("`{}` may mean the component, a {class}, or the {inner} that it gives; both fit here", s.print());
+                return Err(s.error("E210", m).fix(
+                    "let the component give a record, such as `{:out x}`: then `(ref box)` is the component and `(ref (get box :out))` the operator in it",
+                    None,
+                ));
+            }
+        }
+        e.ty = e.ty.plain();
+        Ok(e)
+    }
+
+    /// The component itself instead of what it gives.
+    pub(crate) fn component_of(&self, e: Expr, s: &Syn) -> Expr {
+        let Ty::Comp { class, .. } = &e.ty else { return e };
+        let t = Ty::Ref(class.clone());
+        self.expr(s, Kind::Builtin("component", vec![e], vec![]), t)
+    }
+
+    /// Like `infer`, but a component stays recognizable. For forms that only pass a value on.
+    pub(crate) fn infer_raw(&mut self, s: &Syn, hint: Option<&Ty>) -> Res<Expr> {
+        let value = hint.filter(|t| matches!(t, Ty::Comp { .. })).map(|t| t.clone().plain());
+        let hint = value.as_ref().or(hint);
         let scalar = hint.map(|t| match t {
             Ty::Sig(t, _) => (**t).clone(),
             t => t.clone(),
@@ -521,8 +592,10 @@ impl<'a> Checker<'a> {
                 let mut t = BTreeMap::new();
                 for (k, _, x) in v {
                     let e = match want.and_then(|r| r.get(k)) {
+                        // A sibling that is a component suggests a value, it does not demand one.
+                        Some(w @ Ty::Comp { .. }) => self.infer_raw(x, Some(w))?,
                         Some(w) => self.want(x, w)?,
-                        None => self.infer(x, None)?,
+                        None => self.infer_raw(x, None)?,
                     };
                     t.insert(k.clone(), e.ty.clone());
                     out.push((k.clone(), e));
@@ -548,7 +621,11 @@ impl<'a> Checker<'a> {
         let mut out = vec![];
         let mut t: Option<Ty> = None;
         for x in v {
-            let e = self.infer(x, item.as_ref().or(t.as_ref()))?;
+            let e = match &item {
+                // The place decides what a reference to a component means.
+                Some(w @ Ty::Ref(_)) => self.want(x, w)?,
+                _ => self.infer_raw(x, item.as_ref().or(t.as_ref()))?,
+            };
             t = Some(match &t {
                 None => e.ty.clone(),
                 Some(u) => self
@@ -613,8 +690,8 @@ impl<'a> Checker<'a> {
             "if" => {
                 let [_, c, a, b] = items else { return Err(s.error("E211", "expected `(if condition then else)`")) };
                 let c = self.want_static(c, &Ty::Bool, "an `if` condition (use `select` for signals)")?;
-                let x = self.infer(a, hint)?;
-                let y = self.infer(b, hint.or(Some(&x.ty)))?;
+                let x = self.infer_raw(a, hint)?;
+                let y = self.infer_raw(b, hint.or(Some(&x.ty)))?;
                 let t = self
                     .join(&x.ty, &y.ty)
                     .ok_or_else(|| b.locate(Diagnostic::error("E210", "branches have different types").types(&x.ty, &y.ty)))?;
@@ -639,7 +716,7 @@ impl<'a> Checker<'a> {
                                 .types("Int, Str or Keyword", &k.ty),
                         ));
                     }
-                    Ok((k, c.infer(body, if let Some(Ty::List(t)) = hint { Some(&**t) } else { None })?))
+                    Ok((k, c.infer_raw(body, if let Some(Ty::List(t)) = hint { Some(&**t) } else { None })?))
                 })?;
                 let t = Ty::List(Box::new(body.ty.clone()));
                 Ok(self.expr(s, Kind::For { xs: Box::new(list), key: Box::new(key), body: Box::new(body) }, t))
@@ -680,23 +757,11 @@ impl<'a> Checker<'a> {
             "clone" => {
                 let [_, k, e] = items else { return Err(s.error("E211", "expected `(clone key expr)`")) };
                 let k = self.want_static(k, &Ty::Str, "a clone key")?;
-                let e = self.infer(e, hint)?;
+                let e = self.infer_raw(e, hint)?;
                 let t = e.ty.clone();
                 Ok(self.expr(s, Kind::Clone(Box::new(k), Box::new(e)), t))
             }
-            "component" => {
-                let (controls, e) = match items {
-                    [_, e] => (&[][..], e),
-                    [_, v, e] if v.vector().is_some() => (v.vector().expect("checked"), e),
-                    _ => return Err(s.error("E211", "expected `(component expr)` or `(component [name control ...] expr)`")),
-                };
-                let depth = self.scope.len();
-                let r = crate::controls::bind(self, controls).and_then(|k| Ok((k, self.infer(e, hint)?)));
-                self.scope.truncate(depth);
-                let (controls, e) = r?;
-                let t = e.ty.clone();
-                Ok(self.expr(s, Kind::Component(controls, Box::new(e)), t))
-            }
+            "component" => self.component(s, hint),
             "asset" => match items {
                 [_, p] if matches!(p.node, Node::Str(_)) => Ok(self.expr(
                     s,
@@ -759,7 +824,7 @@ impl<'a> Checker<'a> {
                 }
             }
             let at = self.scope.len();
-            let body = self.scoped(ps, |c| c.infer(body, hint))?;
+            let body = self.scoped(ps, |c| c.infer_raw(body, hint))?;
             let t = Ty::Fn(params.to_vec(), Box::new(body.ty.clone()));
             return Ok(self.expr(s, Kind::Lambda(at, Rc::new(body)), t));
         }
@@ -782,12 +847,12 @@ impl<'a> Checker<'a> {
                 if self.scope[depth..].iter().any(|x| x.0 == *n) {
                     return Err(b[0].error("E202", format!("`{}` is bound twice in one `let`", n.text)));
                 }
-                let e = self.infer(&b[1], None)?;
+                let e = self.infer_raw(&b[1], None)?;
                 self.scope.push((n.clone(), e.ty.clone()));
                 out.push((n.text.clone(), e));
             }
             let (nexts, last) = self.nexts(&items[2..], s)?;
-            let body = self.infer(last, hint)?;
+            let body = self.infer_raw(last, hint)?;
             Ok((nexts, body))
         })();
         self.scope.truncate(depth);
@@ -815,7 +880,7 @@ impl<'a> Checker<'a> {
             for (b, (n, t)) in bs.chunks(2).zip(&names) {
                 out.push((n.text.clone(), c.want(&b[1], t)?));
             }
-            let body = c.infer(body, hint)?;
+            let body = c.infer_raw(body, hint)?;
             let t = body.ty.clone();
             Ok(c.expr(s, Kind::Letrec(out, Box::new(body)), t))
         })

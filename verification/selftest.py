@@ -24,7 +24,7 @@ def fresh(work):
               "verification/kani/Cargo.toml", "verification/kani/Cargo.lock"):
         shutil.copyfile(ROOT / f, work / f)
     lib = work / "verification/kani/src/lib.rs"
-    for m in ("k1_slice", "k2_edits", "k4_authz", "k5_journal", "k6_temporal", "k7_identity", "k8_fuse", "k9_cook"):
+    for m in ("k1_slice", "k2_edits", "k4_authz", "k5_journal", "k6_temporal", "k7_identity", "k8_fuse", "k9_cook", "k10_own"):
         edit(lib, f"#[cfg(kani)]\nmod {m};\n", "")
     manifest = json.loads((work / "verification/manifest.json").read_text())
     manifest["proofs"] = [p for p in manifest["proofs"] if p["tool"] == "verus" or p["id"] == "K3"]

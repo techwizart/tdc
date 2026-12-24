@@ -90,6 +90,31 @@ pub fn verify(p: &Project, n: &Native, only: &[String], same: bool) -> Res<Value
     let second = look.at(&numbers, false)?;
     let after = images(&mut look)?;
 
+    // Operators in components of the program that the program did not make. They cook and render like the others.
+    let docked = |n: &str| {
+        let home = n.rsplit_once('/').map_or("", |x| x.0);
+        live.objects.iter().any(|o| {
+            let here = o.name.rsplit_once('/').map_or("", |x| x.0) == home;
+            here && o.logical_id.is_some()
+                && o.opaque["docked"].as_array().is_some_and(|d| d.iter().any(|d| n.rsplit('/').next() == d.as_str()))
+        })
+    };
+    let foreign = live.objects.iter().filter(|o| o.logical_id.is_none() && o.name.contains('/') && !docked(&o.name));
+    let others: Vec<Value> = foreign
+        .map(|o| {
+            let from = match o.opaque["factory"].as_str() {
+                Some("untouched") => "TouchDesigner",
+                Some(_) => "TouchDesigner, changed by hand",
+                None => "made by hand",
+            };
+            let mut row = json!({"name": o.name, "class": o.class, "from": from});
+            // What a Render TOP shows although the program does not know it.
+            if p.target.flags().iter().any(|f| f.name == "render" && o.flags.get(&f.attribute) == Some(&true)) {
+                row["drawn"] = json!(true);
+            }
+            row
+        })
+        .collect();
     let name = |v: &Value| v["name"].as_str().unwrap_or_default().to_string();
     let (mut errors, mut warnings, mut small) = (vec![], vec![], vec![]);
     for v in &first {
@@ -126,7 +151,7 @@ pub fn verify(p: &Project, n: &Native, only: &[String], same: bool) -> Res<Value
         })
         .collect();
     Ok(
-        json!({"ok": same && errors.is_empty() && warnings.is_empty() && small.is_empty(), "operators": names.len(), "network_is_the_program": same,
+        json!({"ok": same && errors.is_empty() && warnings.is_empty() && small.is_empty(), "operators": names.len(), "network_is_the_program": same, "not_in_the_program": others,
         "errors": errors, "warnings": warnings, "small_images": small, "outputs": outputs,
         "signals": {"move": moves.iter().map(|v| name(v)).collect::<Vec<_>>(), "stand_still": still, "only_zero": silent}}),
     )

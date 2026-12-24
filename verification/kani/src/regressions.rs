@@ -1,5 +1,6 @@
 //! Concrete regressions, one per negative control. Each passes on the production kernel and
 //! fails on the matching mutation; the control runner checks both directions.
+use crate::kernel::own::{Facts, Fate, Gift, Given, Origin, fate, gift};
 use crate::kernel::cook::*;
 use crate::kernel::edits::Entry;
 use crate::kernel::{authz::*, edits::*, fuse::*, identity::*, journal::*, live::*, merge::*, rank::*, share::*, slice::*};
@@ -319,4 +320,16 @@ fn a_pending_reason_is_kept() {
 #[test]
 fn requests_reach_the_first_operator() {
     assert_eq!(demand(3, &line_up(Tri::Yes, Tri::No), &vec![Tri::No, Tri::No, Tri::Yes]), vec![Tri::Yes; 3]);
+}
+
+#[test]
+fn a_moved_control_is_not_removed_silently() {
+    let f = Facts { exists: true, origin: Origin::Program, wanted: false, fits: false, survives: false, moved: true, used: false };
+    assert_eq!(fate(f), (Fate::Remove, true));
+}
+
+#[test]
+fn a_gift_that_somebody_uses_stays() {
+    let g = Given { fresh: false, untouched: true, used: true, asked: true, leaves: false };
+    assert_eq!(gift(g), (Gift::Refuse, false));
 }

@@ -334,6 +334,30 @@
    ]
   },
   {
+   "id": "K10",
+   "tool": "kani",
+   "symbols": [
+    "kernel::own::fate",
+    "kernel::own::gift"
+   ],
+   "statement": "Whatever the facts about a custom parameter are: one that a person made is never removed or made again, no value and no reader is lost without an approval, taking over needs an approval, and a wanted control exists afterwards or the change is refused. An operator that the host itself put into a component goes only if the component is new in the same step, or if it is untouched and unused and somebody said yes.",
+   "scope": "every combination of the facts. That the bridge computes the facts rightly is tested, not proved",
+   "harnesses": [
+    {
+     "name": "k10_own::k10_nothing_of_a_person_is_lost_without_a_yes",
+     "covers": 4,
+     "unwind": 0,
+     "min_properties": 10
+    },
+    {
+     "name": "k10_own::k10_only_untouched_gifts_of_the_host_go",
+     "covers": 3,
+     "unwind": 0,
+     "min_properties": 5
+    }
+   ]
+  },
+  {
    "id": "V1",
    "tool": "verus",
    "symbols": [
@@ -904,6 +928,24 @@
    "new": "let v = d[l.from];",
    "regression": "requests_reach_the_first_operator",
    "function": "cook::demand"
+  },
+  {
+   "id": "K10-remove-without-asking",
+   "proof": "K10",
+   "file": "own.rs",
+   "old": "(Fate::Remove, f.moved || f.used)",
+   "new": "(Fate::Remove, f.used)",
+   "regression": "a_moved_control_is_not_removed_silently",
+   "harness": "k10_own::k10_nothing_of_a_person_is_lost_without_a_yes"
+  },
+  {
+   "id": "K10-remove-a-used-gift",
+   "proof": "K10",
+   "file": "own.rs",
+   "old": "} else if g.untouched && !g.used {",
+   "new": "} else if g.untouched {",
+   "regression": "a_gift_that_somebody_uses_stays",
+   "harness": "k10_own::k10_only_untouched_gifts_of_the_host_go"
   }
  ]
 }

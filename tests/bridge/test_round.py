@@ -1,0 +1,229 @@
+"""Components that go out, are changed by hand, come back as a program and are recovered. The host is the stand-in, the program and the bridge are real."""
+import json
+import os
+import unittest
+
+from rig import SANDBOX, Rig, td
+
+DECK = """  (let [clock (td/constantCHOP :id "clock" :const0value 0.5)
+        base (td/nullCOMP :id "base")
+        deck (component :class containerCOMP :w 320 [speed (slider 0.5 0.0 2.0)]
+               (let [own (td/nullCHOP :id "own" :inputs [clock])
+                     k (td/constantCHOP :id "k" :const0value speed)
+                     MORE
+                     inner (component (let [knee (td/mathCHOP :id "knee" :inputs [own k] :gain GAIN)
+                                            joint (td/nullCOMP :id "joint" :parentxformsrc "specify" :parentobject (ref base))] {:knee knee}))]
+                 {:knee (get inner :knee) :own own}))
+        out (td/nullCHOP :id "out" :inputs [(get deck :knee)])]
+    (outputs :v out))"""
+
+
+class RoundTrip(Rig):
+    def deck(self, gain="2.0", more="", text=DECK):
+        self.source(text.replace("GAIN", gain).replace("MORE", more))
+
+    def yes(self, *more):
+        """Sends with every approval that the plan asks for."""
+        p = self.plan(*more)
+        return self.sync(*[x for a in p["approvals_missing"] for x in ("--approve", a)], *more)
+
+    def handles(self):
+        found, stack = {}, list(self.inside())
+        while stack:
+            o = stack.pop()
+            found[o.path[len(SANDBOX) + 1:]] = o.id
+            stack.extend(o.children)
+        return found
+
+    def places(self):
+        return {n: (self.op(n).nodeX, self.op(n).nodeY) for n in self.handles()}
+
+    def imported(self, *more):
+        """The network as a program, in the place of the source."""
+        live, out = os.path.join(self.tmp, "live.json"), os.path.join(self.tmp, "imported")
+        self.ok("snapshot", "--out", live)
+        v = self.ok("import", live, "--out", out, "--replace", *more)
+        with open(v["source"], encoding="utf-8") as f:
+            text = f.read()
+        with open(os.path.join(self.dir, "src", "main.tdl"), "w", encoding="utf-8") as f:
+            f.write(text)
+        return text, v["report"]
+
+    def lose_reply(self, after=None):
+        """The write happens, the answer never arrives."""
+        service = self.runtime.listener._server.service
+        real, calls = service.calls["tdl_apply"], []
+
+        def lost(a):
+            v = real(a)
+            calls.append(v)
+            if after:
+                after()
+            raise ConnectionError("the network went away")
+
+        service.calls["tdl_apply"] = lost
+        self.addCleanup(service.calls.__setitem__, "tdl_apply", real)
+        return calls, lambda: service.calls.__setitem__("tdl_apply", real)
+
+    def test_the_imported_program_is_the_same_network(self):
+        self.deck()
+        self.sync()
+        before, places, writes = self.handles(), self.places(), self.writes()
+        text, report = self.imported()
+        self.assertIn('(component :id "deck" :class containerCOMP', text)
+        self.assertIn("[speed (slider 0.5 0.0 2.0)]", text)
+        self.assertNotIn("identity", json.dumps([r for r in report if "main" in r]))
+        # Every operator has the identity that it had, so nothing is made, wired, reset or placed again.
+        for level in ("O0", "O1"):
+            self.assertEqual(self.ok("--opt-level", level, "plan", "--out", self.change)["operations"], [], level)
+        self.assertEqual((self.handles(), self.places(), self.writes()), (before, places, writes))
+        # The program goes on from there.
+        self.edit_file("src/main.tdl", ":gain 2.0", ":gain 4.0")
+        self.assertEqual([(o["kind"], o["id"]) for o in self.sync()], [("SetParam", "main/deck/@/inner/@/knee")])
+        self.assertEqual(self.handles(), before)
+        self.settled()
+
+    def test_work_of_a_person_in_a_component_comes_along(self):
+        self.deck()
+        self.sync()
+        mine = self.op("deck/inner").create("mathCHOP", "mine")
+        mine.inputConnectors[0].connect(self.op("deck/inner/knee").outputConnectors[0])
+        mine.par.gain.val = 0.25
+        text, report = self.imported()
+        self.assertIn('(td/mathCHOP :id "mine" :inputs [knee] :gain 0.25)', text)
+        self.assertTrue(any("no confirmed identity" in r for r in report), report)
+        # It still belongs to the person until they hand it over.
+        self.fails(3, "mine", "plan")
+
+    def test_a_new_reader_leaves_the_other_wires_alone(self):
+        self.deck()
+        self.sync()
+        before = self.handles()
+        self.assertEqual([w[0].name for w in self.op("deck")._row()], ["clock"])
+        # `extra` is read first in the component, yet the wire of `clock` stays at the first connector.
+        text = DECK.replace("base (td/nullCOMP", 'extra (td/constantCHOP :id "extra" :const0value 3.0)\n        base (td/nullCOMP', 1)
+        text = text.replace('own (td/nullCHOP :id "own"', 'first (td/nullCHOP :id "first" :inputs [extra])\n                     own (td/nullCHOP :id "own"')
+        self.deck(text=text)
+        ops = self.sync()
+        self.assertEqual([o["slot"] for o in ops if o["kind"] == "SetInput" and o["id"] == "main/deck/@"], [1])
+        self.assertEqual([o for o in ops if o["kind"] == "SetParam"], [])
+        self.assertEqual([w[0].name for w in self.op("deck")._row()], ["clock", "extra"])
+        self.assertEqual((self.op("out")._value(), self.op("deck/first")._value()), (1.0, 3.0))
+        self.assertEqual({n: h for n, h in self.handles().items() if n in before}, before)
+        self.settled()
+
+    def test_a_component_renamed_by_hand_stays_the_same_component(self):
+        for follow in (True, False):
+            with self.subTest(touchdesigner_updates_references=follow):
+                td.follow_renames = follow
+                self.deck()
+                self.yes()
+                before = {i for i in self.handles().values()}
+                self.op("deck").par.Speed.val = 1.25
+                self.op("deck").name = "desk"
+                p = self.plan()
+                self.assertTrue(all(o["kind"] == "SetParam" for o in p["operations"]), p["operations"])
+                self.sync()
+                self.settled()
+                # The program changes, and what is new goes where the component is now.
+                self.deck("3.0", 'n (td/nullCHOP :id "n" :inputs [k])')
+                self.sync()
+                self.assertEqual((self.op("desk/inner/knee").par.gain.val, self.op("desk/n").OPType), (3.0, "nullCHOP"))
+                self.assertEqual(self.op("desk").par.Speed.val, 1.25)
+                self.assertTrue(before <= set(self.handles().values()))
+                self.settled()
+                # A name back in the program alone cannot rename a full component; the message says what to do.
+                self.ok("sync", "release", "main/deck/@", "name")
+                self.fails(3, "rename the component back", "plan")
+                self.op("desk").name = "deck"
+                # What is inside reads the component as its parent, whatever its name is.
+                self.assertEqual(self.sync(), [])
+                self.settled()
+
+    def test_a_component_that_moves_in_the_program_is_made_again_with_a_yes(self):
+        self.deck()
+        self.sync()
+        before = self.handles()
+        moved = DECK.replace("inner (component", 'inner (component :id "core"')
+        self.deck(text=moved)
+        p = self.plan()
+        self.assertTrue(any(a.startswith("delete:main/deck/@/inner") for a in p["approvals_missing"]), p)
+        self.fails(3, "approv", *self.apply_args())
+        self.assertEqual(self.handles(), before)
+        self.yes()
+        after = self.handles()
+        self.assertEqual({n: after[n] for n in ("clock", "base", "deck", "deck/own", "deck/k", "out")}, {n: before[n] for n in ("clock", "base", "deck", "deck/own", "deck/k", "out")})
+        self.assertNotIn("deck/inner", after)
+        self.assertEqual(self.op("out")._value(), 1.0)
+        self.settled()
+
+    def test_a_lost_reply_about_a_component_is_recovered(self):
+        self.deck()
+        self.plan()
+        _, repair = self.lose_reply()
+        self.fails(5, "E720", *self.apply_args())
+        repair()
+        before = self.handles()
+        self.assertEqual(self.ok("recover")["requests"][0]["phase"], "confirmed")
+        self.settled()
+        self.assertEqual(self.handles(), before)
+
+    def test_a_failure_inside_a_component_loses_nothing_that_stood_there(self):
+        self.deck()
+        self.sync()
+        before = self.handles()
+        self.deck("3.0", 'n (td/mathCHOP :id "n" :inputs [k] :gain 7.0)')
+        self.plan()
+        td.hooks["normalize"] = lambda p, v: 9.0 if p.name == "gain" and v == 3.0 else v
+        self.fails(5, "E721", *self.apply_args())
+        td.hooks.clear()
+        after = self.handles()
+        self.assertEqual({n: h for n, h in after.items() if n in before}, before)
+        # What the stopped request made is known and used again. The odd value may be somebody's, so it is a question.
+        self.fails(3, "main/deck/@/inner/@/knee#par.gain", "plan")
+        self.sync("--decide", "main/deck/@/inner/@/knee#par.gain=source")
+        self.settled()
+        self.assertEqual(self.handles(), after)
+        self.assertEqual((self.op("deck/n").par.gain.val, self.op("deck/inner/knee").par.gain.val), (7.0, 3.0))
+
+    def test_a_first_request_that_stops_goes_on(self):
+        self.deck()
+        self.plan()
+
+        def refuse(p, v):
+            if p.name == "gain":
+                raise RuntimeError("not now")
+            return v
+
+        td.hooks["normalize"] = refuse
+        self.fails(5, "E721", *self.apply_args())
+        td.hooks.clear()
+        made = self.handles()
+        self.assertIn("deck/inner/knee", made)
+        self.assertEqual(self.op("out").inputConnectors[0].connections, [])
+        # Meanwhile somebody uses what is there. That is an edit like any other and is not overwritten.
+        self.op("deck").par.w.val = 777
+        p = self.plan()
+        self.assertTrue(any("stopped in the middle" in n for n in p["notes"]), p["notes"])
+        self.assertEqual([o for o in p["operations"] if o["kind"] in ("CreateNode", "DeleteNode")], [])
+        self.yes()
+        self.settled()
+        self.assertEqual(self.handles(), made)
+        self.assertEqual((self.op("out")._value(), self.op("deck").par.w.val), (1.0, 777))
+        self.assertIn("par.w", self.ok("status")["base"]["overrides"]["fields"]["main/deck/@"])
+
+    def test_a_document_carries_components(self):
+        self.source("""  (let [clock (td/constantCHOP :id "clock" :const0value 0.5)
+        box (component (let [own (td/mathCHOP :id "own" :inputs [clock] :gain 2.0)] {:own own}))
+        out (td/nullCHOP :id "out" :inputs [(get box :own)])]
+    (outputs :v out))""")
+        doc = os.path.join(self.tmp, "net.tdxn")
+        self.ok("build", "--emit", "tdxn", "--out", doc)
+        self.assertEqual(self.ok("plan", "--against", doc)["operations"], [])
+        v = self.ok("import", doc, "--out", os.path.join(self.tmp, "doc"))
+        with open(v["source"], encoding="utf-8") as f:
+            self.assertIn('(component :id "box"', f.read())
+
+
+if __name__ == "__main__":
+    unittest.main()

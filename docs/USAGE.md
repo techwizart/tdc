@@ -46,14 +46,16 @@ TouchDesigner on another computer: [BRIDGE.md](BRIDGE.md) explains the setup, `t
 | `tdl schema show mathCHOP nullTOP ... [--all]` | Parameters, menus and inputs of several classes, short and as text |
 | `tdl schema inspect mathCHOP [gain]` | Class or parameter with evidence. `counts`, `diff A B`, `import RAW --out FILE` |
 | `tdl new DIR [URL]` | A project directory with a first program, instructions for agents and their skill. In an existing project it brings the skill up to date |
+| `tdl schema conflicts [--all]` | Where the sources of the catalog disagree about a parameter, how that is resolved, and what stays open |
 | `tdl schema find WORD [FAMILY]` | Classes by a part of their name, or by a parameter |
 | `tdl schema learn [CLASS...] [--list]` | Ask the running TouchDesigner for custom operators (plugins) and save them in `custom-operators.json` |
+| `tdl schema learn FILE.tox [--as NAME]` | The same for the component in a `.tox` file of the project. Asks first, because TouchDesigner has to load it |
 | `tdl check [FILE]` | Types, effects, cycles, unresolved knowledge |
 | `tdl build [FILE] [--emit native\|shape\|logical\|anf\|tdxn\|tdxn-json\|origins] [--out PATH]` | Compile. Never connects |
 | `tdl explain main/body --field sizey` | Where a field came from. `--at FILE:LINE:COLUMN` answers the reverse question |
 | `tdl sim [FILE] --inputs in.json --frames 60 --fps 60 [--demand OUT]` | CPU reference model |
 | `tdl snapshot --out live.json` | Read the managed root |
-| `tdl import live.json --out imported/ [--replace]` | Low-level source and overlay from a snapshot or TDXN. Existing files stay unless `--replace` is given |
+| `tdl import live.json --out imported/ [--replace]` | Low-level source and overlay from a snapshot or TDXN, see [Import](#import). Existing files stay unless `--replace` is given |
 | `tdl plan [FILE] [--against SNAPSHOT] --out change.json` | Difference as operations with preconditions |
 | `tdl apply change.json --expect-revision R [--request-id ID]` | Send at most once, read back, confirm |
 | `tdl send [--dry-run] [--approve A]...` | `plan`, `apply` and `layout` in one step. If an approval or a decision is missing it sends nothing and names the command to go on |
@@ -137,8 +139,16 @@ One module per file, UTF-8, `;` comments. The specification tables in section 3.
 `:const1name "b" :const1value 2.0`. The number of blocks follows from the program; the list itself (`:const`) cannot be set. Blocks that leave the
 program are removed, blocks that a person added stay.
 
+**References.** `(ref x)` fits a parameter that takes the family or class of `x`. Some take several: `:instanceop` of a Geometry COMP takes a CHOP, DAT, POP,
+SOP or TOP. Some take less than the catalog declares: `:camera` of a Render TOP takes a camera, not any 3D object. `tdl schema show CLASS` names what fits. If
+nobody knows whether an operator fits, `check` warns with W312 and goes on.
+
+Parameters such as `:camera`, `:geometry` and `:lights` of a Render TOP, `:tops` of a Composite TOP or `:lightmask` take **several operators**, `[(ref a) (ref b)]`, in this order,
+or the result of a `for`. Each is checked, follows a new name and reaches through components. They also take a **pattern** as text, `"geo* ^geo7"`; TouchDesigner
+reads it in the network of the operator, and `tdl` does not know what it finds. `tdl schema show CLASS` names these parameters. Lists need bridge 2.10.
+
 `td/CLASS` reserves `:id :inputs :pars :after :resource`. Write a parameter with such a name as
-`:pars {:id "1"}`. Operator classes and parameter names are exactly those of the catalog.
+`:pars {:id "1"}`, for example the MIDI ID of a MIDI In CHOP. Operator classes and parameter names are exactly those of the catalog.
 
 **Identity.** An operator is addressed by its path, for example `main/h/mul` or `wall/bars/i:3/mesh`. The path
 comes from `:id`, `let` names, call sites and loop keys. Line numbers and evaluation order do not take part.
@@ -163,8 +173,159 @@ enters a component in the same way, so that the network shows what it depends on
 or a parent, references that lead out of a component, `bind`, and the loop of a feedback. In and Out operators cook like others, so many small
 values cost more than one operator with many channels.
 
-Components may contain components. Moving an operator into or out of a component makes a new operator. TDXN export does not cover components
-(E460). Rename a component in the program, not in TouchDesigner.
+Components may contain components. A connector keeps its place when the program changes: what is new comes after what is there, so the wires
+of others stay. To choose the order yourself, write it: `(component :inputs [clock beat] ...)`. Everything named there gets a connector, even if only
+code in the component reads it, for example an expression of a file that says `op('in_clock')`.
+
+*Names and places.* TouchDesigner cannot move an operator into another network, and a new id is a new component. So moving an operator into or out of a
+component, or giving a component another `:id`, makes it again: the plan says which operator that is and asks with `delete:...`. To rename a component and
+keep everything in it, rename it in TouchDesigner: the program follows, also with later changes, and `tdl sync pull` records the name. Give the
+component an `:id` with its earlier name if you want to change its `let` name as well. `tdl` itself does not rename a component that has contents (E731).
+
+**Class and parameters.** `:class` makes the box a component of another class, for example a Geometry COMP with a network of its own or a panel. Its
+parameters stand beside it like those of an operator, before the controls and the body:
+
+```lisp
+(let [skin (td/phongMAT :id "skin")
+      spin (td/lfoCHOP :id "spin")
+      cam (td/cameraCOMP :id "cam" :tz 5.0)
+      ball (component :class geometryCOMP :initial :empty :material (ref skin) :ry (channel spin 0) :scale size
+                      [size (slider 1.0 0.1 3.0)]
+             (td/spherePOP :id "shape" :flags {:render true :display true}))
+      view (td/renderTOP :id "view" :camera (ref cam) :geometry (ref ball))]
+  (outputs :view view))
+```
+
+| Before the body | Meaning |
+|---|---|
+| `:class CLASS` | Class of the component. Without it a Base COMP. Classes that TouchDesigner fills itself, such as FBX or Animation, are refused; make them with `td/CLASS` |
+| `:tx 0.0`, `:pars {:tx 0.0}` | Parameters, checked like those of `td/CLASS`. They may use the controls of the component |
+| `:as self` | A name for the component in its own body and parameters: `(ref self)`, `(td-expr F32 :reads {:me self} :body (param :me :tx))` |
+| `:id "name"` | Another name than the one of the `let` |
+| `:inputs [a b]` | Connectors in this order, see above |
+| `:flags {:render true}` | Switches, see below |
+| `:initial :empty` | Without what TouchDesigner itself puts into a new component, such as the torus of a Geometry COMP |
+| `[name control ...]` | Controls, see below |
+
+What the body gives decides nothing about the component; its name is its identity. **Two things can be meant by its name:** on a wire it is what the body gives.
+In `(ref ball)` the parameter decides: `:geometry` of a Render TOP takes the component, a SOP parameter the operator that the body gives. Where both fit,
+`check` asks (E210). Then let the body give a record, `{:out x}`: `(ref ball)` is the component, `(ref (get ball :out))` the operator in it. An operator that is
+only needed inside, such as the shape above, needs no wire out. A component without options keeps its earlier meaning, its value.
+
+Not covered: wires between 3D objects from top to bottom (use `:parentxformsrc "specify" :parentobject (ref other)`), and any of these options on the component of the project, which takes only controls. What TouchDesigner puts into a new
+component, such as the torus of a Geometry COMP, stays there next to your operators and is drawn with them, unless `:initial :empty` removes it. `check` warns (W320) once the program draws something
+there itself, and `tdl verify` lists it under `not_in_the_program`. In a component that exists already, removing it needs `--approve delete:main/ball/@/torus1`; one that somebody changed or uses is
+never removed. Taking `:initial :empty` out of the program brings nothing back. What stays goes with its component as long as nobody changed it. Afterwards `tdl` refuses to remove the component until you decide about it. The class of a component cannot change in place; give it another name.
+
+**Flags.** `:flags {...}` sets the switches of an operator or a component, which are not parameters:
+
+| Flag | Meaning | Operators that have it |
+|---|---|---|
+| `:render` | A Render TOP draws it. The shape **and** the component around it need it, and the component must be named in `:geometry` | SOP, 3D components, POP |
+| `:display` | Viewers and the backdrop show it | CHOP, TOP, SOP, 3D components, POP |
+| `:viewer` | Its viewer is open in the network | all |
+| `:active-viewer` | The mouse works in its viewer. Only for a new operator; then it belongs to the person | all |
+| `:bypass` | Its first input passes through. On a component this holds for everything inside | all |
+| `:lock` | It keeps its data and does not cook; the data is saved in the project file | CHOP, TOP, SOP, DAT, components; perhaps POP and MAT |
+| `:allow-cooking` | `false` stops everything inside. After the project is opened again, what it gives is empty until it may cook | components |
+
+The values are `true` and `false`. They may be calculated while the program is built, but no signal and no control can move them; what changes while it runs is a parameter.
+
+**A flag that you do not name belongs to the person** and is never changed or compared. Only bypass and lock that somebody switched on by hand also protect their operator:
+`tdl` does not remove it. A flag that you name behaves like a parameter: moved by hand it is an edit, `tdl sync` can keep it or give it back
+(`tdl sync release main/box flags.bypass`), and one that you take out of the program keeps its present value. Flags need bridge 2.9.
+
+**Locks.** Where the program itself says `:lock true`, a change opens the operator and locks it again; the plan shows this as a step. Data that a person froze by hand is never
+replaced: the change is written behind the lock, and the plan notes that it shows only after unlocking.
+
+TouchDesigner usually draws nothing of a new shape until its flag is set. `check` warns (W320) if a Geometry COMP is given to a Render TOP and no SOP or POP directly in it
+names `:render`.
+
+**Scenes and instances.** A Render TOP draws Geometry COMPs, seen by a camera and lit by lights. To draw one shape many times, give the Geometry COMP
+instances: the graphics card repeats the shape once for every sample of a CHOP, row of a table, pixel of an image or point of a SOP or POP. This is
+the first choice for many equal objects; copying the geometry is for shapes that have to be deformed afterwards.
+
+```lisp
+(let [places (td/patternCHOP :id "places" :channelname "t[xyz]" :length 5000 :wavetype "random" :amp 5.0)
+      skin (td/phongMAT :id "skin")
+      dots (component :class geometryCOMP :initial :empty :material (ref skin)
+             :instancing true :instancecountmode "oplength" :instanceop (ref places)
+             :instancetx "tx" :instancety "ty" :instancetz "tz"
+             (td/boxSOP :id "box" :sizex 0.1 :sizey 0.1 :sizez 0.1 :flags {:render true :display true}))
+      cam (td/cameraCOMP :id "cam" :tz 15.0)
+      key (td/lightCOMP :id "key" :tx 5.0 :ty 5.0 :tz 5.0)
+      fill (td/lightCOMP :id "fill" :tx -5.0 :dimmer 0.3)
+      view (td/renderTOP :id "view" :camera (ref cam) :geometry (ref dots) :lights [(ref key) (ref fill)])]
+  (outputs :view view))
+```
+
+| Parameters | Meaning |
+|---|---|
+| `:instancing true` | Without it all others do nothing; `check` warns (W321) |
+| `:instancecountmode` | `"oplength"`: as many as `:instanceop` has samples, rows, pixels or points. `"manual"`: `:numinstances`, which cannot be negative (E313) |
+| `:instanceop` | Where the data comes from. Groups can have their own: `:instancetop` place, `:instancerop` rotation, `:instancesop` scale, `:instancecolorop` color and so on |
+| `:instancetx "tx"` ... | The channel, column or attribute for one value. Of an image `"r"`, `"g"`, `"b"`, `"a"`, of points `"P(0)"`, `"P(1)"`, `"P(2)"` |
+| `:instance0customop`, `:instance0customx` ... | Further values for a GLSL MAT, as many blocks as needed |
+
+`check` compares the names with the channels of the source where the program makes them: one that is certainly missing is an error (E313), one that probably is a
+warning (W322). Where the names are known only in TouchDesigner it lists a question (N330, see below). Several sources should be equally long: users report the error "All OPs must generate the same number of instances".
+`check` warns (W323) in the mode `"oplength"` where the program fixes both lengths. A change of these parameters
+keeps the object and everything in it. [examples/instances](../examples/instances) draws 4096 moving boxes from a CHOP, and with `src/pixels.tdl` 4096 spheres from an image.
+
+**Settings that have to agree.** `check` compares the values that a program fixes with what the help of TouchDesigner says about them. It uses three levels:
+
+| Level | Where | Examples |
+|---|---|---|
+| Error, nothing is sent | exit code, `E313` | a value outside a range that has to be kept, a first step after the last one, a channel that certainly is not there |
+| Warning | `diagnostics` | W321 a parameter of another mode, such as `:resolutionw` while `:outputresolution` is `"half"`; W322 a channel that is probably missing; W323 sources of different length; W324 outside the range that the help describes; W325 a mode that needs a parameter which the program does not set |
+| Question | `runtime_facts`, `N330` | the mode is not set in the program and the start value is not known; the names or the length come from an operator that only TouchDesigner can read; an image larger than the 1280x1280 of a Non-Commercial license |
+
+A question is no mistake: it does not count in `readiness`, and strict mode accepts it. Editors show it as information. Similar questions are one entry with a number. A value that
+follows a signal is not checked. `tdl` does not see what you set by hand in TouchDesigner, therefore a missing parameter is never an error.
+
+**Interactive components.** A panel that people use with the mouse: a Container COMP whose viewer shows a picture, with a second, transparent container above it that takes
+the mouse. The module `tdl.panel` turns what TouchDesigner knows about the mouse into places on the picture. It comes with `tdl`, needs no entry in `modules`, and consists only
+of native CHOPs.
+
+```lisp
+(use tdl.panel :as mouse)
+; in a (component :class containerCOMP :w 1280 :h 720 [edit (toggle false)] ...)
+(let [glass (td/containerCOMP :id "glass" :hmode "fill" :vmode "fill" :layer 1.0 :bgalpha 0.0
+              :uvbuttonsleft true :uvbuttonsmiddle true :uvbuttonsright true)
+      blank (td/constantTOP :id "blank" :colorr 0.0 :colorg 0.0 :colorb 0.0 :alpha 0.0 :outputresolution "custom" :resolutionw 1280 :resolutionh 720)
+      mode (td/constantCHOP :id "mode" :const0name "edit" :const0value (td-expr F32 :body edit))
+      hand (mouse/pointer (ref glass) (ref blank) mode "best")]
+  ...)
+```
+
+`pointer` takes the panel, an image as large as the picture, a CHOP whose first channel says whether editing is on, and the item of **TOP Fill** (`:topfill`) of the container that
+shows the picture: `"off"`, `"horizontal"`, `"vertical"`, `"best"`, `"outside"` or `"native"`. So the place is right beside a border and after the panel was resized. It gives:
+
+| Result | Channels |
+|---|---|
+| `(get hand :now)` | `x` `y`: 0 to 1 on the picture, from the lower left corner. `over`: show a preview. `paint`: the left button draws now. `look`: the mouse moves the view now |
+| `(get hand :stroke)` | `x0` `y0` `x1` `y1`: from the last to the present place, so a fast stroke has no gaps. `on`, and `start` and `stop`, which are 1 for one frame |
+| `(get hand :drag)` | `u` `v`: where the mouse was last while it moved the view. They stay when the button is released. The place itself counts, so a new drag begins where the mouse is pressed |
+
+- `(mouse/part stroke :x0)` reads one channel by its name, for a parameter or a uniform.
+- While editing is on, only the left button draws. While it is off, nothing draws and any button moves the view.
+- A stroke ends when the button is released, when the mouse leaves the picture or the panel, and when editing is switched off. Coming back with the button down begins a new one.
+- A click that begins and ends within one frame still counts. Several within one frame follow one another, a frame apart, all at the last place: the others are not known.
+- If TouchDesigner never hears that the button was released, for example because another window took over, it counts as pressed until the next click. Outside of the panel nothing is drawn.
+- Everything is calculated in the frame that shows it, so preview, stroke and picture agree. If you read an image back from the graphics card, or use a Render Pick CHOP with
+  the response "Next Cook", that value is one frame old. Combine it with the place of the frame before, `x0` and `y0`, not with `x1` and `y1`.
+
+What people draw lives in a feedback loop: a Feedback TOP with an empty image as its input, which gives the size, and `:top` pointing to the end of the loop. The drawing survives
+other changes of the program. Take the size of the operators in the loop from the empty image (`:size` of a Composite TOP), not from the
+loop, which would keep an old one. `send` asks for `state:ID` before a change that may clear it, also if only the size of the empty image changes. It is not saved in the project file.
+`(f/with-feedback name start [previous] step)` from `tdl.forms` writes such a loop. (Without `start`, as in earlier versions, the loop had no size and TouchDesigner showed an error.)
+
+To use the mouse, open the viewer of the component (right click, View...), or switch on **Viewer Active** at its node, the arrow at the lower right.
+`:flags {:active-viewer true}` switches it on when the component is made; after that it belongs to you, and `tdl` neither compares nor changes it. It needs bridge 2.11.
+In a `td-expr`, `(menu-index tool)` is the place of the chosen item of a `choice`, from 0, for example for the input of a Switch TOP.
+
+[examples/paint](../examples/paint) is a complete panel: an Edit button in the viewer, a brush with preview, painting, erasing, softening, clearing, and a scene behind it that turns
+while Edit is off.
 
 **Controls.** A component can have custom parameters, for people who play with it in TouchDesigner:
 
@@ -181,7 +342,8 @@ ring (component [speed (slider 0.5 0.0 2.0)      ; start min max; whole numbers 
 
 They appear on the page **Controls** of the component, or on the pages that you name. Inside it their names stand for the live value: directly on a parameter, or in the body of
 a `td-expr`, where they need no `:reads`. A color has the parts `:r`, `:g` and `:b`. The parameter is called `Speed`, and `Maxsize` for `max-size`.
-Ordinary arithmetic outside a `td-expr` does not take them.
+Ordinary arithmetic outside a `td-expr` does not take them. Two controls that would have the same name or share a parameter, such as the color `tint` and a slider
+`tint-r`, are refused (E202).
 
 | Form | In TouchDesigner | Value |
 |---|---|---|
@@ -219,8 +381,19 @@ Not possible: Sequence and Python parameters. Add those by hand on a page of you
       (outputs :wave wave))))
 ```
 
-A parameter of the same name and kind that somebody made there by hand is taken over with its value; one of another kind is refused before anything
-changes. Taking all controls away again needs `--approve delete:main/@`.
+Taking all controls away again needs `--approve delete:main/@`.
+
+**Who made a parameter.** `tdl` knows three kinds of custom parameters: made by the program, made by a person, and taken over from a person.
+
+| What you change in the program | What happens |
+|---|---|
+| A new control has the name of a parameter that a person made, with the same kind | `send` asks for `adopt:ID#Name`. Its value, expression, bind or export stays |
+| The same, with another kind | Refused before anything changes. Choose another name |
+| A control that was taken over is no longer listed | The parameter goes back to the person: it stays, with its value and its earlier label, range and page |
+| A control of the program is no longer listed | It is removed. If it was moved, or something outside the program reads it, `send` asks for `delete:ID#Name` |
+| Another kind, fewer numbers, other choices or a smaller range | The value stays if it is still possible. Otherwise `send` asks for `reset:ID#Name` or `delete:ID#Name` |
+
+Parameters and pages that a person made and the program does not list are never touched.
 
 The program owns the list: which controls there are, their order, start value, range and choices. **The position belongs to you.** It is never compared,
 never a conflict and never overwritten; only a control that still rests at its start value follows a new start value. Renaming a control or changing
@@ -231,8 +404,47 @@ hand is kept.
 defaults and inputs to `custom-operators.json` beside `tdl.toml`. From then on `(td/theirCHOP :id "x" :inputs [a] :Theirparam 1.0)` works like a
 built-in operator, with checks and suggestions. The file belongs to the project; commit it. Run the command again after an update of a plugin or of
 TouchDesigner. The bridge learns from a throw-away operator that does not cook. The plugin has to be installed wherever the project runs. Whether a
-plugin remembers something is unknown, so changes of its parameters ask for an approval. A `.tox` is no operator class: put it into the component
-by hand and read it with `external`.
+plugin remembers something is unknown, so changes of its parameters ask for an approval.
+
+**Components from .tox files.** Put the file into the project and let TouchDesigner describe it once:
+
+```sh
+tdl schema learn parts/pulse.tox          # prints the command with the approval
+tdl schema learn parts/pulse.tox --approve 'load:parts/pulse.tox#HASH'
+tdl schema show pulseCOMP                 # its parameters, inputs and outputs
+```
+
+`(td/pulseCOMP :id "slow" :inputs [level] :Speed 0.5)` is then an operator like any other, as often as you like, with checks and suggestions.
+Its built-in parameters are those of its class; its own ones and its connectors were learned. The name comes from the file; `--as NAME` gives another.
+`(port box 1)` is its second output. Code cannot read a connector, so put a Null behind it for `channel` or `ref`. Everything is in
+`custom-operators.json`, so `check` and `build` need no TouchDesigner. Commit it together with the file.
+
+There are three kinds of components, and `tdl` treats them differently:
+
+| | Written as | What `tdl` manages |
+|---|---|---|
+| Managed | `(component ...)` | the component and everything the program puts into it |
+| Opaque, from a file | `(td/pulseCOMP ...)` | parameters, flags and wires. What is inside belongs to the file: it is never read, compared or written, and changes there are no conflict |
+| Referenced | `(external "name" COMP)` | nothing. It is only read, never made, changed or deleted |
+
+**A .tox may hold code**, which can run as soon as TouchDesigner loads the file. `tdl` never looks into it and cannot tell whether it is harmless.
+Learning a file and the first `send` that uses it therefore ask for `load:PATH#HASH`, which is valid for exactly this file. `[policy]` counts as for shaders: below
+`declared` no such file is used, at `declared` it has to be listed in `policy.assets`, and a `sha256` there pins it. Learning loads the file only in a
+throw-away place of the bridge and changes nothing in your project, so it also works with `mutations = false`.
+
+The parameter `externaltox` and the file of an Engine COMP are another way: there TouchDesigner loads a file of its own computer, at the latest when the
+project is opened again. `tdl` cannot check such a file. The policy has to be `open`, and `send` asks for `load:PATH#unchecked`.
+`tdl import` leaves such a path as it is, with `(keep-observed)`. A learned file may name
+further files inside, which `tdl` does not see.
+
+*Another version of the file.* `check` and `send` stop until the file is learned again. `send` then replaces every component that came from it, asks for
+`state:ID` and says which parameters come, go or change their kind. Everything inside is made new: what somebody changed there, what it remembers and what is in its
+storage is lost. Values of its parameters that you set by hand stay, as do wires, place, name and flags. If a value does not fit the new version, or a reader outside
+would lose its parameter, `delete:ID#Name` or `reset:ID#Name` is asked for. In a project too large to search for readers it is asked for every such parameter.
+The old component goes last: if the new one cannot be loaded or wired, the old one stays as it was. If a request stops between two components, `send` prints
+the command with which to go on. Refused are components with parameters that you added yourself or that a channel export drives, with docked operators or
+with wires at the top and bottom. One file may have about 24 MB, because it travels in one request; one `send` takes at most 64 files with 256 MB together.
+Files with a password cannot be used. [examples/tox](../examples/tox) shows all steps.
 
 **Shaders and scripts.** Code stays in a file of the project. `extern` declares it, and the declared name is then used like a function. The compiler makes the
 operator and the Text DAT with the code:
@@ -290,6 +502,20 @@ a project on purpose.
 binds. `declared` adds files listed in the manifest. A denied construct gives E610. `tdl` never substitutes
 Python or GLSL for a missing native operator, and it never runs project code. A constant string that starts
 with `=` or `~` is refused, because TDXN would read it as an expression or a bind.
+
+## Import
+
+`tdl import` writes a network as a program: one form per operator, and `(component ...)` with class, parameters, flags, controls and contents for each
+component that a program made. The names and identities are those of the network, so a project whose source is replaced by its import has nothing to
+send. The original stays beside it in `overlay.json`, and the report names everything that the program does not say:
+
+- Expressions, binds, exports and paths of files stay as they are, as `(keep-observed)`. Text content and operators that run code stay outside the program.
+- A component that somebody made by hand is one operator; its contents stay with it untouched. From a TDXN document such a component is taken apart as well,
+  if its In and Out operators have the names that the compiler gives, or nothing is connected to them. Otherwise it stays as it is, and the report says why.
+- Macros, functions and `let` names of the original program are not recovered.
+
+`tdl build --emit tdxn` writes components with their networks. It refuses controls, `:flags`, `:initial` and components from `.tox` files (E460), because
+nobody has checked how a TDXN importer treats them; the bridge sends all of them.
 
 ## Optimization
 

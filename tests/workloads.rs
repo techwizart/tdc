@@ -434,7 +434,7 @@ fn want_trails(names: &[String], decay: f32) -> Vec<Node> {
     let k = decay.clamp(0.0, 1.0);
     let mut out = vec![];
     for n in names {
-        out.push(node(id("feedback", n), "feedbackTOP", vec![], vec![("top", P::Op(id("trail", n)))]));
+        out.push(node(id("feedback", n), "feedbackTOP", vec![ext(&host(n))], vec![("top", P::Op(id("trail", n)))]));
         out.push(node(id("trail", n), "crossTOP", vec![ext(&host(n)), id("feedback", n)], vec![("cross", P::Num(k))]));
     }
     out
@@ -690,6 +690,7 @@ fn example_uses_every_workload() {
     }
     assert!(g.node("main/controls/ui/title").is_none() && g.node("main/profile/prof/monitor").is_none());
     let trail = g.node("main/trails/feedback/camera").unwrap();
-    assert!(trail.inputs.is_empty());
+    // Measured: a Feedback TOP without a wire has an error, so the image itself starts the loop.
+    assert_eq!(trail.inputs.len(), 1);
     assert_eq!(trail.params["top"], Driver::Reference { target: "main/trails/trail/camera".into() });
 }

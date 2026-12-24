@@ -198,7 +198,7 @@ impl CodeRules {
 
     /// Parameters through which an operator receives code: callback tables, shader sources, inline Python.
     pub fn carries_code(&self, class: &str, param: &str, kind: &ParKind) -> bool {
-        let text = matches!(kind, ParKind::Str | ParKind::OpenMenu) || *kind == ParKind::Ref("DAT".into());
+        let text = matches!(kind, ParKind::Str | ParKind::OpenMenu) || *kind == ParKind::Ref(vec!["DAT".into()]);
         let named = self.param_suffixes.iter().any(|s| param.ends_with(s))
             || self.param_shapes.iter().any(|(a, b)| param.starts_with(a) && param.ends_with(b));
         let own = matches!(kind, ParKind::Ref(_)) || self.params_of_code_classes.iter().any(|p| p == param);

@@ -1,0 +1,114 @@
+(module tdl.panel)
+; The mouse on a panel, in the coordinates of the picture that the panel shows. Only native CHOPs: they read what TouchDesigner knows about
+; the mouse, and nothing here runs a script. Everything is calculated in the frame in which it is used, so a stroke, its preview and the picture
+; belong together. Nothing is read back from the graphics card.
+(use tdl.forms :as f)
+
+; One channel by its name, for a parameter or a uniform: `(mouse/part stroke :x0)`.
+(define-syntax part
+  (syntax-rules ()
+    ((_ from name) (td-expr F32 :reads {:from (ref from)} :body (channel :from name)))))
+
+; 0 or 1: whether a coordinate lies on the picture. A little beyond the edge counts too, because channels have single precision.
+(define-syntax on-picture
+  (syntax-rules ()
+    ((_ from k)
+     (- 1 (min 1 (* 1000000 (max 0 (- (abs (- (channel from k) (max 0 (min 1 (channel from k))))) 0.00001))))))))
+
+; 0 or 1, whatever number above 0 says that editing is on.
+(define-syntax editing
+  (syntax-rules ()
+    ((_ e) (min 1 (* 1000000 (max 0 (channel e 0)))))))
+
+(define-syntax any-button
+  (syntax-rules ()
+    ((_ b) (max (channel b :lselect) (channel b :mselect) (channel b :rselect)))))
+
+; While a button is pressed, `u` follows the mouse; otherwise only `insideu` does.
+(define-syntax where
+  (syntax-rules ()
+    ((_ b p pressed hovering) (+ (* (any-button b) (channel p pressed)) (* (- 1 (any-button b)) (channel p hovering))))))
+
+; Width and height of the picture as parts of the panel, for the items of the menu TOP Fill of a panel. The picture stands in the middle.
+; Below 1 there is a border beside it, above 1 the panel cuts it off.
+(defn covered [[panel (Ref td/containerCOMP)] [size (Ref TOP)] [fill Str]] CHOP
+  (f/cond
+    ((= fill "off")
+     (td/constantCHOP :const0name "x" :const0value 1.0 :const1name "y" :const1value 1.0))
+    ((= fill "horizontal")
+     (td/constantCHOP :const0name "x" :const0value 1.0
+       :const1name "y" :const1value (td-expr F32 :reads {:p panel :s size}
+                                      :body (/ (* (property :p :width) (property :s :height)) (* (property :s :width) (property :p :height))))))
+    ((= fill "vertical")
+     (td/constantCHOP
+       :const0name "x" :const0value (td-expr F32 :reads {:p panel :s size}
+                                      :body (/ (* (property :s :width) (property :p :height)) (* (property :p :width) (property :s :height))))
+       :const1name "y" :const1value 1.0))
+    ((= fill "best")
+     (td/constantCHOP
+       :const0name "x" :const0value (td-expr F32 :reads {:p panel :s size}
+                                      :body (min 1 (/ (* (property :s :width) (property :p :height)) (* (property :p :width) (property :s :height)))))
+       :const1name "y" :const1value (td-expr F32 :reads {:p panel :s size}
+                                      :body (min 1 (/ (* (property :p :width) (property :s :height)) (* (property :s :width) (property :p :height)))))))
+    ((= fill "outside")
+     (td/constantCHOP
+       :const0name "x" :const0value (td-expr F32 :reads {:p panel :s size}
+                                      :body (max 1 (/ (* (property :s :width) (property :p :height)) (* (property :p :width) (property :s :height)))))
+       :const1name "y" :const1value (td-expr F32 :reads {:p panel :s size}
+                                      :body (max 1 (/ (* (property :p :width) (property :s :height)) (* (property :s :width) (property :p :height)))))))
+    (else
+     (assert (= fill "native") "the fill is one of off, horizontal, vertical, best, outside and native"
+       (td/constantCHOP
+         :const0name "x" :const0value (td-expr F32 :reads {:p panel :s size} :body (/ (property :s :width) (property :p :width)))
+         :const1name "y" :const1value (td-expr F32 :reads {:p panel :s size} :body (/ (property :s :height) (property :p :height))))))))
+
+; The pointer for editing and for looking around.
+;   panel  the panel that takes the mouse: best a transparent one above the picture, so that nothing depends on itself
+;   size   an image as large as the picture, which does not depend on the pointer
+;   edit   first channel above 0: the left button draws; 0: any button moves the view
+;   fill   how the panel shows the picture, an item of TOP Fill
+; Results, all as channels:
+;   :now     x y (0..1 on the picture, from the lower left corner)  over (show a preview)  paint (draws now)  look (moves the view now)
+;   :stroke  x0 y0 x1 y1 (from the last to the present place)  on  start  stop (1 for one frame)
+;   :drag    u v: the last place on the panel while the view was moved; it stays when the button is released. A new drag begins where it is pressed
+(defn pointer [[panel (Ref td/containerCOMP)] [size (Ref TOP)] [edit CHOP] [fill Str]] {:now CHOP :stroke CHOP :drag CHOP}
+  (let [; Buttons with a queue: a click that begins and ends within one frame still counts. The place has none, because a queue would let the
+        ; stroke lag behind the mouse. So of several clicks within one frame only the last place is known.
+        clicks (td/panelCHOP :id "clicks" :component panel :select "lselect mselect rselect" :queue true :queuesize 16)
+        place (td/panelCHOP :id "place" :component panel :select "u v insideu insidev inside rollover")
+        fit (covered panel size fill)
+        hand (td/constantCHOP :id "hand"
+               :const0name "u" :const0value (td-expr F32 :reads {:b (ref clicks) :p (ref place)} :body (where :b :p :u :insideu))
+               :const1name "v" :const1value (td-expr F32 :reads {:b (ref clicks) :p (ref place)} :body (where :b :p :v :insidev))
+               :const2name "down" :const2value (td-expr F32 :reads {:b (ref clicks)} :body (any-button :b)))
+        at (td/constantCHOP :id "at"
+             :const0name "x" :const0value (td-expr F32 :reads {:h (ref hand) :f (ref fit)} :body (+ 0.5 (/ (- (channel :h :u) 0.5) (channel :f :x))))
+             :const1name "y" :const1value (td-expr F32 :reads {:h (ref hand) :f (ref fit)} :body (+ 0.5 (/ (- (channel :h :v) 0.5) (channel :f :y)))))
+        ; Outside of the picture or the panel nothing is drawn, even if the button is still down. That also ends a stroke when the
+        ; mouse leaves; a new one begins when it comes back.
+        now (td/constantCHOP :id "now"
+              :const0name "x" :const0value (td-expr F32 :reads {:a (ref at)} :body (channel :a :x))
+              :const1name "y" :const1value (td-expr F32 :reads {:a (ref at)} :body (channel :a :y))
+              :const2name "over" :const2value (td-expr F32 :reads {:a (ref at) :h (ref hand) :p (ref place) :e (ref edit)}
+                                                :body (* (editing :e) (on-picture :a :x) (on-picture :a :y)
+                                                         (max (channel :p :rollover) (* (channel :h :down) (channel :p :inside)))))
+              :const3name "paint" :const3value (td-expr F32 :reads {:a (ref at) :b (ref clicks) :p (ref place) :e (ref edit)}
+                                                 :body (* (editing :e) (channel :b :lselect) (channel :p :inside) (on-picture :a :x) (on-picture :a :y)))
+              :const4name "look" :const4value (td-expr F32 :reads {:h (ref hand) :e (ref edit)} :body (* (- 1 (editing :e)) (channel :h :down))))
+        ; What `now` was one frame ago, however long that frame took: a slow one leaves no gap in a stroke. The Null cooks in every frame, also
+        ; while the mouse rests. Otherwise the last movement would count again and again.
+        tick (td/nullCHOP :id "tick" :inputs [now] :cooktype "always")
+        before (td/feedbackCHOP :id "before" :inputs [tick] :output "sample")
+        stroke (td/constantCHOP :id "stroke"
+                 :const0name "x0" :const0value (td-expr F32 :reads {:n (ref now) :l (ref before)}
+                                                 :body (+ (channel :n :x) (* (channel :n :paint) (channel :l :paint) (- (channel :l :x) (channel :n :x)))))
+                 :const1name "y0" :const1value (td-expr F32 :reads {:n (ref now) :l (ref before)}
+                                                 :body (+ (channel :n :y) (* (channel :n :paint) (channel :l :paint) (- (channel :l :y) (channel :n :y)))))
+                 :const2name "x1" :const2value (td-expr F32 :reads {:n (ref now)} :body (channel :n :x))
+                 :const3name "y1" :const3value (td-expr F32 :reads {:n (ref now)} :body (channel :n :y))
+                 :const4name "on" :const4value (td-expr F32 :reads {:n (ref now)} :body (channel :n :paint))
+                 :const5name "start" :const5value (td-expr F32 :reads {:n (ref now) :l (ref before)} :body (* (channel :n :paint) (- 1 (channel :l :paint))))
+                 :const6name "stop" :const6value (td-expr F32 :reads {:n (ref now) :l (ref before)} :body (* (channel :l :paint) (- 1 (channel :n :paint)))))
+        look (td/constantCHOP :id "look" :const0name "look" :const0value (td-expr F32 :reads {:n (ref now)} :body (channel :n :look)))
+        drag (td/holdCHOP :id "drag" :inputs [hand look] :sample "whileon")]
+    {:now now :stroke stroke :drag drag}))

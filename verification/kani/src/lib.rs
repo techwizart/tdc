@@ -1,4 +1,4 @@
-//! Bounded proofs K1-K9 over `crates/tdc-ir/src/kernel`, compiled from the production files.
+//! Bounded proofs K1-K10 over `crates/tdc-ir/src/kernel`, compiled from the production files.
 //! The negative-control runner copies this crate and the kernel to a temporary tree and mutates the copy.
 #[path = "../../../crates/tdc-ir/src/kernel/mod.rs"]
 pub mod kernel;
@@ -21,5 +21,7 @@ mod k7_identity;
 mod k8_fuse;
 #[cfg(kani)]
 mod k9_cook;
+#[cfg(kani)]
+mod k10_own;
 #[cfg(test)]
 mod regressions;

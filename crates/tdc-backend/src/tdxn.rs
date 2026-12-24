@@ -3,7 +3,8 @@ use crate::snapshot::{Object, Snapshot, physical_at};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
-use tdc_ir::graph::{Driver, Graph, valid_name};
+use tdc_ir::graph::{CONTROLS, Driver, Graph, ROOT_NAME, folder_of, relative, resolve, valid_name};
+use tdc_schema::resolve::Fit;
 use tdc_schema::schema::{Evidence, ParKind, Param, Target, nearest};
 use tdc_syntax::diag::{Diagnostic, Res};
 
@@ -72,42 +73,44 @@ fn shorthand(o: &Object, k: &str, v: &Value) -> Res<Value> {
     }
 }
 
-/// The TDXN document as JSON. Opaque data that came from TDXN is written back unchanged.
+/// The TDXN document as JSON. Opaque data that came from TDXN is written back unchanged. For networks without components: only a catalog
+/// tells which texts in a component are paths, see `export`.
 pub fn document(s: &Snapshot, generator: &str) -> Res<Value> {
-    if let Some(o) = s.objects.iter().find(|o| o.name.contains('/')) {
+    export(s, generator, None)
+}
+
+/// A text of names or paths, without a pattern.
+fn paths(x: &str) -> bool {
+    let plain = |w: &str| w.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '/' | '.'));
+    x.split_whitespace().next().is_some() && x.split_whitespace().all(plain)
+}
+
+/// Prints every name in the text of an operator parameter another way.
+fn each(x: &str, f: &dyn Fn(&str) -> String) -> String {
+    x.split_whitespace().map(f).collect::<Vec<_>>().join(" ")
+}
+
+/// Like `document`. With a catalog, components are written with their networks.
+pub fn export(s: &Snapshot, generator: &str, t: Option<&Target>) -> Res<Value> {
+    let inside = |o: &&Object| o.name.contains('/') && (t.is_none() || s.object(folder_of(&o.name)).is_none());
+    if let Some(o) = s.objects.iter().find(inside) {
         return Err(Diagnostic::error("E460", format!("{} is inside a component, which this TDXN export does not cover", o.name)));
     }
-    let mut ops = vec![];
-    for o in &s.objects {
-        let mut m = o.opaque["tdxn"].as_object().cloned().unwrap_or_default();
-        m.insert("name".into(), json!(o.name));
-        m.insert("type".into(), json!(o.class));
-        if let Some(p) = o.position {
-            m.insert("position".into(), Value::Array(p.map(number).to_vec()));
-        }
-        let mut params = Map::new();
-        for (k, v) in &o.params {
-            params.insert(k.clone(), shorthand(o, k, v)?);
-        }
-        if !params.is_empty() {
-            m.insert("parameters".into(), Value::Object(params));
-        }
-        if !o.inputs.is_empty() {
-            let wire = |w: &Value| match w["out"].as_u64() {
-                None if w.is_null() => Value::Null,
-                Some(out) if out > 0 => json!({"source": w["src"], "out": out}),
-                _ => w["src"].clone(),
-            };
-            m.insert("inputs".into(), o.inputs.iter().map(wire).collect());
-        }
-        if let Some(c) = &o.content {
-            m.insert("dat_content".into(), json!(c));
-            m.insert("dat_content_format".into(), json!("text"));
-        }
-        ops.push(Value::Object(m));
+    if let Some(o) = s.objects.iter().find(|o| o.name == ROOT_NAME || o.params.contains_key(CONTROLS)) {
+        let m = format!("{} has controls, which this TDXN export does not cover; send it through the bridge", o.name);
+        return Err(Diagnostic::error("E460", m).path(o.logical_id.as_deref().unwrap_or(&o.name)));
     }
+    if let Some(o) = s.objects.iter().find(|o| o.params.contains_key(tdc_ir::graph::TOX)) {
+        let m = format!("{} comes from a .tox file, which this TDXN export does not cover; send it through the bridge", o.name);
+        return Err(Diagnostic::error("E460", m).path(o.logical_id.as_deref().unwrap_or(&o.name)));
+    }
+    if let Some(o) = s.objects.iter().find(|o| o.params.keys().any(|k| tdc_ir::graph::is_state(k))) {
+        let m = format!("{} has `:flags` or `:initial`, which this TDXN export does not cover; send it through the bridge", o.name);
+        return Err(Diagnostic::error("E460", m).path(o.logical_id.as_deref().unwrap_or(&o.name)));
+    }
+    let ops = network(s, "", t)?;
     let mut d = s.opaque["tdxn"].as_object().cloned().unwrap_or_default();
-    let content = ops.iter().any(|o| o.get("dat_content").is_some());
+    let content = s.objects.iter().any(|o| o.content.is_some() || o.opaque["tdxn"].get("dat_content").is_some());
     d.insert("format".into(), json!("tdxn"));
     d.insert("version".into(), json!("2.2"));
     d.insert("generator".into(), json!(generator));
@@ -117,6 +120,50 @@ pub fn document(s: &Snapshot, generator: &str) -> Res<Value> {
     options["include_dat_content"] = json!(content || options["include_dat_content"] == true);
     d.insert("operators".into(), Value::Array(ops));
     Ok(Value::Object(d))
+}
+
+/// Operators of one network. In a component a name goes from where it stands.
+fn network(s: &Snapshot, home: &str, t: Option<&Target>) -> Res<Vec<Value>> {
+    let mut ops = vec![];
+    for o in s.objects.iter().filter(|o| folder_of(&o.name) == home) {
+        let from = |x: &str| if home.is_empty() { x.to_string() } else { relative(&o.name, x) };
+        let mut m = o.opaque["tdxn"].as_object().cloned().unwrap_or_default();
+        m.insert("name".into(), json!(o.name.rsplit('/').next()));
+        m.insert("type".into(), json!(o.class));
+        if let Some(p) = o.position {
+            m.insert("position".into(), Value::Array(p.map(number).to_vec()));
+        }
+        let mut params = Map::new();
+        for (k, v) in &o.params {
+            let path = t.filter(|_| !home.is_empty() && v["mode"] == "constant").map(|t| t.kind(&o.class, k));
+            let v = match (path, v["value"].as_str()) {
+                (Some(ParKind::Ref(_)), Some(x)) if paths(x) => json!({"mode": "constant", "value": each(x, &from)}),
+                _ => v.clone(),
+            };
+            params.insert(k.clone(), shorthand(o, k, &v)?);
+        }
+        if !params.is_empty() {
+            m.insert("parameters".into(), Value::Object(params));
+        }
+        if !o.inputs.is_empty() {
+            let wire = |w: &Value| match (w["src"].as_str().map(from), w["out"].as_u64()) {
+                (None, _) => Value::Null,
+                (Some(src), Some(out)) if out > 0 => json!({"source": src, "out": out}),
+                (Some(src), _) => json!(src),
+            };
+            m.insert("inputs".into(), o.inputs.iter().map(wire).collect());
+        }
+        if let Some(c) = &o.content {
+            m.insert("dat_content".into(), json!(c));
+            m.insert("dat_content_format".into(), json!("text"));
+        }
+        let children = network(s, &o.name, t)?;
+        if !children.is_empty() {
+            m.insert("children".into(), Value::Array(children));
+        }
+        ops.push(Value::Object(m));
+    }
+    Ok(ops)
 }
 
 /// YAML text with a fixed, readable key order.
@@ -173,7 +220,7 @@ fn check_schema(doc: &Value) -> Res<()> {
     }
 }
 
-/// Reads a TDXN document. Names become synthetic logical ids `PATCH/NAME`.
+/// Reads a TDXN document. Names become synthetic logical ids `PATCH/NAME`, in a component `PATCH/COMPONENT/@/NAME`.
 pub fn read(doc: &Value, patch: &str, t: &Target) -> Res<Snapshot> {
     check_schema(doc)?;
     let text = |k: &str| doc[k].as_str().unwrap_or_default();
@@ -191,9 +238,7 @@ pub fn read(doc: &Value, patch: &str, t: &Target) -> Res<Snapshot> {
     if kept.iter().any(|(k, v)| k != "options" || *v != json!({"include_dat_content": false})) {
         s.opaque = json!({"tdxn": kept});
     }
-    for op in doc["operators"].as_array().into_iter().flatten() {
-        s.objects.push(object(op, &doc["type_defaults"], patch, t)?);
-    }
+    read_network(&doc["operators"], &doc["type_defaults"], ("", patch), t, &mut s.objects)?;
     s.validate()?;
     Ok(s)
 }
@@ -203,8 +248,35 @@ fn whole(v: &Value) -> Option<u64> {
     v.as_u64().or_else(|| v.as_f64().map(|x| x as u64))
 }
 
-fn object(op: &Value, defaults: &Value, patch: &str, t: &Target) -> Res<Object> {
-    let name = op["name"].as_str().unwrap_or_default();
+/// `home` is the name of the component around, empty at the top, and the prefix of the identities in it.
+fn read_network(ops: &Value, defaults: &Value, home: (&str, &str), t: &Target, out: &mut Vec<Object>) -> Res<()> {
+    for op in ops.as_array().into_iter().flatten() {
+        let mut o = object(op, defaults, home, t)?;
+        // A component of a known class is read with its network. Everything else keeps it as it is.
+        let known =
+            t.catalog.classes.get(&o.class).is_some_and(|c| c.family == "COMP") && valid_name(op["name"].as_str().unwrap_or_default());
+        let inner = o.opaque["tdxn"]["children"].as_array().is_some_and(|c| !c.is_empty());
+        if !known || !inner {
+            out.push(o);
+            continue;
+        }
+        let children = o.opaque["tdxn"].as_object_mut().and_then(|m| m.remove("children")).unwrap_or_default();
+        if o.opaque["tdxn"].as_object().is_some_and(Map::is_empty) {
+            o.opaque = Value::Null;
+        }
+        o.logical_id = o.logical_id.map(|i| format!("{i}/@"));
+        let (name, id) = (o.name.clone(), o.logical_id.clone().unwrap_or_default());
+        out.push(o);
+        read_network(&children, defaults, (&name, &id), t, out)?;
+    }
+    Ok(())
+}
+
+fn object(op: &Value, defaults: &Value, (home, patch): (&str, &str), t: &Target) -> Res<Object> {
+    let own = op["name"].as_str().unwrap_or_default();
+    let name = &if home.is_empty() { own.to_string() } else { format!("{home}/{own}") };
+    // A name in a component counts from there. At the top it stays as it is.
+    let full = |x: &str| if home.is_empty() { x.to_string() } else { resolve(name, x) };
     let class = op["type"].as_str().unwrap_or_default();
     let mut merged = op.as_object().cloned().unwrap_or_default();
     // Shared defaults are expanded, so re-export states them on every operator.
@@ -222,8 +294,8 @@ fn object(op: &Value, defaults: &Value, patch: &str, t: &Target) -> Res<Object> 
     }
     let declared = t.catalog.classes.get(class);
     // A program can never contain an operator of an unknown class or with an invalid name, so nothing may claim one.
-    let logical_id = (declared.is_some() && valid_name(name)).then(|| format!("{patch}/{name}"));
-    let mut o = Object { name: name.into(), class: class.into(), logical_id, ..Object::default() };
+    let logical_id = (declared.is_some() && valid_name(own)).then(|| format!("{patch}/{own}"));
+    let mut o = Object { name: name.clone(), class: class.into(), logical_id, ..Object::default() };
     o.position = merged.get("position").and_then(|p| Some([p[0].as_f64()?, p[1].as_f64()?]));
     for (k, v) in merged.get("parameters").and_then(Value::as_object).into_iter().flatten() {
         let mode = |m: &str, e: &str| json!({"mode": m, "expr": e});
@@ -234,8 +306,11 @@ fn object(op: &Value, defaults: &Value, patch: &str, t: &Target) -> Res<Object> 
             Value::Object(x) => mode("bind", x["bind"].as_str().unwrap_or_default()),
             // YAML writers may drop the fraction, so a number takes the kind of its parameter.
             Value::Number(n) => {
-                let float = declared.and_then(|c| c.params.get(k)).is_some_and(|p| t.catalog.kind(p) == tdc_schema::schema::ParKind::Float);
+                let float = t.kind(class, k) == tdc_schema::schema::ParKind::Float;
                 json!({"mode": "constant", "value": if float { json!(n.as_f64()) } else { v.clone() }})
+            }
+            Value::String(x) if !home.is_empty() && matches!(t.kind(class, k), ParKind::Ref(_)) && paths(x) => {
+                json!({"mode": "constant", "value": each(x, &full)})
             }
             x => json!({"mode": "constant", "value": x}),
         };
@@ -244,9 +319,12 @@ fn object(op: &Value, defaults: &Value, patch: &str, t: &Target) -> Res<Object> 
     let mut slots: BTreeMap<u64, Value> = BTreeMap::new();
     for (i, w) in merged.get("inputs").and_then(Value::as_array).into_iter().flatten().enumerate() {
         let (slot, wire) = match w {
-            Value::String(x) => (i as u64, json!({"src": x, "out": 0})),
+            Value::String(x) => (i as u64, json!({"src": full(x), "out": 0})),
             Value::Null => continue,
-            w => (whole(&w["index"]).unwrap_or(i as u64), json!({"src": w["source"], "out": whole(&w["out"]).unwrap_or(0)})),
+            w => (
+                whole(&w["index"]).unwrap_or(i as u64),
+                json!({"src": full(w["source"].as_str().unwrap_or_default()), "out": whole(&w["out"]).unwrap_or(0)}),
+            ),
         };
         if slot >= MAX_SLOTS || slots.insert(slot, wire).is_some() {
             return Err(Diagnostic::error("E320", format!("{name} repeats input {slot} or uses an unreasonable index")));
@@ -279,7 +357,7 @@ pub fn check(doc: &Value, t: &Target) -> Res<()> {
 /// Like `check`, and lists what could not be decided. A hint never rejects a document. Independent of the lowering code.
 pub fn validate(doc: &Value, t: &Target) -> Res<Vec<String>> {
     check_schema(doc)?;
-    let mut v = Strict { defaults: &doc["type_defaults"], t, open: BTreeSet::new() };
+    let mut v = Strict { defaults: &doc["type_defaults"], t, open: BTreeSet::new(), filled: BTreeSet::new() };
     v.network(&doc["operators"], doc["network_path"].as_str().unwrap_or_default())?;
     Ok(v.open.into_iter().collect())
 }
@@ -288,6 +366,8 @@ struct Strict<'a> {
     defaults: &'a Value,
     t: &'a Target,
     open: BTreeSet<String>,
+    /// Components of the network at hand that have one of their own. What they give comes from an operator in there.
+    filled: BTreeSet<String>,
 }
 
 /// One entry of a connection list: slot, source text and output index.
@@ -320,7 +400,10 @@ impl Strict<'_> {
                 return fail("E202", n, format!("operator name {n:?} is invalid or used twice"));
             }
         }
+        let filled = ops.iter().filter(|o| o["children"].as_array().is_some_and(|c| !c.is_empty()));
+        let filled: BTreeSet<String> = filled.filter_map(|o| o["name"].as_str().map(String::from)).collect();
         for op in &ops {
+            self.filled.clone_from(&filled);
             let (n, class) = (op["name"].as_str().unwrap_or_default(), op["type"].as_str().unwrap_or_default());
             let known = &self.t.catalog.classes;
             let Some(c) = known.get(class) else {
@@ -345,7 +428,7 @@ impl Strict<'_> {
     #[allow(clippy::too_many_arguments)]
     fn parameter(&mut self, path: &str, n: &str, class: &str, k: &str, p: &Param, v: &Value, names: &BTreeMap<&str, &str>) -> Res<()> {
         let fail = |code: &str, m: String| Err(Diagnostic::error(code, format!("{class}.{k}: {m}")).path(&format!("{path}/{n}")));
-        let kind = self.t.catalog.kind(p);
+        let kind = self.t.kind(class, k);
         let code = match v {
             Value::String(s) if s.starts_with(['=', '~']) => Some((s.starts_with('~'), &s[1..])),
             Value::Object(o) => Some((o.contains_key("bind"), v["expr"].as_str().or(v["bind"].as_str()).unwrap_or_default())),
@@ -405,10 +488,19 @@ impl Strict<'_> {
             }
         }
         // Patterns and paths need a running network. A plain name has to be a sibling.
-        if let (ParKind::Ref(want), Some(x)) = (&kind, v.as_str().filter(|x| valid_name(x))) {
+        let list = v.as_str().filter(|x| x.split_whitespace().all(valid_name)).unwrap_or_default();
+        for x in list.split_whitespace() {
+            let ParKind::Ref(wanted) = &kind else { break };
             let Some(source) = names.get(x) else { return fail("E320", format!("refers to missing operator {x:?}")) };
-            if self.t.catalog.classes.contains_key(*source) && !self.t.catalog.is_a(source, want) {
-                return fail("E210", format!("takes a {want} operator, {x} is a {source}"));
+            let want = tdc_schema::resolve::any_of(wanted);
+            match self.t.fit(class, k, source) {
+                Fit::No if self.t.catalog.classes.contains_key(*source) => {
+                    return fail("E210", format!("takes a {want} operator, {x} is a {source}"));
+                }
+                Fit::Open => {
+                    self.open.insert(format!("{path}/{n}.{k}: takes {want}; whether it takes {source} is not known"));
+                }
+                _ => {}
             }
         }
         Ok(())
@@ -439,6 +531,10 @@ impl Strict<'_> {
                     _ => {}
                 }
                 let family = self.t.catalog.classes.get(*source).map(|c| c.family.as_str());
+                if family == Some("COMP") && self.filled.contains(near) {
+                    self.open.insert(format!("{path}/{near}: the network in it decides what output {out} gives"));
+                    continue;
+                }
                 let want = self.t.adapters.classes.get(class).and_then(|k| k.input_family.as_deref());
                 if let (Some(want), Some(got), "inputs") = (want, family, key)
                     && want != got

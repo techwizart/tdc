@@ -188,10 +188,10 @@ fn controls_belong_to_their_component_and_are_read_by_name() {
         Driver::Expression { expr, .. } => expr.clone(),
         d => panic!("{d:?}"),
     };
-    assert_eq!(expr("box/a", "const0value"), "op('../box').par.Speed");
-    assert_eq!(expr("box/b", "const0value"), "(2.0 * (op('../box').par.Speed + op('../box').par.Tintg))");
-    assert_eq!(expr("box/inner/m", "chopop"), "op('../../box').par.Look");
-    assert_eq!(expr("box/inner/m", "gain"), "(op('../../box').par.Speed * op('in_box_a')[0])");
+    assert_eq!(expr("box/a", "const0value"), "parent().par.Speed");
+    assert_eq!(expr("box/b", "const0value"), "(2.0 * (parent().par.Speed + parent().par.Tintg))");
+    assert_eq!(expr("box/inner/m", "chopop"), "parent(2).par.Look");
+    assert_eq!(expr("box/inner/m", "gain"), "(parent(2).par.Speed * op('in_box_a')[0])");
     assert_eq!(g.nodes.iter().filter(|n| n.name == "box").count(), 1);
     let mut w = World::new(&g);
     assert!(ok(w.sync(&g, &Decisions::new())).operations.is_empty());
@@ -256,4 +256,445 @@ fn the_project_component_can_have_controls() {
     assert!(expr("a").contains("\"parent().par.Speed\"") && expr("b/c").contains("\"parent(2).par.Speed\""));
     let mut w = World::new(&g);
     assert!(ok(w.sync(&g, &Decisions::new())).operations.is_empty());
+}
+
+/// A panel that holds a scene: a camera, geometry with a control of its own, and the picture of both.
+const SCENE: &str = r#"(module t)
+(defpatch main []
+  (let [spin (td/constantCHOP :id "spin")
+        skin (td/constantMAT :id "skin")
+        stage (component :class containerCOMP :w 640 :pars {:h 360}
+                (let [cam (td/cameraCOMP :id "cam" :tz 5.0)
+                      ball (component :class geometryCOMP :as self :material (ref skin) :ry (channel spin 0) :scale lift
+                             :tx (td-expr F32 :reads {:g (ref self)} :body (* 2.0 (param :g :tz)))
+                             [lift (slider 1.0 0.0 2.0)]
+                             (td/sphereSOP :id "shape" :radx (param-of self)))
+                      view (td/renderTOP :id "view" :camera (ref cam) :geometry (ref ball))]
+                  {:view view :ball ball}))
+        look (td/nullTOP :id "look" :inputs [(get stage :view)])]
+    (outputs :image look)))
+(define-syntax param-of (syntax-rules () ((_ x) (td-expr F32 :reads {:x x} :body (param :x :sx)))))"#;
+
+fn native_at(text: &str, level: Level, o: &tdl::optimizer::Options) -> tdl::diag::Res<tdl::compiler::Native> {
+    let (libs, assets) = (BTreeMap::new(), BTreeMap::new());
+    let policy = tdl::lower::Policy { level, rules: vec![], assets: &assets };
+    let budget = tdl::expand::Budget::default();
+    tdl::compiler::Job { file: "test.tdl", text, sources: &libs, patch: "main", target: target(), budget, strict: false }
+        .native_with(&policy, ROOT, o)
+}
+
+fn driver(g: &Graph, name: &str, param: &str) -> String {
+    match &named(g, name).params[param] {
+        Driver::Expression { expr, .. } => expr.clone(),
+        Driver::Reference { target } => target.clone(),
+        Driver::Constant { value } => value.to_string(),
+        d => panic!("{d:?}"),
+    }
+}
+
+fn refused(body: &str) -> tdl::diag::Diagnostic {
+    let t = format!("(module t)\n(defpatch main []\n {body})");
+    *native_with(&t, Level::References, &[], BTreeMap::new()).err().unwrap_or_else(|| panic!("accepted: {body}"))
+}
+
+#[test]
+fn a_component_has_a_class_and_parameters_of_its_own() {
+    let g = build(SCENE);
+    let class = |n: &str| named(&g, n).class.clone();
+    assert_eq!([class("stage"), class("stage/ball"), class("stage/ball/shape")], ["containerCOMP", "geometryCOMP", "sphereSOP"]);
+    assert_eq!((driver(&g, "stage", "w"), driver(&g, "stage", "h")), ("640".into(), "360".into()));
+    // The identity comes from the name, not from what the body gives.
+    assert_eq!(named(&g, "stage/ball").id, "main/stage/@/ball/@");
+    // Its own controls and parameters are read at the component itself, a signal and a material come from outside.
+    assert_eq!(driver(&g, "stage/ball", "scale"), "me.par.Lift");
+    assert_eq!(driver(&g, "stage/ball", "tx"), "(2.0 * me.par.tz)");
+    assert_eq!(driver(&g, "stage/ball", "ry"), "op('in_spin')[0]");
+    assert_eq!(driver(&g, "stage/ball", "material"), "main/stage/@/in/skin");
+    assert_eq!(driver(&g, "stage/ball/shape", "radx"), "parent().par.sx");
+    // Geometry that is only rendered needs no connector.
+    assert!(!g.nodes.iter().any(|n| n.name.starts_with("stage/ball/out") || n.name.starts_with("stage/ball/in")));
+    assert_eq!(driver(&g, "stage/view", "geometry"), "main/stage/@/ball/@");
+    let mut w = World::new(&g);
+    assert!(ok(w.sync(&g, &Decisions::new())).operations.is_empty());
+}
+
+#[test]
+fn a_reference_to_a_component_means_what_fits() {
+    let scene = |use_: &str| {
+        let body = format!(
+            "(let [geo (component :class geometryCOMP (td/sphereSOP :id \"s\")) both (component :class geometryCOMP {{:s (td/sphereSOP :id \"s\")}}) x {use_}] (outputs :x x :g geo))"
+        );
+        native_with(&format!("(module t)\n(defpatch main []\n {body})"), Level::References, &[], BTreeMap::new()).map(|n| n.graph)
+    };
+    // The contract of the parameter decides: a scene takes the object, a SOP parameter the operator in it.
+    assert_eq!(driver(&ok(scene("(td/renderTOP :id \"x\" :geometry (ref geo))")), "x", "geometry"), "main/geo/@");
+    assert_eq!(driver(&ok(scene("(td/soptoCHOP :id \"x\" :sop (ref geo))")), "x", "sop"), "main/geo/@/s");
+    // The parameter that is read decides as well.
+    let read = |p: &str| {
+        ok(scene(&format!("(td/constantCHOP :id \"x\" :const0value (td-expr F32 :reads {{:g (ref geo)}} :body (param :g :{p})))")))
+    };
+    assert_eq!(driver(&read("sx"), "x", "const0value"), "op('geo').par.sx");
+    assert_eq!(driver(&read("radx"), "x", "const0value"), "op('geo/s').par.radx");
+    // Both fit: nothing is guessed. A record leaves only one meaning.
+    let d = scene("(td/opviewerCOMP :id \"x\" :opviewer (ref geo))").unwrap_err();
+    assert!(d.code == "E210" && d.message.contains("both fit here") && d.fixes[0].message.contains(":out x"), "{d:?}");
+    assert_eq!(driver(&ok(scene("(td/opviewerCOMP :id \"x\" :opviewer (ref both))")), "x", "opviewer"), "main/both/@");
+    assert_eq!(driver(&ok(scene("(td/opviewerCOMP :id \"x\" :opviewer (ref (get both :s)))")), "x", "opviewer"), "main/both/@/s");
+    // The name can travel through `let`, records and lists.
+    assert_eq!(
+        driver(&ok(scene("(let [r (ref geo) c {:g r}] (td/renderTOP :id \"x\" :geometry (get c :g)))")), "x", "geometry"),
+        "main/geo/@"
+    );
+    assert_eq!(driver(&ok(scene("(td/renderTOP :id \"x\" :geometry (ref (at [geo geo] 1)))")), "x", "geometry"), "main/geo/@");
+}
+
+#[test]
+fn a_component_without_options_stands_for_its_value_as_before() {
+    let text = |r: &str| {
+        format!(
+            "(module t)\n(defpatch main []\n (let [a (component (td/cameraCOMP :id \"c\")) b (component {{:c (td/cameraCOMP :id \"c\")}}) x {r}] (outputs :x x)))"
+        )
+    };
+    let g = build(&text("(td/opviewerCOMP :id \"x\" :opviewer (ref a))"));
+    assert_eq!(driver(&g, "x", "opviewer"), "main/a/@/c");
+    assert!(g.generated.contains("main/a/@"));
+    // Only a component is left to mean here, so its operator can be named although it has no options.
+    let g = build(&text("(td/opviewerCOMP :id \"x\" :opviewer (ref b))"));
+    assert_eq!((driver(&g, "x", "opviewer").as_str(), named(&g, "b").class.as_str()), ("main/b/@", "baseCOMP"));
+}
+
+#[test]
+fn a_component_can_be_named_by_its_id() {
+    let g = build(
+        "(module t)\n(defpatch main []\n (let [a (component :id \"deck\" (td/constantCHOP :id \"v\")) out (td/nullCHOP :id \"out\" :inputs [a])] (outputs :v out)))",
+    );
+    assert_eq!(named(&g, "deck/v").id, "main/deck/@/v");
+    assert_eq!(named(&g, "out").inputs[0].as_ref().unwrap().src, "main/deck/@");
+}
+
+#[test]
+fn mistakes_with_components_are_explained() {
+    let one = |options: &str| refused(&format!("(let [a (component {options} (td/sphereSOP :id \"s\"))] (outputs :v a))"));
+    for (options, code, text) in [
+        (":class geometricCOMP", "E301", "geometryCOMP"),
+        (":class sphereSOP", "E210", "holds no operators"),
+        (":class fbxCOMP", "E210", "TouchDesigner decides what is in it"),
+        (":class \"geometryCOMP\"", "E103", "without quotes"),
+        (":class geometryCOMP :translatex 1.0", "E302", "no parameter"),
+        (":class geometryCOMP :tx \"a\"", "E210", "geometryCOMP.tx"),
+        (":class geometryCOMP :tx 0.0 :pars {:tx 1.0}", "E202", "two writers"),
+        (":class geometryCOMP :class baseCOMP", "E202", "given twice"),
+        (":class geometryCOMP :inputs []", "E211", "gets its connectors"),
+        (":class geometryCOMP :as x [x (toggle true)]", "E202", "control already"),
+        (":id \"\"", "E202", "cannot be empty"),
+        ("[a (toggle true)] [b (toggle true)]", "E211", "expected `(component body)`"),
+    ] {
+        let d = one(options);
+        assert_eq!(d.code, code, "{options}: {d:?}");
+        assert!(format!("{d:?}").contains(text), "{options}: {d:?}");
+    }
+    let d = refused("(component :class containerCOMP (let [a (td/constantCHOP :id \"a\")] (outputs :a a)))");
+    assert!(d.code == "E211" && d.message.contains("whole project"), "{d:?}");
+    // Two components never become one, and one without a name is no guess.
+    let d = refused(
+        "(let [a (component :id \"x\" (td/constantCHOP :id \"s\")) b (component :id \"x\" (td/constantCHOP :id \"t\"))] (outputs :a a :b b))",
+    );
+    assert!(d.code == "E202" && d.message.contains("two components"), "{d:?}");
+    let d = refused(
+        "(let [x (component (td/constantCHOP :id \"s\")) b (component :id \"x\" (td/constantCHOP :id \"t\"))] (outputs :a x :b b))",
+    );
+    assert_eq!(d.code, "E202", "{d:?}");
+    let d = refused("(let [a (component {:g (component :class geometryCOMP (td/sphereSOP :id \"s\"))})] (outputs :a (get a :g)))");
+    assert!(d.code == "E103" && d.message.contains(":id"), "{d:?}");
+    // Parameters of one component must not go in a circle, however long.
+    let d = one(
+        ":class geometryCOMP :as g :tx (td-expr F32 :reads {:g g} :body (param :g :ty)) :ty (td-expr F32 :reads {:g g} :body (param :g :tx))",
+    );
+    assert!(d.code == "E410" && d.message.contains("tx") && d.message.contains("ty"), "{d:?}");
+    // The class of an operator inside does not make it the component.
+    assert_eq!(
+        refused(
+            "(let [a (component :class geometryCOMP (td/sphereSOP :id \"s\")) r (td/renderTOP :id \"r\" :camera (ref a))] (outputs :r r))"
+        )
+        .code,
+        "E210"
+    );
+}
+
+#[test]
+fn both_levels_build_the_same_components() {
+    use tdl::optimizer::{OptLevel, Options};
+    let text =
+        SCENE.replace("(td/constantCHOP :id \"spin\")", "(td/mathCHOP :id \"spin\" :inputs [(td/constantCHOP :id \"k\")] :gain 1.0)");
+    let at = |level| {
+        let o = Options { level, ..Options::default() };
+        ok(native_at(&text, Level::References, &o)).graph
+    };
+    let shape = |g: &Graph| {
+        let own = |n: &&tdl::graph::Node| n.name.starts_with("stage");
+        g.nodes.iter().filter(own).map(|n| (n.id.clone(), n.class.clone(), n.params.clone())).collect::<Vec<_>>()
+    };
+    let (a, b) = (at(OptLevel::O0), at(OptLevel::O1));
+    assert_eq!(shape(&a), shape(&b));
+}
+
+#[test]
+fn a_component_of_another_class_is_not_changed_in_place() {
+    let g = build(SCENE);
+    let mut w = World::new(&g);
+    let other = build(&SCENE.replace("containerCOMP", "baseCOMP").replace(":w 640 :pars {:h 360}", ""));
+    assert!(w.sync(&other, &Decisions::new()).is_err());
+}
+
+#[test]
+fn components_come_out_of_functions_and_loops() {
+    let g = build(
+        r#"(module t)
+(defn ball [[skin MAT] [r F32]] {:object (Ref td/geometryCOMP) :shape SOP}
+  (let [geo (component :class geometryCOMP :material (ref skin) (td/sphereSOP :id "shape" :radx r))]
+    {:object (ref geo) :shape geo}))
+(defpatch main []
+  (let [skin (td/constantMAT :id "skin")
+        a (ball skin 1.0)
+        b (ball skin 2.0)
+        row (for [k ["x" "y"] :key k] (component :class geometryCOMP :id "obj" {:s (td/sphereSOP :id "s")}))
+        view (td/renderTOP :id "view" :geometry (get b :object))
+        one (td/renderTOP :id "one" :geometry (ref (at row 1)))]
+    (outputs :view view :one one)))"#,
+    );
+    assert_eq!(driver(&g, "view", "geometry"), "main/b/geo/@");
+    assert_eq!(driver(&g, "one", "geometry"), "main/row/s:y/obj/@");
+    assert_eq!(g.nodes.iter().filter(|n| n.class == "geometryCOMP").count(), 4);
+    let d = refused("(let [x (external \"a\" geometryCOMP)] (outputs :x x))");
+    assert!(d.fixes.iter().any(|f| f.message.contains("td/geometryCOMP")), "{d:?}");
+}
+
+/// Programs from before components had options. Each of them was accepted.
+#[test]
+fn components_in_records_and_lists_keep_working() {
+    let comp = |n: &str| format!("(component (td/constantTOP :id \"{n}\"))");
+    let names = format!("a {} b {} op (td/constantTOP :id \"op\")", comp("x"), comp("y"));
+    for (value, use_, want) in [
+        ("[{:g a} {:g b}]", "(get (at v 1) :g)", "main/b/@"),
+        ("(if true {:g a} {:g b})", "(get v :g)", "main/a/@"),
+        ("[{:p a :q op} {:p op :q a}]", "(get (at v 1) :q)", "main/a/@"),
+        ("[a b op]", "(at v 0)", "main/a/@"),
+        ("(concat [a] [op])", "(at v 1)", "main/op"),
+        ("(filter (fn [x] true) [a b])", "(at v 1)", "main/b/@"),
+        ("(assert true \"m\" a)", "v", "main/a/@"),
+    ] {
+        let g = build(&format!(
+            "(module t)\n(defpatch main []\n (let [{names} v {value} out (td/nullTOP :id \"out\" :inputs [{use_}])] (outputs :o out)))"
+        ));
+        assert_eq!(named(&g, "out").inputs[0].as_ref().unwrap().src, want, "{value}");
+    }
+    // A component may give a number, which then counts like any other.
+    let t = "(module t)\n(defpatch main [[x (Signal F32)]]\n (let [a (component (* x 2.0)) v [a 0] w (+ (at v 0) 1)] (outputs :w w)))";
+    ok(native_with(t, Level::References, &[], BTreeMap::new()));
+    // Two components with controls in one record would become one.
+    let one = |c: &str| format!("(component [{c} (slider 0.5 0.0 1.0)] (td/constantCHOP :id \"{c}\" :const0value {c}))");
+    let d = refused(&format!("(let [r {{:a {} :b {}}}] (outputs :o (get r :a) :p (get r :b)))", one("s"), one("t")));
+    assert_eq!(d.code, "E202", "{d:?}");
+    // A custom parameter that no catalog knows is read where it always was.
+    let g = build(
+        "(module t)\n(defpatch main []\n (let [a (component (external \"ui\" td/containerCOMP)) c (td/constantCHOP :id \"c\" :const0value (td-expr F32 :reads {:p (ref a)} :body (param :p :Speed)))] (outputs :c c)))",
+    );
+    assert_eq!(driver(&g, "c", "const0value"), "op('ui').par.Speed");
+}
+
+#[test]
+fn references_to_components_reach_functions_and_loops() {
+    let f = "(defn view [[gs (List (Ref td/geometryCOMP))]] TOP (td/renderTOP :id \"v\" :geometry (at gs 1)))
+(defn any [[gs (List (Ref OP))]] COMP (td/opviewerCOMP :id \"v\" :opviewer (at gs 0)))";
+    let geo = "g (component :class geometryCOMP (td/sphereSOP :id \"s\")) h (component :class geometryCOMP (td/sphereSOP :id \"s\"))";
+    let run = |body: &str| {
+        native_with(&format!("(module t)\n{f}\n(defpatch main []\n (let [{geo} {body})"), Level::References, &[], BTreeMap::new())
+    };
+    let g = ok(run("w (view [(ref g) (ref h)])] (outputs :w w))")).graph;
+    assert_eq!(driver(&g, "w_v", "geometry"), "main/h/@");
+    // Both meanings fit, also when the list was made before.
+    for body in ["w (any [(ref g)])] (outputs :w w))", "l [(ref g)] w (any l)] (outputs :w w))"] {
+        assert_eq!(code(run(body)), "E210", "{body}");
+    }
+    let g = ok(run("w (td/renderTOP :id \"w\" :geometry (assert true \"m\" (ref g)))] (outputs :w w))")).graph;
+    assert_eq!(driver(&g, "w", "geometry"), "main/g/@");
+    let g = ok(run("row (map (fn [k] (component :class geometryCOMP :id k {:s (td/sphereSOP :id \"s\")})) [\"p\" \"q\"]) w (td/renderTOP :id \"w\" :geometry (ref (at row 1)))] (outputs :w w))")).graph;
+    assert_eq!(driver(&g, "w", "geometry"), "main/q/@");
+}
+
+#[test]
+fn reads_through_a_component_are_checked_and_controls_close_no_circle() {
+    let read = |body: &str| {
+        let t = format!(
+            "(let [a (component (td/constantCHOP :id \"s\")) c (td/constantCHOP :id \"c\" :const0value (td-expr F32 :reads {{:g (ref a)}} :body {body}))] (outputs :c c))"
+        );
+        native_with(&format!("(module t)\n(defpatch main []\n {t})"), Level::References, &[], BTreeMap::new())
+    };
+    let n = ok(read("(param :g :const0value)"));
+    assert!(!n.logical.warnings.iter().any(|w| w.message.contains("not described")), "{:?}", n.logical.warnings);
+    assert_eq!(code(read("(+ (param :g :const0valeu) (channel :g 0))")), "E302");
+    // The material follows a control of the object that wears it.
+    let wears = |colour: &str| {
+        format!(
+            "(let [a (component :class geometryCOMP :as self [hue (slider 0.5 0.0 1.0)] :tx (td-expr F32 :body hue)\n   :material (ref (td/constantMAT :id \"m\" :colorr {colour})) (td/sphereSOP :id \"s\"))] (outputs :o a))"
+        )
+    };
+    let g = build(&format!("(module t)\n(defpatch main []\n {})", wears("hue")));
+    assert_eq!((driver(&g, "a", "material").as_str(), driver(&g, "m", "colorr").as_str()), ("main/m", "op('a').par.Hue"));
+    // A parameter that the program drives is another matter.
+    assert_eq!(refused(&wears("(td-expr F32 :reads {:g self} :body (param :g :tx))")).code, "E410");
+}
+
+/// A shape that is drawn, in a component that holds nothing else.
+const DRAWN: &str = "(module t)\n(defpatch main []\n (let [cam (td/cameraCOMP :id \"cam\")\n   ball (component :class geometryCOMP :initial :empty :flags {:render true} (td/sphereSOP :id \"s\" :flags {:render true :display true}))\n   view (td/renderTOP :id \"view\" :camera (ref cam) :geometry (ref ball))]\n  (outputs :v view)))";
+
+fn told(text: &str) -> Vec<(String, String)> {
+    let n = ok(native_with(text, Level::References, &[], BTreeMap::new()));
+    n.logical.warnings.iter().filter(|w| w.code == "W320").map(|w| (w.message.clone(), w.fixes[0].message.clone())).collect()
+}
+
+#[test]
+fn flags_are_fields_beside_the_parameters() {
+    let g = build(DRAWN);
+    let keys = |n: &str| named(&g, n).params.keys().filter(|k| k.starts_with('@')).cloned().collect::<Vec<_>>();
+    assert_eq!(keys("ball"), ["@flag.render", "@initial"]);
+    assert_eq!(keys("ball/s"), ["@flag.display", "@flag.render"]);
+    assert_eq!((driver(&g, "ball/s", "@flag.render"), driver(&g, "ball", "@initial")), ("true".into(), "\"empty\"".into()));
+    // What the program does not name has no field, so nothing compares or writes it.
+    assert!(keys("cam").is_empty() && keys("view").is_empty());
+    let mut w = World::new(&g);
+    assert!(ok(w.sync(&g, &Decisions::new())).operations.is_empty());
+    // A flag follows the program in place, and one that is no longer named is given back.
+    let off = build(&DRAWN.replace(":display true", ":display false"));
+    let p = ok(w.sync(&off, &Decisions::new()));
+    assert_eq!(p.operations.iter().map(|o| o.change().unwrap().0).collect::<Vec<_>>(), ["par.@flag.display"]);
+    assert!(p.approvals_required.is_empty(), "{:?}", p.approvals_required);
+    let none = build(&DRAWN.replace(" :display true", ""));
+    assert!(ok(w.sync(&none, &Decisions::new())).operations.is_empty());
+}
+
+#[test]
+fn mistakes_with_flags_are_explained() {
+    let one = |class: &str, flags: &str| {
+        refused(&format!("(let [k (td/constantCHOP :id \"k\") a (td/{class} :id \"a\" :flags {flags})] (outputs :v a))"))
+    };
+    for (class, flags, code, text) in [
+        ("nullTOP", "{:render true}", "E302", "a nullTOP has no flag `render`"),
+        ("nullCHOP", "{:allow-cooking false}", "E302", "Only COMPs can disable"),
+        ("nullSOP", "{:rendr true}", "E302", "did you mean `:render`"),
+        ("nullCOMP", "{:allowCooking false}", "E302", "did you mean `:allow-cooking`"),
+        ("nullSOP", "{:render 1}", "E210", "Bool"),
+        ("nullSOP", "[:render true]", "E103", "a record of switches"),
+        ("nullSOP", "(if true {:lock true} {:lock false})", "E103", "written out as a record"),
+        ("nullSOP", "{:render (> (channel k 0) 0.5)}", "", "what changes while it runs is a parameter"),
+    ] {
+        let d = one(class, flags);
+        assert!((code.is_empty() || d.code == code) && format!("{d:?}").contains(text), "{class} {flags}: {d:?}");
+    }
+    let d = refused("(let [a (component :initial :full (td/sphereSOP :id \"s\"))] (outputs :v a))");
+    assert!(d.code == "E103" && d.message.contains(":initial :empty"), "{d:?}");
+    assert_eq!(refused("(component :initial :empty (let [a (td/constantCHOP :id \"a\")] (outputs :a a)))").code, "E211");
+    let d = refused("(let [a (td/geometryCOMP :id \"a\" :initial :empty)] (outputs :v a))");
+    assert!(d.fixes[0].message.contains("(component :class geometryCOMP :initial"), "{d:?}");
+    // The help does not name this family, so it is a warning.
+    let t = "(module t)\n(defpatch main []\n (let [a (td/phongMAT :id \"a\" :flags {:lock true})] (outputs :a a)))";
+    let n = ok(native_with(t, Level::References, &[], BTreeMap::new()));
+    assert!(n.logical.warnings.iter().any(|w| w.code == "W312" && w.message.contains("phongMAT has the flag `lock`")));
+}
+
+#[test]
+fn an_object_of_which_nothing_or_too_much_is_drawn_is_reported() {
+    assert!(told(DRAWN).is_empty());
+    let v = told(&DRAWN.replace(" :flags {:render true :display true}", ""));
+    assert!(v.len() == 1 && v[0].0.contains("may stay invisible") && v[0].1.contains(":render true"), "{v:?}");
+    let v = told(&DRAWN.replace(" :initial :empty", ""));
+    assert!(v.len() == 1 && v[0].0.contains("torus") && v[0].1.contains(":initial :empty"), "{v:?}");
+    // Only a renderer decides what is drawn. Another reference, such as a parent or something to look at, does not.
+    let looks = DRAWN
+        .replace(" :flags {:render true :display true}", "")
+        .replace(":id \"cam\")", ":id \"cam\" :lookat (ref ball))")
+        .replace(":geometry (ref ball)", "");
+    let looks = looks
+        .replace("(let [cam (td/cameraCOMP :id \"cam\" :lookat (ref ball))\n   ball", "(let [ball")
+        .replace("view (td", "cam (td/cameraCOMP :id \"cam\" :lookat (ref ball)) view (td");
+    assert!(looks.contains(":lookat") && told(&looks).is_empty(), "{looks}");
+    // Somebody who names the flag has decided, and nothing is drawn that no Render TOP looks at.
+    assert!(told(&DRAWN.replace(":render true :display true", ":render false")).is_empty());
+    assert!(told(&DRAWN.replace(" :flags {:render true :display true}", "").replace(":geometry (ref ball)", "")).is_empty());
+}
+
+#[test]
+fn flags_mean_the_same_at_both_levels() {
+    use tdl::optimizer::{OptLevel, Options};
+    // Two operators in a row and two equal ones, which the optimizer would join if the compiler had made them.
+    let t = "(module t)\n(defpatch main []\n (let [k (td/constantCHOP :id \"k\") a (td/mathCHOP :id \"a\" :inputs [k] :gain 2.0 :flags {:bypass true}) b (td/mathCHOP :id \"b\" :inputs [a] :gain 2.0)\n   c (td/mathCHOP :id \"c\" :inputs [k] :gain 2.0 :flags {:lock true}) d (td/mathCHOP :id \"d\" :inputs [k] :gain 2.0)] (outputs :b b :c c :d d)))";
+    let at = |level| ok(native_at(t, Level::References, &Options { level, ..Options::default() })).graph;
+    let (a, b) = (at(OptLevel::O0), at(OptLevel::O1));
+    assert_eq!(a.all_fields(), b.all_fields());
+    assert_eq!(a.nodes.len(), 5);
+}
+
+#[test]
+fn the_simulator_knows_what_flags_do() {
+    let at = |flags: &str| {
+        let g = build(&format!(
+            "(module t)\n(defpatch main []\n (let [k (td/constantCHOP :id \"k\" :const0value 3.0) a (td/mathCHOP :id \"a\" :inputs [k] :gain 2.0 {flags})] (outputs :a a)))"
+        ));
+        let v = tdl::native_sim::NativeSim::new(&g, target()).step(&BTreeMap::new(), 1.0 / 60.0)["main/a"].clone();
+        v.f32()
+    };
+    assert_eq!((at(""), at(":flags {:viewer true}"), at(":flags {:bypass true}")), (Some(6.0), Some(6.0), Some(3.0)));
+    assert_eq!((at(":flags {:bypass false}"), at(":flags {:lock true}")), (Some(6.0), None));
+}
+
+#[test]
+fn the_other_formats_say_what_they_cannot_hold() {
+    let t = "(module t)\n(defpatch main []\n (let [k (td/constantCHOP :id \"k\" :flags {:lock true})] (outputs :k k)))";
+    let g = build(t);
+    let mut w = World::new(&g);
+    ok(w.sync(&g, &Decisions::new()));
+    let d = tdl::tdxn::document(&w.live, "test").unwrap_err();
+    assert!(d.code == "E460" && d.message.contains(":flags"), "{d:?}");
+}
+
+#[test]
+fn an_import_keeps_flags_that_change_a_result() {
+    use serde_json::json;
+    use tdl::snapshot::{Object, Snapshot};
+    let object = |n: &str, c: &str, flags: &[(&str, bool)]| Object {
+        name: n.into(),
+        class: c.into(),
+        handle: Some(n.into()),
+        defaults_observed: true,
+        flags: flags.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
+        ..Object::default()
+    };
+    let mut s = Snapshot::empty("/project1/x", "p1", "s1", "2025.33550");
+    s.objects = vec![
+        object("a", "constantCHOP", &[("bypass", false), ("lock", true), ("viewer", true), ("allowCooking", true)]),
+        object("b", "baseCOMP", &[("bypass", false), ("allowCooking", false)]),
+        object("c", "constantCHOP", &[("bypass", false), ("lock", false), ("display", true), ("allowCooking", true)]),
+        object("hidden", "geometryCOMP", &[("render", false), ("display", false)]),
+        object("shape", "boxSOP", &[("render", false)]),
+    ];
+    s.objects[0].opaque = json!({"flags": ["lock"]});
+    let i = ok(tdl::import::import(&s, "imported", "main", target()));
+    assert!(i.source.contains("(td/constantCHOP :id \"a\" :flags {:lock true})"), "{}", i.source);
+    assert!(
+        i.source.contains("(td/baseCOMP :id \"b\" :flags {:allow-cooking false})") && i.source.contains("(td/constantCHOP :id \"c\")"),
+        "{}",
+        i.source
+    );
+    assert!(i.source.contains(":id \"hidden\" :flags {:render false}") && i.source.contains("(td/boxSOP :id \"shape\")"), "{}", i.source);
+    assert!(!i.report.iter().any(|r| r.contains("uninterpreted")), "{:?}", i.report);
+    let g = build(&i.source);
+    // The network already is what the source says.
+    let ids = s.ids();
+    for o in &s.objects {
+        let n = named(&g, &o.name);
+        let have = s.fields(o, &ids, target());
+        for (k, v) in g.fields(n).iter().filter(|f| f.0.starts_with("par.")) {
+            assert_eq!(tdl::plan::observed(o, &have, k).as_ref(), Some(v), "{}.{k}", o.name);
+        }
+    }
 }

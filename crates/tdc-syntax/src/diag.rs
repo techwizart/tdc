@@ -81,6 +81,10 @@ impl Diagnostic {
     pub fn warning(code: &str, message: impl Into<String>) -> Box<Self> {
         Self::new(code, Severity::Warning, message)
     }
+    /// Something that is neither right nor wrong as far as anybody can tell before the program runs.
+    pub fn note(code: &str, message: impl Into<String>) -> Box<Self> {
+        Self::new(code, Severity::Note, message)
+    }
     pub fn at(mut self: Box<Self>, span: &Span) -> Box<Self> {
         self.primary.get_or_insert_with(|| span.clone());
         self
@@ -151,6 +155,13 @@ pub const CODES: &[(&str, &str)] = &[
     ("E302", "unknown parameter"),
     ("W311", "value is absent from an open menu"),
     ("W312", "unknown constraint recorded as unresolved"),
+    ("W320", "what is drawn is probably not what was meant"),
+    ("W321", "a parameter without effect beside the others that are set"),
+    ("W322", "a channel or attribute that is probably missing"),
+    ("W323", "operators that have to be equally long are not"),
+    ("W324", "a value outside the range that the help names"),
+    ("W325", "a value that needs another parameter, which the program does not set"),
+    ("N330", "something that only TouchDesigner can tell"),
     ("E313", "value outside a closed contract"),
     ("E320", "invalid port, slot or wire"),
     ("E330", "generated document violates the TDXN schema"),

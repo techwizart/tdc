@@ -238,10 +238,15 @@ fn feedback_and_state_survive() {
     assert_eq!(a.logical.program.canonical()["states"], b.logical.program.canonical()["states"]);
     let feedback = |n: &Native| n.graph.nodes.iter().find(|n| n.class == "feedbackTOP").unwrap().clone();
     assert_eq!(feedback(&a).params, feedback(&b).params);
-    // The picture that only gives the shape of the first frame is computed logically, but no operator reads it.
+    // The picture that gives the shape of the first frame stays: a feedback operator without a wire is an error in TouchDesigner.
     let gone: Vec<_> = report(&b).eliminated.iter().filter(|e| e.kind == "operator").map(|e| e.id.clone()).collect();
-    assert_eq!(gone.len(), 1, "{:?}", report(&b).eliminated);
-    assert!(a.graph.node(&gone[0]).is_some_and(|n| n.class == "crossTOP") && b.graph.node(&gone[0]).is_none());
+    assert!(gone.is_empty(), "{:?}", report(&b).eliminated);
+    for n in [&a, &b] {
+        let start = feedback(n).inputs[0].clone().expect("the size comes over a wire");
+        let black = n.graph.node(&start.src).expect("listed");
+        let like = &black.inputs[0].as_ref().expect("an image of the same size").src;
+        assert_eq!((black.class.as_str(), n.graph.node(like).unwrap().class.as_str()), ("levelTOP", "crossTOP"));
+    }
     assert_eq!((report(&b).before.operators, report(&b).after.operators), (Some(a.graph.nodes.len()), Some(b.graph.nodes.len())));
 }
 

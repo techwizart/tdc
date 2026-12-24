@@ -89,7 +89,7 @@ def audit():
         for what, pattern in FORBIDDEN.items():
             for m in re.finditer(pattern, plain):
                 found.append(f"{f.relative_to(ROOT)}: {what}: {m.group(0)}")
-        if f.name not in ("mod.rs", "slice.rs", "identity.rs", "fuse.rs"):
+        if f.name not in ("mod.rs", "slice.rs", "identity.rs", "fuse.rs", "own.rs"):
             head, _, rest = code.partition("verus! {")
             tail = rest[rest.rindex("}") + 1:]
             if head.replace("use vstd::prelude::*;", "").strip() or tail.strip():
@@ -109,7 +109,7 @@ def audit():
     need(not found, "audit: " + "; ".join(found))
     return {"kernel_files": [str(f.relative_to(ROOT)) for f in files], "outcome": "pass",
             "not_verified_by_verus": ["crates/tdc-ir/src/kernel/slice.rs (K1 only)", "crates/tdc-ir/src/kernel/identity.rs (K7 only)",
-                                      "crates/tdc-ir/src/kernel/fuse.rs (K8 only)"]}
+                                      "crates/tdc-ir/src/kernel/fuse.rs (K8 only)", "crates/tdc-ir/src/kernel/own.rs (K10 only)"]}
 
 
 def kani_version():

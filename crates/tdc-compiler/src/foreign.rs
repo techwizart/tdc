@@ -172,23 +172,32 @@ pub(crate) fn check_driver(c: &mut Checker, s: &Syn, items: &[Syn]) -> Res<Expr>
     let find = |k: &str| a.kw.iter().find(|x| x.0 == k).map(|x| x.2);
     let driver = Ty::Driver(Box::new(t));
     if td {
-        let mut reads = vec![];
+        let (mut reads, mut places) = (vec![], vec![]);
         if let Some(r) = find("reads") {
             let Node::Record(v) = &r.node else { return Err(r.error("E103", "`:reads` names its dependencies: `{:src (ref op)}`")) };
             for (k, _, x) in v {
-                reads.push((k.clone(), c.want(x, &Ty::Ref("OP".into()))?));
+                reads.push((k.clone(), c.infer_raw(x, None)?));
+                places.push(x);
             }
         }
         let source = find("body").ok_or_else(|| s.error("E103", "`td-expr` needs `:body`"))?;
         let mut used = vec![];
         let body = expression(c, source, &mut reads, &mut used)?;
+        let mut classes = BTreeMap::new();
+        for ((k, e), x) in reads.iter_mut().zip(places) {
+            let (mut params, mut data) = (vec![], false);
+            uses(&body, k, &mut params, &mut data);
+            let read = c.reader(e.clone(), x, &params, data)?;
+            classes.insert(k.clone(), class_of(c, &read));
+            *e = c.coerce(read, &Ty::Ref("OP".into()), x)?;
+        }
         // Only a parameter or a channel can hold something other than a number.
         if matches!(driver, Ty::Driver(ref t) if matches!(**t, Ty::Str | Ty::Bool))
             && !matches!(body, PyAst::Param(..) | PyAst::Channel(..))
         {
             return Err(source.locate(Diagnostic::error("E210", "this expression is a number").types(items[1].print(), "number")));
         }
-        parameters(c, source, &reads)?;
+        parameters(c, source, &classes)?;
         if let Some((k, _)) = reads.iter().find(|r| !used.contains(&r.0)) {
             return Err(s.error("E610", format!("read `:{k}` is declared but not used")));
         }
@@ -211,29 +220,46 @@ pub(crate) fn check_driver(c: &mut Checker, s: &Syn, items: &[Syn]) -> Res<Expr>
     Ok(c.expr(s, Kind::PyExpr { asset, reads, reason }, driver))
 }
 
+/// What a body reads from the operator `key`: names of parameters, and whether it reads channels or properties.
+fn uses<'b>(body: &'b PyAst, key: &str, params: &mut Vec<&'b str>, data: &mut bool) {
+    match body {
+        PyAst::Num(_) => {}
+        PyAst::Bin(_, a, b) => {
+            uses(a, key, params, data);
+            uses(b, key, params, data);
+        }
+        PyAst::Neg(a) => uses(a, key, params, data),
+        PyAst::Call(_, v) => v.iter().for_each(|x| uses(x, key, params, data)),
+        PyAst::Param(k, p) if k == key => params.push(p),
+        PyAst::Property(k, _) | PyAst::Channel(k, _) if k == key => *data = true,
+        PyAst::Param(..) | PyAst::Property(..) | PyAst::Channel(..) => {}
+    }
+}
+
+/// Class of the operator that a reference names, or nothing where only the family is known.
+fn class_of(c: &Checker, e: &Expr) -> String {
+    let component = |k: &str| c.target.catalog.classes.get(k).is_some_and(|k| k.family == "COMP");
+    if let Kind::Builtin("ref", v, _) = &e.kind
+        && let Ty::Op(k) = v[0].ty.clone().plain()
+    {
+        return k;
+    }
+    match &e.ty {
+        Ty::Ref(k) if component(k) => k.clone(),
+        _ => String::new(),
+    }
+}
+
 /// Checks parameter reads against the class of the operator they name.
-fn parameters(c: &mut Checker, s: &Syn, reads: &[(String, Expr)]) -> Res<()> {
+fn parameters(c: &mut Checker, s: &Syn, classes: &BTreeMap<String, String>) -> Res<()> {
     let Some(items) = s.list() else { return Ok(()) };
     if let [h, src, name] = items
         && h.sym().is_some_and(|h| h.text == "param")
         && let (Some(k), Node::Kw(p) | Node::Str(p)) = (src.kw(), &name.node)
     {
-        let class = reads
-            .iter()
-            .find(|r| r.0 == k)
-            .map_or("", |r| {
-                if let Kind::Builtin("ref", v, _) = &r.1.kind
-                    && let Ty::Op(c) = &v[0].ty
-                {
-                    c
-                } else {
-                    ""
-                }
-            })
-            .to_string();
-        return c.parameter_of(name, &class, p);
+        return c.parameter_of(name, classes.get(k).map_or("", String::as_str), p);
     }
-    items.iter().try_for_each(|x| parameters(c, x, reads))
+    items.iter().try_for_each(|x| parameters(c, x, classes))
 }
 
 /// Reads a value that is itself an expression. Elaboration puts that expression in its place.
@@ -256,7 +282,7 @@ fn expression(c: &mut Checker, s: &Syn, reads: &mut Vec<(String, Expr)>, used: &
         Node::Int(i) if (*i as f64) as i128 == *i as i128 => return Ok(PyAst::Num(*i as f64)),
         Node::Dec(d, _) => return Ok(PyAst::Num(*d)),
         // A live value of the program, such as a control. `get` takes a part of it.
-        Node::Sym(n) if c.local(n).is_some_and(|l| matches!(l.1, Ty::Driver(_))) => {
+        Node::Sym(n) if c.local(n).is_some_and(|l| matches!(l.1.plain(), Ty::Driver(_))) => {
             let key = crate::controls::key_of(n, c.local(n).expect("checked").0);
             return live(c, s, key, reads, used);
         }
@@ -287,6 +313,23 @@ fn expression(c: &mut Checker, s: &Syn, reads: &mut Vec<(String, Expr)>, used: &
             "param" => return Err(deny("malformed parameter name")),
             _ => PyAst::Channel(src.into(), name),
         });
+    }
+    // The place of the chosen item of a menu, from 0.
+    if head.text == "menu-index" {
+        if let [x] = args
+            && let Node::Sym(n) = &x.node
+            && let Some((i, t)) = c.local(n).map(|l| (l.0, l.1.clone()))
+            && matches!(t.plain(), Ty::Driver(t) if *t == Ty::Str)
+        {
+            let key = crate::controls::key_of(n, i);
+            if !reads.iter().any(|r| r.0 == key) {
+                let e = c.infer(x, None)?;
+                reads.push((key.clone(), e));
+            }
+            used.push(key.clone());
+            return Ok(PyAst::Call("menu-index", vec![PyAst::Param(key, String::new())]));
+        }
+        return Err(deny("`menu-index` takes the name of a `choice` or `combo`"));
     }
     let mut v = args.iter().map(|x| expression(c, x, reads, used)).collect::<Res<Vec<_>>>()?;
     let op = head.text.as_str();

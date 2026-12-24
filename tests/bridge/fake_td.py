@@ -21,7 +21,7 @@ CLASSES["beatfinderCHOP"] = {"family": "CHOP", "custom": True, "params": {
 MAIN = threading.get_ident()
 VIOLATIONS = []
 # Inputs and defaults that the catalog leaves unknown. Invented for the tests.
-INPUTS = {"constantCHOP": 1, "nullCHOP": 1, "mathCHOP": 9999, "mergeCHOP": 9999, "crossTOP": 2, "constantTOP": 0, "crossCHOP": 9999, "compositeTOP": 9999}
+INPUTS = {"constantCHOP": 1, "nullCHOP": 1, "mathCHOP": 9999, "mergeCHOP": 9999, "crossTOP": 2, "constantTOP": 0, "crossCHOP": 9999, "compositeTOP": 9999, "switchTOP": 9999}
 DEFAULTS = {("mathCHOP", "gain"): 1.0, ("levelTOP", "brightness1"): 1.0, ("constantCHOP", "const0name"): "chan1"}
 SINGLE = set()  # parameters that a test stores in single precision
 ids = iter(range(100, 10**9))
@@ -178,7 +178,9 @@ class Pars:
 class Connector:
     def __init__(self, owner, index, is_input):
         self.owner, self.index, self.isInput = owner, index, is_input
-        self.outOP = self.inOP = None
+        edge = owner._edge("in" if is_input else "out") if owner.isCOMP and owner.OPType != "" else []
+        behind = edge[index] if index < len(edge) else None
+        self.inOP, self.outOP = (behind, None) if is_input else (None, behind)
 
     @property
     def connections(self):
@@ -269,12 +271,14 @@ class OP:
         c = CLASSES[kind]
         self.id, self._name, self._parent, self.OPType, self.family = next(ids), name, parent, kind, c["family"]
         self._valid, self._kids, self._wires, self.storage, self._tags = True, [], [], {}, set()
-        self._text, self.nodeX, self.nodeY, self.comment = "", 0, 0, ""
+        self._text, self.nodeX, self.nodeY, self.comment, self.color = "", 0, 0, "", (0.5, 0.5, 0.5)
         self._outer = None
         self.isCustom, self.label, self.minInputs = bool(c.get("custom")), kind, {"feedbackTOP": 1, "crossTOP": 2}.get(kind, 0)
         self.nodeWidth, self.nodeHeight, self.utility = 130, 90, False
-        self.bypass = self.lock = self.isPrivate = False
-        self.allowCooking, self.replicator, self.docked, self.customPars = True, None, [], []
+        # As the help describes them: which operators have which flag, and that only components can stop cooking.
+        self._flags = dict.fromkeys(("render", "display", "viewer", "bypass", "lock", "activeViewer"), False)
+        self._flags["allowCooking"], self._kept, self.isPrivate = True, None, False
+        self.replicator, self.docked, self.customPars = None, [], []
         self.customPages = []
         self.supported, self.totalCooks, self.cookAbsFrame, self.cpuCookTime = True, 0, 0, 0.0
         self.inputCOMPConnectors, self.outputCOMPConnectors = [], []
@@ -287,6 +291,28 @@ class OP:
         self.seq = types.SimpleNamespace(**{n: Sequence(self, n) for n, i in c["params"].items() if i.get("style") == "Sequence"})
         self.dock = None
         self.maxInputs = 9999 if kind.startswith(("merge", "composite")) else INPUTS.get(kind, 0 if self.isCOMP else 2)
+
+    def _flag(name):  # noqa: N805
+        def write(self, v):
+            touch()
+            hook = td.hooks.get("flag")
+            if hook:
+                hook(self, name, v)
+            thing = "material" in self._pars or self.OPType in ("cameraCOMP", "lightCOMP")
+            has = {"render": self.isSOP or self.isPOP or thing, "display": self.family in ("CHOP", "TOP", "SOP", "POP") or thing}
+            if not has.get(name, True):
+                raise td.tdError("%s has no %s flag" % (self.OPType, name))
+            if name == "allowCooking" and not self.isCOMP and not v:
+                raise td.tdError("only components can disable cooking")
+            # A locked operator keeps the data of this moment.
+            if name == "lock":
+                self._kept = self._value() if v and self._valid and not self.isCOMP else None
+            self._flags[name] = bool(v)
+
+        return property(lambda self: self._flags[name], write)
+
+    render, display, viewer = _flag("render"), _flag("display"), _flag("viewer")
+    bypass, lock, allowCooking, activeViewer = _flag("bypass"), _flag("lock"), _flag("allowCooking"), _flag("activeViewer")
 
     @property
     def closes_gaps(self):
@@ -324,8 +350,8 @@ class OP:
             for o in self._parent._kids:
                 for p in o._pars.values():
                     d = p.__dict__
-                    if p.isOP and d["_val"] == old:
-                        d["_val"] = v
+                    if p.isOP and isinstance(d["_val"], str) and old in d["_val"].split():
+                        d["_val"] = " ".join(v if w == old else w for w in d["_val"].split())
                     d["_expr"] = d["_expr"].replace("op('%s')" % old, "op('%s')" % v)
                     d["_bind"] = d["_bind"].replace("op('%s')" % old, "op('%s')" % v)
 
@@ -429,7 +455,8 @@ class OP:
             hook(self, kind, name)
         o = OP(kind, name, self)
         self._kids.append(o)
-        o.name = name
+        # Observed in build 2025.33230.
+        o.name = name + "1" if kind == "buttonCOMP" else name
         if kind == "annotateCOMP":
             page = o.appendCustomPage("Text")
             [page.appendStr(k) for k in ("Titletext", "Bodytext", "Mode")]
@@ -443,11 +470,19 @@ class OP:
             d.par.op = name
         if kind == "geometryCOMP":
             o._kids.append(OP("torusSOP", "torus1", o))
+            o._kids[-1]._flags.update(render=True, display=True)
+            o._flags.update(render=True, display=True)
         if kind == "nullCOMP":
             o._kids.append(OP("nullSOP", "null1", o))
         return o
 
     def destroy(self):
+        if td.hooks.get("forget"):
+            # Perhaps a parameter loses its text together with the operator that it names.
+            for o in td.everything():
+                for p in o._pars.values():
+                    if p.isOP and p.__dict__["_val"] and os.path.normpath(os.path.join(o._parent.path if o._parent else "/", str(p.__dict__["_val"]))) == self.path:
+                        p.__dict__["_val"] = ""
         for o in list(self._kids):
             o.destroy()
         for d in list(self.docked):
@@ -489,6 +524,11 @@ class OP:
         self.totalCooks += 1
 
     def _value(self):
+        if self._kept is not None:
+            return self._kept
+        if self.bypass:
+            w = self._wires[0] if self._wires else None
+            return w[0]._value() if w and isinstance(w[1], int) else 0.0
         d = {k: p.__dict__["_val"] for k, p in self._pars.items()}
         w = self._outer or (self._wires[0] if self._wires else None)
         up = 0.0 if w is None else w[0]._value() if isinstance(w[1], int) else w[1]._value()
@@ -502,8 +542,53 @@ class OP:
         c.__class__ = type("Channel", (Connector,), {"__getitem__": lambda s, i: s.owner._value()})
         return [c]
 
+    def loadByteArray(self, data, unwired=False, pattern=None, password=None):
+        """Reads the invented format of `tox` below. The real format is not public."""
+        touch()
+        assert isinstance(data, bytearray) and unwired
+        if not bytes(data).startswith(TOX):
+            raise td.tdError("not a component file")
+
+        def build(v, up):
+            o = OP(v["type"], v["name"], up)
+            up._kids.append(o)
+            o.name = v["name"]
+            for page, style, name, more in v.get("custom", []):
+                getattr(next((p for p in o.customPages if p.name == page), None) or o.appendCustomPage(page), "append" + style)(name)
+                p = o._pars[name] if name in o._pars else None
+                for k, x in more.items():
+                    p.__dict__["_val" if k == "val" else k] = x
+                if p is not None and "val" not in more:
+                    p.__dict__["_val"] = p.default
+            for k, x in v.get("pars", {}).items():
+                o._pars[k].__dict__["_val"] = x
+            o.storage.update(json.loads(json.dumps(v.get("storage", {}))))
+            o._tags, o._text = set(v.get("tags", [])), v.get("text", "")
+            for k in v.get("kids", []):
+                build(k, o)
+            for k in v.get("kids", []):
+                child = next(c for c in o._kids if c._name == k["name"])
+                child._wires = [(next(c for c in o._kids if c._name == w), 0) for w in k.get("wires", [])]
+            return o
+
+        v = json.loads(bytes(data)[len(TOX):])
+        o = build(v, self)
+        td.loaded.append((self.path, v["name"]))
+        if v.get("fails") and self.path != "/tdl_bridge/probe":
+            raise td.tdError("the component stops while it loads")
+        return o
+
     def saveByteArray(self, kind, quality=1.0):
         return bytearray(b"\xff\xd8fake\xff\xd9")
+
+
+# Beginning of a stand-in for a component file. It only exists in tests: nobody but TouchDesigner can write a real one.
+TOX = b"STAND-IN FOR A TOX\n"
+
+
+def tox(name, kind="baseCOMP", **more):
+    """A file with one component. `custom` lists its parameters as (page, style, name, fields), `kids` what is inside."""
+    return TOX + json.dumps(dict(more, name=name, type=kind)).encode()
 
 
 class Finder:
@@ -524,6 +609,8 @@ class TD(types.ModuleType):
         self.app = types.SimpleNamespace(build="2025.33550", version="2025", osName="Windows", product="FakeTouchDesigner")
         self.project = types.SimpleNamespace(folder=".", name="fake.toe")
         self._runs, self.paused = [], False
+        # Every component file that was loaded: (where, name). Its code would have run then.
+        self.loaded = []
 
     @property
     def families(self):
@@ -569,6 +656,7 @@ class TD(types.ModuleType):
                 n._pars[k].__dict__.update({f: p.__dict__[f] for f in ("_val", "_expr", "_bind", "_mode")})
             n.storage = json.loads(json.dumps({k: v for k, v in o.storage.items() if k != "__module"}))
             n._tags, n._text, n.nodeX, n.nodeY, n.comment = set(o._tags), o._text, o.nodeX, o.nodeY, o.comment
+            n._flags, n._kept = dict(o._flags), o._kept
             n._kids = [copy(x, n) for x in o._kids]
 
             def moved(w):
