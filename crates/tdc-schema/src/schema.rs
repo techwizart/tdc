@@ -6,7 +6,7 @@ mod import;
 pub use adapters::{ADAPTER_FORMAT, Adapters, Capability, Contract, UniformBinding};
 pub use diff::diff;
 
-use crate::canon::digest;
+use crate::canon::{canonical, canonical_object, digest, sha256_hex};
 use crate::resolve::Resolved;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -228,8 +228,20 @@ impl Catalog {
         serde_json::to_string(self).expect("catalog serializes") + "\n"
     }
 
+    /// Digest of the canonical form. Written class by class, because every command that compiles needs it.
     pub fn fingerprint(&self) -> String {
-        digest(&serde_json::to_value(self).expect("catalog serializes"))
+        let Catalog { format, build, platform, provenance, types, unknown_metadata, classes } = self;
+        let classes = classes.iter().map(|(k, c)| (k.as_str(), canonical(&json!(c))));
+        let members = [
+            ("format", canonical(&json!(format))),
+            ("build", canonical(&json!(build))),
+            ("platform", canonical(&json!(platform))),
+            ("provenance", canonical(&json!(provenance))),
+            ("types", canonical(&json!(types))),
+            ("unknown_metadata", canonical(&json!(unknown_metadata))),
+            ("classes", canonical_object(classes)),
+        ];
+        sha256_hex(canonical_object(members).as_bytes())
     }
 
     pub fn target(&self) -> String {

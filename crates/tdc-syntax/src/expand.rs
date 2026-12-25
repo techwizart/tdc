@@ -361,7 +361,7 @@ impl Expander<'_> {
         let mut v = vec![];
         for b in flat.chunks(2) {
             let scope = if head == "iterate" { env } else { &inner };
-            let e = self.expr(&b[1], &scope.clone(), depth)?;
+            let e = self.expr(&b[1], scope, depth)?;
             v.extend([b[0].clone(), e]);
             inner.extend(binders(&b[..1]).cloned());
         }

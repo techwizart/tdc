@@ -52,7 +52,7 @@ impl Ctx {
 
     pub(super) fn native(&self, file: Option<&Path>) -> Res<Native> {
         let (name, text) = self.p.source(file)?;
-        self.p.native(&name, &text, &self.patch)
+        self.p.native_without_baseline(&name, &text, &self.patch)
     }
 
     pub(super) fn layout(&self, n: &Native, file: Option<&Path>) -> Res<Option<tdl::layout::Layout>> {

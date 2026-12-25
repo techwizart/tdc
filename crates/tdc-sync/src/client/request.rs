@@ -4,7 +4,7 @@ use super::{Approval, Change, Client, Sent, Status, Store};
 use crate::journal::Key;
 use crate::plan::{Operation, Plan};
 use crate::sync::Base;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use tdc_backend::snapshot::Snapshot;
@@ -29,7 +29,7 @@ pub struct Receipt {
 
 /// The change behind a journal entry.
 fn pending(store: &Store, key: &Key) -> Res<Change> {
-    serde_json::from_value(store.journal.items[key].pending.clone()).map_err(|e| Diagnostic::error("E801", format!("journal: {e}")))
+    Change::deserialize(&store.journal.items[key].pending).map_err(|e| Diagnostic::error("E801", format!("journal: {e}")))
 }
 
 /// Applies an approved plan at most once and confirms it by reading back.

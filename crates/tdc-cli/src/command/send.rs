@@ -2,7 +2,7 @@
 use super::args::Common;
 use super::context::{Ctx, finish};
 use super::output::{Output, exit_code};
-use super::plan::{PlanArgs, plan};
+use super::plan::{PlanArgs, plan, plan_in};
 use clap::Args;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -127,11 +127,12 @@ pub(super) fn layout(c: &Common, dry_run: bool) -> Res<Output> {
 
 /// The usual way from an edited program to the host. Every step is the command of the same name.
 pub(super) fn send(c: &Common, approve: Vec<String>, dry_run: bool) -> Res<Output> {
-    let dir = Ctx::new(c, None)?.p.session_dir();
+    let mut x = Ctx::new(c, None)?;
+    let dir = x.p.session_dir();
     std::fs::create_dir_all(&dir).map_err(|e| Diagnostic::error("E801", format!("cannot write to {}: {e}", dir.display())))?;
     let change = dir.join("send.json");
     let _ = std::fs::remove_file(&change);
-    let p = match plan(c, PlanArgs { out: Some(change.clone()), approve, ..Default::default() })? {
+    let p = match plan_in(&mut x, PlanArgs { out: Some(change.clone()), approve, ..Default::default() })? {
         Output::Json(v) => v,
         Output::Failed(mut v, code) => {
             v["sent"] = json!(false);

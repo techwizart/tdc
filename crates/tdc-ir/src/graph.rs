@@ -196,11 +196,21 @@ impl Graph {
         f
     }
 
+    /// Whether `fields` lists `key`, without building the others.
+    pub fn has_field(&self, n: &Node, key: &str) -> bool {
+        match key.split_once('.') {
+            None => key == "class" || key == "name" || key == "content" && n.content.is_some(),
+            Some(("in", _)) => (0..n.inputs.len()).any(|i| key == format!("in.{i}")),
+            Some(("par", k)) => n.params.get(k).is_some_and(|d| d.logical().is_some()),
+            Some(_) => false,
+        }
+    }
+
     /// Where a field of the reference build is now.
     pub fn physical(&self, p: &Place) -> Option<Place> {
-        let fused =
-            self.optimized.iter().flat_map(|o| &o.fused).find_map(|(id, f)| Some((id.clone(), f.iter().find(|x| x.1 == p)?.0.clone())));
-        fused.or_else(|| self.node(&p.0).filter(|n| self.fields(n).contains_key(&p.1)).map(|_| p.clone()))
+        let mut fused = self.optimized.iter().flat_map(|o| &o.fused);
+        let moved = fused.find_map(|(id, f)| f.iter().find(|x| x.1 == p).map(|x| (id.clone(), x.0.clone())));
+        moved.or_else(|| self.node(&p.0).filter(|n| self.has_field(n, &p.1)).map(|_| p.clone()))
     }
 
     pub fn all_fields(&self) -> BTreeMap<String, Fields> {
@@ -227,7 +237,7 @@ impl Driver {
         let expr = v["expr"].as_str().filter(|_| v["mode"] == "expression");
         match expr {
             Some(e) => Driver::Expression { expr: e.to_string(), reads: vec![], source: "observed".into() },
-            None => serde_json::from_value(v.clone()).unwrap_or(Driver::KeepObserved),
+            None => Driver::deserialize(v).unwrap_or(Driver::KeepObserved),
         }
     }
 

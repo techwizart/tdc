@@ -122,7 +122,7 @@ Values are logical, operators are native. Counts, not speed.
 `bank` and `library` are in `optimizer::measured_reductions`. Programs that already name every operator they need have nothing to remove. O1 pays off where general
 functions are used with neutral or static arguments. The generated programs contain many removable parts on purpose, so their ratio says nothing about real ones.
 
-The two last programs and the examples are in `sharing::measured_operators_and_links`. Building at O1 also builds the reference for comparison. Times on the development machine, median
+The two last programs and the examples are in `sharing::measured_operators_and_links`. `tdl build` at O1 also lowers the program before the passes, for the sizes to compare with; commands that do not show them leave that out. Times on the development machine, median
 of 50 builds in release mode, from `cargo test --release --test sharing benchmark -- --ignored --nocapture`:
 
 | Program | Build at O0, ms | Build at O1, ms | of that the optimizer, ms |

@@ -291,13 +291,20 @@ impl Program {
 
     /// Location-independent canonical form. Source positions do not affect it.
     pub fn canonical(&self) -> Value {
-        json!({
-            "module": self.module,
-            "patch": self.patch,
-            "bindings": self.bindings.iter().map(|b| self.binding(b)).collect::<Vec<_>>(),
-            "states": self.states.iter().map(|s| json!({"id": s.id, "type": s.ty.to_string(), "init": atom(self, &s.init), "next": s.next.as_ref().map(|n| atom(self, n)), "implicit": s.implicit})).collect::<Vec<_>>(),
-            "outputs": self.outputs.iter().map(|(k, o)| json!([k, self.out(o)])).collect::<Vec<_>>(),
-        })
+        let mut v = json!({"module": self.module, "patch": self.patch});
+        // Moved in, because the macro would copy every value.
+        v["bindings"] = self.bindings.iter().map(|b| self.binding(b)).collect();
+        v["states"] = self.canonical_states();
+        v["outputs"] = self.canonical_outputs();
+        v
+    }
+
+    pub fn canonical_states(&self) -> Value {
+        self.states.iter().map(|s| json!({"id": s.id, "type": s.ty.to_string(), "init": atom(self, &s.init), "next": s.next.as_ref().map(|n| atom(self, n)), "implicit": s.implicit})).collect()
+    }
+
+    pub fn canonical_outputs(&self) -> Value {
+        self.outputs.iter().map(|(k, o)| json!([k, self.out(o)])).collect()
     }
 
     fn out(&self, o: &Out) -> Value {
@@ -343,7 +350,9 @@ impl Program {
             Rhs::Argument => json!("argument"),
             Rhs::Forward => json!("forward"),
         };
-        json!({"id": b.path, "type": b.ty.to_string(), "effects": b.effects, "rhs": rhs})
+        let mut v = json!({"id": b.path, "type": b.ty.to_string(), "effects": b.effects});
+        v["rhs"] = rhs;
+        v
     }
 
     fn pval(&self, v: &PVal) -> Value {

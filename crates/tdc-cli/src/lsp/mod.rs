@@ -213,7 +213,7 @@ impl Server {
             });
         };
         let job = Job { file: &file, text: &text, sources: &sources, patch, target: &p.target, budget, strict: p.manifest.policy.strict };
-        let r = p.optimizer().and_then(|o| p.native_job(&job, &o));
+        let r = p.optimizer().and_then(|o| p.native_job(&job, &crate::optimizer::Options { skip_baseline: true, ..o }));
         let (messages, built) = match r {
             Ok(n) => {
                 let v = n.logical.warnings.iter().chain(&n.logical.notes).chain(&n.graph.blockers).cloned().collect();

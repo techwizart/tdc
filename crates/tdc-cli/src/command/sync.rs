@@ -132,7 +132,7 @@ fn pin(x: &Ctx, s: &mut Store, mut base: Base, id: &str, field: &str) -> Res<Out
     let k = editable(x, s, &base, field)?;
     let v = base.overrides.get(id, &k).map(|o| o.value.clone()).or_else(|| base.confirmed.get(id)?.get(&k).cloned());
     let v = v.ok_or_else(|| Diagnostic::error("E201", format!("{id}#{k} has no confirmed value to pin")))?;
-    if v["mode"] == "opaque" || base.author.node(id).is_none_or(|n| !base.author.fields(n).contains_key(&k)) {
+    if v["mode"] == "opaque" || base.author.node(id).is_none_or(|n| !base.author.has_field(n, &k)) {
         return err("E510", format!("{id}#{k} is not controlled by the program, so there is nothing to pin"));
     }
     base.overrides.set(id, &k, v.clone(), true);
@@ -154,7 +154,7 @@ fn write_back(x: &Ctx, s: &mut Store, mut base: Base, id: &str, field: &str) -> 
     let v = base.overrides.get(id, &k).map(|o| o.value.clone());
     let v = v.ok_or_else(|| Diagnostic::error("E201", format!("{id}#{k} has no override")))?;
     let (name, text) = x.p.source(None)?;
-    let now = x.p.native(&name, &text, &x.patch)?;
+    let now = x.p.native_without_baseline(&name, &text, &x.patch)?;
     let place = |f: &str| if f == name { PathBuf::from(f) } else { x.p.dir.join(f) };
     // The value is about to live in the source alone. If its operator then disappears, the write is refused.
     let mut after = base.clone();
@@ -166,7 +166,8 @@ fn write_back(x: &Ctx, s: &mut Store, mut base: Base, id: &str, field: &str) -> 
         &v,
         |f| read_file(&place(f)),
         |f, t| {
-            let o = tdl::sync::optimizer_options(x.p.manifest.optimization.level, None, Some(&after), &Decisions::new());
+            let mut o = tdl::sync::optimizer_options(x.p.manifest.optimization.level, None, Some(&after), &Decisions::new());
+            o.skip_baseline = true;
             if f == name {
                 return x.p.native_job(&x.p.job(&name, t, &x.patch), &o);
             }

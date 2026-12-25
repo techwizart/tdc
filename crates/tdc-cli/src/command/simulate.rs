@@ -108,7 +108,7 @@ pub(super) fn test(c: &Common, suite: &str) -> Res<Output> {
 /// Compiles one case and compares every frame of its trace.
 fn run(x: &Ctx, k: &Case) -> Res<()> {
     let (name, text) = x.p.source(Some(&x.p.dir.join(&k.file)))?;
-    let n = x.p.native(&name, &text, k.patch.as_deref().unwrap_or(&x.patch))?;
+    let n = x.p.native_without_baseline(&name, &text, k.patch.as_deref().unwrap_or(&x.patch))?;
     if let Some(f) = &k.fingerprint
         && *f != n.graph.fingerprint()
     {

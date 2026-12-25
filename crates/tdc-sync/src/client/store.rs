@@ -3,6 +3,7 @@ use super::Change;
 use crate::journal::{Journal, write_atomic};
 use crate::plan::{Operation, Plan};
 use crate::sync::Base;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -43,7 +44,7 @@ impl Store {
             if !here || live.synthetic_identity || !live.complete || item.entry.phase != Phase::Partial {
                 continue;
             }
-            let Ok(c) = serde_json::from_value::<Change>(item.pending.clone()) else { continue };
+            let Ok(c) = Change::deserialize(&item.pending) else { continue };
             let made = made(&c.plan, &item.receipt);
             let from = b.as_ref().or(self.base.as_ref());
             b = Base::resume(from, (&c.author, &c.overrides), &c.plan.result, &made, live, t).or(b);

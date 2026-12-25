@@ -166,6 +166,9 @@ fn an_unknown_default_is_neither_a_value_nor_a_reset() {
 #[test]
 fn fingerprints_survive_reload_and_key_order() {
     let c = &target().catalog;
+    // Written in parts, but still the digest of the whole.
+    assert_eq!(c.fingerprint(), tdl::canon::digest(&serde_json::to_value(c).unwrap()));
+    assert_eq!(ok(parse(&v2())).fingerprint(), tdl::canon::digest(&serde_json::to_value(ok(parse(&v2()))).unwrap()));
     let again = ok(Catalog::parse(c.to_json().as_bytes()));
     assert_eq!((&again, again.fingerprint()), (c, c.fingerprint()));
     assert_eq!(ok(Catalog::load(&root().join(V1))).fingerprint(), c.fingerprint());

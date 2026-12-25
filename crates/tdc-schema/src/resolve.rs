@@ -203,8 +203,29 @@ impl Target {
 
 /// Whether `CLASS.NAME` of a row, with its wildcards, means this parameter.
 fn names(row: &str, class: &str, name: &str) -> bool {
-    let Some((c, n)) = row.split_once('.') else { return false };
-    (c == "*" || c == class) && n.strip_suffix('*').map_or(n == name, |start| name.starts_with(start))
+    // Asked for every row and parameter of a program, so a row of another class has to be dismissed at once.
+    let of = |c: &str| row.strip_prefix(c)?.strip_prefix('.');
+    let Some(n) = of(class).or_else(|| of("*")) else { return false };
+    n.strip_suffix('*').map_or(n == name, |start| name.starts_with(start))
+}
+
+#[cfg(test)]
+#[test]
+fn a_row_means_the_parameters_of_its_class() {
+    for (row, class, name, want) in [
+        ("mathCHOP.gain", "mathCHOP", "gain", true),
+        ("mathCHOP.gain", "mathCHOP", "gain2", false),
+        ("mathCHOP.gain*", "mathCHOP", "gain2", true),
+        ("mathCHOP.gain", "math", "gain", false),
+        ("math.gain", "mathCHOP", "gain", false),
+        ("*.gain", "mathCHOP", "gain", true),
+        ("*.*", "mathCHOP", "gain", true),
+        ("*.gain", "", "gain", true),
+        ("*CHOP.gain", "mathCHOP", "gain", false),
+        ("mathCHOP", "mathCHOP", "", false),
+    ] {
+        assert_eq!(names(row, class, name), want, "{row} {class}.{name}");
+    }
 }
 
 /// Whether a text that stands for operators is a pattern of names, such as `geo* ^geo7`, and not a list of them.

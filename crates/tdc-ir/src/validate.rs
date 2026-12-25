@@ -22,6 +22,16 @@ pub struct Certificate {
     pub unresolved: Vec<String>,
 }
 
+impl Certificate {
+    /// Strict mode refuses a program with unknown facts and names the first one.
+    pub fn require_resolved(&self) -> Res<()> {
+        match self.unresolved.first() {
+            Some(first) => Err(Diagnostic::error("W312", format!("strict mode: {first}"))),
+            None => Ok(()),
+        }
+    }
+}
+
 fn atoms(out: &mut Vec<Dep>, to: usize, a: &[Atom]) {
     for x in a {
         if let Atom::Val(v) = x {
@@ -199,10 +209,11 @@ pub fn validate(p: &Program, t: &Target, strict: bool) -> Res<Certificate> {
             wire_families(p, t, b, x, c)?;
         }
     }
-    if strict && let Some(first) = unresolved.first() {
-        return Err(Diagnostic::error("W312", format!("strict mode: {first}")));
+    let c = Certificate { ranks, unresolved: unresolved.into_iter().collect() };
+    if strict {
+        c.require_resolved()?;
     }
-    Ok(Certificate { ranks, unresolved: unresolved.into_iter().collect() })
+    Ok(c)
 }
 
 fn cycle_error(p: &Program, deps: &[Dep]) -> Box<Diagnostic> {

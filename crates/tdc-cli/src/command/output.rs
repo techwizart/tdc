@@ -1,6 +1,6 @@
 //! What commands print and the exit codes that belong to it.
 use super::args::Format;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::Write;
 use std::path::PathBuf;
@@ -45,7 +45,7 @@ pub(crate) fn emit(text: &str) {
 pub(crate) fn show(v: &Value, f: Format) {
     if f == Format::Text {
         for d in v["diagnostics"].as_array().into_iter().flatten() {
-            if let Ok(d) = serde_json::from_value::<Diagnostic>(d.clone()) {
+            if let Ok(d) = Diagnostic::deserialize(d) {
                 eprintln!("{}", human(&d));
             }
         }

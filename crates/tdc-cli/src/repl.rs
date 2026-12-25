@@ -188,7 +188,7 @@ impl<'a> Repl<'a> {
     }
 
     fn native(&self, v: &Version, patch: &str) -> Res<Native> {
-        self.project.native(FILE, &v.text(), &self.patch(patch)?)
+        self.project.native_without_baseline(FILE, &v.text(), &self.patch(patch)?)
     }
 
     fn command(&mut self, name: &str, rest: &str) -> Res<Value> {

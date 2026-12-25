@@ -418,6 +418,12 @@ impl Project {
         self.native_job(&self.job(file, text, patch), &self.optimizer()?)
     }
 
+    /// Like `native`, for a caller that does not show the numbers of the reference build. The report of the optimizer lacks them.
+    pub fn native_without_baseline(&self, file: &str, text: &str, patch: &str) -> Res<Native> {
+        let o = optimizer::Options { skip_baseline: true, ..self.optimizer()? };
+        self.native_job(&self.job(file, text, patch), &o)
+    }
+
     /// Compiles one job with the policy of the project.
     pub fn native_job(&self, job: &Job, o: &optimizer::Options) -> Res<Native> {
         let assets = Dir(self.dir.clone());

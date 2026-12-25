@@ -99,7 +99,7 @@ fn rename_contents(g: &mut Graph) -> BTreeMap<String, String> {
 pub(super) const INPUTS: &str = "inputs";
 
 pub(super) fn set_field(n: &mut Node, key: &str, v: &Value) {
-    let wire = |v: &Value| serde_json::from_value::<Option<Wire>>(v.clone()).unwrap_or(None);
+    let wire = |v: &Value| Option::<Wire>::deserialize(v).unwrap_or(None);
     if let Some(p) = key.strip_prefix("par.") {
         n.params.insert(p.into(), Driver::from_logical(v));
     } else if key == INPUTS {

@@ -36,14 +36,18 @@ pub(super) struct PlanArgs {
 }
 
 pub(super) fn plan(c: &Common, a: PlanArgs) -> Res<Output> {
-    let mut x = Ctx::new(c, a.file.as_deref())?;
+    plan_in(&mut Ctx::new(c, a.file.as_deref())?, a)
+}
+
+/// Plans in a project that is open already. `x` belongs to the file of `a`.
+pub(super) fn plan_in(x: &mut Ctx, a: PlanArgs) -> Res<Output> {
     x.p.decisions = x.decisions(&a.decide)?;
-    let n = placed(&x, a.file.as_deref())?;
+    let n = placed(x, a.file.as_deref())?;
     let (live, host) = x.observe(a.against.as_deref(), Some(&n.graph))?;
     if let Some(h) = &host {
         require_bridge(h, &n.graph, &x.p.target)?;
     }
-    let start = Start::find(&x, &live, host.is_some())?;
+    let start = Start::find(x, &live, host.is_some())?;
     let approved = a.approve.into_iter().collect();
     let p = plan_change(&n.graph, start.base.as_ref(), &live, &start.overrides, &x.p.decisions, &approved, &x.p.target)?;
     let Some(mut ch) = p.change else {
@@ -71,8 +75,7 @@ pub(super) fn plan(c: &Common, a: PlanArgs) -> Res<Output> {
     if a.embody {
         v["embody_calls_preview"] = calls;
     }
-    let pending = host.is_some() && unfinished(&x);
-    let r = Readiness::of(&n, &x.p.target).for_plan(&ch.plan, &live, host.as_ref(), x.p.info().mutations, pending);
+    let r = Readiness::of(&n, &x.p.target).for_plan(&ch.plan, &live, host.as_ref(), x.p.info().mutations, start.unfinished);
     v["readiness"] = json!(r);
     v["unresolved"] = json!(r.unresolved);
     Ok(Output::Json(v))
@@ -123,6 +126,8 @@ struct Start {
     resumed: bool,
     /// The project had a network, and nothing of it is left.
     lost: bool,
+    /// An earlier request has no known outcome. A locked store means that another process is applying something right now.
+    unfinished: bool,
 }
 
 impl Start {
@@ -136,9 +141,11 @@ impl Start {
             base = None;
         }
         let overrides = if live.synthetic_identity { Overrides::default() } else { x.p.overrides(base.as_ref())? };
-        let resumed = if host && has_journal(x) { x.p.store().ok().and_then(|s| s.resumed(live, &x.p.target)) } else { None };
+        let store = (host && x.p.session_dir().join("journal.jsonl").exists()).then(|| x.p.store());
+        let unfinished = store.as_ref().is_some_and(|s| s.as_ref().map_or(true, |s| !s.journal.open_requests().is_empty()));
+        let resumed = store.and_then(Result::ok).and_then(|s| s.resumed(live, &x.p.target));
         let (resumed, base) = (resumed.is_some(), resumed.or(base));
-        Ok(Start { lost: gone && base.is_none(), base, overrides, resumed })
+        Ok(Start { lost: gone && base.is_none(), base, overrides, resumed, unfinished })
     }
 
     fn notes(&self, plan: &[String]) -> Vec<String> {
@@ -151,13 +158,4 @@ impl Start {
         }
         notes
     }
-}
-
-fn has_journal(x: &Ctx) -> bool {
-    x.p.session_dir().join("journal.jsonl").exists()
-}
-
-/// A locked store means that another process is applying something right now.
-fn unfinished(x: &Ctx) -> bool {
-    has_journal(x) && x.p.store().map_or(true, |s| !s.journal.open_requests().is_empty())
 }

@@ -118,8 +118,8 @@ impl Journal {
             if v["sum"].as_str() != Some(digest(&v["record"]).as_str()) {
                 return Err(bad("checksum mismatch"));
             }
-            let key: Key = serde_json::from_value(v["record"]["key"].clone()).map_err(|e| bad(&e.to_string()))?;
-            let step: Step = serde_json::from_value(v["record"]["step"].clone()).map_err(|e| bad(&e.to_string()))?;
+            let key: Key = Key::deserialize(&v["record"]["key"]).map_err(|e| bad(&e.to_string()))?;
+            let step: Step = Step::deserialize(&v["record"]["step"]).map_err(|e| bad(&e.to_string()))?;
             j.replay(&key, step).map_err(|e| bad(&e.message))?;
         }
         // Whoever sent these requests is gone. Without a recorded reply the outcome is unknown.

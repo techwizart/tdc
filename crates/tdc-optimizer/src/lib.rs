@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 use tdc_ir::ir::{Program, Rhs};
-use tdc_ir::validate::validate;
+use tdc_ir::validate::{Certificate, validate};
 use tdc_schema::schema::Target;
 use tdc_syntax::diag::{Diagnostic, Res};
 
@@ -74,6 +74,9 @@ pub struct Options {
     pub existing: BTreeSet<String>,
     /// Operators that the confirmed network does not have, with the operator that computes their value there.
     pub merged: BTreeMap<String, String>,
+    /// Leaves `before.operators` and `before.links` out of the report. They need one more lowering, which a caller that
+    /// does not show them can save.
+    pub skip_baseline: bool,
 }
 
 impl Options {
@@ -91,9 +94,18 @@ const MAX_ROUNDS: usize = 32;
 
 /// Optimizes a validated program in place. The result is validated again and compared with the original.
 pub fn optimize(p: &mut Program, t: &Target, o: &Options) -> Res<Report> {
+    if o.level == OptLevel::O0 {
+        return Ok(Report::new(o.level, p));
+    }
+    optimize_certified(p, t, o, false).map(|x| x.0)
+}
+
+/// Like `optimize`, and hands over the certificate of the result, so that nobody has to validate it once more.
+/// Of several errors the order is: an invalid result, a broken contract, an unknown fact in strict mode.
+pub fn optimize_certified(p: &mut Program, t: &Target, o: &Options, strict: bool) -> Res<(Report, Certificate)> {
     let mut r = Report::new(o.level, p);
     if o.level == OptLevel::O0 {
-        return Ok(r);
+        return Ok((r, validate(p, t, strict)?));
     }
     let start = Instant::now();
     let before = contract(p);
@@ -108,13 +120,16 @@ pub fn optimize(p: &mut Program, t: &Target, o: &Options) -> Res<Report> {
         r.converged = !changed;
     }
     r.after.values = p.bindings.len();
-    validate(p, t, false)?;
+    let certificate = validate(p, t, false)?;
     let after = contract(p);
     if let Some(k) = before.keys().chain(after.keys()).find(|k| before.get(*k) != after.get(*k)) {
         return Err(Diagnostic::error("E470", format!("the optimizer changed {k}; build with O0 and report this program")).path(k));
     }
+    if strict {
+        certificate.require_resolved()?;
+    }
     r.elapsed += start.elapsed();
-    Ok(r)
+    Ok((r, certificate))
 }
 
 /// Everything that no optimization may change: operators, foreign code, state, inputs, external operators and
@@ -142,8 +157,7 @@ fn contract(p: &Program) -> BTreeMap<String, Value> {
         }
         m.insert(b.path.clone(), v);
     }
-    let c = p.canonical();
-    m.insert("states".into(), c["states"].clone());
-    m.insert("outputs".into(), c["outputs"].clone());
+    m.insert("states".into(), p.canonical_states());
+    m.insert("outputs".into(), p.canonical_outputs());
     m
 }

@@ -9,6 +9,7 @@ mod read;
 mod rehearse;
 mod settle;
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_backend::snapshot::{Object, Snapshot};
@@ -149,7 +150,7 @@ pub fn reexport(overlay: &Value) -> Res<Snapshot> {
     if overlay["format"] != FORMAT {
         return Err(Diagnostic::error("E701", format!("unsupported import overlay format {}", overlay["format"])));
     }
-    let s: Snapshot = serde_json::from_value(overlay["snapshot"].clone())
+    let s = Snapshot::deserialize(&overlay["snapshot"])
         .map_err(|e| Diagnostic::error("E701", format!("invalid snapshot in the overlay: {e}")))?;
     s.validate()?;
     Ok(s)

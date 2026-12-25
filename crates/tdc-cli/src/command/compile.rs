@@ -14,8 +14,8 @@ use tdl::readiness::Readiness;
 pub(super) fn check(c: &Common, file: Option<&Path>) -> Res<Output> {
     let x = Ctx::new(c, file)?;
     let (name, text) = x.p.source(file)?;
-    let l = x.p.logical(&name, &text, &x.patch)?;
-    let n = x.p.native(&name, &text, &x.patch)?;
+    let n = x.p.native_without_baseline(&name, &text, &x.patch)?;
+    let l = &n.logical;
     let mut diags = n.graph.blockers.clone();
     diags.extend(l.warnings.iter().cloned());
     let r = Readiness::of(&n, &x.p.target);
@@ -65,7 +65,7 @@ pub(super) fn build(c: &Common, a: BuildArgs) -> Res<Output> {
 /// One result of the compiler as text.
 fn artifact(x: &Ctx, name: &str, text: &str, emit: Emit) -> Res<String> {
     let logical = || x.p.logical(name, text, &x.patch);
-    let native = || x.p.native(name, text, &x.patch);
+    let native = || x.p.native_without_baseline(name, text, &x.patch);
     Ok(match emit {
         Emit::Logical => pretty(&logical()?.program.canonical()),
         Emit::Anf => logical()?.program.listing() + "\n",
@@ -73,7 +73,7 @@ fn artifact(x: &Ctx, name: &str, text: &str, emit: Emit) -> Res<String> {
         Emit::Shape => pretty(&tdl::verify::shape(&native()?.graph)),
         Emit::Origins => pretty(&json!(native()?.origins)),
         Emit::Optimization => {
-            let r = native()?.logical.optimization;
+            let r = x.p.native(name, text, &x.patch)?.logical.optimization;
             pretty(&json!(r.ok_or_else(|| Diagnostic::error("E801", "there is no optimization report at O0; use --opt-level O1"))?))
         }
         Emit::Tdxn | Emit::TdxnJson => {
