@@ -11,7 +11,7 @@ fn any_facts() -> Facts {
     } else {
         Origin::Person
     };
-    Facts { exists: kani::any(), origin, wanted: kani::any(), fits: kani::any(), survives: kani::any(), moved: kani::any(), used: kani::any() }
+    Facts { exists: kani::any(), origin, wanted: kani::any(), fits: kani::any(), survives: kani::any(), moved: kani::any(), used: kani::any(), exported: kani::any() }
 }
 
 #[kani::proof]
@@ -25,6 +25,8 @@ fn k10_nothing_of_a_person_is_lost_without_a_yes() {
         assert!(what != Fate::Remake || f.survives);
     }
     assert!(!(f.used && destroys) || asks);
+    // What the program still wants keeps the export that drives it, or nothing happens.
+    assert!(!(f.exported && f.wanted) || !matches!(what, Fate::Remake | Fate::Reset));
     assert!(f.origin != Origin::Person || !f.exists || !f.wanted || asks || what == Fate::Refuse);
     assert_eq!(f.wanted, !matches!(what, Fate::Nothing | Fate::Remove | Fate::Release));
     kani::cover!(what == Fate::Refuse);

@@ -324,7 +324,7 @@ fn requests_reach_the_first_operator() {
 
 #[test]
 fn a_moved_control_is_not_removed_silently() {
-    let f = Facts { exists: true, origin: Origin::Program, wanted: false, fits: false, survives: false, moved: true, used: false };
+    let f = Facts { exists: true, origin: Origin::Program, wanted: false, fits: false, survives: false, moved: true, used: false, exported: false };
     assert_eq!(fate(f), (Fate::Remove, true));
 }
 

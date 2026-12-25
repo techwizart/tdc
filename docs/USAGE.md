@@ -215,7 +215,7 @@ only needed inside, such as the shape above, needs no wire out. A component with
 Not covered: wires between 3D objects from top to bottom (use `:parentxformsrc "specify" :parentobject (ref other)`), and any of these options on the component of the project, which takes only controls. What TouchDesigner puts into a new
 component, such as the torus of a Geometry COMP, stays there next to your operators and is drawn with them, unless `:initial :empty` removes it. `check` warns (W320) once the program draws something
 there itself, and `tdl verify` lists it under `not_in_the_program`. In a component that exists already, removing it needs `--approve delete:main/ball/@/torus1`; one that somebody changed or uses is
-never removed. Taking `:initial :empty` out of the program brings nothing back. What stays goes with its component as long as nobody changed it. Afterwards `tdl` refuses to remove the component until you decide about it. The class of a component cannot change in place; give it another name.
+never removed. Taking `:initial :empty` out of the program brings nothing back. What stays goes with its component as long as nobody changed or replaced it and the project was not opened again since; then nobody can tell any more who made it, and you delete it by hand first. In these cases `tdl` refuses to remove the component until you decide about it. The class of a component cannot change in place; give it another name.
 
 **Flags.** `:flags {...}` sets the switches of an operator or a component, which are not parameters:
 
@@ -392,6 +392,7 @@ Taking all controls away again needs `--approve delete:main/@`.
 | A control that was taken over is no longer listed | The parameter goes back to the person: it stays, with its value and its earlier label, range and page |
 | A control of the program is no longer listed | It is removed. If it was moved, or something outside the program reads it, `send` asks for `delete:ID#Name` |
 | Another kind, fewer numbers, other choices or a smaller range | The value stays if it is still possible. Otherwise `send` asks for `reset:ID#Name` or `delete:ID#Name` |
+| The same, while a channel export drives the parameter | The export stays if the parameter can stay. If TouchDesigner has to make it again, as for another kind or more or fewer numbers, the change is refused: switch the export off first |
 
 Parameters and pages that a person made and the program does not list are never touched.
 

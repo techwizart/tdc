@@ -266,6 +266,7 @@ pub fn build(r: &Request) -> Res<Plan> {
         if let Some(x) = live.objects.iter().find(stays) {
             let why = match (x.opaque["factory"].as_str(), &x.consumers) {
                 (Some("changed"), _) => ", which TouchDesigner made and somebody changed".into(),
+                (Some("unknown"), _) => format!(", and {UNKNOWN}; delete it by hand if it may go"),
                 (Some(_), Some(c)) => format!(", which is used by {}", c.join(", ")),
                 (Some(_), None) => ", whose users are unknown".into(),
                 (None, _) => String::new(),
@@ -363,8 +364,13 @@ pub fn build(r: &Request) -> Res<Plan> {
                         emptied.insert(x.name.clone());
                     }
                     _ => {
-                        let why = if x.opaque["factory"] == "changed" { "somebody changed it" } else { "something uses it" };
-                        let m = format!("{} cannot start empty: TouchDesigner made {}, but {why}", o.name, x.name);
+                        let m = match x.opaque["factory"].as_str() {
+                            Some("unknown") => format!("{} cannot start empty: it holds {}, and {UNKNOWN}", o.name, x.name),
+                            Some("changed") => {
+                                format!("{} cannot start empty: TouchDesigner made {}, but somebody changed it", o.name, x.name)
+                            }
+                            _ => format!("{} cannot start empty: TouchDesigner made {}, but something uses it", o.name, x.name),
+                        };
                         return Err(Diagnostic::error("E731", m)
                             .path(&n.id)
                             .fix("remove it by hand, or leave `:initial :empty` out of the program", None));
@@ -692,6 +698,9 @@ fn companions(live: &Snapshot, o: &Object) -> Vec<String> {
     let docked = o.opaque["docked"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|d| format!("{home}{d}"));
     docked.filter(|n| live.object(n).is_some_and(|x| x.logical_id.is_none())).collect()
 }
+
+/// Said of an operator that looks like one of the host itself, while its identity is not known in this session.
+const UNKNOWN: &str = "since the project was opened again nobody can tell whether TouchDesigner or a person made it";
 
 /// Facts about an operator that the host put into a component. Its neighbors of the same origin go together with it, so they are no users.
 fn given(live: &Snapshot, r: &Request, x: &Object, asked: bool, leaves: bool) -> Given {
@@ -1043,8 +1052,15 @@ pub fn control_approvals(components: &Value) -> Res<Vec<String>> {
                 survives: yes("survives"),
                 moved: yes("moved"),
                 used,
+                exported: yes("exported"),
             };
             let what = match fate(facts) {
+                (Fate::Refuse, _) if facts.exported && origin == Origin::Program => {
+                    let m = format!(
+                        "{id}: a channel export drives the parameter {name}, which has to be made again; the export would be lost, so switch it off first"
+                    );
+                    return Err(Diagnostic::error("E731", m).path(id));
+                }
                 (Fate::Refuse, _) => {
                     let m =
                         format!("{id} has a parameter {name} already, which was made by hand and has another kind; choose another name");
