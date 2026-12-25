@@ -148,3 +148,7 @@ path = "../../tests/components.rs"
 [[test]]
 name = "lsp"
 path = "../../tests/lsp.rs"
+
+[[test]]
+name = "pipeline"
+path = "../../tests/pipeline.rs"

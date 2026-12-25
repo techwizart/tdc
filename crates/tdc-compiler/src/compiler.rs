@@ -7,7 +7,7 @@ use tdc_backend::lower::{Policy, components, lower};
 use tdc_ir::graph::{Graph, OriginMap};
 use tdc_ir::ir::Program;
 use tdc_ir::validate::{Certificate, drawn, settings, validate};
-use tdc_optimizer::{OptLevel, Options, Report, finish, optimize};
+use tdc_optimizer::{OptLevel, Options, Report, finish, optimize_certified};
 use tdc_schema::canon::sha256_hex;
 use tdc_schema::schema::Target;
 use tdc_syntax::diag::{Diagnostic, Res, Severity};
@@ -89,21 +89,28 @@ impl Job<'_> {
     /// Like `logical`, followed by the logical passes of the chosen level.
     pub fn logical_with(&self, o: &Options) -> Res<Logical> {
         let mut l = self.logical()?;
-        if o.level > OptLevel::O0 {
-            l.optimization = Some(optimize(&mut l.program, self.target, o)?);
-            l.certificate = validate(&l.program, self.target, self.strict)?;
-        }
+        self.optimize(&mut l, o)?;
         Ok(l)
+    }
+
+    fn optimize(&self, l: &mut Logical, o: &Options) -> Res<()> {
+        if o.level > OptLevel::O0 {
+            let (report, certificate) = optimize_certified(&mut l.program, self.target, o, self.strict)?;
+            (l.optimization, l.certificate) = (Some(report), certificate);
+        }
+        Ok(())
     }
 
     /// Like `native`, with the logical and physical passes of the chosen level.
     pub fn native_with(&self, policy: &Policy, root: &str, o: &Options) -> Res<Native> {
-        let mut logical = self.logical_with(o)?;
-        let build = |p: &Program| lower(p, self.target, policy, root, logical.files.clone());
-        let (mut graph, mut origins) = build(&logical.program)?;
+        let mut logical = self.logical()?;
+        // The unoptimized graph only gives the numbers to compare with, so its errors do not count.
+        let measured = o.level > OptLevel::O0 && !o.skip_baseline;
+        let baseline = measured.then(|| lower(&logical.program, self.target, policy, root, BTreeMap::new()).ok()).flatten();
+        self.optimize(&mut logical, o)?;
+        let (mut graph, mut origins) = lower(&logical.program, self.target, policy, root, logical.files.clone())?;
         if let Some(r) = &mut logical.optimization {
-            // The unoptimized graph only gives the numbers to compare with.
-            if let Ok((g, _)) = lower(&self.logical()?.program, self.target, policy, root, BTreeMap::new()) {
+            if let Some((g, _)) = baseline {
                 r.before.count(&g);
             }
             finish(&logical.program, &mut graph, &mut origins, self.target, o, r)?;

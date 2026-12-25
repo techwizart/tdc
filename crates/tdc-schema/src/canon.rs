@@ -72,16 +72,16 @@ fn write(v: &Value, out: &mut String) {
             out.push(']');
         }
         Value::Object(o) => {
-            let mut keys: Vec<&String> = o.keys().collect();
-            keys.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+            let mut members: Vec<(&String, &Value)> = o.iter().collect();
+            members.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
             out.push('{');
-            for (i, k) in keys.iter().enumerate() {
+            for (i, (k, x)) in members.into_iter().enumerate() {
                 if i > 0 {
                     out.push(',');
                 }
                 write_string(k, out);
                 out.push(':');
-                write(&o[*k], out);
+                write(x, out);
             }
             out.push('}');
         }
@@ -91,6 +91,23 @@ fn write(v: &Value, out: &mut String) {
 pub fn canonical(v: &Value) -> String {
     let mut out = String::new();
     write(v, &mut out);
+    out
+}
+
+/// Canonical form of an object whose members are written already, by key. For something large, so that its values never exist all at once.
+pub fn canonical_object<'a>(members: impl IntoIterator<Item = (&'a str, String)>) -> String {
+    let mut members: Vec<(&str, String)> = members.into_iter().collect();
+    members.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+    let mut out = String::from("{");
+    for (i, (k, text)) in members.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        write_string(k, &mut out);
+        out.push(':');
+        out.push_str(text);
+    }
+    out.push('}');
     out
 }
 

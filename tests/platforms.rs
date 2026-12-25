@@ -4,7 +4,6 @@ use common::*;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::process::Command;
 use tdl::registry::Registry;
 use tdl::schema::Target;
 
@@ -19,19 +18,14 @@ fn load(key: &str) -> Target {
     registry().target(Some(key), None).unwrap()
 }
 
-fn tdl(dir: &Path, args: &[&str]) -> (i32, String) {
-    let o = Command::new(env!("CARGO_BIN_EXE_tdl")).current_dir(dir).env_remove("TDL_SCHEMAS").args(args).output().unwrap();
-    (o.status.code().unwrap(), String::from_utf8(o.stdout).unwrap())
-}
-
 fn json_of(dir: &Path, args: &[&str]) -> Value {
-    let (code, out) = tdl(dir, args);
+    let (code, out) = run_tdl(dir, args);
     assert_eq!(code, 0, "{args:?}: {out}");
     serde_json::from_str(&out).unwrap()
 }
 
 fn code_of(dir: &Path, args: &[&str]) -> String {
-    let (code, out) = tdl(dir, args);
+    let (code, out) = run_tdl(dir, args);
     assert_ne!(code, 0, "{args:?}: {out}");
     serde_json::from_str::<Value>(&out).unwrap()["diagnostics"][0]["code"].as_str().unwrap().to_string()
 }
@@ -86,7 +80,7 @@ fn one_binary_builds_the_same_network_for_both_platforms() {
         }
         assert_eq!(w, m, "{file}");
     }
-    let doc = |key: &str| tdl(workspace(), &["build", "examples/stage.tdl", "--emit", "tdxn", "--catalog", key]);
+    let doc = |key: &str| run_tdl(workspace(), &["build", "examples/stage.tdl", "--emit", "tdxn", "--catalog", key]);
     assert_eq!(doc(WINDOWS), doc(MACOS));
 }
 
@@ -234,6 +228,7 @@ fn a_host_on_another_platform_is_refused() {
 }
 
 /// Rust may name operations and families. Operators, catalog sizes and platforms belong to the data.
+/// Reads the source on purpose: a name in the code gives a right answer for the catalogs of today, so no behaviour shows it.
 #[test]
 fn production_code_names_no_operator_count_or_platform() {
     let (w, m) = (load(WINDOWS).into_parts().0, load(MACOS).into_parts().0);
@@ -245,18 +240,9 @@ fn production_code_names_no_operator_count_or_platform() {
         banned.insert(c.build.split('.').nth(1).unwrap().into());
     }
     banned.extend(["macos", "macOS", "arm64", "windows", "Windows"].map(String::from));
-    let mut files = 0;
-    let mut stack = vec![root().join("crates")];
-    while let Some(p) = stack.pop() {
-        if p.is_dir() {
-            stack.extend(std::fs::read_dir(&p).unwrap().map(|e| e.unwrap().path()));
-            continue;
-        }
-        if p.extension().is_none_or(|e| e != "rs") {
-            continue;
-        }
-        files += 1;
-        let text = std::fs::read_to_string(&p).unwrap();
+    let files: Vec<_> = sources().into_iter().filter(|(p, _)| p.extension().is_some_and(|e| e == "rs")).collect();
+    assert!(files.len() > 30);
+    for (p, text) in &files {
         let production = text.split("#[cfg(test)]").next().unwrap();
         for (i, line) in production.lines().enumerate().filter(|(_, l)| !l.trim_start().starts_with("//")) {
             for word in line.split(|c: char| !c.is_ascii_alphanumeric()) {
@@ -267,5 +253,4 @@ fn production_code_names_no_operator_count_or_platform() {
             }
         }
     }
-    assert!(files > 30);
 }

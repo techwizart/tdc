@@ -197,13 +197,7 @@ fn check_keeps_mistakes_and_questions_apart() {
     let check = |params: &str| -> (bool, Value) {
         let text = format!("(module t)\n(defpatch main [] (let [r (td/noiseTOP :id \"r\" {params})] (outputs :o r)))");
         std::fs::write(&file, text).unwrap();
-        let o = std::process::Command::new(env!("CARGO_BIN_EXE_tdl"))
-            .arg("check")
-            .arg(&file)
-            .env("TDL_SCHEMAS", root().join("schemas"))
-            .current_dir(dir.path())
-            .output()
-            .unwrap();
+        let o = tdl_command().arg("check").arg(&file).env("TDL_SCHEMAS", root().join("schemas")).current_dir(dir.path()).output().unwrap();
         (o.status.success(), serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("{e}: {o:?}")))
     };
     let codes = |v: &Value| v.as_array().unwrap().iter().map(|d| d["code"].as_str().unwrap().to_string()).collect::<Vec<_>>();

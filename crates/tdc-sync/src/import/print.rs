@@ -1,0 +1,306 @@
+//! Prints the operators that are left as source text.
+use super::order::{Group, cyclic};
+use super::{Importer, KEEP, Par, leaf};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write;
+use tdc_backend::snapshot::Object;
+use tdc_compiler::builtins::NAMES;
+use tdc_compiler::native::RESERVED;
+use tdc_ir::graph::{CONTROLS, EMPTY, INITIAL, ROOT_NAME, folder_of};
+use tdc_schema::resolve::Fit;
+use tdc_syntax::expand::SPECIAL;
+use tdc_syntax::syntax::quote;
+
+/// The innermost network in which both names stand.
+fn common<'x>(a: &'x str, b: &str) -> &'x str {
+    let (mut home, mut at) = ("", 0);
+    for (p, q) in folder_of(a).split('/').zip(folder_of(b).split('/')) {
+        if p != q || p.is_empty() {
+            break;
+        }
+        at += p.len();
+        home = &a[..at];
+        at += 1;
+    }
+    home
+}
+
+/// Local name of an operator. `-` never occurs in operator names, so renamed binders stay unique.
+fn binder(name: &str) -> String {
+    let taken = SPECIAL.contains(&name) || NAMES.contains(&name) || ["true", "false"].contains(&name);
+    if taken { format!("{name}-op") } else { name.to_string() }
+}
+
+impl<'a> Importer<'a> {
+    pub(super) fn source(&mut self, module: &str) -> String {
+        // The host does not record an order between external writers.
+        for c in self.several_writers() {
+            self.note(format!(
+                "several {c} operators write outside the network; `:resource` treats their targets as distinct, which is not confirmed"
+            ));
+        }
+        let mut s = format!(
+            "(module {module})\n; Imported from an observed network. One form per operator; original abstractions are not recovered.\n"
+        );
+        for o in &self.ops {
+            for (k, p) in &o.params {
+                if let Par::Wide(x) = p {
+                    let _ = writeln!(s, "(def {} F64 {x})", wide_name(&o.object.name, k));
+                }
+            }
+        }
+        let top = self.snapshot.object(ROOT_NAME).and_then(|o| self.controls(o));
+        let _ = write!(s, "(defpatch {} []\n  ", self.patch);
+        if let Some(c) = &top {
+            let _ = write!(s, "(component {c}\n  ");
+        }
+        let end = if top.is_some() { "))\n" } else { ")\n" };
+        if self.ops.is_empty() {
+            self.note("no operator could be expressed; the program is empty".into());
+            return s + "(outputs :empty true)" + end;
+        }
+        let outputs: Vec<String> = self.shown("").iter().map(|i| self.field(*i, "")).collect();
+        let outputs = if outputs.is_empty() { ":empty true".into() } else { outputs.join(" ") };
+        let _ = write!(s, "(let [{}]\n    (outputs {outputs}))", self.network("", 8).join("\n        "));
+        s + end
+    }
+
+    /// Classes with several external writers.
+    fn several_writers(&self) -> BTreeSet<String> {
+        let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+        for o in self.ops.iter().filter(|o| o.contract.is_some_and(|c| c.effects.iter().any(|e| e == "ExternalWrite"))) {
+            *count.entry(&o.object.class).or_default() += 1;
+        }
+        count.into_iter().filter(|c| c.1 > 1).map(|c| c.0.to_string()).collect()
+    }
+
+    /// Bindings of one network.
+    fn network(&self, home: &str, pad: usize) -> Vec<String> {
+        let (edges, writers) = (self.edges(|_, _| true), self.several_writers());
+        let form = |i: usize| self.constructor(i, writers.contains(&self.ops[i].object.class), pad);
+        let (mut rows, mut cycles) = (vec![], 0);
+        for g in self.sorted(home) {
+            if !cyclic(&g.members, &edges) {
+                rows.push(format!("{} {}", self.binder(g.members[0]), form(g.members[0])));
+                continue;
+            }
+            // A `rec` form, and bindings for those of its members that are used outside of it.
+            cycles += 1;
+            // Inside a component the name of the group must differ from one around it.
+            let name = match home {
+                "" => format!("cycle-{cycles}"),
+                h => format!("cycle-{}-{cycles}", h.replace('/', "--")),
+            };
+            let gap = " ".repeat(pad);
+            let bind = |i: &usize| format!("[{} {}] {}", self.binder(*i), self.ops[*i].class.family, form(*i));
+            let bound: Vec<String> = g.members.iter().map(bind).collect();
+            let outside = |i: &usize| edges[*i].iter().any(|j| !g.members.contains(j));
+            let exposed = self.exposed(home);
+            let used: Vec<usize> =
+                g.members.iter().copied().filter(|i| Some(*i) == g.result() || outside(i) || exposed.contains(i)).collect();
+            let field = |i: &usize| leaf(&self.ops[*i].object.name);
+            let fields: Vec<String> = used.iter().map(|i| format!(":{} {}", field(i), self.binder(*i))).collect();
+            rows.push(format!("{name} (rec [{}]\n{gap}  {{{}}})", bound.join(&format!("\n{gap}       ")), fields.join(" ")));
+            rows.extend(used.iter().map(|i| format!("{} (get {name} :{})", self.binder(*i), field(i))));
+        }
+        rows
+    }
+
+    /// The form of one operator, for a component with everything in it. `resource` says that its target outside gets a name of its own.
+    fn constructor(&self, i: usize, resource: bool, pad: usize) -> String {
+        let o = &self.ops[i];
+        let id = quote(leaf(&o.object.name));
+        let mut s = match o.open {
+            false => format!("(td/{} :id {id}", o.object.class),
+            true => format!("(component :id {id}"),
+        };
+        if o.open && self.target.adapters.lowering.get("component").is_none_or(|r| r.class != o.object.class) {
+            let _ = write!(s, " :class {}", o.object.class);
+        }
+        if o.open && self.names_itself(i) {
+            let _ = write!(s, " :as {}", self.itself(i));
+        }
+        s += &self.inputs(i);
+        s += &self.params_of(i);
+        let flags = self.flags(o.object);
+        if !flags.is_empty() {
+            let _ = write!(s, " :flags {{{}}}", flags.join(" "));
+        }
+        if o.open {
+            s += &self.inside(i, pad);
+        } else if resource {
+            let _ = write!(s, " :resource {}", quote(&o.object.name));
+        }
+        s + ")"
+    }
+
+    fn inputs(&self, i: usize) -> String {
+        let o = &self.ops[i];
+        let Some(last) = o.wires.last().filter(|_| self.lists_inputs(o)) else { return String::new() };
+        let slots: Vec<String> = (0..=last.slot)
+            .map(|slot| match o.wires.iter().find(|w| w.slot == slot) {
+                None => "(none)".into(),
+                Some(w) if w.out == 0 => self.operand(&w.id, i),
+                Some(w) => format!("(port {} {})", self.operand(&w.id, i), w.out),
+            })
+            .collect();
+        format!(" :inputs [{}]", slots.join(" "))
+    }
+
+    fn params_of(&self, i: usize) -> String {
+        let o = &self.ops[i];
+        let (mut plain, mut reserved) = (String::new(), vec![]);
+        for (k, p) in &o.params {
+            let v = match p {
+                Par::Text(x) => x.clone(),
+                Par::Wide(_) => wide_name(&o.object.name, k),
+                Par::Ref { ids, .. } => {
+                    let all: Vec<String> = ids.iter().map(|id| format!("(ref {})", self.operand(id, i))).collect();
+                    if all.len() == 1 { all.concat() } else { format!("[{}]", all.join(" ")) }
+                }
+                Par::Keep => KEEP.into(),
+            };
+            if RESERVED.contains(&k.as_str()) || o.open && ["class", "as", "initial", "flags"].contains(&k.as_str()) {
+                reserved.push(format!(":{k} {v}"));
+            } else {
+                let _ = write!(plain, " :{k} {v}");
+            }
+        }
+        if !reserved.is_empty() {
+            let _ = write!(plain, " :pars {{{}}}", reserved.join(" "));
+        }
+        plain
+    }
+
+    /// The part of a component that no other operator has: its controls, its network and the record of what it gives.
+    fn inside(&self, i: usize, pad: usize) -> String {
+        let o = self.ops[i].object;
+        let mut s = String::new();
+        if o.params.get(INITIAL).is_some_and(|v| v["value"] == EMPTY) {
+            s += " :initial :empty";
+        }
+        if let Some(c) = self.controls(o) {
+            let _ = write!(s, " {c}");
+        }
+        let mut given = self.exposed(&o.name);
+        if given.is_empty() {
+            given.extend(self.results(&o.name).last());
+        }
+        let record: Vec<String> = given.iter().map(|j| self.field(*j, &o.name)).collect();
+        let (record, gap) = (record.join(" "), " ".repeat(pad));
+        let rows = self.network(&o.name, pad + 8);
+        if rows.is_empty() {
+            return format!("{s}\n{gap}  {{{record}}}");
+        }
+        format!("{s}\n{gap}  (let [{}]\n{gap}    {{{record}}})", rows.join(&format!("\n{gap}        ")))
+    }
+
+    /// Switches that a program manages already, and those that change a result.
+    pub(super) fn flags(&self, o: &Object) -> Vec<String> {
+        let one = |f: &tdc_schema::resolve::Flag| {
+            let managed = o.params.get(&format!("{}{}", tdc_ir::graph::FLAG, f.attribute)).and_then(|v| v["value"].as_bool());
+            let v = managed.or_else(|| o.flags.get(&f.attribute).copied().filter(|v| self.target.chosen(&o.class, f, *v)))?;
+            (self.target.has_flag(&o.class, f) != Fit::No).then(|| format!(":{} {v}", f.name))
+        };
+        self.target.flags().iter().filter_map(one).collect()
+    }
+
+    /// Controls of a component in the form of the language.
+    pub(super) fn controls(&self, o: &Object) -> Option<String> {
+        let text = o.params.get(CONTROLS)?["value"].as_str()?;
+        let taken = |n: &str| {
+            let own = |i: usize| self.binder(i) == n || leaf(&self.ops[i].object.name) == n;
+            SPECIAL.contains(&n) || NAMES.contains(&n) || ["true", "false"].contains(&n) || (0..self.ops.len()).any(own)
+        };
+        tdc_compiler::controls::print(text, &taken)
+    }
+
+    fn external(&self, name: &str) -> String {
+        format!("(external {} {})", quote(name), self.externals.get(name).map_or("OP", String::as_str))
+    }
+
+    /// How the operator `reader` names another one. Names of the networks around are visible; what is in a component comes out of its record.
+    fn operand(&self, id: &str, reader: usize) -> String {
+        match self.place_index(id) {
+            Some(i) if self.ops[i].open && self.holds(i, reader) => self.itself(i),
+            Some(i) => {
+                let (name, at) = (self.ops[i].object.name.as_str(), self.ops[reader].object.name.as_str());
+                self.reach(i, common(name, at))
+            }
+            None => self.external(self.outer_name(id)),
+        }
+    }
+
+    /// Operators of a network that nothing in it reads: its only observable results.
+    fn results(&self, home: &str) -> Vec<usize> {
+        self.sorted(home).iter().filter_map(Group::result).collect()
+    }
+
+    /// Results of a network: an operator itself, for a component what it gives.
+    fn shown(&self, home: &str) -> Vec<usize> {
+        let one = |i: usize| if self.ops[i].open { self.shown(&self.ops[i].object.name) } else { vec![i] };
+        self.results(home).into_iter().flat_map(one).collect()
+    }
+
+    /// Operators in a component that something outside of it names, in the order of the snapshot.
+    fn exposed(&self, home: &str) -> BTreeSet<usize> {
+        let mut out = BTreeSet::new();
+        if home.is_empty() {
+            return out;
+        }
+        let within = |i: usize| self.ops[i].object.name.strip_prefix(home).is_some_and(|r| r.starts_with('/'));
+        for (i, o) in self.ops.iter().enumerate().filter(|x| !within(x.0)) {
+            let wires = o.wires.iter().filter(|_| self.lists_inputs(o)).map(|w| &w.id);
+            let named = wires.chain(o.refs().flat_map(|(_, ids)| ids)).filter_map(|id| self.place_index(id));
+            out.extend(named.filter(|j| within(*j) && !self.holds(i, *j)));
+        }
+        out.extend(self.shown("").into_iter().filter(|j| within(*j)));
+        out
+    }
+
+    /// Name of the field with which the network `home` gives an operator that stands deeper in it.
+    fn key(&self, i: usize, home: &str) -> String {
+        let name = self.ops[i].object.name.as_str();
+        let rel = if home.is_empty() { name } else { &name[home.len() + 1..] };
+        rel.replace('/', "--")
+    }
+
+    fn field(&self, i: usize, home: &str) -> String {
+        format!(":{} {}", self.key(i, home), self.reach(i, home))
+    }
+
+    /// An operator as the network `home` names it, which stands around or directly at the way to it.
+    fn reach(&self, i: usize, home: &str) -> String {
+        let name = self.ops[i].object.name.as_str();
+        let from = if home.is_empty() { 0 } else { home.len() + 1 };
+        match name[from..].find('/').and_then(|k| Some((&name[..from + k], *self.index.get(&name[..from + k])?))) {
+            None => self.binder(i),
+            Some((c, at)) => format!("(get {} :{})", self.binder(at), self.key(i, c)),
+        }
+    }
+
+    /// Local name of an operator. The leaf of its name, or the whole path where another operator has the same leaf. `-` never occurs in names
+    /// of operators, so none of the forms can meet another one.
+    fn binder(&self, i: usize) -> String {
+        let name = self.ops[i].object.name.as_str();
+        let own = leaf(name);
+        if !name.contains('/') || self.ops.iter().filter(|o| leaf(&o.object.name) == own).count() == 1 {
+            return binder(own);
+        }
+        name.replace('/', "--")
+    }
+
+    fn itself(&self, i: usize) -> String {
+        format!("{}-self", self.binder(i))
+    }
+
+    fn names_itself(&self, i: usize) -> bool {
+        let named = |id: &String| self.place_index(id) == Some(i);
+        self.ops.iter().enumerate().any(|(j, o)| self.holds(i, j) && o.refs().any(|(_, ids)| ids.iter().any(named)))
+    }
+}
+
+/// `.` never occurs in operator names, so these definitions cannot meet a local binder.
+fn wide_name(op: &str, param: &str) -> String {
+    format!("{}.{param}", op.replace('/', "."))
+}

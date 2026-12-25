@@ -12,9 +12,10 @@ import threading
 import time
 import types
 import unittest
+from unittest import mock
 
 from rig import ADDRESS, PROJECT, ROOT, SANDBOX, Rig, fake_td, free_port, install, manage, quiet, td  # isort: skip
-from bridge import apply, canon, dispatcher, introspect, journal, settings
+from bridge import apply, canon, dispatcher, introspect, journal, reading, settings
 
 FIXTURES = os.path.join(ROOT, "tests", "fixtures", "bridge")
 
@@ -52,13 +53,13 @@ class Canonical(unittest.TestCase):
             for n in range(1, 5):
                 for row in itertools.permutations(words, n):
                     text = " ".join(row)
-                    self.assertEqual(introspect.Host._inward(root, o, introspect.Host._outward(root, o, text)), text, home)
+                    self.assertEqual(reading.inward(root, o, reading.outward(root, o, text)), text, home)
             # A person may type full paths, alone or between names.
-            near = introspect.Host._outward(root, o, "stage/b")
-            self.assertEqual(introspect.Host._inward(root, o, "/project1/x/a %s /other/y" % near), "a stage/b /other/y" if home != "/project1/x" else "/project1/x/a stage/b /other/y")
+            near = reading.outward(root, o, "stage/b")
+            self.assertEqual(reading.inward(root, o, "/project1/x/a %s /other/y" % near), "a stage/b /other/y" if home != "/project1/x" else "/project1/x/a stage/b /other/y")
             # Patterns and everything else stay what they are.
             for text in ("geo* ^geo7", "a b*", "", "/other/x"):
-                self.assertEqual((introspect.Host._outward(root, o, text), introspect.Host._inward(root, o, text)), (text, text))
+                self.assertEqual((reading.outward(root, o, text), reading.inward(root, o, text)), (text, text))
 
     def test_ambiguous_json_is_rejected(self):
         bad = [
@@ -447,6 +448,39 @@ class Installer(Rig):
         quiet(install.uninstall)
         self.assertIsNone(td.op("/tdl_bridge"))
         self.assertEqual({o.name: o.id for o in self.op().children}, ids)
+
+    def stale_upgrade(self):
+        """An installer that TouchDesigner loaded before the upgrade puts in the new files, but only those that it knows."""
+        known = ("canon", "settings", "dispatcher", "journal", "introspect", "snapshot", "apply", "protocol", "server", "runtime", "manage")
+        with mock.patch.object(install, "MODULES", known), self.assertRaisesRegex(ImportError, "restart TouchDesigner, then run install.install"):
+            quiet(install.install)
+        self.assertIsNone(self.runtime)
+
+    def test_a_bridge_broken_by_a_stale_installer_is_repaired(self):
+        first = self.install(limits={"queue": 7})
+        self.sync()
+        ids = {o.name: o.id for o in self.op().children}
+        comp = td.op("/tdl_bridge")
+        settings_before, mark = {p.name: p.val for p in comp.customPars}, manage.mark(comp)
+        self.stale_upgrade()
+        again = quiet(install.install)
+        self.assertEqual(again["session"], first["session"])
+        self.assertEqual(td.op("/tdl_bridge").id, comp.id)
+        self.assertEqual({p.name: p.val for p in comp.customPars}, settings_before)
+        self.assertEqual(manage.mark(comp), mark)
+        self.assertEqual(again["recent_requests"], self.runtime.journal.recent(5))
+        self.assertEqual(len(again["recent_requests"]), 1)
+        self.assertEqual({o.name: o.id for o in self.op().children}, ids)
+        self.settled()
+
+    def test_a_bridge_broken_by_a_stale_installer_can_be_disabled_and_removed(self):
+        self.install()
+        self.stale_upgrade()
+        comp = td.op("/tdl_bridge")
+        quiet(install.disable)
+        self.assertFalse(comp.par.Active.val)
+        quiet(install.uninstall)
+        self.assertIsNone(td.op("/tdl_bridge"))
 
     def test_a_project_opened_in_a_running_touchdesigner(self):
         """Neither onExit nor onStart is promised there. The old listener must give up the port."""

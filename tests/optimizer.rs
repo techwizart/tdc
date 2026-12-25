@@ -9,7 +9,7 @@ use tdl::diag::Res;
 use tdl::expand::Budget;
 use tdl::ir::{Program, Rhs};
 use tdl::lower::{Level, Policy};
-use tdl::optimizer::{OptLevel, Options, Report, optimize};
+use tdl::optimizer::{OptLevel, Options, optimize};
 use tdl::scalar::Lit;
 use tdl::sim::{Sim, Val};
 use tdl::sync::Choice;
@@ -33,10 +33,6 @@ fn build(text: &str, o: &Options) -> Native {
 fn both(body: &str) -> (Native, Native) {
     let text = format!("(module t)\n(defpatch main [[x (Signal F32)] [y (Signal F32)]]\n  {body})");
     (build(&text, &Options::default()), build(&text, &o1(&[])))
-}
-
-fn report(n: &Native) -> &Report {
-    n.logical.optimization.as_ref().expect("O1 has a report")
 }
 
 fn rules(n: &Native) -> BTreeSet<&str> {
@@ -636,7 +632,7 @@ fn command_line_and_configuration() {
     std::fs::write(d.path().join("tdl.toml"), toml("")).unwrap();
     std::fs::write(d.path().join("m.tdl"), stage("1.0").replace("(module t)", "(module m)")).unwrap();
     let run = |args: &[&str]| {
-        let o = std::process::Command::new(env!("CARGO_BIN_EXE_tdl"))
+        let o = tdl_command()
             .args(["--project", d.path().to_str().unwrap()])
             .args(args)
             .env("TDL_SCHEMAS", root().join("schemas"))

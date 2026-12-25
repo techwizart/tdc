@@ -2,7 +2,7 @@
 use crate::report::{Eliminated, Moved, Report};
 use crate::{OptLevel, Options, logical, native, ruleset};
 use std::collections::{BTreeMap, BTreeSet};
-use tdc_ir::graph::{Driver, Graph, Origin, OriginMap};
+use tdc_ir::graph::{Driver, Graph, Node, Origin, OriginMap, Wire};
 use tdc_ir::ir::Program;
 use tdc_ir::kernel::live::live_set;
 use tdc_schema::schema::Target;
@@ -73,7 +73,7 @@ pub fn finish(p: &Program, g: &mut Graph, m: &mut OriginMap, t: &Target, o: &Opt
 
 /// Everything that belongs to the author: operators of the program and outputs. A parameter that follows a signal may
 /// follow an equal one.
-fn authored(g: &Graph) -> serde_json::Value {
+fn authored(g: &Graph) -> (Vec<Node>, Vec<(String, Vec<Wire>)>) {
     let mut nodes = vec![];
     for n in g.nodes.iter().filter(|n| !g.generated.contains(&n.id)) {
         let mut n = n.clone();
@@ -85,7 +85,7 @@ fn authored(g: &Graph) -> serde_json::Value {
         }
         nodes.push(n);
     }
-    serde_json::json!([nodes, g.outputs])
+    (nodes, g.outputs.clone())
 }
 
 /// Lowering gives an operator to every value, also to one that only describes something, such as the shape of an

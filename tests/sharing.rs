@@ -8,16 +8,13 @@ use tdl::expand::Budget;
 use tdl::graph::{Driver, Graph};
 use tdl::lower::{Level, Policy};
 use tdl::native_sim::NativeSim;
-use tdl::optimizer::{OptLevel, Options, Report};
+use tdl::optimizer::{OptLevel, Options};
 use tdl::scalar::Lit;
 use tdl::sim::{Sim, Val};
 use tdl::sync::{Choice, Decisions, optimizer_options};
 
 fn build_at(text: &str, o: &Options, level: Level) -> Native {
-    let libs = BTreeMap::new();
-    let assets: BTreeMap<String, String> = BTreeMap::new();
-    let job = Job { file: "test.tdl", text, sources: &libs, patch: "main", target: target(), budget: Budget::default(), strict: false };
-    ok(job.native_with(&Policy { level, rules: vec![], assets: &assets }, ROOT, o))
+    ok(native_at(text, level, o))
 }
 
 fn build(text: &str, o: &Options) -> Native {
@@ -30,10 +27,6 @@ fn o1() -> Options {
 
 fn text(body: &str) -> String {
     format!("(module t)\n(defpatch main [[x (Signal F32)] [y (Signal F32)]]\n  {body})")
-}
-
-fn report(n: &Native) -> &Report {
-    n.logical.optimization.as_ref().expect("O1 has a report")
 }
 
 fn count(n: &Native, rule: &str) -> usize {

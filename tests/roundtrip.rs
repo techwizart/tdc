@@ -14,11 +14,7 @@ use tdl::sync::Decisions;
 use tdl::tdxn;
 
 fn at(text: &str, level: OptLevel) -> Graph {
-    let (libs, assets) = (BTreeMap::new(), BTreeMap::new());
-    let policy = tdl::lower::Policy { level: Level::References, rules: vec![], assets: &assets };
-    let budget = tdl::expand::Budget::default();
-    let job = tdl::compiler::Job { file: "test.tdl", text, sources: &libs, patch: "main", target: target(), budget, strict: false };
-    ok(job.native_with(&policy, ROOT, &Options { level, ..Options::default() }).map_err(|mut d| {
+    ok(native_at(text, Level::References, &Options { level, ..Options::default() }).map_err(|mut d| {
         d.message += &format!("\n{text}");
         d
     }))

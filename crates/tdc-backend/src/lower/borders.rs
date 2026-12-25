@@ -1,0 +1,277 @@
+//! Makes components and leads wires through their borders. Runs after lowering and every optimization.
+use super::layout::{arrange, node_name};
+use serde_json::json;
+use std::collections::BTreeMap;
+use tdc_ir::graph::{Driver, ENTER, EXTERNAL, Graph, INSIDE, LEAVE, Node, OriginMap, Wire, container, is_component, relative};
+use tdc_schema::rules::Rule;
+use tdc_schema::schema::Target;
+use tdc_syntax::diag::{Diagnostic, Res};
+
+/// An operator that a wire or a parameter may read.
+struct Known {
+    family: String,
+    name: String,
+    /// Class of a component from a file. What it gives at a connector has the family of that connector.
+    file: Option<String>,
+}
+
+/// Wires on their way through the borders of components.
+struct Borders<'a> {
+    t: &'a Target,
+    /// Every operator of the program and every external one, by id.
+    known: BTreeMap<String, Known>,
+    /// Ids of the operators at the border, per component and side, in the order of the connectors.
+    sides: BTreeMap<(String, &'static str), Vec<String>>,
+    /// Family of every operator at a border, and what it gets from the other side.
+    made: BTreeMap<String, (String, Wire)>,
+    /// The first operator that reads each source.
+    readers: BTreeMap<String, String>,
+}
+
+impl<'a> Borders<'a> {
+    fn new(g: &Graph, t: &'a Target) -> Borders<'a> {
+        let file = |class: &String| t.tox(class).map(|_| class.clone());
+        let own = |n: &Node| (n.id.clone(), Known { family: n.family.clone(), name: n.name.clone(), file: file(&n.class) });
+        let external = |(n, f): (&String, &String)| (format!("{EXTERNAL}{n}"), Known { family: f.clone(), name: n.clone(), file: None });
+        let known = g.nodes.iter().map(own).chain(g.externals.iter().map(external)).collect();
+        Borders { t, known, sides: BTreeMap::new(), made: BTreeMap::new(), readers: BTreeMap::new() }
+    }
+
+    /// An operator at a border. The same source uses it again.
+    fn cross(&mut self, home: &str, side: &'static str, short: &str, kind: &str, from: Wire, at: &str) -> Res<Wire> {
+        let id = format!("{home}/{side}/{short}");
+        match self.made.get(&id) {
+            Some(known) if known.1 == from => {}
+            Some(_) => return Err(Diagnostic::error("E202", format!("identifier `{id}` is needed for two connections")).path(at)),
+            None => {
+                self.made.insert(id.clone(), (kind.into(), from));
+                self.sides.entry((home.into(), side)).or_default().push(id.clone());
+            }
+        }
+        Ok(Wire { src: id, out: 0 })
+    }
+
+    /// Leads a wire to the operator `reader` in the component `dest`: out of every component on the way, then in.
+    fn lead(&mut self, w: &Wire, kind: &str, dest: Option<&str>, reader: &str) -> Res<Wire> {
+        let within = |c: Option<&str>| c.is_none_or(|c| dest.is_some_and(|d| d == c || d.starts_with(&format!("{c}/"))));
+        let part = if w.out > 0 { format!("/{}", w.out) } else { String::new() };
+        let short = |id: &str| id.split('/').filter(|s| *s != INSIDE && !s.is_empty()).collect::<Vec<_>>().join("/") + &part;
+        let (mut now, mut level) = (w.clone(), container(&w.src));
+        while let Some(home) = level.filter(|_| !within(level)) {
+            now = self.cross(home, LEAVE, &short(&w.src[home.len() + 1..]), kind, now, reader)?;
+            level = container(home);
+        }
+        // The level is around the destination now.
+        let path: Vec<&str> = std::iter::successors(dest, |c| container(c)).take_while(|c| Some(*c) != level).collect();
+        let source = w.src.strip_prefix(EXTERNAL).unwrap_or_else(|| w.src.split_once('/').map_or(&w.src, |x| x.1));
+        for home in path.into_iter().rev() {
+            now = self.cross(home, ENTER, &short(source), kind, now, reader)?;
+        }
+        self.readers.entry(now.src.clone()).or_insert_with(|| reader.into());
+        Ok(now)
+    }
+
+    /// Leads the wire of an input.
+    fn lead_input(&mut self, w: &Wire, dest: Option<&str>, reader: &str) -> Res<Wire> {
+        let kind = match self.known.get(&w.src) {
+            Some(Known { file: Some(class), .. }) => self.t.outlet(class, w.out as usize).unwrap_or("").to_string(),
+            Some(k) => k.family.clone(),
+            None => String::new(),
+        };
+        self.lead(w, &kind, dest, reader)
+    }
+
+    /// Leads the operator that a parameter of `reader` names. Returns its name and the id that stands for it now, or nothing if it stays.
+    /// Only an operator inside can be named, so a reader needs a connector of its own component.
+    fn lead_named(&mut self, id: &mut String, reader: &str) -> Res<Option<(String, String)>> {
+        let Some(Known { family, name, .. }) = self.known.get(id.as_str()) else { return Ok(None) };
+        let dest = container(reader);
+        let away = dest.is_some_and(|d| !id.starts_with(&format!("{d}/")));
+        if !away || !self.t.adapters.lowering.contains_key(&format!("enter {family}")) {
+            return Ok(None);
+        }
+        let (kind, name) = (family.clone(), name.clone());
+        *id = self.lead(&Wire { src: id.clone(), out: 0 }, &kind, dest, reader)?.src;
+        Ok(Some((name, id.clone())))
+    }
+
+    /// Leads what a parameter of the operator `reader`, named `at`, reads.
+    fn lead_driver(&mut self, d: &mut Driver, reader: &str, at: &str) -> Res<()> {
+        match d {
+            Driver::Reference { target } => drop(self.lead_named(target, reader)?),
+            Driver::References { targets } => {
+                for t in targets {
+                    self.lead_named(t, reader)?;
+                }
+            }
+            Driver::Expression { expr, reads, source } if source == "td-expr" || source == "channel" => {
+                for r in reads {
+                    if let Some((old, new)) = self.lead_named(r, reader)? {
+                        *expr = expr.replace(&format!("op('{}')", relative(at, &old)), &format!("op('{}')", border_name(&new)));
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Leads all wires and parameters of the graph that cross a border.
+    fn lead_all(&mut self, g: &mut Graph) -> Res<()> {
+        // Connectors that the program asks for come first and in its order, those of an outer component before those of an inner one.
+        let mut asked: Vec<(String, Vec<Wire>)> = vec![];
+        for n in g.nodes.iter_mut().filter(|n| has_connectors(n)) {
+            asked.push((n.id.clone(), std::mem::take(&mut n.inputs).into_iter().flatten().collect()));
+        }
+        asked.sort_by_key(|x| x.0.matches("/@").count());
+        for (home, wires) in asked {
+            // An optimization may have made two of them one, which needs one connector.
+            for w in &wires {
+                self.lead_input(w, Some(&home), &home)?;
+            }
+            g.ordered.insert(home);
+        }
+        for Node { id, name, class, inputs, params, .. } in &mut g.nodes {
+            let dest = container(id);
+            for w in inputs.iter_mut().flatten().filter(|w| container(&w.src) != dest) {
+                *w = self.lead_input(w, dest, id)?;
+            }
+            let delayed = self.t.adapters.classes.get(class).map_or(&[][..], |k| &k.delayed_params);
+            for (_, d) in params.iter_mut().filter(|p| !delayed.contains(p.0)) {
+                self.lead_driver(d, id, name)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The output of a component behind which each operator at its border stands. Connectors get their numbers in the order in which the
+    /// program needs them.
+    fn outlets(&self) -> BTreeMap<String, Wire> {
+        let sides = self.sides.iter().filter(|((_, side), _)| *side == LEAVE);
+        let numbered = |((home, _), list): (&(String, &'static str), &Vec<String>)| {
+            let wire = |(k, id): (usize, &String)| (id.clone(), Wire { src: home.clone(), out: k as u32 });
+            list.iter().enumerate().map(wire).collect::<Vec<_>>()
+        };
+        sides.flat_map(numbered).collect()
+    }
+
+    /// The operator with this id at a border, for the connector `k`. Its input is still open.
+    fn operator(&self, id: &str, home: &str, side: &str, k: usize) -> Res<Node> {
+        if self.known.contains_key(id) {
+            return Err(Diagnostic::error("E202", format!("identifier `{id}` is needed for a connection between components")).path(id));
+        }
+        let r = rule(self.t, &format!("{} {}", if side == ENTER { "enter" } else { "leave" }, self.made[id].0), id)?;
+        let mut n = new_node(self.t, id, &r.class);
+        n.name = format!("{}/{}", node_name(home), border_name(id));
+        n.params.insert(r.operands["order"].clone(), Driver::Constant { value: json!(k as f64) });
+        Ok(n)
+    }
+}
+
+/// Whether the program gives this component connectors.
+fn has_connectors(n: &Node) -> bool {
+    is_component(&n.id) && !n.inputs.is_empty()
+}
+
+fn rule<'t>(t: &'t Target, what: &str, id: &str) -> Res<&'t Rule> {
+    let r = t.adapters.lowering.get(what).filter(|r| t.catalog.classes.contains_key(&r.class));
+    r.ok_or_else(|| Diagnostic::error("E460", format!("no rule for `{what}`")).path(id).contract(&t.adapters.name))
+}
+
+fn new_node(t: &Target, id: &str, class: &str) -> Node {
+    Node {
+        id: id.into(),
+        name: node_name(id),
+        class: class.into(),
+        family: t.catalog.classes[class].family.clone(),
+        state_id: None,
+        position: [0, 0],
+        inputs: vec![],
+        params: BTreeMap::new(),
+        content: None,
+        after: vec![],
+        effects: vec![],
+    }
+}
+
+/// Gives a new operator the origin of the operator `like`.
+fn copy_origin(m: &mut OriginMap, like: &str, id: &str, pass: &str) {
+    if let Some(mut o) = m.entries.iter().find(|e| e.physical == like && e.field.is_none()).cloned() {
+        (o.physical, o.logical, o.passes, o.inverse) = (id.into(), vec![id.into()], vec![pass.into()], None);
+        m.entries.push(o);
+    }
+}
+
+/// Every component that ids ask for, with the first operator that needs it.
+fn homes(g: &Graph) -> BTreeMap<String, usize> {
+    let mut homes = BTreeMap::new();
+    for (i, n) in g.nodes.iter().enumerate() {
+        for c in std::iter::successors(container(&n.id), |c| container(c)) {
+            homes.entry(c.into()).or_insert(i);
+        }
+    }
+    for (i, n) in g.nodes.iter().enumerate().filter(|x| has_connectors(x.1)) {
+        homes.entry(n.id.clone()).or_insert(i);
+    }
+    homes
+}
+
+/// Makes the components that ids ask for. A wire cannot cross the border of a component, so it goes through an operator on each side,
+/// which gives the component a connector. The same holds for operators that a parameter reads, as far as a wire can carry them, so
+/// that the network shows what flows where. Runs last: no optimization needs to know about it.
+pub fn components(g: &mut Graph, m: &mut OriginMap, t: &Target) -> Res<()> {
+    let homes = homes(g);
+    if homes.is_empty() || !g.blockers.is_empty() {
+        return Ok(());
+    }
+    // One with controls was made by the program.
+    let mut made = BTreeMap::new();
+    for (id, i) in homes.iter().filter(|(id, _)| g.node(id).is_none()) {
+        made.insert(id.clone(), new_node(t, id, &rule(t, "component", id)?.class));
+        copy_origin(m, &g.nodes[*i].id, id, "lower.component");
+    }
+    let mut b = Borders::new(g, t);
+    b.lead_all(g)?;
+    // Those of the program are taken only now, because their references were led through borders as well.
+    let mut first: Vec<Node> = homes.keys().map(|id| made.remove(id).or_else(|| g.node(id).cloned()).expect("one of both")).collect();
+
+    let outlets = b.outlets();
+    let outside = |w: &Wire| outlets.get(&w.src).unwrap_or(w).clone();
+    let mut last = vec![];
+    for ((home, side), list) in &b.sides {
+        for (k, id) in list.iter().enumerate() {
+            let mut n = b.operator(id, home, side, k)?;
+            let from = &b.made[id].1;
+            // For notes and explanations it belongs to what is in the component: the source of an output, the reader of an input.
+            let like = if *side == LEAVE {
+                n.inputs = vec![Some(outside(from))];
+                from.src.as_str()
+            } else {
+                b.readers.get(id).map_or("", String::as_str)
+            };
+            copy_origin(m, if b.known.contains_key(like) { like } else { &g.nodes[homes[home]].id }, id, "lower.component.border");
+            last.push(n);
+        }
+        if *side == ENTER {
+            let c = first.iter_mut().find(|c| c.id == *home).expect("made above");
+            c.inputs = list.iter().map(|id| Some(outside(&b.made[id].1))).collect();
+        }
+    }
+    g.nodes.iter_mut().flat_map(|n| n.inputs.iter_mut().flatten()).for_each(|w| *w = outside(w));
+
+    let borders = || last.iter().map(|n| n.id.clone());
+    g.generated.extend(homes.keys().filter(|h| !b.known.contains_key(*h)).cloned().chain(borders()));
+    g.edges.extend(borders());
+    g.nodes.retain(|n| !homes.contains_key(&n.id));
+    g.nodes = first.into_iter().chain(std::mem::take(&mut g.nodes)).chain(last).collect();
+    arrange(&mut g.nodes);
+    g.check(t)?;
+    g.check_components()
+}
+
+/// Name of an operator at a border: the side and the way to its source. Equal names are found by the check of the graph.
+fn border_name(id: &str) -> String {
+    let rel = container(id).map_or(id, |home| &id[home.len() + 1..]);
+    let plain = |c: char| if c.is_ascii_alphanumeric() { c } else { '_' };
+    tdc_ir::ir::unescape(rel).chars().map(plain).collect()
+}

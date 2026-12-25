@@ -1,0 +1,266 @@
+//! Lowering of operators that the program names itself, native and foreign, with the drivers of their parameters.
+use super::Lower;
+use super::layout::node_name;
+use super::policy::Level;
+use super::source::{balanced, interface};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use tdc_ir::graph::{Content, Driver, EXTERNAL, is_root, relative};
+use tdc_ir::ir::{Atom, Binding, Native, PVal, PortRef, VId};
+use tdc_schema::canon::sha256_hex;
+use tdc_schema::rules::{ForeignKind, Language};
+use tdc_schema::schema::UniformBinding;
+use tdc_syntax::diag::{Diagnostic, Res, Span};
+use tdc_syntax::syntax::Origin;
+use tdc_types::scalar::Lit;
+use tdc_types::types::{Extern, PyAst};
+
+impl<'a> Lower<'a> {
+    /// Connects a dynamic scalar to a parameter: an export, or a channel expression when references are permitted.
+    pub(super) fn signal(&mut self, b: &Binding, n: usize, param: &str, v: VId, at: &Origin) -> Res<()> {
+        let src = self.wire(v).src;
+        let d = if self.policy.level >= Level::References {
+            let read = PyAst::Channel(String::new(), "0".into());
+            Driver::Expression {
+                expr: tdc_ir::contracts::render(&read, &|_| self.src_name(&self.g.nodes[n].name, &src)),
+                reads: vec![src],
+                source: "channel".into(),
+            }
+        } else {
+            self.note(format!("{}: exporting a channel to `{param}` is not confirmed on a host", self.g.nodes[n].id));
+            Driver::Export { source: src, channel: 0 }
+        };
+        let id = self.g.nodes[n].id.clone();
+        self.g.nodes[n].params.insert(param.into(), d);
+        self.origin(b, &id, Some(format!("par.{param}")), at, "lower.driver.channel");
+        Ok(())
+    }
+
+    /// How the operator named `from` calls another one.
+    fn src_name(&self, from: &str, id: &str) -> String {
+        if is_root(id) {
+            return format!("^{}", from.matches('/').count() + 1);
+        }
+        let to = id.strip_prefix(EXTERNAL).map_or_else(|| node_name(id), str::to_string);
+        if to == from && tdc_ir::graph::is_component(id) {
+            return ".".into();
+        }
+        // A component around the operator is its parent under any name, also when somebody renames it or saves it as a file.
+        if from.starts_with(&format!("{to}/")) {
+            return format!("^{}", from[to.len()..].matches('/').count());
+        }
+        relative(from, &to)
+    }
+
+    /// Refuses operators and parameters that would activate code without a manifest entry.
+    fn code(&self, b: &Binding, x: &Native) -> Res<()> {
+        let level = self.policy.level;
+        let deny = |m: String, at: &Span, fix: &str| Err(Diagnostic::error("E610", m).at(at).path(&b.path).fix(fix, None));
+        let declare = "declare the code with `extern` and list its file in the manifest";
+        if level < Level::Declared && self.t.adapters.code.runs_code(&x.class) {
+            let m = format!("policy `{}` does not permit {}, which runs user code", level.name(), x.class);
+            return deny(m, &b.origin.span, declare);
+        }
+        if !self.t.catalog.classes.contains_key(&x.class) {
+            return Ok(());
+        }
+        for (k, v, at) in &x.params {
+            if matches!(v, PVal::KeepObserved | PVal::ResetToDefault) {
+                continue;
+            }
+            let empty = matches!(v, PVal::Set(Atom::Lit(Lit::Str(s), _)) if s.trim().is_empty());
+            if !empty && level < Level::Open && self.t.loads(&x.class, k) {
+                let m = format!(
+                    "policy `{}` does not permit {}.{k}: TouchDesigner would load a file of its own computer, which nobody checked",
+                    level.name(),
+                    x.class
+                );
+                return deny(m, &at.span, "put the file into the project and run `tdl schema learn FILE.tox`");
+            }
+            if self.t.adapters.code.carries_code(&x.class, k, &self.t.kind(&x.class, k)) {
+                return deny(format!("{}.{k} holds or selects code that no manifest entry covers", x.class), &at.span, declare);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn native(&mut self, b: &Binding, x: &Native) -> Res<()> {
+        self.code(b, x)?;
+        let inputs = x.inputs.iter().map(|i| i.as_ref().map(|p| self.port(p))).collect();
+        let n = self.push(b, b.path.clone(), &x.class, inputs, "lower.native")?;
+        self.g.nodes[n].after = x.after.iter().map(|v| self.wire(*v).src).collect();
+        if let Some(f) = self.t.tox(&x.class) {
+            if !self.policy.component(f, &b.origin.span)? {
+                self.note(format!("{}: the file {} is not here; its learned interface was used", b.path, f.path));
+            }
+            self.derived(b, n, tdc_ir::graph::TOX, Value::String(f.field()), "lower.tox");
+        }
+        let level = self.t.adapters.capability(&x.class);
+        if level == tdc_schema::schema::Capability::KnownSchema {
+            self.note(format!("{}: only declared fields of {} are known", b.path, x.class));
+        }
+        let set: Vec<&str> = x.params.iter().map(|p| p.0.as_str()).collect();
+        for (k, v, at) in &x.params {
+            self.drive(b, n, k, v, at, &set)?;
+        }
+        Ok(())
+    }
+
+    /// Writes one parameter of a node. `set` names all parameters that the program gives to this node.
+    fn drive(&mut self, b: &Binding, n: usize, k: &str, v: &PVal, at: &Origin, set: &[&str]) -> Res<()> {
+        let d = match v {
+            PVal::Set(Atom::Lit(l, o)) => return self.set(b, n, k, l, o.as_ref(), "lower.native"),
+            PVal::Set(Atom::Val(v)) => return self.signal(b, n, k, *v, at),
+            PVal::Ref(v) => Driver::Reference { target: self.wire(*v).src },
+            PVal::Refs(v) => Driver::References { targets: v.iter().map(|v| self.wire(*v).src).collect() },
+            PVal::KeepObserved => Driver::KeepObserved,
+            PVal::ResetToDefault => Driver::ResetToDefault,
+            PVal::TdExpr { reads, body } => {
+                self.need_references(b, k, at, "a generated expression")?;
+                self.need_unit(b, n, k, at, set);
+                self.generated(n, reads, body)
+            }
+            PVal::PyExpr { asset, reads, .. } => {
+                let expr = self.written(asset, at)?;
+                self.note(format!("{}: dependencies of {asset:?} are declared, not proven", b.path));
+                Driver::Expression { expr, reads: reads.iter().map(|r| self.wire(r.0).src).collect(), source: format!("asset:{asset}") }
+            }
+            PVal::Bind { target, param } => {
+                self.need_references(b, k, at, "a bind, which generates a reference,")?;
+                let target = self.wire(*target).src;
+                if target == b.path && param == k {
+                    return Err(Diagnostic::error("E410", format!("`{k}` is bound to itself")).at(&at.span));
+                }
+                Driver::Bind { target, param: param.clone() }
+            }
+            PVal::Pulse => {
+                self.g.pulses.push((b.path.clone(), k.into()));
+                return Ok(());
+            }
+        };
+        self.g.nodes[n].params.insert(k.into(), d);
+        self.origin(b, &b.path, Some(format!("par.{k}")), at, "lower.native");
+        Ok(())
+    }
+
+    fn need_references(&self, b: &Binding, k: &str, at: &Origin, what: &str) -> Res<()> {
+        if self.policy.level >= Level::References {
+            return Ok(());
+        }
+        let m = format!("policy `{}` does not permit {what} on `{k}`", self.policy.level.name());
+        Err(Diagnostic::error("E610", m).at(&at.span).path(&b.path))
+    }
+
+    /// Blocks an expression on a parameter whose unit the program leaves open.
+    fn need_unit(&mut self, b: &Binding, n: usize, k: &str, at: &Origin, set: &[&str]) {
+        if let Some(u) = self.unit_selector(&self.g.nodes[n].class, k)
+            && !set.contains(&u.as_str())
+        {
+            let m = format!("`{k}` depends on the unit selector `{u}`, which is not set");
+            self.g.blockers.push(*Diagnostic::error("E313", m).at(&at.span).path(&b.path));
+        }
+    }
+
+    /// An expression that the compiler prints.
+    fn generated(&self, n: usize, reads: &[(String, VId)], body: &PyAst) -> Driver {
+        let from = &self.g.nodes[n].name;
+        let names: BTreeMap<&str, String> = reads.iter().map(|(k, v)| (k.as_str(), self.src_name(from, &self.wire(*v).src))).collect();
+        let expr = tdc_ir::contracts::render(body, &|k| names[k].clone());
+        Driver::Expression { expr, reads: reads.iter().map(|r| self.wire(r.1).src).collect(), source: "td-expr".into() }
+    }
+
+    /// The expression that somebody wrote into a file.
+    fn written(&self, asset: &str, at: &Origin) -> Res<String> {
+        let (text, _) = self.policy.asset(asset, &at.span)?;
+        let expr = text.trim();
+        if expr.is_empty() || expr.contains('\n') || expr.starts_with('=') || !balanced(expr) {
+            return Err(Diagnostic::error("E622", format!("{asset:?} must hold exactly one Python expression")).at(&at.span));
+        }
+        Ok(expr.into())
+    }
+
+    /// Unit menu that accompanies a parameter, by the naming rule of its declared group.
+    fn unit_selector(&self, class: &str, param: &str) -> Option<String> {
+        let c = &self.t.catalog.classes[class];
+        let g = c.params.get(param)?.group.clone()?;
+        // A later block of a sequence has a unit menu of its own.
+        let g = match c.params.block(param) {
+            Some(b) => g.replacen(&format!("{}0", b.sequence), &format!("{}{}", b.sequence, b.index), 1),
+            None => g,
+        };
+        Some(format!("{g}unit")).filter(|u| c.params.contains_key(u))
+    }
+
+    pub(super) fn foreign(&mut self, b: &Binding, contract: &str, inputs: &[PortRef], uniforms: &[(String, Vec<PVal>)]) -> Res<()> {
+        let e = &self.p.externs[contract];
+        let unknown = |l: &Self| Err(l.unsupported(b, &format!("foreign kind `{}`", e.kind)));
+        let Some(kind) = self.t.adapters.foreign.get(&e.kind) else { return unknown(self) };
+        let text = self.foreign_text(b, e, kind)?;
+        let Some(field) = kind.code_param.as_deref() else { return unknown(self) };
+        if !self.t.catalog.classes[&e.operator].params.contains_key(field) {
+            return Err(Diagnostic::error("E621", format!("{} has no `{field}` parameter in this catalog", e.operator)).at(&e.span));
+        }
+        let layout = if uniforms.is_empty() { None } else { Some(self.uniform_layout(b, e, uniforms.len())?) };
+
+        let code = format!("{}/code", b.path);
+        let (d, _) = self.operation(b, code.clone(), "text", vec![], "lower.foreign.asset")?;
+        self.g.nodes[d].effects = vec![];
+        self.g.nodes[d].content = Some(Content { sha256: sha256_hex(text.as_bytes()), text, asset: Some(e.asset.clone()) });
+        let pass = "lower.foreign.operator";
+        let wires = inputs.iter().map(|p| Some(self.port(p))).collect();
+        let n = self.push(b, b.path.clone(), &e.operator, wires, pass)?;
+        self.g.nodes[n].params.insert(field.into(), Driver::Reference { target: code });
+        self.origin(b, &b.path, Some(format!("par.{field}")), &b.origin, pass);
+        for (k, v) in &kind.values {
+            self.derived(b, n, k, v.clone(), pass);
+        }
+        if let Some(layout) = layout {
+            self.uniforms(b, n, layout, uniforms)?;
+        }
+        self.note(format!("{}: {} has not been compiled or run by TouchDesigner", b.path, e.asset));
+        Ok(())
+    }
+
+    /// The code of a foreign operator, after the comparison with its declared interface.
+    fn foreign_text(&mut self, b: &Binding, e: &Extern, kind: &ForeignKind) -> Res<String> {
+        let mut files = if kind.language == Language::Python {
+            vec![(e.asset.clone(), self.policy.asset(&e.asset, &e.span)?.0)]
+        } else {
+            self.policy.shader(&e.asset, &e.span)?
+        };
+        let open = interface(e, kind, &files.iter().map(|f| f.1.as_str()).collect::<Vec<_>>().join("\n"))?;
+        open.into_iter().for_each(|m| self.note(format!("{}: {m}", b.path)));
+        for (name, _) in &files[1..] {
+            self.note(format!("{}: the host must resolve the include {name:?}; it is not transferred", b.path));
+        }
+        Ok(files.swap_remove(0).1)
+    }
+
+    /// How the operator of a foreign file takes this number of uniforms.
+    fn uniform_layout(&self, b: &Binding, e: &Extern, count: usize) -> Res<&'a UniformBinding> {
+        let bad = |m: String| Err(Diagnostic::error("E621", m).at(&e.span).path(&b.path));
+        match self.t.adapters.uniform_bindings.get(&e.operator) {
+            None => bad(format!("no confirmed way to bind uniforms of {}", e.operator)),
+            Some(l) if count > l.max as usize => {
+                bad(format!("only {} uniform bindings of {} are described, found {count}", l.max, e.operator))
+            }
+            Some(l) => Ok(l),
+        }
+    }
+
+    fn uniforms(&mut self, b: &Binding, n: usize, layout: &UniformBinding, uniforms: &[(String, Vec<PVal>)]) -> Res<()> {
+        let pass = "lower.foreign.uniform";
+        for (i, (name, parts)) in uniforms.iter().enumerate() {
+            let at = |s: &str| s.replace("{n}", &i.to_string());
+            self.derived(b, n, &at(&layout.name_param), json!(name), pass);
+            for (a, p) in parts.iter().zip(&layout.value_params) {
+                match a {
+                    PVal::Set(Atom::Lit(l, o)) => self.set(b, n, &at(p), l, o.as_ref(), pass)?,
+                    a => self.drive(b, n, &at(p), a, &b.origin, &[])?,
+                }
+            }
+            self.note(format!("{}: uniform `{name}` uses {}", b.path, layout.evidence));
+        }
+        Ok(())
+    }
+}

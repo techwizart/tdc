@@ -1,0 +1,258 @@
+//! Operators as values: outputs, references, images, operators outside the program, values that a parameter takes, and what the catalog says.
+use super::{Call, Use};
+use crate::check::Checker;
+use crate::elab::{Elab, Label, V};
+use tdc_ir::ir::*;
+use tdc_syntax::diag::{Diagnostic, Res};
+use tdc_types::scalar::Lit;
+use tdc_types::types::*;
+
+fn any_op() -> Ty {
+    Ty::Fam("OP".into())
+}
+
+fn string(s: &str) -> V {
+    V::Lit(Lit::Str(s.into()))
+}
+
+pub(super) fn port(c: &mut Checker, x: &Call) -> Res<Expr> {
+    let o = c.infer(x.pos[0], None)?;
+    let Ty::Op(class) = &o.ty else {
+        return Err(x.pos[0].locate(Diagnostic::error("E210", "`port` selects an output of a concrete operator").types("td/CLASS", &o.ty)));
+    };
+    let i = c.want_static(x.pos[1], &Ty::Int, "an output index")?;
+    // The connectors of a component from a file can only be wired; code cannot read them.
+    let f = if c.target.tox(class).is_some() { "OP".into() } else { c.target.catalog.classes[class].family.clone() };
+    x.done(c, vec![o, i], Ty::Fam(f))
+}
+
+pub(super) fn eval_port(e: &mut Elab, x: Use, _: &mut Vec<V>) -> Res<V> {
+    let n = x.operator(e, 0)?;
+    let i = x.int(e, 1)?;
+    let class = if let Ty::Op(c) = &x.args[0].ty { c.as_str() } else { "" };
+    let known = e.target.adapters.classes.get(class).map(|c| c.outputs as i64);
+    if i < 0 || known.is_some_and(|k| i >= k) {
+        let m = format!("{class} has {} output(s); index {i} is invalid", known.unwrap_or(0));
+        return e.fail("E320", m, &x.form.origin);
+    }
+    Ok(V::Port(n, i as u32))
+}
+
+pub(super) fn reference(c: &mut Checker, x: &Call) -> Res<Expr> {
+    let e = c.infer_raw(x.pos[0], None)?;
+    let t = match &e.ty {
+        Ty::Op(k) | Ty::Fam(k) => Ty::Ref(k.clone()),
+        Ty::Comp { class, named, value } => match &**value {
+            // Both stay possible until the place that uses it is known.
+            Ty::Op(k) | Ty::Fam(k) => Ty::Comp { class: class.clone(), named: *named, value: Box::new(Ty::Ref(k.clone())) },
+            Ty::Ref(_) => return Ok(e),
+            _ => return Ok(c.component_of(e, x.form)),
+        },
+        Ty::Ref(_) => return Ok(e),
+        t => return Err(x.pos[0].locate(Diagnostic::error("E210", "`ref` takes an operator").types("operator", t))),
+    };
+    x.done(c, vec![e], t)
+}
+
+pub(super) fn eval_reference(e: &mut Elab, x: Use, env: &mut Vec<V>) -> Res<V> {
+    let a = &x.args[0];
+    Ok(match e.raw_arg(0, a, env)? {
+        V::Comp(home, v) => V::Comp(home, Box::new(V::Ref(e.op_of(&v, a)?))),
+        v => V::Ref(e.op_of(&v, a)?),
+    })
+}
+
+/// References to components instead of what they give. The checker makes this call, a program cannot write it.
+pub(crate) fn component(e: &mut Elab, arg: &Expr, form: &Expr, env: &mut Vec<V>) -> Res<V> {
+    let one = |e: &mut Elab, v: V| match v {
+        V::Comp(home, _) => Ok(V::Ref(e.home(&home)?)),
+        _ => e.fail("E210", "this value does not come from a component", &form.origin),
+    };
+    match e.raw_arg(0, arg, env)? {
+        V::List(all) => Ok(V::List(all.into_iter().map(|v| one(e, v)).collect::<Res<_>>()?)),
+        v => one(e, v),
+    }
+}
+
+pub(super) fn param(c: &mut Checker, x: &Call) -> Res<Expr> {
+    let e = c.infer_raw(x.pos[0], None)?;
+    let k = c.infer(x.pos[1], None)?;
+    let read: Vec<&str> = if let Kind::Kw(p) = &k.kind { vec![p] } else { vec![] };
+    let e = c.reader(e, x.pos[0], &read, false)?;
+    let class = if let Ty::Ref(w) = &e.ty { w.clone() } else { String::new() };
+    let e = c.coerce(e, &Ty::Ref("OP".into()), x.pos[0])?;
+    if k.ty != Ty::Kw {
+        return Err(x.pos[1].error("E210", "a parameter name is written `:Name`"));
+    }
+    if let Kind::Kw(p) = &k.kind {
+        c.parameter_of(x.pos[1], &class, p)?;
+    }
+    x.done(c, vec![e, k], Ty::Opaque("param".into()))
+}
+
+pub(super) fn eval_param(e: &mut Elab, x: Use, _: &mut Vec<V>) -> Res<V> {
+    Ok(V::Param(x.operator(e, 0)?, x.text(e, 1)?))
+}
+
+pub(super) fn cross(c: &mut Checker, x: &Call) -> Res<Expr> {
+    let top = Ty::Fam("TOP".into());
+    let mut v = vec![c.want(x.pos[0], &top)?, c.want(x.pos[1], &top)?];
+    let Some(k) = x.kw.first() else { return Err(x.form.error("E211", "`cross` needs `:amount`")) };
+    v.push(c.want(k.2, &Ty::sig(Ty::F32))?);
+    x.done(c, v, top)
+}
+
+pub(super) fn black_like(c: &mut Checker, x: &Call) -> Res<Expr> {
+    let top = Ty::Fam("TOP".into());
+    let e = c.want(x.pos[0], &top)?;
+    x.done(c, vec![e], top)
+}
+
+/// `cross` and `black-like`: the backend knows their operators.
+pub(super) fn eval_image(e: &mut Elab, x: Use, _: &mut Vec<V>) -> Res<V> {
+    let atoms = x.atoms(e)?;
+    let label = e.role(x.name);
+    Ok(V::Dyn(e.emit(Rhs::Prim(x.name.into(), atoms), x.form.ty.clone(), vec![], label, &x.form.origin)?))
+}
+
+pub(super) fn external(c: &mut Checker, x: &Call) -> Res<Expr> {
+    let p = c.want_static(x.pos[0], &Ty::Str, "an external operator name")?;
+    let t = c.ty(x.pos[1])?;
+    if !matches!(t, Ty::Op(_) | Ty::Fam(_)) {
+        return Err(x.pos[1].error("E210", "an external operator has a family or `td/CLASS` type"));
+    }
+    let mut options = vec![];
+    if let Some((_, _, v)) = x.kw.first() {
+        if v.kw() != Some("none") {
+            return Err(v.error("E211", "`:reads` of an external operator is `:none`; leave it out when its inputs are not known"));
+        }
+        options.push(("reads".into(), c.expr(x.form, Kind::Kw("none".into()), Ty::Kw)));
+    }
+    x.with_options(c, vec![p], options, t)
+}
+
+pub(super) fn eval_external(e: &mut Elab, x: Use, _: &mut Vec<V>) -> Res<V> {
+    let (at, ty) = (&x.form.origin, &x.form.ty);
+    let n = x.text(e, 0)?;
+    // The name ends up in paths and generated references, so only operator path characters are accepted.
+    if n.is_empty() || !n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '/') {
+        return e.fail("E104", "an external operator needs a plain name or absolute path", at);
+    }
+    if e.in_region {
+        return e.fail("E451", "native operators are not allowed inside an in-tick loop", at);
+    }
+    if !x.kw.is_empty() {
+        e.independent.insert(n.clone());
+    }
+    if let Some(b) = e.bindings.iter().find(|b| matches!(&b.rhs, Rhs::External(x) if *x == n)) {
+        if b.ty != *ty {
+            return e.fail("E210", format!("external `{n}` is used as both {} and {ty}", b.ty), at);
+        }
+        return Ok(V::Dyn(b.id));
+    }
+    let label = Label::Exact(format!("external:{}", escape(&n)));
+    Ok(V::Dyn(e.emit(Rhs::External(n), ty.clone(), vec!["ReadInput".into()], label, at)?))
+}
+
+pub(super) fn none(c: &mut Checker, x: &Call) -> Res<Expr> {
+    x.done(c, vec![], Ty::Empty)
+}
+
+pub(super) fn eval_none(_: &mut Elab, _: Use, _: &mut Vec<V>) -> Res<V> {
+    Ok(V::Empty)
+}
+
+fn any_driver() -> Ty {
+    Ty::Driver(Box::new(Ty::Opaque("any".into())))
+}
+
+pub(super) fn parameter_state(c: &mut Checker, x: &Call) -> Res<Expr> {
+    x.done(c, vec![], any_driver())
+}
+
+pub(super) fn eval_parameter_state(_: &mut Elab, x: Use, _: &mut Vec<V>) -> Res<V> {
+    Ok(V::Driver(if x.name == "keep-observed" { PVal::KeepObserved } else { PVal::ResetToDefault }))
+}
+
+pub(super) fn bind(c: &mut Checker, x: &Call) -> Res<Expr> {
+    let e = c.want(x.pos[0], &Ty::Opaque("param".into()))?;
+    x.done(c, vec![e], any_driver())
+}
+
+pub(super) fn eval_bind(e: &mut Elab, x: Use, _: &mut Vec<V>) -> Res<V> {
+    match &x.v[0] {
+        V::Param(o, p) => Ok(V::Driver(PVal::Bind { target: *o, param: p.clone() })),
+        _ => e.fail("E210", "`bind` takes `(param (ref op) :Name)`", &x.form.origin),
+    }
+}
+
+pub(super) fn pulse(c: &mut Checker, x: &Call) -> Res<Expr> {
+    x.done(c, vec![], Ty::Pulse)
+}
+
+pub(super) fn eval_pulse(_: &mut Elab, _: Use, _: &mut Vec<V>) -> Res<V> {
+    Ok(V::Driver(PVal::Pulse))
+}
+
+pub(super) fn separate_ports(c: &mut Checker, x: &Call) -> Res<Expr> {
+    let e = c.want(x.pos[0], &Ty::List(Box::new(any_op())))?;
+    x.done(c, vec![e], Ty::Opaque("ports".into()))
+}
+
+pub(super) fn eval_separate_ports(e: &mut Elab, x: Use, _: &mut Vec<V>) -> Res<V> {
+    Ok(V::Ports(x.list(0)?.iter().map(|o| e.op_of(o, &x.args[0])).collect::<Res<_>>()?))
+}
+
+pub(super) fn op_text(c: &mut Checker, x: &Call) -> Res<Expr> {
+    let e = c.want(x.pos[0], &any_op())?;
+    x.done(c, vec![e], Ty::Str)
+}
+
+/// `op-class`, `op-family` and `op-id` of an operator that the program made or names.
+pub(super) fn eval_op_text(e: &mut Elab, x: Use, _: &mut Vec<V>) -> Res<V> {
+    let at = &x.form.origin;
+    let o = e.resolve(x.operator(e, 0)?, 0).0;
+    let b = e.bindings.iter().find(|b| b.id == o).ok_or_else(|| Diagnostic::error("E210", "operator is not known yet").at(&at.span))?;
+    let class = match (&b.rhs, &b.ty) {
+        (Rhs::Native(n), _) => &n.class,
+        (_, Ty::Op(c)) => c,
+        _ => return e.fail("E210", "the class of this operator is not known at build time", at),
+    };
+    match (x.name, &e.labels[&o]) {
+        ("op-class", _) => Ok(string(class)),
+        ("op-family", _) => Ok(string(e.target.catalog.classes.get(class).map_or("", |c| &c.family))),
+        (_, Label::Exact(p)) => Ok(string(&unescape(p.rsplit('/').next().unwrap_or(p).trim_start_matches("external:")))),
+        (_, Label::Role { .. }) => e.fail("E223", "this operator has no explicit id", at),
+    }
+}
+
+pub(super) fn class_family(c: &mut Checker, x: &Call) -> Res<Expr> {
+    let e = c.want_static(x.pos[0], &Ty::Str, "a class name")?;
+    x.done(c, vec![e], Ty::Str)
+}
+
+pub(super) fn class_params(c: &mut Checker, x: &Call) -> Res<Expr> {
+    let e = c.want_static(x.pos[0], &Ty::Str, "a class name")?;
+    let mut row: std::collections::BTreeMap<_, _> = ["name", "type", "page"].map(|k| (k.to_string(), Ty::Str)).into();
+    row.insert("menu".into(), Ty::List(Box::new(Ty::Str)));
+    x.done(c, vec![e], Ty::List(Box::new(Ty::Rec(row))))
+}
+
+fn class_of<'e>(e: &Elab<'e>, x: &Use) -> Res<&'e tdc_schema::schema::Class> {
+    let c = x.text(e, 0)?;
+    let known = e.target.catalog.classes.get(&c);
+    known.map_or_else(|| e.fail("E301", format!("operator class `{c}` is not in the catalog"), &x.form.origin), Ok)
+}
+
+pub(super) fn eval_class_family(e: &mut Elab, x: Use, _: &mut Vec<V>) -> Res<V> {
+    Ok(string(&class_of(e, &x)?.family))
+}
+
+pub(super) fn eval_class_params(e: &mut Elab, x: Use, _: &mut Vec<V>) -> Res<V> {
+    let rows = class_of(e, &x)?.params.iter().map(|(n, p)| {
+        let menu = p.menu.iter().flat_map(|m| &m.values).map(|x| string(x)).collect();
+        let fields = [("name", string(n)), ("type", string(&p.ty)), ("page", string(&p.page)), ("menu", V::List(menu))];
+        V::Rec(fields.map(|(k, v)| (k.to_string(), v)).into())
+    });
+    Ok(V::List(rows.collect()))
+}

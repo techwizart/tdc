@@ -5,7 +5,7 @@ import json
 import os
 import unittest
 
-from rig import Rig, fake_td, td
+from rig import Rig, approving, fake_td, td
 
 FILE = "parts/pulse.tox"
 
@@ -54,7 +54,7 @@ class Files(Rig):
         writes, loaded = self.writes(), list(td.loaded)
         v = self.fails(3, tokens[0], "send")
         self.assertEqual((sorted(v["approvals_missing"]), self.writes(), td.loaded), (sorted(tokens), writes, loaded))
-        v = self.ok("send", *[x for t in tokens for x in ("--approve", t)])
+        v = self.ok("send", *approving(tokens))
         self.settled()
         return v
 
@@ -138,7 +138,7 @@ class Files(Rig):
         # A file that is not the one that was approved does not even arrive.
         with self.assertRaisesRegex(Exception, "hash"):
             self.runtime._asset({"session": host.session, "sha256": self.sha, "data": base64.b64encode(b"other").decode()})
-        host._tox.clear()
+        host.files.looks.clear()
         host.files[self.sha] = pulse(gain=9.0)
         with self.assertRaisesRegex(Exception, "hash that was approved"):
             host.probe_tox(self.sha)
@@ -176,7 +176,7 @@ class Files(Rig):
         self.edit_file("src/main.tdl", ' slow (td/pulseCOMP :id "slow" :inputs [level] :Speed 0.75)\n       ', "")
         v = self.fails(3, "delete:main/slow", "send")
         self.assertIn("added or removed operators inside slow", json.dumps(v["notes"]))
-        self.ok("send", *[x for t in v["approvals_missing"] for x in ("--approve", t)])
+        self.ok("send", *approving(v["approvals_missing"]))
         self.assertEqual((o.valid, self.op("fast").valid), (False, True))
 
     # ---- another version
@@ -278,7 +278,7 @@ class Files(Rig):
         ids = (slow.id, fast.id)
         # It loads in the place for experiments and stops in the project.
         _, token = self.learn(pulse(gain=3.0, fails=True))
-        yes = [x for t in (token, "state:main/slow", "state:main/fast") for x in ("--approve", t)]
+        yes = self.upgrade(token)
         self.fails(5, "E721", "send", *yes)
         self.assertEqual((self.op("slow").id, self.op("fast").id, slow.par.Depth.val), (*ids, 0.9))
         self.assertEqual([[w[0].name for w in o._row()] for o in (slow, self.op("both"))], [["level"], ["slow", "fast"]])
@@ -291,7 +291,7 @@ class Files(Rig):
                 raise RuntimeError("no")
 
         td.hooks["connect"] = broken
-        yes = [x for t in (token, "state:main/slow", "state:main/fast") for x in ("--approve", t)]
+        yes = self.upgrade(token)
         self.fails(5, "E721", "send", *yes)
         td.hooks.clear()
         self.assertEqual((self.op("slow").id, self.op("fast").id), ids)
@@ -302,7 +302,7 @@ class Files(Rig):
 
     def upgrade(self, *tokens):
         """The arguments that send a new version of both components."""
-        return [x for t in (*tokens, "state:main/slow", "state:main/fast") for x in ("--approve", t)]
+        return approving((*tokens, "state:main/slow", "state:main/fast"))
 
     USUAL = [("Pulse", "Float", "Speed", {"default": 1.0}), ("Pulse", "Menu", "Shape", {"default": "sine", "menuNames": ["sine", "saw"]}), ("Pulse", "Str", "Note", {"val": "x"})]
 
@@ -403,7 +403,7 @@ class Files(Rig):
         host.release("b")
         keep("c")
         self.assertEqual(sorted(host.files), ["a", "c"])
-        host._kept["a"] -= 700
+        host.files.since["a"] -= 700
         keep("d")
         self.assertEqual(sorted(host.files), ["c", "d"])
         limits["files"] = 64
@@ -482,8 +482,7 @@ class Files(Rig):
         self.ok("send", "--approve", "load:C:/any.tox#unchecked")
         self.settled()
         # A path that is calculated names the parameter, because nobody knows the file.
-        with open(os.path.join(self.dir, "path.pyexpr"), "w", encoding="utf-8") as f:
-            f.write("'C:/' + 'other.tox'")
+        self.write_file("path.pyexpr", "'C:/' + 'other.tox'")
         self.source('(let [x (td/baseCOMP :id "x" :externaltox (py-expr Str :source (asset "path.pyexpr") :reads [] :reason "calculated"))] (outputs :x x))')
         v = self.fails(3, "load:main/x.externaltox#unchecked", "send")
         self.assertIn("load:main/x.externaltox#unchecked", v["approvals_missing"])
@@ -509,22 +508,14 @@ class Files(Rig):
         for level in ("native", "declared"):
             with open(os.path.join(self.dir, "tdl.toml"), encoding="utf-8") as f:
                 text = f.read().split("\n[policy]")[0]
-            with open(os.path.join(self.dir, "tdl.toml"), "w", encoding="utf-8") as f:
-                f.write(text + '\n[policy]\nlevel = "%s"\n' % level)
+            self.write_file("tdl.toml", text + '\n[policy]\nlevel = "%s"\n' % level)
             self.fails(1, "tdl schema learn", "check")
 
     def test_an_older_bridge_says_so(self):
         _, token = self.learn(pulse())
-        whole = self.runtime._hello
-
-        def old(a):
-            v = whole(a)
-            v["capabilities"].pop("tox")
-            return v
-
-        self.runtime.listener._server.service.calls["tdl_hello"] = old
-        self.fails(4, "needs version 2.12", "send", "--approve", token)
-        self.fails(4, "needs version 2.12", "schema", "learn", FILE, "--approve", token)
+        with self.bridge_without("tox"):
+            self.fails(4, "needs version 2.12", "send", "--approve", token)
+            self.fails(4, "needs version 2.12", "schema", "learn", FILE, "--approve", token)
 
 
 class Part(Rig):

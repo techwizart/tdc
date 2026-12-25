@@ -25,10 +25,6 @@ fn graph(body: &str) -> Graph {
     ok(at(&format!("(module t)\n(use tdl.forms :as f)\n(use tdl.panel :as mouse)\n(defpatch main []\n {body})"), OptLevel::O0)).graph
 }
 
-fn named<'a>(g: &'a Graph, name: &str) -> &'a Node {
-    g.nodes.iter().find(|n| n.name == name).unwrap_or_else(|| panic!("no operator {name}"))
-}
-
 #[test]
 fn the_example_is_complete_at_both_levels() {
     let text = read("examples/paint/src/main.tdl");
@@ -181,13 +177,7 @@ fn the_library_comes_with_the_program() {
     std::fs::create_dir_all(dir.join("shaders")).unwrap();
     ["tdl.toml", "src/main.tdl", "shaders/line.frag"].into_iter().for_each(copy);
     let run = || {
-        let o = std::process::Command::new(env!("CARGO_BIN_EXE_tdl"))
-            .args(["--schemas"])
-            .arg(root().join("schemas"))
-            .arg("check")
-            .current_dir(dir)
-            .output()
-            .unwrap();
+        let o = tdl_command().args(["--schemas"]).arg(root().join("schemas")).arg("check").current_dir(dir).output().unwrap();
         (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned())
     };
     assert_eq!(run().0, Some(0), "{}", run().1);

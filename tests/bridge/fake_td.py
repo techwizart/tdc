@@ -33,6 +33,14 @@ def touch():
         raise RuntimeError("TouchDesigner object used outside the main thread")
 
 
+def plain(v):
+    """TouchDesigner saves storage with the project and reads it before the bridge runs, so a class of the bridge must never get into it."""
+    if type(v) not in (dict, list, tuple, str, int, float, bool, type(None)):
+        raise TypeError("%s is not a plain value" % type(v).__name__)
+    for x in [*v, *v.values()] if isinstance(v, dict) else v if isinstance(v, (list, tuple)) else ():
+        plain(x)
+
+
 class ParMode(enum.Enum):
     CONSTANT, EXPRESSION, EXPORT, BIND = range(4)
 
@@ -503,6 +511,7 @@ class OP:
         self._trim()
 
     def store(self, k, v):
+        plain(v)
         json.dumps(v)
         self.storage[k] = v
 

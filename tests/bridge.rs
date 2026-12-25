@@ -18,7 +18,7 @@ fn canonical_form_agrees_with_the_python_host() {
     }
 }
 
-/// What may happen to a custom parameter is decided twice as well: here for the proof, in `bridge/introspect.py` for the write.
+/// What may happen to a custom parameter is decided twice as well: here for the proof, in `bridge/rules.py` for the write.
 #[test]
 fn the_table_of_ownership_agrees_with_the_python_host() {
     let rows: Vec<Value> = serde_json::from_str(&common::read("tests/fixtures/bridge/ownership.json")).unwrap();

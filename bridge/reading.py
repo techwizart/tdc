@@ -1,0 +1,368 @@
+"""Reads operators: the form in which a snapshot lists them, digests of their state, and observation, which cooks one if a person asks for that."""
+import base64
+import json
+import math
+import posixpath
+import re
+
+from . import canon, shapes
+from .rules import CONTROLS, EMPTY, FLAG, INITIAL, INSIDE, ROOT, SWITCHES, TOX, HostError
+
+# Operator names in a parameter: `clock`, `../clock`, `../leg/knee`. Patterns and lists are left alone.
+NAMES = re.compile(r"(\.\./)*[A-Za-z_]\w*(/[A-Za-z_]\w*)*", re.ASCII)
+# Which parameter page a person looks at. That is no edit.
+VIEW = "pageindex"
+# Flags that change what a network does. Whether a viewer is open is only a look.
+FLAGS = ("bypass", "lock", "display", "render", "allowCooking")
+
+
+def flag(o, name):
+    """Value of a switch, or None for an operator that does not have it."""
+    try:
+        v = getattr(o, name)
+    except Exception:  # noqa: BLE001 - which error TouchDesigner raises is not documented
+        return None
+    return None if v is None else bool(v)
+
+
+def local(root, other):
+    return other.path[len(root.path) + 1:] if other.path.startswith(root.path + "/") else other.path
+
+
+def inward(root, o, text):
+    """Name from the root for what an operator parameter of `o` holds. Text in the root is such a name already."""
+    up, words = o.parent().path, text.split()
+    if up == root.path or not words or not all(NAMES.fullmatch(w) or w.startswith("/") for w in words) or len(words) == 1 and text.startswith("/"):
+        return text
+    out = []
+    for w in words:
+        path = posixpath.normpath(posixpath.join(up, w))
+        out.append(path[len(root.path) + 1:] if path.startswith(root.path + "/") else w)
+    return " ".join(out) if len(words) > 1 else out[0]
+
+
+def outward(root, o, name):
+    """Inverse of `inward`: TouchDesigner reads the parameter from the network that holds `o`."""
+    up, words = o.parent().path, name.split()
+    if up == root.path or not words or not all(NAMES.fullmatch(w) or w.startswith("/") for w in words) or words[0].startswith("."):
+        return name
+    out = [w if w.startswith(("/", ".")) else posixpath.relpath(root.path + "/" + w, up) for w in words]
+    return " ".join(out) if len(words) > 1 else out[0]
+
+
+def rests(host, p):
+    """Whether one parameter holds its default. `isDefault` speaks for a whole group, such as the three numbers of a color."""
+    constant = host.modes().CONSTANT
+    return p.mode == constant and (p.isDefault or getattr(p, "defaultMode", constant) == constant and p.val == p.default)
+
+
+def driver(host, root, p, assigned=None):
+    """Host form of a parameter. Reads what was authored; evaluates nothing."""
+    mode = host.modes()
+    if p.mode == mode.EXPRESSION:
+        return {"mode": "expression", "expr": str(p.expr)}
+    if p.mode == mode.BIND:
+        return {"mode": "bind", "expr": str(p.bindExpr)}
+    if p.mode == mode.EXPORT:
+        return _export(root, p)
+    if p.mode != mode.CONSTANT:
+        return {"mode": "unknown", "text": str(p.mode)}
+    v = _constant(root, p)
+    if isinstance(v, float):
+        if not math.isfinite(v):
+            return {"mode": "unknown", "text": repr(v)}
+        # What the program wrote, if TouchDesigner stores it with less precision.
+        pair = (assigned or {}).get(p.name)
+        if isinstance(pair, (list, tuple)) and len(pair) == 2 and pair[1] == v:
+            v = pair[0]
+    return {"mode": "constant", "value": v}
+
+
+def _export(root, p):
+    source, by = p.exportSource, p.exportOP
+    index = getattr(source, "index", None)
+    if by is not None and by.isCHOP and isinstance(index, int):
+        return {"mode": "export", "source": local(root, by), "channel": index}
+    return {"mode": "foreign_export", "by": None if by is None else by.path}
+
+
+def _constant(root, p):
+    """The value as JSON can hold it, with operators as names from the root."""
+    v = p.val
+    if hasattr(v, "path") and hasattr(v, "isCOMP"):
+        v = local(root, v)
+    elif p.isOP and isinstance(v, (list, tuple)):
+        v = " ".join(local(root, x) if hasattr(x, "path") else str(x) for x in v)
+    elif p.isOP and isinstance(v, str):
+        v = inward(root, p.owner, v)
+    if p.isToggle:
+        return bool(v)
+    if v is None:
+        return ""
+    if isinstance(v, (bool, float)):
+        return v
+    return int(v) if isinstance(v, int) else str(v)
+
+
+def inputs(root, o):
+    out = []
+    for c in o.inputConnectors:
+        wires = c.connections
+        out.extend({"src": local(root, w.owner), "out": w.index} for w in wires)
+        if not wires:
+            out.append(None)
+    while out and out[-1] is None:
+        out.pop()
+    return out
+
+
+def everything(o):
+    """Operators directly in this one, with the annotations that `children` leaves out."""
+    return [x for x in o.ops("*", includeUtility=True) if x.parent().path == o.path] if o.isCOMP else []
+
+
+def state(host, o):
+    """Digest of an operator with everything a person can change about it, except its place and its look in the network editor."""
+    up, mode = o.parent(), host.modes()
+    params = {}
+    for p in o.pars("*"):
+        if not (p.isPulse or p.isMomentary or p.style == "Header" or p.name == VIEW or p.mode == mode.CONSTANT and rests(host, p)):
+            params[p.name] = driver(host, up, p)
+    return canon.digest([
+        o.OPType, params, controls_now(o, [p.name for p in o.customPars]), inputs(up, o), [bool(flag(o, f)) for f in FLAGS],
+        sorted(str(t) for t in o.tags), {str(k): repr(v) for k, v in o.storage.items()}, str(host.td.passive(o).text) if o.isDAT else None,
+        str(o.comment or ""), {c.name: state(host, c) for c in everything(o)},
+    ])  # fmt: skip
+
+
+def factory(host, o):
+    """What is left in a component of the program of the operators that TouchDesigner put there: {name: `untouched`, `changed` or `unknown`}.
+    An operator that a person made in the place of one is theirs and is left out, also if it is equal. Numbers of operators hold for one
+    session, so after the project was opened again nobody can tell them apart."""
+    r, out = host.record(o) or {}, {}
+    made, who = r.get("made") or {}, r.get("who") or {}
+    for c in o.children:
+        if c.name not in made or host.record(c) is not None:
+            continue
+        handle, inside = who.get(c.name) or ("", "")
+        known = handle.startswith(host.session + ":")
+        if known and handle != host.handle(c):
+            continue
+        same = made[c.name] == state(host, c) and (not known or inside == tree_digest(host, c))
+        out[c.name] = "changed" if not same else "untouched" if known else "unknown"
+    return out
+
+
+def tree_digest(host, o):
+    """Digest of which operators are inside, at every depth."""
+    tree = lambda x: [[host.handle(c), tree(c)] for c in sorted(everything(x), key=lambda c: c.name)]  # noqa: E731
+    return canon.digest(tree(o))
+
+
+def notes_of_people(host, scope, name):
+    """Annotations that a person put into a component. They are not part of the network that plans describe."""
+    o = host.child(scope, name)
+    mine = lambda x: (host.record(x) or {}).get("project") == scope.project  # noqa: E731
+    plain = {c.id for c in o.children}
+    return sorted(x.name for x in everything(o) if x.id not in plain and not mine(x))
+
+
+def controls_now(o, names):
+    """How the controls look now, without their positions."""
+    mine = {p.name: p for p in o.customPars}
+    plain = lambda x: x if isinstance(x, (bool, int, float, str)) else "" if x is None else str(x)  # noqa: E731
+    rows = []
+    for n in names:
+        p = mine.get(n)
+        if p is None:
+            continue
+        number = p.isNumber and not (p.isPulse or p.isMomentary or p.isToggle or p.isMenu)
+        more = [p.normMin, p.normMax, bool(p.clampMin), bool(p.clampMax)] if number else list(p.menuNames or []) if p.isMenu else []
+        rows.append([n, str(p.style), str(p.label), "" if p.isPulse or p.style == "Header" else plain(p.default), more, str(p.page.name), str(p.help or ""),
+                     str(p.enableExpr or ""), bool(p.startSection), bool(p.readOnly)])  # fmt: skip
+    return rows
+
+
+def opaque(host, o, r, doubt, listed):
+    """What an operator has that a program cannot describe. `r` is its record or None, `listed` says that its contents are rows of their own."""
+    x, assigned = {}, (r or {}).get("assigned") or {}
+    # One that the program manages is a field of the operator instead.
+    flags = [f for f in ("bypass", "lock") if getattr(o, f) and FLAG + f not in assigned]
+    if flags:
+        x["flags"] = flags
+    if doubt:
+        x["claim"] = doubt
+    if o.docked:
+        x["docked"] = sorted(d.name for d in o.docked)
+    if o.replicator is not None:
+        x["replicator"] = o.replicator.path
+    if o.isCOMP:
+        x.update(_opaque_component(host, o, r or {}, listed))
+    return x
+
+
+def _opaque_component(host, o, r, listed):
+    x, file = {}, r.get("tox")
+    # What is inside a component from a file belongs to the file, whatever happened there.
+    if not file:
+        if o.children and not listed and shapes.inside(o) != _known_inside(host, o, r):
+            x["children"] = o.numChildrenRecursive
+        if o.isPrivate:
+            x["private"] = True
+    made = file["names"] if file else (r.get("controls") or {}).get("names", ())
+    extra = [p for p in o.customPars if p.name not in made]
+    if extra:
+        x["custom_parameters"] = len(extra)
+    wires = [w.owner.path for c in o.inputCOMPConnectors + o.outputCOMPConnectors for w in c.connections]
+    if wires:
+        x["component_wires"] = sorted(wires)
+    return x
+
+
+def _known_inside(host, o, r):
+    """What a component of the program contained when it was made, or None if nobody knows."""
+    if not r or r.get("adopted"):
+        return None
+    return r.get("kids") or shapes.probe(host, o.OPType)["inside"]
+
+
+def _controls_field(o, own):
+    """The list of controls: the text of the program, or how they look now if somebody changed that."""
+    now = controls_now(o, own["names"])
+    return {"mode": "constant", "value": own["text"] if now == own["seen"] else json.dumps(now)}
+
+
+def _fields(host, root, o, r, flags):
+    """Parameters, controls, switches and states that a program can set, as far as they do not rest."""
+    params, assigned, own = {}, r.get("assigned") or {}, r.get("controls") or {}
+    if own:
+        params[CONTROLS] = _controls_field(o, own)
+    for p in o.pars("*"):
+        if p.isCustom and p.name in own.get("names", ()):
+            continue
+        if p.isPulse or p.isMomentary or p.style == "Header" or p.name not in assigned and (p.name == VIEW or rests(host, p)):
+            continue
+        params[p.name] = driver(host, root, p, assigned)
+    params.update((FLAG + f, {"mode": "constant", "value": v}) for f, v in flags.items() if FLAG + f in assigned)
+    if INITIAL in assigned:
+        params[INITIAL] = {"mode": "constant", "value": "filled" if factory(host, o) else EMPTY}
+    if r.get("tox"):
+        params[TOX] = {"mode": "constant", "value": r["tox"]["text"]}
+    return params
+
+
+def operator_row(host, root, name, o, scope, logical, doubt, listed):
+    """One operator as a snapshot lists it. `logical` is its id if the program owns it."""
+    r = host.record(o) if logical else None
+    file = (r or {}).get("tox")
+    flags = {f: v for f, v in ((f, flag(o, f)) for f in SWITCHES) if v is not None}
+    v = {
+        "name": name,
+        "class": file["class"] if file else o.OPType,
+        "flags": flags,
+        "handle": host.handle(o),
+        "owner": scope.tag if logical else None,
+        "logical_id": logical,
+        "inputs": inputs(root, o),
+        "params": _fields(host, root, o, r or {}, flags),
+        "defaults_observed": True,
+        "content": host.td.passive(o).text if o.OPType == "textDAT" else None,
+        "position": [o.nodeX, o.nodeY],
+    }
+    if file:
+        inside = shapes.inside(o)
+        if file["inside"] != inside:
+            v["inside_changed"] = True
+        v["inside"] = canon.digest(inside)
+    x = opaque(host, o, r, doubt, listed)
+    up = o.parent()
+    if logical is None and up.path != root.path:
+        here = factory(host, up).get(o.name)
+        if here is not None:
+            x["factory"] = here
+    if x:
+        v["opaque"] = x
+    return v
+
+
+def root_row(host, root, scope):
+    """The root as an operator, if the program gave it controls."""
+    r = host.record(root)
+    own = (r or {}).get("controls")
+    if not own or r.get("project") != scope.project or not str(r.get("id")).endswith(INSIDE):
+        return []
+    return [{
+        "name": ROOT, "class": "baseCOMP", "handle": host.handle(root), "owner": scope.tag, "logical_id": r["id"], "inputs": [],
+        "params": {CONTROLS: _controls_field(root, own)},
+        "defaults_observed": True, "content": None, "position": [0, 0],
+    }]  # fmt: skip
+
+
+def children(host, scope, limit):
+    """All operators of the root, plus the names of utility nodes, which are not described further."""
+    root = host.root(scope)
+    kids, good, doubt, open_ = host.operators(root, scope)
+    if len(kids) > limit:
+        raise HostError("%s holds %d operators, the limit is %d" % (root.path, len(kids), limit))
+    rows = [operator_row(host, root, n, o, scope, good.get(o.id), doubt.get(o.id), n in open_) for n, o in kids.items()]
+    rows += root_row(host, root, scope)
+    inside = [("", root)] + [(n + "/", o) for n, o in open_.items()]
+    extra = sorted(at + x.name for at, o in inside for x in o.ops("*", includeUtility=True) if x.parent().path == o.path and at + x.name not in kids)
+    return sorted(rows, key=lambda r: r["name"]), extra
+
+
+def holds_value(host, p):
+    """Whether a parameter holds something that can be lost. A button does if an expression or a bind presses it."""
+    if p.isPulse or p.isMomentary:
+        return p.mode != host.modes().CONSTANT
+    return p.style not in ("Header", "Sequence") and p.name != VIEW
+
+
+def look(host, scope, name, samples, cook, preview):
+    """What a person would look at: errors, cook times, control positions, and on request some samples or a small picture."""
+    o = host.child(scope, name)
+    if cook:
+        o.cook(force=True)
+    r = host.record(o) or {}
+    v = {
+        "name": name,
+        "class": (r.get("tox") or {}).get("class", o.OPType),
+        "handle": host.handle(o),
+        "errors": str(o.errors() or "")[:4000],
+        "warnings": str(o.warnings() or "")[:4000],
+        "cook": {"total": o.totalCooks, "frame": o.cookAbsFrame, "cpu_ms": o.cpuCookTime, "forced": bool(cook)},
+    }
+    made = (r.get("controls") or {}).get("names", ()) if o.isCOMP else ()
+    if made:
+        # Where the controls stand now, which no plan ever compares.
+        root = host.root(scope)
+        v["controls"] = {p.name: driver(host, root, p) for p in o.customPars if p.name in made and not (p.isPulse or p.isMomentary or p.style == "Header")}
+    # Operators with shaders say here which line is wrong. Their warning only says that something is.
+    compiled = getattr(o, "compileResult", None)
+    if compiled and (v["errors"] or v["warnings"]):
+        v["compile"] = str(compiled)[:4000]
+    q = host.td.passive(o)
+    if o.isCHOP and samples:
+        v.update(channels=_channels(q, samples), samples=q.numSamples, rate=q.rate)
+    if o.isTOP:
+        v["size"] = [q.width, q.height]
+    if preview:
+        v.update(_picture(o, q))
+    return v
+
+
+def _channels(q, samples):
+    n = min(q.numSamples, samples)
+    return [{"name": c.name, "values": [x if math.isfinite(x) else None for x in (float(c[i]) for i in range(n))]} for c in q.chans()[:32]]
+
+
+def _picture(o, q):
+    """A small image of an operator, or why there is none."""
+    if not o.isTOP:
+        return {"preview_unsupported": "only image operators have a preview"}
+    if q.width * q.height > 1280 * 720:
+        return {"preview_unsupported": "the image is larger than 1280x720; add a smaller operator and look at that"}
+    data = bytes(o.saveByteArray(".jpg", quality=0.7))
+    if len(data) > 1 << 20:
+        return {"preview_unsupported": "the encoded image is larger than 1 MiB"}
+    return {"preview_jpeg_base64": base64.b64encode(data).decode("ascii")}

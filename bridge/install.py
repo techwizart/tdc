@@ -6,6 +6,7 @@
 
 The settings are parameters of the component /tdl_bridge, page Bridge. A change there takes effect at once.
 Afterwards: install.inspect(), restart(), disable(), export_tox(PATH), uninstall(). Run install() again to upgrade.
+Start TouchDesigner again before an upgrade if it had loaded an older copy of this file.
 Nothing here saves your project. Save it yourself to keep the bridge.
 """
 import os
@@ -13,7 +14,11 @@ import os
 from . import VERSION, manage, settings
 
 PATH = "/tdl_bridge"
-MODULES = ("canon", "settings", "dispatcher", "journal", "introspect", "snapshot", "apply", "protocol", "server", "runtime", "manage")
+# In the order in which they are loaded: a module comes after those that it imports.
+MODULES = (
+    "canon", "settings", "dispatcher", "journal", "rules", "shapes", "reading", "uses", "toxfile", "panel", "writing", "upgrade", "introspect",
+    "snapshot", "form", "feasible", "execute", "apply", "protocol", "server", "runtime", "manage",
+)  # fmt: skip
 
 BOOT = '''"""Loads the bridge from the DATs of this component. Written by install.py; do not edit."""
 import sys
@@ -179,7 +184,7 @@ def install(address=None, port=None, token_env=None, state=None, limits=None):
         comp = td.op("/").create("baseCOMP", PATH[1:])
         comp.comment = "tdl bridge %s. Receives approved changes from tdl. Not part of your patch." % VERSION
     elif comp.op("boot") is not None:
-        comp.op("boot").module.stop()
+        manage.stop()
     old = manage.mark(comp)
     comp.store(manage.MARK, {"version": VERSION, "state": state or old.get("state"), "limits": limits or old.get("limits")})
     if comp.op("watch") is not None:
@@ -203,7 +208,7 @@ def disable():
     """Stops listening until restart(). Your operators keep running."""
     comp = _need(_td())
     comp.par["Active"].val = False
-    comp.op("boot").module.stop()
+    manage.stop()
     return manage.show({"disabled": comp.path, "note": "save the project to keep the bridge off after reopening"})
 
 
@@ -228,7 +233,7 @@ def unadopt(names, root=None):
 def uninstall():
     """Removes the bridge component. Never removes one of your operators."""
     comp = _need(_td())
-    comp.op("boot").module.stop()
+    manage.stop()
     comp.destroy()
     return manage.show({"uninstalled": PATH})
 

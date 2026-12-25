@@ -6,7 +6,7 @@
  "command": "scripts/verify-kani.sh",
  "tool_command": ".tools/kani/bin/cargo-kani kani --target-dir verification/kani/target -Z unstable-options --harness-timeout 1800s --export-json verification/results/kani.raw.log -j 6 --output-format terse",
  "kind": "bounded exhaustive",
- "elapsed_s": 139.5,
+ "elapsed_s": 129.3,
  "outcome": "pass",
  "failures": [],
  "proofs": [
@@ -19,7 +19,7 @@
    "bounds": "0..3 nodes, 0..3 wires, 5 ids, 3 families or unknown, slot and output values 0..2, capacity 0..2 or unknown",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 67.586,
+   "elapsed_s": 67.102,
    "harnesses": [
     {
      "harness": "k1_slice::k1_three_nodes_three_wires",
@@ -29,7 +29,7 @@
      "covers_satisfied": 8,
      "covers_expected": 8,
      "properties": 259,
-     "elapsed_s": 6.16
+     "elapsed_s": 5.956
     },
     {
      "harness": "k1_slice::k1_two_nodes_two_wires",
@@ -39,7 +39,7 @@
      "covers_satisfied": 8,
      "covers_expected": 8,
      "properties": 259,
-     "elapsed_s": 3.605
+     "elapsed_s": 3.554
     },
     {
      "harness": "k1_slice::k1_other_sizes",
@@ -49,7 +49,7 @@
      "covers_satisfied": 1,
      "covers_expected": 1,
      "properties": 722,
-     "elapsed_s": 57.821
+     "elapsed_s": 57.592
     }
    ]
   },
@@ -64,7 +64,7 @@
    "bounds": "0, 1, 2 and 3 fields; keys and values are arbitrary u64",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 266.878,
+   "elapsed_s": 265.223,
    "harnesses": [
     {
      "harness": "k2_edits::k2_three_fields_no_edits",
@@ -74,7 +74,7 @@
      "covers_satisfied": 1,
      "covers_expected": 1,
      "properties": 517,
-     "elapsed_s": 5.433
+     "elapsed_s": 5.64
     },
     {
      "harness": "k2_edits::k2_three_fields_one_edit",
@@ -84,7 +84,7 @@
      "covers_satisfied": 1,
      "covers_expected": 1,
      "properties": 517,
-     "elapsed_s": 41.883
+     "elapsed_s": 42.863
     },
     {
      "harness": "k2_edits::k2_three_fields_two_edits",
@@ -94,7 +94,7 @@
      "covers_satisfied": 1,
      "covers_expected": 1,
      "properties": 517,
-     "elapsed_s": 74.7
+     "elapsed_s": 74.172
     },
     {
      "harness": "k2_edits::k2_three_fields_three_edits",
@@ -104,7 +104,7 @@
      "covers_satisfied": 1,
      "covers_expected": 1,
      "properties": 517,
-     "elapsed_s": 84.973
+     "elapsed_s": 82.837
     },
     {
      "harness": "k2_edits::k2_smaller_domains",
@@ -114,7 +114,7 @@
      "covers_satisfied": 6,
      "covers_expected": 6,
      "properties": 832,
-     "elapsed_s": 56.283
+     "elapsed_s": 56.282
     },
     {
      "harness": "k2_edits::k2_case_split_is_exhaustive",
@@ -124,7 +124,7 @@
      "covers_satisfied": 4,
      "covers_expected": 4,
      "properties": 399,
-     "elapsed_s": 2.412
+     "elapsed_s": 2.296
     },
     {
      "harness": "k2_edits::k2_changed_source_is_refused",
@@ -134,7 +134,7 @@
      "covers_satisfied": 2,
      "covers_expected": 2,
      "properties": 441,
-     "elapsed_s": 1.194
+     "elapsed_s": 1.133
     }
    ]
   },
@@ -148,7 +148,7 @@
    "bounds": "arbitrary u64 values, all flag combinations; two slots",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 0.418,
+   "elapsed_s": 0.407,
    "harnesses": [
     {
      "harness": "k3_merge::k3_one_sided_identical_divergent",
@@ -158,7 +158,7 @@
      "covers_satisfied": 4,
      "covers_expected": 4,
      "properties": 190,
-     "elapsed_s": 0.142
+     "elapsed_s": 0.138
     },
     {
      "harness": "k3_merge::k3_independent_slots_merge",
@@ -168,7 +168,7 @@
      "covers_satisfied": 1,
      "covers_expected": 1,
      "properties": 184,
-     "elapsed_s": 0.089
+     "elapsed_s": 0.087
     },
     {
      "harness": "k3_merge::k3_protected_pinned_and_masked",
@@ -178,7 +178,7 @@
      "covers_satisfied": 4,
      "covers_expected": 4,
      "properties": 190,
-     "elapsed_s": 0.187
+     "elapsed_s": 0.182
     }
    ]
   },
@@ -192,7 +192,7 @@
    "bounds": "all request facts arbitrary; 0..2 targets; two submissions",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 7.035,
+   "elapsed_s": 7.197,
    "harnesses": [
     {
      "harness": "k4_authz::k4_empty_plan_is_never_fresh",
@@ -202,7 +202,7 @@
      "covers_satisfied": 1,
      "covers_expected": 1,
      "properties": 957,
-     "elapsed_s": 0.63
+     "elapsed_s": 0.625
     },
     {
      "harness": "k4_authz::k4_one_target",
@@ -212,7 +212,7 @@
      "covers_satisfied": 16,
      "covers_expected": 16,
      "properties": 971,
-     "elapsed_s": 4.093
+     "elapsed_s": 4.379
     },
     {
      "harness": "k4_authz::k4_two_targets",
@@ -222,7 +222,7 @@
      "covers_satisfied": 2,
      "covers_expected": 2,
      "properties": 959,
-     "elapsed_s": 1.835
+     "elapsed_s": 1.716
     },
     {
      "harness": "k4_authz::k4_replay_adds_no_write",
@@ -246,7 +246,7 @@
    "bounds": "every sequence of 6 events from a new entry",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 0.767,
+   "elapsed_s": 0.714,
    "harnesses": [
     {
      "harness": "k5_journal::k5_base_needs_evidence_and_no_blind_resend",
@@ -256,7 +256,7 @@
      "covers_satisfied": 5,
      "covers_expected": 5,
      "properties": 161,
-     "elapsed_s": 0.767
+     "elapsed_s": 0.714
     }
    ]
   },
@@ -272,7 +272,7 @@
    "bounds": "3 nodes; 4 instantaneous edges, or 3 with one delayed edge first or last, or 2 with any delay flags",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 38.692,
+   "elapsed_s": 39.276,
    "harnesses": [
     {
      "harness": "k6_temporal::k6_acceptance_matches_reachability",
@@ -282,7 +282,7 @@
      "covers_satisfied": 2,
      "covers_expected": 2,
      "properties": 606,
-     "elapsed_s": 10.214
+     "elapsed_s": 10.325
     },
     {
      "harness": "k6_temporal::k6_delayed_edge_breaks_only_its_own_cycles",
@@ -292,7 +292,7 @@
      "covers_satisfied": 2,
      "covers_expected": 2,
      "properties": 606,
-     "elapsed_s": 14.91
+     "elapsed_s": 15.562
     },
     {
      "harness": "k6_temporal::k6_all_delay_flags",
@@ -302,7 +302,7 @@
      "covers_satisfied": 2,
      "covers_expected": 2,
      "properties": 609,
-     "elapsed_s": 11.268
+     "elapsed_s": 11.132
     },
     {
      "harness": "k6_temporal::k6_f13",
@@ -312,7 +312,7 @@
      "covers_satisfied": 1,
      "covers_expected": 1,
      "properties": 445,
-     "elapsed_s": 2.3
+     "elapsed_s": 2.257
     }
    ]
   },
@@ -329,7 +329,7 @@
    "bounds": "all F32, F64 and i64 values and literals; ordered F32 clamp bounds. The arithmetic is stated in the harness; its agreement with scalar::apply is tested, not proved",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 9.401,
+   "elapsed_s": 9.514,
    "harnesses": [
     {
      "harness": "k7_identity::k7_add_and_subtract_f32",
@@ -339,7 +339,7 @@
      "covers_satisfied": 5,
      "covers_expected": 5,
      "properties": 16,
-     "elapsed_s": 0.539
+     "elapsed_s": 0.552
     },
     {
      "harness": "k7_identity::k7_multiply_and_divide_f32",
@@ -349,7 +349,7 @@
      "covers_satisfied": 3,
      "covers_expected": 3,
      "properties": 8,
-     "elapsed_s": 0.133
+     "elapsed_s": 0.137
     },
     {
      "harness": "k7_identity::k7_f64",
@@ -359,7 +359,7 @@
      "covers_satisfied": 2,
      "covers_expected": 2,
      "properties": 12,
-     "elapsed_s": 7.488
+     "elapsed_s": 7.544
     },
     {
      "harness": "k7_identity::k7_i64",
@@ -369,7 +369,7 @@
      "covers_satisfied": 2,
      "covers_expected": 2,
      "properties": 53,
-     "elapsed_s": 0.124
+     "elapsed_s": 0.127
     },
     {
      "harness": "k7_identity::k7_nested_clamps",
@@ -379,7 +379,7 @@
      "covers_satisfied": 3,
      "covers_expected": 3,
      "properties": 16,
-     "elapsed_s": 0.21
+     "elapsed_s": 0.211
     },
     {
      "harness": "k7_identity::k7_unary_and_equal_operands",
@@ -389,7 +389,7 @@
      "covers_satisfied": 2,
      "covers_expected": 2,
      "properties": 7,
-     "elapsed_s": 0.125
+     "elapsed_s": 0.136
     },
     {
      "harness": "k7_identity::k7_floor_is_idempotent",
@@ -399,7 +399,7 @@
      "covers_satisfied": 1,
      "covers_expected": 1,
      "properties": 2,
-     "elapsed_s": 0.782
+     "elapsed_s": 0.807
     }
    ]
   },
@@ -412,7 +412,7 @@
    "bounds": "up to 3 linear steps per operator; an operator that rounds as described in the harness, which was measured on one host build; sums and differences for all F32 pairs that do not make NaN. Products are covered by an argument and a test, not by a proof",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 63.553,
+   "elapsed_s": 63.229,
    "harnesses": [
     {
      "harness": "k8_fuse::k8_same_steps_same_roundings",
@@ -422,7 +422,7 @@
      "covers_satisfied": 4,
      "covers_expected": 4,
      "properties": 28,
-     "elapsed_s": 0.25
+     "elapsed_s": 0.276
     },
     {
      "harness": "k8_fuse::k8_a_constant_minus_a_value",
@@ -432,7 +432,7 @@
      "covers_satisfied": 2,
      "covers_expected": 2,
      "properties": 6,
-     "elapsed_s": 4.454
+     "elapsed_s": 4.32
     },
     {
      "harness": "k8_fuse::k8_one_sum_in_double",
@@ -442,7 +442,7 @@
      "covers_satisfied": 1,
      "covers_expected": 1,
      "properties": 5,
-     "elapsed_s": 58.849
+     "elapsed_s": 58.633
     }
    ]
   },
@@ -457,7 +457,7 @@
    "bounds": "3 operators and all acyclic graphs on them; in the first harness a dependency that gives a reason is also requested. About the model, not about TouchDesigner",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 32.631,
+   "elapsed_s": 32.989,
    "harnesses": [
     {
      "harness": "k9_cook::k9_passes_follow_the_documented_recursion",
@@ -467,7 +467,7 @@
      "covers_satisfied": 3,
      "covers_expected": 3,
      "properties": 868,
-     "elapsed_s": 8.833
+     "elapsed_s": 9.046
     },
     {
      "harness": "k9_cook::k9_two_passes_cover_what_can_happen",
@@ -477,7 +477,7 @@
      "covers_satisfied": 2,
      "covers_expected": 2,
      "properties": 956,
-     "elapsed_s": 23.798
+     "elapsed_s": 23.943
     }
    ]
   },
@@ -491,7 +491,7 @@
    "bounds": "every combination of the facts. That the bridge computes the facts rightly is tested, not proved",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 0.211,
+   "elapsed_s": 0.208,
    "harnesses": [
     {
      "harness": "k10_own::k10_nothing_of_a_person_is_lost_without_a_yes",
@@ -511,7 +511,7 @@
      "covers_satisfied": 3,
      "covers_expected": 3,
      "properties": 17,
-     "elapsed_s": 0.062
+     "elapsed_s": 0.059
     }
    ]
   }

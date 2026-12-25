@@ -199,16 +199,16 @@ Measured on Linux x86-64 with 32 threads. `verification/results/summary.json` ha
   Values are equal when their RFC 8785 text is equal: `2` and `2.0` are one value, and so are `-0.0`
   and `0.0`. Integers beyond 2^53 keep all digits. A float that large may share its text with a
   different integer, because floats print their shortest form.
-- `plan.rs` builds the two aligned key sequences for V2, and `sync.rs` the facts for V1. Choosing the
-  fields happens there. `sync.rs` passes an unobserved live field as unchanged, so a field missing
+- `plan/build.rs` builds the two aligned key sequences for V2, and `sync/fields.rs` the facts for V1. Choosing the
+  fields happens there and in `sync/merge.rs`. `sync/fields.rs` passes an unobserved live field as unchanged, so a field missing
   from the snapshot never counts as an edit, and the theorem says nothing about its real value.
-- `client.rs` collects the facts for V3 from host replies. The theorem assumes that they are true. It
+- `client/authorize.rs` collects the facts for V3 from host replies. The theorem assumes that they are true. It
   cannot show that a host reports its handles, owners or capabilities correctly.
-- `validate.rs` and `graph.rs` extract dependencies for V4. Which dependency is delayed comes from
+- `validate.rs` and `graph/check.rs` extract dependencies for V4. Which dependency is delayed comes from
   state cells and from `delayed_params` in the adapter file. A dependency they miss, or a wrong
   delay mark, is outside the theorem.
 - `journal.rs` makes entries durable and translates replies to journal events.
-- `graph.rs` maps nodes and wires to K1 rows, with unknown catalog facts as `UNKNOWN`.
+- `graph/check.rs` maps nodes and wires to K1 rows, with unknown catalog facts as `UNKNOWN`.
 
 ## Not claimed
 

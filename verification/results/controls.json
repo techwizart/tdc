@@ -5,7 +5,7 @@
   "kani": "0.68.0",
   "verus": "0.2026.12.13.c2ee748"
  },
- "elapsed_s": 450.7,
+ "elapsed_s": 441.5,
  "regressions_on_production": 41,
  "expected": 49,
  "outcome": "pass",
@@ -22,7 +22,7 @@
    ],
    "counterexample": "verification/results/counterexamples/K1-double-writer.txt",
    "regression": "double_writer_is_rejected",
-   "elapsed_s": 32.4
+   "elapsed_s": 31.7
   },
   {
    "id": "K1-family",
@@ -35,7 +35,7 @@
    ],
    "counterexample": "verification/results/counterexamples/K1-family.txt",
    "regression": "family_mismatch_is_rejected_both_ways",
-   "elapsed_s": 13.7
+   "elapsed_s": 13.5
   },
   {
    "id": "K2-one-direction",
@@ -50,7 +50,7 @@
    ],
    "counterexample": "verification/results/counterexamples/K2-one-direction.txt",
    "regression": "decreasing_values_are_edited",
-   "elapsed_s": 55.4
+   "elapsed_s": 54.2
   },
   {
    "id": "K2-stale-old-value",
@@ -63,7 +63,7 @@
    ],
    "counterexample": "verification/results/counterexamples/K2-stale-old-value.txt",
    "regression": "stale_old_value_is_refused",
-   "elapsed_s": 5.7
+   "elapsed_s": 5.6
   },
   {
    "id": "K3-skip-conflict",
@@ -102,7 +102,7 @@
    ],
    "counterexample": "verification/results/counterexamples/K4-ignore-session.txt",
    "regression": "stale_session_is_denied",
-   "elapsed_s": 20.4
+   "elapsed_s": 20.0
   },
   {
    "id": "K4-ignore-revision",
@@ -115,7 +115,7 @@
    ],
    "counterexample": "verification/results/counterexamples/K4-ignore-revision.txt",
    "regression": "stale_revision_is_denied",
-   "elapsed_s": 20.5
+   "elapsed_s": 20.1
   },
   {
    "id": "K4-ignore-handle",
@@ -128,7 +128,7 @@
    ],
    "counterexample": "verification/results/counterexamples/K4-ignore-handle.txt",
    "regression": "substituted_handle_is_denied",
-   "elapsed_s": 20.6
+   "elapsed_s": 20.0
   },
   {
    "id": "K4-ignore-capability",
@@ -141,7 +141,7 @@
    ],
    "counterexample": "verification/results/counterexamples/K4-ignore-capability.txt",
    "regression": "missing_identity_capability_is_denied",
-   "elapsed_s": 20.5
+   "elapsed_s": 20.0
   },
   {
    "id": "K4-ignore-owner",
@@ -154,7 +154,7 @@
    ],
    "counterexample": "verification/results/counterexamples/K4-ignore-owner.txt",
    "regression": "unconfirmed_owner_is_denied",
-   "elapsed_s": 21.0
+   "elapsed_s": 20.2
   },
   {
    "id": "K4-reused-id",
@@ -167,7 +167,7 @@
    ],
    "counterexample": "verification/results/counterexamples/K4-reused-id.txt",
    "regression": "reused_id_with_other_content_is_rejected",
-   "elapsed_s": 3.4
+   "elapsed_s": 3.3
   },
   {
    "id": "K5-partial-as-complete",
@@ -180,7 +180,7 @@
    ],
    "counterexample": "verification/results/counterexamples/K5-partial-as-complete.txt",
    "regression": "partial_acknowledgement_never_confirms",
-   "elapsed_s": 4.2
+   "elapsed_s": 4.1
   },
   {
    "id": "K5-advance-on-mismatch",
@@ -194,7 +194,7 @@
    ],
    "counterexample": "verification/results/counterexamples/K5-advance-on-mismatch.txt",
    "regression": "mismatching_read_back_keeps_the_base",
-   "elapsed_s": 4.4
+   "elapsed_s": 4.3
   },
   {
    "id": "K5-resend-after-restart",
@@ -207,7 +207,7 @@
    ],
    "counterexample": "verification/results/counterexamples/K5-resend-after-restart.txt",
    "regression": "restart_after_send_does_not_allow_resend",
-   "elapsed_s": 4.2
+   "elapsed_s": 4.1
   },
   {
    "id": "K6-one-delayed-edge-is-enough",
@@ -233,7 +233,7 @@
    ],
    "counterexample": "verification/results/counterexamples/K6-self-loop.txt",
    "regression": "self_loop_is_rejected_and_delayed_self_loop_is_not",
-   "elapsed_s": 32.9
+   "elapsed_s": 32.2
   },
   {
    "id": "V1-skip-conflict",
@@ -246,7 +246,7 @@
    ],
    "counterexample": "verification/results/counterexamples/V1-skip-conflict.txt",
    "regression": "divergent_edits_conflict",
-   "elapsed_s": 2.7
+   "elapsed_s": 2.6
   },
   {
    "id": "V1-lose-live-edit",
@@ -272,7 +272,7 @@
    ],
    "counterexample": "verification/results/counterexamples/V2-one-direction.txt",
    "regression": "decreasing_values_are_edited",
-   "elapsed_s": 2.8
+   "elapsed_s": 2.7
   },
   {
    "id": "V2-write-unchanged",
@@ -285,7 +285,7 @@
    ],
    "counterexample": "verification/results/counterexamples/V2-write-unchanged.txt",
    "regression": "equal_values_are_not_edited",
-   "elapsed_s": 2.7
+   "elapsed_s": 2.6
   },
   {
    "id": "V2-stale-old-value",
@@ -311,7 +311,7 @@
    ],
    "counterexample": "verification/results/counterexamples/V3-ignore-owner.txt",
    "regression": "unconfirmed_owner_is_denied",
-   "elapsed_s": 2.7
+   "elapsed_s": 2.6
   },
   {
    "id": "V3-ignore-capability",
@@ -324,7 +324,7 @@
    ],
    "counterexample": "verification/results/counterexamples/V3-ignore-capability.txt",
    "regression": "missing_identity_capability_is_denied",
-   "elapsed_s": 2.7
+   "elapsed_s": 2.6
   },
   {
    "id": "V3-deny-everything",
@@ -337,7 +337,7 @@
    ],
    "counterexample": "verification/results/counterexamples/V3-deny-everything.txt",
    "regression": "justified_request_is_fresh",
-   "elapsed_s": 2.7
+   "elapsed_s": 2.6
   },
   {
    "id": "V4-nonstrict-rank",
@@ -350,7 +350,7 @@
    ],
    "counterexample": "verification/results/counterexamples/V4-nonstrict-rank.txt",
    "regression": "certificate_must_be_strict_on_every_edge",
-   "elapsed_s": 2.8
+   "elapsed_s": 2.7
   },
   {
    "id": "V4-skip-first-edge",
@@ -364,7 +364,7 @@
    ],
    "counterexample": "verification/results/counterexamples/V4-skip-first-edge.txt",
    "regression": "certificate_must_be_strict_on_every_edge",
-   "elapsed_s": 2.7
+   "elapsed_s": 2.6
   },
   {
    "id": "V4-reject-everything",
@@ -377,7 +377,7 @@
    ],
    "counterexample": "verification/results/counterexamples/V4-reject-everything.txt",
    "regression": "certificate_must_be_strict_on_every_edge",
-   "elapsed_s": 2.7
+   "elapsed_s": 2.6
   },
   {
    "id": "V4-drop-self-loops",
@@ -416,7 +416,7 @@
    ],
    "counterexample": "verification/results/counterexamples/K7-subtract-any-zero.txt",
    "regression": "subtracting_negative_zero_is_not_neutral",
-   "elapsed_s": 3.0
+   "elapsed_s": 2.9
   },
   {
    "id": "K7-clamp-one-side",
@@ -429,7 +429,7 @@
    ],
    "counterexample": "verification/results/counterexamples/K7-clamp-one-side.txt",
    "regression": "a_tighter_outer_clamp_is_not_covered",
-   "elapsed_s": 1.6
+   "elapsed_s": 1.7
   },
   {
    "id": "K7-integer-left-subtract",
@@ -494,7 +494,7 @@
    ],
    "counterexample": "verification/results/counterexamples/V5-ignore-dependencies.txt",
    "regression": "everything_behind_a_root_is_live",
-   "elapsed_s": 2.7
+   "elapsed_s": 2.6
   },
   {
    "id": "V5-ignore-roots",
@@ -507,7 +507,7 @@
    ],
    "counterexample": "verification/results/counterexamples/V5-ignore-roots.txt",
    "regression": "everything_behind_a_root_is_live",
-   "elapsed_s": 2.7
+   "elapsed_s": 2.6
   },
   {
    "id": "V5-sparse-numbers",
@@ -521,7 +521,7 @@
    ],
    "counterexample": "verification/results/counterexamples/V5-sparse-numbers.txt",
    "regression": "renumbering_is_dense_and_ordered",
-   "elapsed_s": 2.7
+   "elapsed_s": 2.6
   },
   {
    "id": "V6-forget-who-stays",
@@ -534,7 +534,7 @@
    ],
    "counterexample": "verification/results/counterexamples/V6-forget-who-stays.txt",
    "regression": "whoever_must_stay_represents_the_group",
-   "elapsed_s": 2.7
+   "elapsed_s": 2.6
   },
   {
    "id": "V6-share-without-key",
@@ -547,7 +547,7 @@
    ],
    "counterexample": "verification/results/counterexamples/V6-share-without-key.txt",
    "regression": "values_without_a_key_are_not_shared",
-   "elapsed_s": 2.7
+   "elapsed_s": 2.6
   },
   {
    "id": "V6-any-edit",
@@ -560,7 +560,7 @@
    ],
    "counterexample": "verification/results/counterexamples/V6-any-edit.txt",
    "regression": "a_restored_shared_field_is_not_ambiguous",
-   "elapsed_s": 2.7
+   "elapsed_s": 2.6
   },
   {
    "id": "K9-cook-without-request",
@@ -573,7 +573,7 @@
    ],
    "counterexample": "verification/results/counterexamples/K9-cook-without-request.txt",
    "regression": "nothing_cooks_without_a_request",
-   "elapsed_s": 40.8
+   "elapsed_s": 39.9
   },
   {
    "id": "K9-forget-open-cooks",
@@ -586,7 +586,7 @@
    ],
    "counterexample": "verification/results/counterexamples/K9-forget-open-cooks.txt",
    "regression": "an_open_cook_leaves_an_open_reason",
-   "elapsed_s": 65.8
+   "elapsed_s": 64.9
   },
   {
    "id": "V7-certain-instead-of-open",
@@ -599,7 +599,7 @@
    ],
    "counterexample": "verification/results/counterexamples/V7-certain-instead-of-open.txt",
    "regression": "open_facts_never_become_certain",
-   "elapsed_s": 2.8
+   "elapsed_s": 2.7
   },
   {
    "id": "V7-lose-pending-reason",
@@ -612,7 +612,7 @@
    ],
    "counterexample": "verification/results/counterexamples/V7-lose-pending-reason.txt",
    "regression": "a_pending_reason_is_kept",
-   "elapsed_s": 2.9
+   "elapsed_s": 2.8
   },
   {
    "id": "V7-demand-stops-early",
@@ -638,7 +638,7 @@
    ],
    "counterexample": "verification/results/counterexamples/K10-remove-without-asking.txt",
    "regression": "a_moved_control_is_not_removed_silently",
-   "elapsed_s": 2.2
+   "elapsed_s": 2.1
   },
   {
    "id": "K10-remove-a-used-gift",

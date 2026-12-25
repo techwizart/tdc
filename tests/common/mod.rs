@@ -2,10 +2,12 @@
 pub mod rig;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::OnceLock;
 use tdl::diag::{Diagnostic, Res};
 use tdl::expand::Budget;
 use tdl::ir::Program;
+use tdl::scalar::Lit;
 use tdl::schema::Target;
 use tdl::syntax::Name;
 use tdl::types::Gid;
@@ -26,6 +28,49 @@ pub fn target() -> &'static Target {
 
 pub fn read(p: &str) -> String {
     std::fs::read_to_string(root().join(p)).unwrap_or_else(|e| panic!("{p}: {e}"))
+}
+
+/// Every file below `crates` with its text, however the code is split into modules. Compare the names as paths and
+/// never as text, because the separator depends on the system.
+pub fn sources() -> Vec<(PathBuf, String)> {
+    let crates = root().join("crates");
+    let (mut out, mut dirs) = (vec![], vec![crates.clone()]);
+    while let Some(d) = dirs.pop() {
+        for p in std::fs::read_dir(d).unwrap().map(|e| e.unwrap().path()) {
+            if p.is_dir() {
+                dirs.push(p);
+            } else {
+                out.push((p.strip_prefix(&crates).unwrap().to_path_buf(), std::fs::read_to_string(&p).unwrap()));
+            }
+        }
+    }
+    out
+}
+
+/// The real program, for tests that run it as a user does.
+#[expect(clippy::disallowed_methods, reason = "the tests start the program itself")]
+pub fn tdl_command() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_tdl"))
+}
+
+/// Everything except `.tdl`, which holds the state of whoever works there.
+pub fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for f in std::fs::read_dir(from).unwrap().map(Result::unwrap) {
+        let at = to.join(f.file_name());
+        if f.file_name() == ".tdl" {
+        } else if f.file_type().unwrap().is_dir() {
+            copy_dir(&f.path(), &at);
+        } else {
+            std::fs::copy(f.path(), at).unwrap();
+        }
+    }
+}
+
+/// Exit code and output of the real program, with the schemas of the directory or the built-in ones.
+pub fn run_tdl(dir: &Path, args: &[&str]) -> (i32, String) {
+    let o = tdl_command().current_dir(dir).env_remove("TDL_SCHEMAS").args(args).output().unwrap();
+    (o.status.code().unwrap(), String::from_utf8(o.stdout).unwrap())
 }
 
 pub fn compile_with(text: &str, libs: &BTreeMap<String, String>, patch: &str) -> Res<(Program, Vec<Diagnostic>)> {
@@ -75,8 +120,33 @@ pub fn native_with(text: &str, level: tdl::lower::Level, rules: &[&str], assets:
         .native(&policy, ROOT)
 }
 
+/// Without libraries and assets, at one level of optimization or another.
+pub fn native_at(text: &str, level: tdl::lower::Level, o: &tdl::optimizer::Options) -> Res<tdl::compiler::Native> {
+    let (libs, assets) = (BTreeMap::new(), BTreeMap::new());
+    let policy = tdl::lower::Policy { level, rules: vec![], assets: &assets };
+    let budget = Budget::default();
+    tdl::compiler::Job { file: "test.tdl", text, sources: &libs, patch: "main", target: target(), budget, strict: false }
+        .native_with(&policy, ROOT, o)
+}
+
 pub fn graph(text: &str) -> tdl::graph::Graph {
     ok(native_with(text, tdl::lower::Level::Native, &[], BTreeMap::new())).graph
+}
+
+#[track_caller]
+pub fn named<'a>(g: &'a tdl::graph::Graph, name: &str) -> &'a tdl::graph::Node {
+    g.nodes
+        .iter()
+        .find(|n| n.name == name)
+        .unwrap_or_else(|| panic!("no {name} in {:?}", g.nodes.iter().map(|n| &n.name).collect::<Vec<_>>()))
+}
+
+pub fn report(n: &tdl::compiler::Native) -> &tdl::optimizer::Report {
+    n.logical.optimization.as_ref().expect("O1 has a report")
+}
+
+pub fn inputs(kv: &[(&str, f32)]) -> BTreeMap<String, Lit> {
+    kv.iter().map(|(k, v)| (k.to_string(), Lit::F32(*v))).collect()
 }
 
 /// Author, base and host of one synchronized project. The host is a model.
@@ -158,26 +228,13 @@ impl World {
 
 /// A copy of the libraries, examples and schemas with neutral settings. The `tdl.toml` at the repository root belongs to
 /// the user: it may name another host or catalog.
-#[allow(dead_code)]
-pub fn workspace() -> &'static std::path::Path {
-    fn copy(from: &std::path::Path, to: &std::path::Path) {
-        std::fs::create_dir_all(to).unwrap();
-        for f in std::fs::read_dir(from).unwrap().map(Result::unwrap) {
-            let at = to.join(f.file_name());
-            if f.file_name() == ".tdl" {
-            } else if f.file_type().unwrap().is_dir() {
-                copy(&f.path(), &at);
-            } else {
-                std::fs::copy(f.path(), at).unwrap();
-            }
-        }
-    }
-    static DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+pub fn workspace() -> &'static Path {
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
-        let d = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(concat!("workspace-", env!("CARGO_CRATE_NAME")));
+        let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join(concat!("workspace-", env!("CARGO_CRATE_NAME")));
         let _ = std::fs::remove_dir_all(&d);
         for k in ["stdlib", "examples", "schemas", "tests/suites"] {
-            copy(&root().join(k), &d.join(k));
+            copy_dir(&root().join(k), &d.join(k));
         }
         let settings = "[project]\nid = \"5d9b7a0e-7f0e-4b58-8a77-0c7f3b3f2a01\"\nmain = \"examples/stage.tdl\"\nmodules = [\"stdlib\", \"examples\"]\n\n[target.stage]\nroot = \"/project1/tdl_sandbox\"\n";
         std::fs::write(d.join("tdl.toml"), settings).unwrap();

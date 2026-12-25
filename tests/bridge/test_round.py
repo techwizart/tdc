@@ -3,7 +3,7 @@ import json
 import os
 import unittest
 
-from rig import SANDBOX, Rig, td
+from rig import SANDBOX, Rig, approving, td
 
 DECK = """  (let [clock (td/constantCHOP :id "clock" :const0value 0.5)
         base (td/nullCOMP :id "base")
@@ -25,7 +25,7 @@ class RoundTrip(Rig):
     def yes(self, *more):
         """Sends with every approval that the plan asks for."""
         p = self.plan(*more)
-        return self.sync(*[x for a in p["approvals_missing"] for x in ("--approve", a)], *more)
+        return self.sync(*approving(p["approvals_missing"]), *more)
 
     def handles(self):
         found, stack = {}, list(self.inside())
@@ -45,25 +45,8 @@ class RoundTrip(Rig):
         v = self.ok("import", live, "--out", out, "--replace", *more)
         with open(v["source"], encoding="utf-8") as f:
             text = f.read()
-        with open(os.path.join(self.dir, "src", "main.tdl"), "w", encoding="utf-8") as f:
-            f.write(text)
+        self.write_file("src/main.tdl", text)
         return text, v["report"]
-
-    def lose_reply(self, after=None):
-        """The write happens, the answer never arrives."""
-        service = self.runtime.listener._server.service
-        real, calls = service.calls["tdl_apply"], []
-
-        def lost(a):
-            v = real(a)
-            calls.append(v)
-            if after:
-                after()
-            raise ConnectionError("the network went away")
-
-        service.calls["tdl_apply"] = lost
-        self.addCleanup(service.calls.__setitem__, "tdl_apply", real)
-        return calls, lambda: service.calls.__setitem__("tdl_apply", real)
 
     def test_the_imported_program_is_the_same_network(self):
         self.deck()

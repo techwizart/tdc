@@ -1,4 +1,5 @@
 """Settings of the bridge: custom parameters of its component, with defaults for every one that is missing."""
+import dataclasses
 import ipaddress
 import os
 import re
@@ -97,16 +98,23 @@ def read(comp, limits=None):
     return Settings(values, limits)
 
 
+@dataclasses.dataclass(frozen=True)
 class Scope:
     """One project in one component. Named by the client; the component is created when it does not exist."""
 
-    def __init__(self, project, root):
-        parts = root.split("/")
-        if not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", project):
+    project: str
+    root: str
+
+    def __post_init__(self):
+        parts = self.root.split("/")
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", self.project):
             raise SettingsError("malformed project id")
         if len(parts) < 3 or parts[0] or not all(valid_name(p) for p in parts[1:]) or parts[1] in ("sys", "ui", "local", "perform"):
-            raise SettingsError("%r is not a component inside a project, such as /project1/tdl_sandbox" % root)
-        self.project, self.root, self.tag = project, root, "tdl:" + project
+            raise SettingsError("%r is not a component inside a project, such as /project1/tdl_sandbox" % self.root)
+
+    @property
+    def tag(self):
+        return "tdl:" + self.project
 
 
 def state_dir():

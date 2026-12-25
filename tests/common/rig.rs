@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 use tdl::client::{Approval, Change, Client, Profile, Receipt, Store, apply, plan_change};
 use tdl::graph::Graph;
-use tdl::mcp::Mcp;
+use tdl::mcp::{Lost, Mcp, Transport};
 use tdl::mock::{Fault, Host, Local};
 use tdl::snapshot::Snapshot;
 
@@ -17,11 +17,25 @@ pub fn shared() -> Rc<Target> {
     T.with(Rc::clone)
 }
 
+/// Forwards to the simulated host and keeps every tool call as it was sent.
+struct Recorder(Local, Rc<RefCell<Vec<Value>>>);
+
+impl Transport for Recorder {
+    fn exchange(&mut self, m: &Value, wants: Option<u64>) -> Result<Vec<Value>, Lost> {
+        if m["method"] == "tools/call" {
+            self.1.borrow_mut().push(m["params"].clone());
+        }
+        self.0.exchange(m, wants)
+    }
+}
+
 pub struct Rig {
     pub dir: tempfile::TempDir,
     pub host: Rc<RefCell<Host>>,
     pub store: Option<Store>,
     pub requests: usize,
+    /// Name and arguments of every tool call that a client of this rig sent.
+    pub calls: Rc<RefCell<Vec<Value>>>,
 }
 
 impl Rig {
@@ -29,7 +43,7 @@ impl Rig {
         let dir = tempfile::tempdir().unwrap();
         let host = Rc::new(RefCell::new(Host::new(ROOT, PROJECT, "2025.33550", shared())));
         let store = Some(Store::open(&dir.path().join("session")).unwrap());
-        Rig { dir, host, store, requests: 0 }
+        Rig { dir, host, store, requests: 0, calls: Default::default() }
     }
 
     /// A rig whose host already holds the stage example with gain 2.
@@ -45,7 +59,11 @@ impl Rig {
     }
 
     pub fn connect(&self, profile: &str) -> Res<Client> {
-        Client::connect(Mcp::connect(Box::new(Local(self.host.clone())))?, Profile::named(profile)?)
+        self.connect_as(Profile::named(profile)?)
+    }
+
+    pub fn connect_as(&self, profile: Profile) -> Res<Client> {
+        Client::connect(Mcp::connect(Box::new(Recorder(Local(self.host.clone()), self.calls.clone())))?, profile)
     }
 
     pub fn live(&self) -> Snapshot {

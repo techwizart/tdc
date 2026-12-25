@@ -3,6 +3,7 @@ use crate::project::Project;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::time::Duration;
+use tdc_backend::snapshot::Snapshot;
 use tdc_compiler::compiler::Native;
 use tdc_ir::graph::Graph;
 use tdc_sync::client::Client;
@@ -81,26 +82,38 @@ pub fn verify(p: &Project, n: &Native, only: &[String], same: bool) -> Res<Value
     // What the compiler added, such as the connectors of components, only repeats a value.
     let own = |name: &String| !live.object(name).and_then(|o| o.logical_id.as_ref()).is_some_and(|i| n.graph.generated.contains(i));
     let numbers: Vec<String> = names.iter().filter(|n| family(n) == Some("CHOP") && own(n)).cloned().collect();
-    let images = |look: &mut Look| -> Res<BTreeMap<String, Value>> {
-        Ok(look.at(&ends, true)?.into_iter().map(|v| (v["name"].as_str().unwrap_or_default().to_string(), v)).collect())
-    };
+    let images =
+        |look: &mut Look| -> Res<BTreeMap<String, Value>> { Ok(look.at(&ends, true)?.into_iter().map(|v| (name(&v), v)).collect()) };
     let first = look.at(&names, false)?;
     let before = images(&mut look)?;
     std::thread::sleep(PAUSE);
     let second = look.at(&numbers, false)?;
     let after = images(&mut look)?;
 
-    // Operators in components of the program that the program did not make. They cook and render like the others.
+    let (errors, warnings, small) = problems(&first, &i.root, &n.graph);
+    let outputs: Vec<Value> = ends.iter().map(|k| image(k, &before[k], &after[k])).collect();
+    Ok(
+        json!({"ok": same && errors.is_empty() && warnings.is_empty() && small.is_empty(), "operators": names.len(), "network_is_the_program": same, "not_in_the_program": others(p, &live),
+        "errors": errors, "warnings": warnings, "small_images": small, "outputs": outputs, "signals": signals(&first, &second)}),
+    )
+}
+
+fn name(v: &Value) -> String {
+    v["name"].as_str().unwrap_or_default().to_string()
+}
+
+/// Operators in components of the program that the program did not make. They cook and render like the others.
+fn others(p: &Project, live: &Snapshot) -> Vec<Value> {
+    let home = |n: &str| n.rsplit_once('/').map_or(String::new(), |x| x.0.to_string());
     let docked = |n: &str| {
-        let home = n.rsplit_once('/').map_or("", |x| x.0);
         live.objects.iter().any(|o| {
-            let here = o.name.rsplit_once('/').map_or("", |x| x.0) == home;
-            here && o.logical_id.is_some()
+            home(&o.name) == home(n)
+                && o.logical_id.is_some()
                 && o.opaque["docked"].as_array().is_some_and(|d| d.iter().any(|d| n.rsplit('/').next() == d.as_str()))
         })
     };
     let foreign = live.objects.iter().filter(|o| o.logical_id.is_none() && o.name.contains('/') && !docked(&o.name));
-    let others: Vec<Value> = foreign
+    foreign
         .map(|o| {
             let from = match o.opaque["factory"].as_str() {
                 Some("untouched") => "TouchDesigner",
@@ -115,47 +128,49 @@ pub fn verify(p: &Project, n: &Native, only: &[String], same: bool) -> Res<Value
             }
             row
         })
-        .collect();
-    let name = |v: &Value| v["name"].as_str().unwrap_or_default().to_string();
-    let (mut errors, mut warnings, mut small) = (vec![], vec![], vec![]);
-    for v in &first {
-        for (key, list) in [("errors", &mut errors), ("warnings", &mut warnings)] {
-            let text = v[key].as_str().unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
-            if !text.is_empty() {
-                let mut row = json!({"name": name(v), "text": text});
-                let more = compiler(v["compile"].as_str().unwrap_or_default(), &i.root, &n.graph);
-                if !more.is_empty() {
-                    row["compiler"] = json!(more);
-                }
-                list.push(row);
+        .collect()
+}
+
+/// Errors, warnings, and images that have only a fallback size.
+fn problems(looks: &[Value], root: &str, g: &Graph) -> (Vec<Value>, Vec<Value>, Vec<Value>) {
+    let messages = |key: &str| -> Vec<Value> {
+        let one = |v: &Value| {
+            let text = v[key].as_str()?.split_whitespace().collect::<Vec<_>>().join(" ");
+            if text.is_empty() {
+                return None;
             }
-        }
-        if FALLBACK.iter().any(|s| v["size"] == json!(s)) {
-            small.push(json!({"name": name(v), "size": v["size"]}));
-        }
+            let mut row = json!({"name": name(v), "text": text});
+            let more = compiler(v["compile"].as_str().unwrap_or_default(), root, g);
+            if !more.is_empty() {
+                row["compiler"] = json!(more);
+            }
+            Some(row)
+        };
+        looks.iter().filter_map(one).collect()
+    };
+    let small = looks.iter().filter(|v| FALLBACK.iter().any(|s| v["size"] == json!(s)));
+    let small = small.map(|v| json!({"name": name(v), "size": v["size"]})).collect();
+    (messages("errors"), messages("warnings"), small)
+}
+
+/// An output of the program at two moments.
+fn image(name: &str, before: &Value, after: &Value) -> Value {
+    let mut row = json!({"name": name, "size": after["size"]});
+    match (before["preview_jpeg_base64"].as_str(), after["preview_jpeg_base64"].as_str()) {
+        (Some(x), Some(y)) => row["moves"] = json!(x != y),
+        _ => row["not_compared"] = after["preview_unsupported"].clone(),
     }
+    row
+}
+
+/// Which signals have other values at the second moment.
+fn signals(first: &[Value], second: &[Value]) -> Value {
     let old: BTreeMap<String, Vec<Vec<String>>> = first.iter().map(|v| (name(v), values(v))).collect();
     let (moves, still): (Vec<&Value>, Vec<&Value>) = second.iter().partition(|v| old.get(&name(v)) != Some(&values(v)));
     let zero = |c: &Vec<Vec<String>>| !c.is_empty() && c.iter().flatten().all(|x| x.parse::<f64>() == Ok(0.0));
     let silent: Vec<String> = still.iter().filter(|v| zero(&values(v))).map(|v| name(v)).collect();
     let still: Vec<String> = still.iter().map(|v| name(v)).filter(|n| !silent.contains(n)).collect();
-    let outputs: Vec<Value> = ends
-        .iter()
-        .map(|k| {
-            let (a, b) = (&before[k], &after[k]);
-            let mut row = json!({"name": k, "size": b["size"]});
-            match (a["preview_jpeg_base64"].as_str(), b["preview_jpeg_base64"].as_str()) {
-                (Some(x), Some(y)) => row["moves"] = json!(x != y),
-                _ => row["not_compared"] = b["preview_unsupported"].clone(),
-            }
-            row
-        })
-        .collect();
-    Ok(
-        json!({"ok": same && errors.is_empty() && warnings.is_empty() && small.is_empty(), "operators": names.len(), "network_is_the_program": same, "not_in_the_program": others,
-        "errors": errors, "warnings": warnings, "small_images": small, "outputs": outputs,
-        "signals": {"move": moves.iter().map(|v| name(v)).collect::<Vec<_>>(), "stand_still": still, "only_zero": silent}}),
-    )
+    json!({"move": moves.iter().map(|v| name(v)).collect::<Vec<_>>(), "stand_still": still, "only_zero": silent})
 }
 
 /// Operators and wires of every network, busiest first.
