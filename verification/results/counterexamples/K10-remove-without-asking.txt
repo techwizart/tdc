@@ -7,7 +7,7 @@ assertion failed: what != Fate::Remove && what != Fate::Reset
 /// Check for `assertion`: "assertion failed: what != Fate::Remove && what != Fate::Reset"
 
 #[test]
-fn kani_concrete_playback_k10_nothing_of_a_person_is_lost_without_a_yes_3470261183382194725() {
+fn kani_concrete_playback_k10_nothing_of_a_person_is_lost_without_a_yes_15811911264001096503() {
     let concrete_vals: Vec<Vec<u8>> = vec![
         // 0
         vec![0],
@@ -15,12 +15,14 @@ fn kani_concrete_playback_k10_nothing_of_a_person_is_lost_without_a_yes_34702611
         vec![1],
         // 0
         vec![0],
-        // 1
-        vec![1],
+        // 0
+        vec![0],
         // 0
         vec![0],
         // 1
         vec![1],
+        // 0
+        vec![0],
         // 0
         vec![0],
     ];

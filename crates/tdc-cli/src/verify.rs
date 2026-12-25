@@ -104,6 +104,7 @@ pub fn verify(p: &Project, n: &Native, only: &[String], same: bool) -> Res<Value
         .map(|o| {
             let from = match o.opaque["factory"].as_str() {
                 Some("untouched") => "TouchDesigner",
+                Some("unknown") => "TouchDesigner, or made by hand in its place",
                 Some(_) => "TouchDesigner, changed by hand",
                 None => "made by hand",
             };

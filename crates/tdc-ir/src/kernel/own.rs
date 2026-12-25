@@ -27,6 +27,8 @@ pub struct Facts {
     pub moved: bool,
     /// Something that the program does not own reads it by name.
     pub used: bool,
+    /// A channel drives it by an export. Only the exporting operator can give that back.
+    pub exported: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +62,7 @@ pub fn fate(f: Facts) -> (Fate, bool) {
         Origin::Person | Origin::Adopted if !f.fits => (Fate::Refuse, false),
         Origin::Person => (Fate::Adopt, true),
         Origin::Program if !f.wanted => (Fate::Remove, f.moved || f.used),
+        _ if f.exported && (lost || !f.fits) => (Fate::Refuse, false),
         Origin::Program if !f.fits => (Fate::Remake, lost || f.used),
         Origin::Program | Origin::Adopted if lost => (Fate::Reset, true),
         Origin::Program | Origin::Adopted => (Fate::Keep, false),

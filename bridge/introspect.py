@@ -135,7 +135,10 @@ def fate(f):
             return "adopt", True
     elif not f["wanted"]:
         return "remove", bool(f["moved"] or f["used"])
-    elif not f["fits"]:
+    # Only the operator that exports can give an export back, so nothing may take it away here.
+    if f.get("exported") and (lost or not f["fits"]):
+        return "refuse", False
+    if not f["fits"]:
         return "remake", bool(lost or f["used"])
     return ("reset", True) if lost else ("keep", False)
 
@@ -143,6 +146,12 @@ def fate(f):
 def approval(what, component, name):
     """Text that a person approves for the parameter `name` of the component with this logical id."""
     return "%s:%s#%s" % ({"adopt": "adopt", "remove": "delete"}.get(what, "reset"), component, name)
+
+
+def limits(k):
+    """Lowest and highest number of a control as TouchDesigner gets them, and whether each one holds or is only the end of the slider."""
+    d = k["default"] if isinstance(k["default"], list) else []
+    return k.get("min", min(0.0, *d) if d else 0.0), k.get("max", max(1.0, *d) if d else 1.0), k.get("clamp", "min" in k), k.get("clamp", "max" in k)
 
 
 def gift(g):
@@ -484,9 +493,26 @@ class Host:
         ])  # fmt: skip
 
     def _factory(self, o):
-        """What is left in a component of the program of the operators that TouchDesigner put there: {name: whether nobody changed it}."""
-        made = (self.record(o) or {}).get("made") or {}
-        return {c.name: made[c.name] == self._state(c) for c in o.children if c.name in made and self.record(c) is None}
+        """What is left in a component of the program of the operators that TouchDesigner put there: {name: `untouched`, `changed` or `unknown`}.
+        An operator that a person made in the place of one is theirs and is left out, also if it is equal. Numbers of operators hold for one
+        session, so after the project was opened again nobody can tell them apart."""
+        r, out = self.record(o) or {}, {}
+        made, who = r.get("made") or {}, r.get("who") or {}
+        for c in o.children:
+            if c.name not in made or self.record(c) is not None:
+                continue
+            handle, inside = who.get(c.name) or ("", "")
+            known = handle.startswith(self.session + ":")
+            if known and handle != self.handle(c):
+                continue
+            same = made[c.name] == self._state(c) and (not known or inside == self._who(c))
+            out[c.name] = "changed" if not same else "untouched" if known else "unknown"
+        return out
+
+    def _who(self, o):
+        """Digest of which operators are inside, at every depth."""
+        tree = lambda x: [[self.handle(c), tree(c)] for c in sorted(self._everything(x), key=lambda c: c.name)]  # noqa: E731
+        return canon.digest(tree(o))
 
     def notes_of_people(self, scope, name):
         """Annotations that a person put into a component. They are not part of the network that plans describe."""
@@ -572,7 +598,7 @@ class Host:
         if logical is None and up.path != root.path:
             here = self._factory(up).get(o.name)
             if here is not None:
-                x["factory"] = "untouched" if here else "changed"
+                x["factory"] = here
         if x:
             v["opaque"] = x
         return v
@@ -1143,6 +1169,7 @@ class Host:
             more = {"tox": self._origin(o, file, kind, self._start(o), [p.name for p in o.customPars])}
         if o.isCOMP and logical.endswith(INSIDE) and o.children:
             more["made"] = {c.name: self._state(c) for c in o.children}
+            more["who"] = {c.name: [self.handle(c), self._who(c)] for c in o.children}
         self._mark(o, scope, dict(more, id=logical))
         if empty:
             self._assign(o, INITIAL, True)
@@ -1161,12 +1188,12 @@ class Host:
     def _empty(self, o):
         """Removes what TouchDesigner put into a component of the program. The plan was checked before; this looks again."""
         found = self._factory(o)
-        bad = sorted(n for n, same in found.items() if not same)
+        bad = sorted(n for n, how in found.items() if how != "untouched")
         if bad:
-            raise HostError("%s was changed by hand and is not removed" % bad[0])
+            raise HostError("%s may be the work of a person and is not removed" % bad[0])
         self._clear(o, [c for c in o.children if c.name in found])
         r = self.record(o)
-        r.update(made={}, kids=self._inside(o))
+        r.update(made={}, who={}, kids=self._inside(o))
         o.store(KEY, r)
         self._assign(o, INITIAL, True)
 
@@ -1229,8 +1256,8 @@ class Host:
             return True
         v, number = p.val, (p.isNumber or p.isFloat or p.isInt) and not p.isToggle and not p.isMenu
         if kind in ("float", "int") or isinstance(k.get("default"), list):
-            low, high = k.get("clamp", "min" in k) and k.get("min"), k.get("clamp", "max" in k) and k.get("max")
-            inside = (low in (False, None) or v >= low - 1e-6 * max(1.0, abs(low))) and (high in (False, None) or v <= high + 1e-6 * max(1.0, abs(high))) if number else False
+            low, high, above, below = limits(k)
+            inside = number and (not above or v >= low - 1e-6 * max(1.0, abs(low))) and (not below or v <= high + 1e-6 * max(1.0, abs(high)))
             return number and inside and (kind != "int" or float(v).is_integer())
         if kind == "toggle":
             return bool(p.isToggle)
@@ -1253,7 +1280,8 @@ class Host:
             f = {"exists": p is not None, "origin": "program" if mine else "adopted" if n in old else "person", "wanted": k is not None}
             f["fits"] = p is not None and k is not None and reads(p.style) == reads(style(k)) and sorted(self._group(o, p)) == sorted(parts(k))
             f["survives"] = p is not None and k is not None and bool(self._survives(p, k, i))
-            f["moved"] = p is not None and p.style != "Header" and not (p.isPulse or p.isMomentary) and not self.rests(p)
+            f["moved"] = p is not None and self._holds_value(p) and not self.rests(p)
+            f["exported"] = p is not None and p.mode == self.modes().EXPORT
             f["used"] = self._users(users, n)
             out[n] = f
         # A control with several numbers is one thing: some of its parts alone cannot be taken over.
@@ -1271,13 +1299,19 @@ class Host:
         o = root if name == ROOT else root and root.op(name)
         return {} if o is None else self._facts(o, name, controls(text) if text is not None else [], users)
 
+    @staticmethod
+    def _refusal(where, n, f):
+        if f["exported"] and f["origin"] == "program":
+            return "%s.%s is driven by a channel export, which would be lost because the parameter has to be made again; switch the export off first" % (where, n)
+        return "%s has a parameter %s already, which was made by hand and has another kind" % (where, n)
+
     def control_needs(self, scope, name, logical, text, users):
         """(reason why the list is impossible or None, approvals that it needs)."""
         needs = []
         for n, f in self.ownership(scope, name, text, users).items():
             what, asks = fate(f)
             if what == "refuse":
-                return "%s has a parameter %s already, which was made by hand and has another kind" % (scope.root if name == ROOT else name, n), []
+                return self._refusal(scope.root if name == ROOT else name, n, f), []
             if asks:
                 needs.append(approval(what, logical, n))
         return None, needs
@@ -1305,10 +1339,11 @@ class Host:
         What needs a yes was approved before; see `control_needs`."""
         known = self.record(o).get("controls") or {}
         rows = controls(text) if text is not None else []
-        fates = {n: fate(f)[0] for n, f in self._facts(o, name, rows, {}).items()}
+        facts = self._facts(o, name, rows, {})
+        fates = {n: fate(f)[0] for n, f in facts.items()}
         bad = [n for n, x in fates.items() if x == "refuse"]
         if bad:
-            raise HostError("%s has a parameter %s already, which was made by hand and has another kind" % (o.path, bad[0]))
+            raise HostError(self._refusal(o.path, bad[0], facts[bad[0]]))
         want = {n: style(k) for k in rows for n in parts(k)}
         have = lambda: {p.name: p for p in o.customPars}  # noqa: E731
         mode, saved, adopted = self.modes(), {}, dict(known.get("adopted") or {})
@@ -1317,7 +1352,7 @@ class Host:
                 adopted[n] = self._look(p)
             elif fates[n] == "release":
                 self._give_back(o, p, adopted.pop(n, None) or self._look(p))
-            elif fates[n] == "remake" and p.mode != mode.EXPORT and not self.rests(p):
+            elif fates[n] == "remake" and not self.rests(p):
                 saved[n] = (p.mode, p.val, p.expr, p.bindExpr)
         for n in [n for n, x in fates.items() if x in ("remove", "remake")]:
             p = have().get(n)
@@ -1398,9 +1433,9 @@ class Host:
             p.menuNames = p.menuLabels = k["choices"]
             rests = rests or k["kind"] == "choice" and p.val not in k["choices"]
         if k["kind"] in ("float", "int") or isinstance(k["default"], list):
-            p.min = p.normMin = k.get("min", min(0.0, *k["default"]) if isinstance(k["default"], list) else 0.0)
-            p.max = p.normMax = k.get("max", max(1.0, *k["default"]) if isinstance(k["default"], list) else 1.0)
-            p.clampMin, p.clampMax = k.get("clamp", "min" in k), k.get("clamp", "max" in k)
+            low, high, p.clampMin, p.clampMax = limits(k)
+            p.min = p.normMin = low
+            p.max = p.normMax = high
         p.default = start
         if fresh or rests:
             p.val = start
@@ -1541,7 +1576,7 @@ class Host:
         logical = (self.record(o) or {}).get("id")
         if o.isCOMP and (logical or "").endswith(INSIDE):
             known = self._factory(o)
-            left = [c.name for c in o.children if not known.get(c.name)] + self.notes_of_people(scope, name)
+            left = [c.name for c in o.children if known.get(c.name) != "untouched"] + self.notes_of_people(scope, name)
             if left:
                 raise HostError("%s still has contents: %s" % (name, ", ".join(sorted(left)[:5])))
         self.handle(o)

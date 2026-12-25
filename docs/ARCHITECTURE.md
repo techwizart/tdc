@@ -137,6 +137,8 @@ A component may read its own parameters; `validate` looks for circles parameter 
 
 When the bridge makes a component of the program, it records a digest of every operator that TouchDesigner put into it: parameters, wires, flags, text and contents.
 Snapshots then say of each whether it is untouched. Only untouched ones may go together with their component; the bridge looks again at the moment of the deletion.
+It records as well which operators they are, at every depth. One that a person made in the place of another is theirs, also if it is equal. TouchDesigner numbers
+operators anew when a project is opened, so from then on, and with records of bridges before 2.12.2, the answer is `unknown` and nothing is removed.
 
 Flags are fields of an operator like its parameters, named `@flag.render` and so on, so the merge, plans, receipts and write-back treat them alike. The program names only
 those that it wants. A snapshot lists all flags beside the operator without hashing them; only managed ones are also in `params`. So a flag that no program names never makes a

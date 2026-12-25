@@ -648,8 +648,14 @@ class TD(types.ModuleType):
 
         def copy(o, up):
             n = OP(o.OPType, o._name, up)
+            for x in o.customPages:
+                n.appendCustomPage(x.name)
             for p in o.customPars:
-                getattr(n.appendCustomPage("x"), "append" + p.style)(p.name)
+                page = next(x for x in n.customPages if x.name == p.page.name)
+                q = Par.__new__(Par)
+                q.__dict__.update(p.__dict__, owner=n, page=page, _page=page, exportOP=None, exportSource=None)
+                n._pars[p.name] = q
+                n.customPars.append(q)
             for s in vars(o.seq):
                 getattr(n.seq, s).numBlocks = getattr(o.seq, s).numBlocks
             for k, p in o._pars.items():

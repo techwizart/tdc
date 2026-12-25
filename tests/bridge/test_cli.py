@@ -4,6 +4,7 @@ import os
 import shutil
 import threading
 import time
+import types
 import unittest
 
 from rig import Rig, fake_td, install, quiet, td
@@ -1279,6 +1280,276 @@ class Components(Rig):
         self.op("box").par.Size.val = 2.0
         self.fails(3, "delete:main/box/@#Size", *self.apply_args())
         self.assertEqual(self.op("box").par.Size.val, 2.0)
+
+    # ---- channel exports
+
+    def exported(self, name):
+        """A CHOP drives the parameter by an export, as TouchDesigner shows it: the parameter only knows who does it."""
+        p = self.op("box").par[name]
+        by = td.op("/project1").op("driver") or td.op("/project1").create("constantCHOP", "driver")
+        p.mode = fake_td.ParMode.EXPORT
+        p.__dict__.update(exportOP=by, exportSource=types.SimpleNamespace(index=0))
+        return p
+
+    def untouched(self, p, writes):
+        """The parameter is the same object with the same export, and nothing was written."""
+        self.assertTrue(p.valid and self.op("box").par[p.name] is p)
+        self.assertEqual((p.mode, p.exportOP.name, self.writes()), (fake_td.ParMode.EXPORT, "driver", writes))
+
+    def test_an_export_is_never_lost_when_a_control_is_made_again(self):
+        xy, xyz, use = "pos (xy 1.0 2.0)", "pos (xyz 1.0 2.0 3.0)", "1.0"
+        changes = {
+            "contraction": (xyz, xy, "Posx"),
+            "expansion": (xy, xyz, "Posy"),
+            "four to two": ("pos (xyzw 1.0 2.0 3.0 4.0)", xy, "Posy"),
+            "a group to one number": (xyz, "posx (slider 0.5 0.0 1.0)", "Posx"),
+            "one number to a group": ("posx (slider 0.5 0.0 1.0)", xy, "Posx"),
+            "another style": ("speed (slider 0.5 0.0 8.0)", "speed (slider 1 0 8)", "Speed"),
+            "a switch": ("speed (slider 0.5 0.0 8.0)", "speed (toggle true)", "Speed"),
+        }
+        for what, (old, new, name) in changes.items():
+            with self.subTest(what=what):
+                self.panel(old, use)
+                self.approve_all()
+                self.settled()
+                p, names = self.exported(name), [x.name for x in self.op("box").customPars]
+                self.settled()
+                self.panel(new, use)
+                n = self.writes()
+                for command in ("plan", "send"):
+                    v = self.fails(3, "export", command)
+                    self.assertIn(name, json.dumps(v))
+                # An approval does not help: nobody but the CHOP can give the export back.
+                self.fails(3, "export", "send", "--approve", "reset:main/box/@#" + name)
+                self.untouched(p, n)
+                self.assertEqual([x.name for x in self.op("box").customPars], names)
+                self.panel(old, use)
+                self.settled()
+                # The person takes the export off; then the change goes through.
+                p.reset()
+                self.panel(new, use)
+                self.approve_all()
+                self.settled()
+
+    def test_an_export_stays_where_the_parameter_stays(self):
+        self.panel("pos (xyz 1.0 2.0 3.0 :min -9.0 :max 9.0) speed (slider 0.5 0.0 2.0)", "1.0")
+        self.ok("send")
+        ps = [self.exported("Posy"), self.exported("Speed")]
+        # Another range, label, page and order, and a control beside it.
+        self.panel(':page "Look" speed (slider 0.7 0.0 0.1 :clamp false :label "Pace") pos (xyz 0.0 0.0 0.0 :min 1.0 :max 2.0) more (toggle true)', "1.0")
+        self.ok("send")
+        self.settled()
+        for p in ps:
+            self.untouched(p, self.writes())
+        self.assertEqual((ps[1].label, ps[1].page.name, self.op("box").par.Posx.val), ("Pace", "Look", 0.0))
+
+    def test_removing_an_exported_parameter_needs_a_yes(self):
+        self.panel("pos (xyz 1.0 2.0 3.0) tap (hold)", "1.0")
+        self.ok("send")
+        box = self.op("box")
+        box.par.Posx.val = 5.0
+        self.exported("Posz"), self.exported("Tap")
+        self.panel("pos (xy 1.0 2.0)", "1.0")
+        self.yes("delete:main/box/@#Posz", "delete:main/box/@#Tap")
+        self.assertEqual(([p.name for p in box.customPars], box.par.Posx.val), (["Posx", "Posy"], 5.0))
+
+    def test_an_export_that_appears_after_the_plan_stops_the_request(self):
+        self.panel("pos (xyz 1.0 2.0 3.0)", "1.0")
+        self.ok("send")
+        self.panel("pos (xy 1.0 2.0)", "1.0")
+        self.plan()
+        p, n = self.exported("Posx"), self.writes()
+        self.fails(3, "export", *self.apply_args())
+        self.untouched(p, n)
+        self.assertEqual([x.name for x in self.op("box").customPars], ["Posx", "Posy", "Posz"])
+        # The write itself looks again, before it removes the first parameter.
+        host = self.runtime.host
+        text = json.dumps([{"kind": "xy", "name": "Pos", "label": "Pos", "default": [1.0, 2.0]}])
+        with self.assertRaisesRegex(Exception, "export"):
+            host._set_controls(self.op("box"), text, "box")
+        self.untouched(p, n)
+        p.reset()
+        self.ok("send")
+        self.settled()
+
+    # ---- limits
+
+    def test_a_limit_of_zero_is_a_limit(self):
+        wide, wide_int = "(slider 0.5 -9.0 9.0)", "(slider 1 -9 9)"
+        pair = "(xy 0.5 0.5 :min -9.0 :max 9.0)"
+        rows = [
+            # old control, value by hand, new control, whether the value is lost
+            (wide, -1.0, "(slider 0.5 0.0 2.0)", True),
+            (wide, 1.0, "(slider -0.5 -2.0 0.0)", True),
+            (wide, 0.0, "(slider 0.5 0.0 2.0)", False),
+            (wide, 0.0, "(slider -0.5 -2.0 0.0)", False),
+            (wide, 1.5, "(slider 0.5 0.0 2.0)", False),
+            (wide, -1.5, "(slider -0.5 -2.0 0.0)", False),
+            (wide_int, -4, "(slider 3 0 8)", True),
+            (wide_int, 4, "(slider -3 -8 0)", True),
+            (wide_int, 4, "(slider 3 0 8)", False),
+            # Limits that are not zero.
+            (wide, -3.0, "(slider -0.5 -2.0 -0.25)", True),
+            (wide, 0.0, "(slider -0.5 -2.0 -0.25)", True),
+            (wide, 0.0, "(slider 0.5 0.25 2.0)", True),
+            (wide, -1.0, "(slider -0.5 -2.0 -0.25)", False),
+            # Only the look of the slider.
+            (wide, -1.0, "(slider 0.5 0.0 2.0 :clamp false)", False),
+            (wide, 1.0, "(slider -0.5 -2.0 0.0 :clamp false)", False),
+            (pair, -1.0, "(xy 0.5 0.5 :min 0.0 :max 2.0)", True),
+            (pair, 1.0, "(xy -0.5 -0.5 :min -2.0 :max 0.0)", True),
+            (pair, -1.0, "(xy 0.5 0.5 :min 0.0)", True),
+            (pair, 1.0, "(xy 0.5 0.5 :min 0.0)", False),
+            (pair, -1.0, "(xy 0.5 0.5 :min 0.0 :max 2.0 :clamp false)", False),
+        ]
+        for old, value, new, lost in rows:
+            with self.subTest(value=value, new=new):
+                name = "Sizex" if "xy" in old else "Size"
+                self.panel("size " + old, "1.0")
+                self.approve_all()
+                p = self.op("box").par[name]
+                p.val = value
+                self.panel("size " + new, "1.0")
+                if lost:
+                    self.yes("reset:main/box/@#" + name)
+                    self.assertEqual(p.val, p.default)
+                else:
+                    self.ok("send")
+                    self.settled()
+                    self.assertEqual(p.val, value)
+                self.assertTrue(p.valid)
+
+    def test_a_value_below_a_limit_of_zero_after_the_plan_stops_the_request(self):
+        self.panel("size (slider 0.5 -9.0 9.0)", "1.0")
+        self.ok("send")
+        self.panel("size (slider 0.5 0.0 9.0)", "1.0")
+        self.plan()
+        p = self.op("box").par.Size
+        p.val, n = -1.0, self.writes()
+        self.fails(3, "reset:main/box/@#Size", *self.apply_args())
+        self.assertEqual((p.val, p.normMin, self.writes()), (-1.0, -9.0, n))
+
+    # ---- who made what is in a new component
+
+    EMPTY = '(let [spin (td/constantCHOP :id "spin")] (outputs :v spin))'
+
+    def again(self, path):
+        """Somebody deletes an operator and makes one that is equal in everything."""
+        o = self.op(path)
+        up, kind, name, flags = o.parent(), o.OPType, o.name, dict(o._flags)
+        state = self.runtime.host._state(o)
+        o.destroy()
+        new = up.create(kind, name)
+        new._flags.update(flags)
+        self.assertEqual(self.runtime.host._state(new), state)
+        return new
+
+    def test_an_equal_operator_that_a_person_made_is_theirs(self):
+        self.scene()
+        self.sync()
+        mine, n = self.again("stage/ball/torus1"), self.writes()
+        self.settled()
+        self.assertNotEqual(self.ok("verify", "look")["not_in_the_program"][0]["from"], "TouchDesigner")
+        self.source(self.EMPTY)
+        self.fails(3, "ball", "send")
+        self.assertTrue(mine.valid and self.writes() == n)
+        # With another value as well.
+        mine.par.rows.val = 7
+        self.fails(3, "ball", "send")
+        self.assertTrue(mine.valid)
+        self.scene()
+        self.settled()
+        mine.destroy()
+        self.source(self.EMPTY)
+        self.approve_all()
+        self.settled()
+
+    def test_an_equal_operator_of_a_person_stays_when_a_component_is_emptied(self):
+        self.drawn(options="")
+        self.sync()
+        mine = self.again("ball/torus1")
+        self.drawn()
+        self.assertEqual(self.plan()["approvals_missing"], [])
+        self.sync()
+        self.assertTrue(mine.valid)
+        self.settled()
+
+    def test_an_equal_operator_deeper_inside_counts_too(self):
+        make = fake_td.OP.create
+
+        def create(o, kind, name=None, initialize=True):
+            new = make(o, kind, name)
+            if kind == "containerCOMP":
+                make(make(new, "baseCOMP", "tools"), "constantCHOP", "one")
+            return new
+
+        fake_td.OP.create = create
+        try:
+            self.source('(let [deck (component :class containerCOMP (let [k (td/constantCHOP :id "k")] {:k k}))] (outputs :v (get deck :k)))')
+            self.sync()
+        finally:
+            fake_td.OP.create = make
+        self.source(self.EMPTY)
+        self.assertEqual(self.plan()["approvals_missing"], ["delete:main/deck/@", "delete:main/deck/@/k"])
+        mine = self.again("deck/tools/one")
+        self.fails(3, "which TouchDesigner made and somebody changed", "send")
+        self.assertTrue(mine.valid)
+
+    def test_an_operator_made_again_after_the_plan_stops_the_request(self):
+        self.scene()
+        self.sync()
+        self.source(self.EMPTY)
+        p = self.plan()
+        self.plan(*[x for a in p["approvals_missing"] for x in ("--approve", a)])
+        mine, n = self.again("stage/ball/torus1"), self.writes()
+        self.fails(3, "E710", *self.apply_args())
+        self.assertTrue(mine.valid and self.op("stage/ball/shape") is not None and self.writes() == n)
+
+    def test_after_opening_the_project_nobody_can_tell_who_made_it(self):
+        self.scene()
+        self.sync()
+        td.reopen()
+        self.ok("sync", "adopt", "--confirm-session", self.runtime.host.session)
+        self.settled()
+        torus, n = self.op("stage/ball/torus1"), self.writes()
+        self.source(self.EMPTY)
+        self.fails(3, "opened again", "send")
+        self.assertTrue(torus.valid and self.writes() == n)
+        # A visible change is still called one.
+        torus.par.rows.val = 7
+        self.fails(3, "somebody changed", "send")
+        # The person removes it, and the way is free.
+        torus.destroy()
+        self.approve_all()
+        self.settled()
+        self.assertEqual([o.name for o in self.inside()], ["spin"])
+
+    def test_after_opening_the_project_a_component_is_not_emptied(self):
+        self.drawn(options="")
+        self.sync()
+        td.reopen()
+        self.ok("sync", "adopt", "--confirm-session", self.runtime.host.session)
+        self.drawn()
+        self.fails(3, "opened again", "send")
+        self.op("ball/torus1").destroy()
+        self.ok("send")
+        self.settled()
+
+    def test_a_record_of_an_earlier_bridge_proves_nothing(self):
+        self.scene()
+        self.sync()
+        self.op("stage/ball").storage["tdl_bridge"].pop("who", None)
+        self.source(self.EMPTY)
+        self.fails(3, "opened again", "send")
+        self.assertIsNotNone(self.op("stage/ball/torus1"))
+
+    def test_a_restarted_bridge_still_knows_what_touchdesigner_made(self):
+        self.scene()
+        self.sync()
+        quiet(install.restart)
+        self.source(self.EMPTY)
+        self.approve_all()
+        self.settled()
 
     def test_a_copied_component_is_not_ours(self):
         self.walk()

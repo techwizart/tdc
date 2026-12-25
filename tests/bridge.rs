@@ -40,20 +40,21 @@ fn the_table_of_ownership_agrees_with_the_python_host() {
             survives: is("survives"),
             moved: is("moved"),
             used,
+            exported: is("exported"),
         };
         let (what, asks) = fate(f);
         assert_eq!((format!("{what:?}").to_lowercase().as_str(), asks), (r[1].as_str().unwrap(), r[2].as_bool().unwrap()), "{f:?}");
         seen.insert(format!("{f:?}"));
     }
-    assert_eq!(seen.len(), 3 * 64, "the table must hold every case");
+    assert_eq!(seen.len(), 3 * 128, "the table must hold every case");
 }
 
 fn every_case() -> Vec<Facts> {
     let mut v = vec![];
     for origin in [Origin::Program, Origin::Adopted, Origin::Person] {
-        for b in 0u8..64 {
+        for b in 0u8..128 {
             let x = |i: u8| b >> i & 1 == 1;
-            v.push(Facts { exists: x(0), origin, wanted: x(1), fits: x(2), survives: x(3), moved: x(4), used: x(5) });
+            v.push(Facts { exists: x(0), origin, wanted: x(1), fits: x(2), survives: x(3), moved: x(4), used: x(5), exported: x(6) });
         }
     }
     v
@@ -65,6 +66,7 @@ fn nothing_of_a_person_is_lost_without_a_yes() {
     for f in every_case() {
         let (fate, asks) = fate(f);
         let destroys = matches!(fate, Fate::Remove | Fate::Remake);
+        assert!(!f.exported || !f.wanted || !matches!(fate, Fate::Remake | Fate::Reset), "an export is lost: {f:?}");
         assert!(f.origin == Origin::Program || !destroys, "{f:?}");
         if destroys || fate == Fate::Reset {
             assert!(asks || !(f.moved && !(f.survives && fate == Fate::Remake)), "a value is lost silently: {f:?}");
