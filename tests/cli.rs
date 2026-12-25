@@ -1,10 +1,10 @@
 //! The installed binary: exit codes, output streams, files and scripted REPL sessions.
 mod common;
-use common::{read, root, workspace};
+use common::{copy_dir, read, root, tdl_command, workspace};
 use serde_json::{Value, json};
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 struct Run {
     code: i32,
@@ -20,14 +20,8 @@ impl Run {
 }
 
 fn tdl_in(dir: &Path, args: &[&str], input: &str) -> Run {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_tdl"))
-        .args(args)
-        .current_dir(dir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut c =
+        tdl_command().args(args).current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     // The process may exit without reading its input.
     let _ = c.stdin.take().unwrap().write_all(input.as_bytes());
     let o = c.wait_with_output().unwrap();
@@ -36,18 +30,6 @@ fn tdl_in(dir: &Path, args: &[&str], input: &str) -> Run {
 
 fn tdl(dir: &Path, args: &[&str]) -> Run {
     tdl_in(dir, args, "")
-}
-
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for f in std::fs::read_dir(from).unwrap().map(Result::unwrap) {
-        let at = to.join(f.file_name());
-        if f.file_type().unwrap().is_dir() {
-            copy_dir(&f.path(), &at);
-        } else {
-            std::fs::copy(f.path(), at).unwrap();
-        }
-    }
 }
 
 #[test]

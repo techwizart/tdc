@@ -25,13 +25,6 @@ fn build(text: &str) -> Graph {
     ok(native_with(text, Level::References, &[], BTreeMap::new())).graph
 }
 
-fn named<'g>(g: &'g Graph, name: &str) -> &'g tdl::graph::Node {
-    g.nodes
-        .iter()
-        .find(|n| n.name == name)
-        .unwrap_or_else(|| panic!("no {name} in {:?}", g.nodes.iter().map(|n| &n.name).collect::<Vec<_>>()))
-}
-
 #[test]
 fn a_component_holds_its_operators_and_wires_stay_inside() {
     let g = build(WALK);
@@ -274,14 +267,6 @@ const SCENE: &str = r#"(module t)
         look (td/nullTOP :id "look" :inputs [(get stage :view)])]
     (outputs :image look)))
 (define-syntax param-of (syntax-rules () ((_ x) (td-expr F32 :reads {:x x} :body (param :x :sx)))))"#;
-
-fn native_at(text: &str, level: Level, o: &tdl::optimizer::Options) -> tdl::diag::Res<tdl::compiler::Native> {
-    let (libs, assets) = (BTreeMap::new(), BTreeMap::new());
-    let policy = tdl::lower::Policy { level, rules: vec![], assets: &assets };
-    let budget = tdl::expand::Budget::default();
-    tdl::compiler::Job { file: "test.tdl", text, sources: &libs, patch: "main", target: target(), budget, strict: false }
-        .native_with(&policy, ROOT, o)
-}
 
 fn driver(g: &Graph, name: &str, param: &str) -> String {
     match &named(g, name).params[param] {

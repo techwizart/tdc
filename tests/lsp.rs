@@ -1,7 +1,8 @@
 //! The language server, driven over standard input and output as an editor does it.
+mod common;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 
 const PROGRAM: &str = r#"(module t)
 ; A bar that follows a level. It has a face.
@@ -39,10 +40,9 @@ impl Editor {
         }
         let file = dir.path().join("a b.tdl");
         std::fs::write(&file, text).unwrap();
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_tdl"))
+        let mut child = common::tdl_command()
             .arg("lsp")
-            .env("TDL_SCHEMAS", root.join("schemas"))
+            .env("TDL_SCHEMAS", common::root().join("schemas"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()

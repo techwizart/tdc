@@ -37,6 +37,11 @@ def quiet(f, *a, **k):
         return f(*a, **k)
 
 
+def approving(tokens):
+    """Arguments of `tdl` that say yes to each of these approvals."""
+    return [x for t in tokens for x in ("--approve", t)]
+
+
 class Rig(unittest.TestCase):
     example = "touchdesigner"
     environment = {}
@@ -122,17 +127,21 @@ class Rig(unittest.TestCase):
 
     # ---- everyday steps
 
+    def read_file(self, name):
+        with open(os.path.join(self.dir, name), encoding="utf-8") as f:
+            return f.read()
+
+    def write_file(self, name, text):
+        with open(os.path.join(self.dir, name), "w", encoding="utf-8") as f:
+            f.write(text)
+
     def edit_file(self, name, old, new):
-        path = os.path.join(self.dir, name)
-        with open(path, encoding="utf-8") as f:
-            text = f.read()
+        text = self.read_file(name)
         self.assertIn(old, text)
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(text.replace(old, new))
+        self.write_file(name, text.replace(old, new))
 
     def source(self, body):
-        with open(os.path.join(self.dir, "src", "main.tdl"), "w", encoding="utf-8") as f:
-            f.write("(module stage)\n(defpatch main []\n%s)\n" % body)
+        self.write_file("src/main.tdl", "(module stage)\n(defpatch main []\n%s)\n" % body)
 
     @property
     def change(self):
@@ -151,6 +160,12 @@ class Rig(unittest.TestCase):
         self.ok(*self.apply_args())
         return p["operations"]
 
+    def approve_all(self):
+        """Sends with every approval that the plan asks for. Returns the plan that asked."""
+        p = self.plan()
+        self.sync(*approving(p["approvals_missing"]))
+        return p
+
     def settled(self):
         self.assertEqual(self.plan()["operations"], [])
 
@@ -168,5 +183,38 @@ class Rig(unittest.TestCase):
         rows = self.runtime.journal._db.execute("SELECT count(*) FROM steps WHERE state='done'").fetchone()
         return rows[0]
 
+    def lose_reply(self, after=None):
+        """The write happens, the answer never arrives."""
+        service = self.runtime.listener._server.service
+        real, calls = service.calls["tdl_apply"], []
 
-__all__ = ["ADDRESS", "PROJECT", "ROOT", "TDL", "Rig", "SANDBOX", "fake_td", "free_port", "install", "manage", "quiet", "td"]
+        def lost(a):
+            v = real(a)
+            calls.append(v)
+            if after:
+                after()
+            raise ConnectionError("the network went away")
+
+        service.calls["tdl_apply"] = lost
+        self.addCleanup(service.calls.__setitem__, "tdl_apply", real)
+        return calls, lambda: service.calls.__setitem__("tdl_apply", real)
+
+    @contextlib.contextmanager
+    def bridge_without(self, capability):
+        """The bridge says hello as an earlier version did, which had no such capability."""
+        calls = self.runtime.listener._server.service.calls
+        real = calls["tdl_hello"]
+
+        def earlier(a):
+            v = real(a)
+            v["capabilities"].pop(capability)
+            return v
+
+        calls["tdl_hello"] = earlier
+        try:
+            yield
+        finally:
+            calls["tdl_hello"] = real
+
+
+__all__ = ["ADDRESS", "PROJECT", "ROOT", "TDL", "Rig", "SANDBOX", "approving", "fake_td", "free_port", "install", "manage", "quiet", "td"]

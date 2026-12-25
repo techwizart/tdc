@@ -95,16 +95,20 @@ fn ranks(edges: &[BTreeSet<usize>]) -> Vec<usize> {
     rank
 }
 
-/// Column and row for every node of a block. Signals run from left to right.
-fn cells(edges: &[BTreeSet<usize>]) -> Vec<[i64; 2]> {
-    let rank = ranks(edges);
+/// Items with the same rank, from left to right.
+fn columns(rank: &[usize]) -> Vec<Vec<usize>> {
     let mut columns: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (i, r) in rank.iter().enumerate() {
         columns.entry(*r).or_default().push(i);
     }
+    columns.into_values().collect()
+}
+
+/// Column and row for every node of a block. Signals run from left to right.
+fn cells(edges: &[BTreeSet<usize>]) -> Vec<[i64; 2]> {
     let mut out = vec![[0i64; 2]; edges.len()];
     let mut x = 0;
-    for column in columns.into_values() {
+    for column in columns(&ranks(edges)) {
         // A node wants to stand at the mean height of what it reads.
         let wish = |i: usize| {
             let v: Vec<i64> = edges[i].iter().filter(|j| **j != i).map(|j| out[*j][1]).collect();
@@ -276,62 +280,47 @@ pub fn layout(n: &Native, file: &str, text: &str) -> Option<Layout> {
     Some(out)
 }
 
-fn network(n: &Native, mut all: Vec<Block>, home: Option<&str>) -> Layout {
-    let nodes = &n.graph.nodes;
+/// For every operator the items of the network `home` that its own item needs. A component needs what its contents need.
+fn uses(nodes: &[Node], home: Option<&str>) -> Vec<BTreeSet<usize>> {
     let index: BTreeMap<&str, usize> = nodes.iter().enumerate().map(|(i, x)| (x.id.as_str(), i)).collect();
-    // A component needs what its contents need.
-    let mut uses: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    let place = |id: &str| item(home, id).and_then(|x| index.get(x)).copied();
+    let mut out = vec![BTreeSet::new(); nodes.len()];
     for x in nodes {
+        let Some(a) = place(&x.id) else { continue };
         // The project component is not in its own network.
-        for y in needs(x).into_iter().filter(|y| !is_root(y)) {
-            if let (Some(a), Some(b)) = (item(home, &x.id), item(home, y))
-                && let (Some(a), Some(b)) = (index.get(a), index.get(b))
-                && a != b
-            {
-                uses.entry(*a).or_default().insert(*b);
-            }
-        }
+        out[a].extend(needs(x).into_iter().filter(|y| !is_root(y)).filter_map(place).filter(|b| *b != a));
     }
-    let none = BTreeSet::new();
-    let uses = |i: &usize| uses.get(i).unwrap_or(&none);
-    let label = home.and_then(|h| n.graph.node(h)).map_or("", |h| h.name.as_str());
-    let mut block = vec![0; nodes.len()];
-    for (k, b) in all.iter_mut().enumerate() {
-        let inner: BTreeMap<usize, usize> = b.nodes.iter().enumerate().map(|(j, i)| (*i, j)).collect();
-        let edges: Vec<BTreeSet<usize>> = b.nodes.iter().map(|i| uses(i).iter().filter_map(|x| inner.get(x).copied()).collect()).collect();
-        b.cells = cells(&edges);
-        for i in &b.nodes {
-            block[*i] = k;
-        }
-        let far = |a: usize| b.cells.iter().map(|c| c[a]).max().unwrap_or(0);
+    out
+}
+
+impl Block {
+    /// Arranges the operators and finds the size of the block.
+    fn arrange(&mut self, uses: &[BTreeSet<usize>]) {
+        let inner: BTreeMap<usize, usize> = self.nodes.iter().enumerate().map(|(j, i)| (*i, j)).collect();
+        let edges: Vec<BTreeSet<usize>> =
+            self.nodes.iter().map(|i| uses[*i].iter().filter_map(|x| inner.get(x).copied()).collect()).collect();
+        self.cells = cells(&edges);
+        let far = |a: usize| self.cells.iter().map(|c| c[a]).max().unwrap_or(0);
         let width = (far(0) * CELL[0] + TILE[0]).max(420);
         // About 11 units per letter at the font size that the host sets.
-        let lines = (b.text.chars().count() as i64 * 11 + width - 1) / width;
-        b.header = 60 + if lines > 0 { lines * 26 + 20 } else { 0 };
-        b.size = [width + 2 * PAD, far(1) * CELL[1] + TILE[1] + 2 * PAD + b.header];
+        let lines = (self.text.chars().count() as i64 * 11 + width - 1) / width;
+        self.header = 60 + if lines > 0 { lines * 26 + 20 } else { 0 };
+        self.size = [width + 2 * PAD, far(1) * CELL[1] + TILE[1] + 2 * PAD + self.header];
     }
-    let between: Vec<BTreeSet<usize>> =
-        (0..all.len()).map(|k| all[k].nodes.iter().flat_map(uses).map(|j| block[*j]).filter(|j| *j != k).collect()).collect();
-    let rank = ranks(&between);
-    let mut columns: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    for (k, r) in rank.iter().enumerate() {
-        columns.entry(*r).or_default().push(k);
+}
+
+/// Left upper corner of every block.
+fn corners(all: &[Block], uses: &[BTreeSet<usize>]) -> Vec<[i64; 2]> {
+    let mut block = vec![0; uses.len()];
+    for (k, b) in all.iter().enumerate() {
+        b.nodes.iter().for_each(|i| block[*i] = k);
     }
+    let between = |(k, b): (usize, &Block)| b.nodes.iter().flat_map(|i| &uses[*i]).map(|j| block[*j]).filter(|j| *j != k).collect();
+    let edges: Vec<BTreeSet<usize>> = all.iter().enumerate().map(between).collect();
     let mut corner = vec![[0i64; 2]; all.len()];
     let mut x = 0;
-    for column in columns.into_values() {
-        // Many equal blocks stand side by side, at most four in a stack.
-        let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
-        for k in &column {
-            *kinds.entry(&all[*k].kind).or_default() += 1;
-        }
-        let (same, single): (Vec<usize>, Vec<usize>) =
-            column.iter().partition(|k| !all[**k].kind.is_empty() && kinds[all[**k].kind.as_str()] > 4);
-        let mut stacks: Vec<Vec<usize>> = same.chunks(4).map(<[usize]>::to_vec).collect();
-        if !single.is_empty() {
-            stacks.insert(0, single);
-        }
-        for stack in stacks {
+    for column in columns(&ranks(&edges)) {
+        for stack in stacks(all, &column) {
             let mut y = 0;
             for k in &stack {
                 corner[*k] = [x, y];
@@ -340,10 +329,32 @@ fn network(n: &Native, mut all: Vec<Block>, home: Option<&str>) -> Layout {
             x += stack.iter().map(|k| all[*k].size[0]).max().unwrap_or(0) + GAP;
         }
     }
+    corner
+}
+
+/// Many equal blocks stand side by side, at most four in a stack.
+fn stacks(all: &[Block], column: &[usize]) -> Vec<Vec<usize>> {
+    let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
+    for k in column {
+        *kinds.entry(&all[*k].kind).or_default() += 1;
+    }
+    let (same, single): (Vec<usize>, Vec<usize>) =
+        column.iter().partition(|k| !all[**k].kind.is_empty() && kinds[all[**k].kind.as_str()] > 4);
+    let mut stacks: Vec<Vec<usize>> = same.chunks(4).map(<[usize]>::to_vec).collect();
+    if !single.is_empty() {
+        stacks.insert(0, single);
+    }
+    stacks
+}
+
+fn network(n: &Native, mut all: Vec<Block>, home: Option<&str>) -> Layout {
+    let nodes = &n.graph.nodes;
+    let uses = uses(nodes, home);
+    all.iter_mut().for_each(|b| b.arrange(&uses));
+    let label = home.and_then(|h| n.graph.node(h)).map_or("", |h| h.name.as_str());
     let mut out = Layout::default();
     let mut colors: BTreeMap<String, usize> = BTreeMap::new();
-    for (k, b) in all.iter().enumerate() {
-        let [left, top] = corner[k];
+    for (b, [left, top]) in all.iter().zip(corners(&all, &uses)) {
         // Rows are counted downwards, network coordinates upwards.
         for (i, c) in b.nodes.iter().zip(&b.cells) {
             let y = top + b.header + PAD + c[1] * CELL[1] + TILE[1];

@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
-use tdl::client::{Approval, Change, Client, Profile, Store, apply, plan_change, recover};
+use tdl::client::{Approval, Change, Client, Profile, Store, apply, plan_change, recover, settle};
 use tdl::kernel::journal::Phase;
 use tdl::mcp::{Http, Lost, Mcp, Transport};
 use tdl::mock::{Fault, Host};
@@ -187,6 +187,105 @@ fn f36_occupied_root_is_not_imported_into() {
     assert_eq!(code(tdl::client::embody_calls(&p, &r.live(), "x", target())), "E731");
     let calls = ok(tdl::client::embody_calls(&p, &live, "tdl-spec/0.2", target()));
     assert_eq!(calls, vec![serde_json::from_str::<Value>(&read("tests/fixtures/create.mcp.json")).unwrap()]);
+}
+
+/// Uses every way in which the client talks to a host, with and without approval, and looks at what was really sent.
+#[test]
+fn f36_no_request_asks_for_a_destructive_import() {
+    let mut r = Rig::new();
+    let mut previews = vec![];
+    let mut preview = |r: &Rig, c: &Change| {
+        let calls = tdl::client::embody_calls(&c.plan, &r.live(), "x", target());
+        previews.extend(calls.as_ref().cloned().unwrap_or_default());
+        calls.map(|v| v.len())
+    };
+    // Create, change, a refusal by the host, settle, and take operators away without and with a yes.
+    let c = r.change(&stage(2.0));
+    assert_eq!(ok(preview(&r, &c)), 1);
+    let a = r.approval(&c);
+    assert_eq!(code(r.apply_as(&c, &Approval { mutations: false, ..copy(&a) })), "E703");
+    ok(r.apply(&c));
+    let c = r.change(&stage(3.0));
+    assert_eq!(ok(preview(&r, &c)), 1);
+    ok(r.apply(&c));
+    let c = r.change(&stage(3.5));
+    r.fault(Fault::Race { object: "scale1".into(), param: "gain".into(), value: json!(4.0) });
+    assert_eq!(code(r.apply(&c)), "E710");
+    let c = r.change(&stage(4.0));
+    ok(settle(&mut r.client(), r.store(), &c, target()));
+    let other = graph("(module t)\n(defpatch main [] (outputs :v (td/constantCHOP :id \"other\")))");
+    let live = r.live();
+    let none = BTreeSet::new();
+    let unasked = ok(plan_change(&other, r.store().base.as_ref(), &live, &Default::default(), &Default::default(), &none, target()));
+    let unasked = unasked.change.unwrap();
+    assert!(!unasked.plan.missing_approvals().is_empty());
+    assert!(r.apply(&unasked).is_err());
+    let c = r.change(&other);
+    assert_eq!(code(preview(&r, &c)), "E731");
+    ok(r.apply(&c));
+    // A lost answer with its recovery, and a new session that is adopted.
+    let c = r.change(&stage(4.0));
+    r.fault(Fault::LoseReply);
+    assert_eq!(code(r.apply(&c)), "E720");
+    assert_eq!(ok(recover(&mut r.client(), r.store(), target()))[0].phase, "confirmed");
+    r.host.borrow_mut().restart(false);
+    let live = r.live();
+    let moved = ok(r.store().base.clone().unwrap().rebind(&live));
+    ok(r.store().save_base(moved));
+    let c = r.change(&stage(5.0));
+    ok(r.apply(&c));
+    // A component that holds the work of somebody else.
+    r.reopen();
+    r.store().base = None;
+    assert_eq!(code(r.try_change(&stage(2.0))), "E731");
+    ok(ok(r.connect("embody")).snapshot(PROJECT, ROOT, target()));
+
+    // The simulated host lacks the tools of the bridge, so another one takes these calls. What it answers does not matter.
+    let mut p = ok(Profile::named("simulated"));
+    let t = &mut p.tools;
+    for tool in [&mut t.observe, &mut t.layout, &mut t.classes, &mut t.ownership, &mut t.asset, &mut t.component] {
+        *tool = Some("tdl_sim_status".into());
+    }
+    let mut bridge = ok(r.connect_as(p));
+    bridge.info.capabilities.tox = true;
+    let before = r.calls.borrow().len();
+    let _ = bridge.observe(PROJECT, ROOT, &["scale1".into()], 1, true, true);
+    let _ = bridge.classes(Some(&["nullCHOP".into()]));
+    let _ = bridge.layout(PROJECT, ROOT, json!({}), json!([]));
+    let _ = bridge.asset("a.tox", b"data");
+    let _ = bridge.component("a.tox", "0", "load:a.tox#0");
+    let controls = "(module t)\n(defpatch main []\n (component [much (slider 0.5 0.0 1.0)]\n  (let [c (td/constantCHOP :id \"c\" :const0value (td-expr F32 :body much))] (outputs :c c))))";
+    let controls = ok(native_with(controls, tdl::lower::Level::References, &[], Default::default())).graph;
+    let empty = Snapshot::empty(ROOT, PROJECT, "s", "2025.33550");
+    let c = ok(plan_change(&controls, None, &empty, &Default::default(), &Default::default(), &none, target())).change.unwrap();
+    let _ = bridge.control_approvals(PROJECT, ROOT, &c.plan);
+    assert_eq!(r.calls.borrow().len(), before + 6, "each of them was sent");
+
+    let calls = r.calls.take();
+    let names: BTreeSet<&str> = calls.iter().map(|c| c["name"].as_str().unwrap()).collect();
+    assert_eq!(names, BTreeSet::from(["read_tdxn", "tdl_sim_apply", "tdl_sim_hello", "tdl_sim_snapshot", "tdl_sim_status"]));
+    for c in &calls {
+        assert!(!c.to_string().contains("clear_first"), "{c}");
+    }
+    // The only import is a preview, which says that nothing is to be cleared.
+    let imports: Vec<_> = previews.iter().filter(|c| c["name"] == "import_network").collect();
+    assert_eq!(imports.len(), 1);
+    assert!(imports.iter().all(|c| c["arguments"]["clear_first"] == false), "{imports:?}");
+}
+
+/// The simulated host guards the rule above for every test that reaches it.
+#[test]
+#[cfg(debug_assertions)]
+fn f36_the_simulated_host_stops_a_test_that_clears_first() {
+    let ask = |tool: &str, args: Value| {
+        let host = Rc::new(std::cell::RefCell::new(Host::new(ROOT, PROJECT, "2025.33550", shared())));
+        let mut m = ok(Mcp::connect(Box::new(tdl::mock::Local(host))));
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| m.call(tool, args))).is_err()
+    };
+    assert!(ask("import_network", json!({"target_path": ROOT, "clear_first": true})));
+    assert!(ask("import_network", json!({"target_path": ROOT})));
+    assert!(ask("tdl_sim_apply", json!({"clear_first": true})));
+    assert!(!ask("import_network", json!({"target_path": ROOT, "clear_first": false})));
 }
 
 #[test]

@@ -12,10 +12,6 @@ use tdl::sim::{Frame, Sim, Val};
 
 const DT: f64 = 1.0 / 60.0;
 
-fn inputs(kv: &[(&str, f32)]) -> BTreeMap<String, Lit> {
-    kv.iter().map(|(k, v)| (k.to_string(), Lit::F32(*v))).collect()
-}
-
 fn run(p: &Program, kv: &[(&str, f32)]) -> Frame {
     ok(ok(Sim::new(p, target())).step(&inputs(kv), None, DT))
 }

@@ -1,15 +1,20 @@
 //! Versioned operator catalogs and adapter contracts, both loaded as data.
-use crate::canon::{digest, sha256_hex};
+mod adapters;
+mod diff;
+mod import;
+
+pub use adapters::{ADAPTER_FORMAT, Adapters, Capability, Contract, UniformBinding};
+pub use diff::diff;
+
+use crate::canon::digest;
 use crate::resolve::Resolved;
-use crate::rules::{CodeRules, ForeignKind, Model, Rule};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 use tdc_syntax::diag::{Diagnostic, Res, err};
 
 pub const CATALOG_FORMAT: &str = "tdl.catalog/1";
-pub const ADAPTER_FORMAT: &str = "tdl.adapters/2";
 
 /// How strongly a property is known. Only `VerifiedContract` may reject a program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Default)]
@@ -179,121 +184,7 @@ fn bad<T>(m: impl Into<String>) -> Res<T> {
     err("E401", m)
 }
 
-fn opt_str(v: &Value, k: &str) -> Option<String> {
-    v.get(k)?.as_str().map(str::to_string)
-}
-
 impl Catalog {
-    /// Normalizes the extractor output (`reference/schema.json` layout).
-    pub fn import(raw: &[u8]) -> Res<Catalog> {
-        let v: Value = serde_json::from_slice(raw).map_err(|e| Diagnostic::error("E401", format!("extractor output is not JSON: {e}")))?;
-        let build = v["build"].as_str().unwrap_or("");
-        let Some((build, platform)) = build.split_once(' ') else {
-            return bad("extractor output has no `build platform` string");
-        };
-        let Some(ops) = v["operators"].as_object() else { return bad("extractor output has no operators") };
-        let types: BTreeMap<String, String> =
-            v["types"].as_object().into_iter().flatten().filter_map(|(k, t)| Some((k.clone(), t.as_str()?.to_string()))).collect();
-        let mut classes = BTreeMap::new();
-        for (name, op) in ops {
-            let mut groups = BTreeMap::new();
-            let mut group_of = BTreeMap::new();
-            for (g, x) in op["groups"].as_object().into_iter().flatten() {
-                let members: Vec<String> =
-                    x["members"].as_array().into_iter().flatten().filter_map(|m| m.as_str().map(str::to_string)).collect();
-                for m in &members {
-                    group_of.insert(m.clone(), g.clone());
-                }
-                if members.len() > 1 {
-                    groups.insert(g.clone(), members);
-                }
-            }
-            let mut params = Params::default();
-            let Some(raw_params) = op["params"].as_object() else { return bad(format!("class {name} has no parameter table")) };
-            for (p, x) in raw_params {
-                let Some(ty) = opt_str(x, "type") else { return bad(format!("{name}.{p} has no type")) };
-                let style = opt_str(x, "style");
-                let help_style = opt_str(x, "help_style");
-                let mut conflicts = vec![];
-                if let (Some(a), Some(b)) = (&style, &help_style)
-                    && a != b
-                {
-                    conflicts.push(format!("declared style {a}, parameter help says {b}"));
-                }
-                if x.get("group_collision").is_some() {
-                    conflicts.push("menu list in help mixes parameter names; not imported".into());
-                }
-                if x.get("menu_ambiguous").is_some() {
-                    conflicts.push("help lists several different menus; not imported".into());
-                }
-                let hint = |k: &str| {
-                    x.get(k).map(|h| Fact {
-                        value: h["value"].clone(),
-                        evidence: Evidence::Hint,
-                        source: opt_str(h, "source").unwrap_or_else(|| h["sources"].to_string()),
-                    })
-                };
-                params.insert(
-                    p.clone(),
-                    Param {
-                        page: opt_str(x, "page").unwrap_or_default(),
-                        label: None,
-                        style,
-                        help_style,
-                        group: group_of.get(p).filter(|g| *g != p).cloned(),
-                        menu: x.get("menu_hint").map(|m| Menu {
-                            values: m["values"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string)).collect(),
-                            closed: false,
-                            evidence: Evidence::Hint,
-                            source: opt_str(m, "source").unwrap_or_default(),
-                        }),
-                        default: hint("default_hint"),
-                        range: hint("range_hint"),
-                        unit: None,
-                        conflicts,
-                        ty,
-                    },
-                );
-            }
-            let docs = &op["docs"];
-            classes.insert(
-                name.clone(),
-                Class {
-                    family: opt_str(op, "family").unwrap_or_default(),
-                    parent: opt_str(op, "parent").unwrap_or_default(),
-                    file: opt_str(op, "file").unwrap_or_default(),
-                    doc: opt_str(docs, "title"),
-                    input_indices_hint: docs["input_indices"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|i| i.as_u64().map(|i| i as u32))
-                        .collect(),
-                    max_inputs_hint: docs["max_inputs_hint"].as_u64().map(|i| i as u32),
-                    params,
-                    groups,
-                },
-            );
-        }
-        let c = Catalog {
-            format: CATALOG_FORMAT.into(),
-            build: build.into(),
-            platform: platform.into(),
-            provenance: BTreeMap::from([
-                ("extractor_output_sha256".into(), sha256_hex(raw)),
-                ("declared_fields".into(), "tdi static AST".into()),
-                ("help".into(), "Config/TDParameterHelp.json and OfflineHelp pages; hints only".into()),
-            ]),
-            types,
-            unknown_metadata: ["parameter_defaults", "numeric_limits", "enum_items", "port_constraints", "availability", "cook_semantics"]
-                .map(String::from)
-                .to_vec(),
-            classes,
-        };
-        c.validate()?;
-        Ok(c)
-    }
-
     pub fn parse(bytes: &[u8]) -> Res<Catalog> {
         let c: Catalog = serde_json::from_slice(bytes).map_err(|e| Diagnostic::error("E401", format!("invalid catalog: {e}")))?;
         c.validate()?;
@@ -424,176 +315,6 @@ pub fn nearest<'a>(name: &str, known: impl Iterator<Item = &'a str>) -> Option<S
         row[b.len()]
     };
     known.map(|k| (dist(name, k), k)).min().filter(|(d, _)| *d <= 1 + name.len() / 3).map(|(_, k)| k.to_string())
-}
-
-/// Machine-readable catalog comparison. Unknown and known defaults are different states.
-pub fn diff(a: &Catalog, b: &Catalog) -> Value {
-    let keys = |x: BTreeSet<&String>, y: BTreeSet<&String>| -> (Vec<String>, Vec<String>) {
-        (y.difference(&x).map(|s| s.to_string()).collect(), x.difference(&y).map(|s| s.to_string()).collect())
-    };
-    let (added, removed) = keys(a.classes.keys().collect(), b.classes.keys().collect());
-    let mut changed = vec![];
-    for (name, x) in &a.classes {
-        let Some(y) = b.classes.get(name) else { continue };
-        let (more, fewer) = keys(x.params.keys().collect(), y.params.keys().collect());
-        changed.extend(more.iter().map(|p| json!({"class": name, "param": p, "change": "added"})));
-        changed.extend(fewer.iter().map(|p| json!({"class": name, "param": p, "change": "removed"})));
-        if (&x.family, &x.parent) != (&y.family, &y.parent) {
-            changed.push(json!({"class": name, "change": "lineage", "before": [x.family, x.parent], "after": [y.family, y.parent]}));
-        }
-        for g in x.groups.keys().chain(y.groups.keys().filter(|g| !x.groups.contains_key(*g))) {
-            let (u, v) = (x.groups.get(g), y.groups.get(g));
-            if u != v {
-                changed.push(json!({"class": name, "group": g, "change": "members", "before": u, "after": v}));
-            }
-        }
-        for (p, q) in x.params.iter().filter_map(|(p, u)| Some((p, (u, y.params.get(p)?)))) {
-            let (u, v) = (serde_json::to_value(q.0).expect("param"), serde_json::to_value(q.1).expect("param"));
-            for f in ["type", "style", "menu", "default", "range", "unit", "group"] {
-                if u.get(f) != v.get(f) {
-                    let show = |x: Option<&Value>| x.cloned().unwrap_or_else(|| json!("unknown"));
-                    changed.push(json!({"class": name, "param": p, "change": f, "before": show(u.get(f)), "after": show(v.get(f))}));
-                }
-            }
-        }
-    }
-    let types: Vec<Value> = a
-        .types
-        .keys()
-        .chain(b.types.keys().filter(|k| !a.types.contains_key(*k)))
-        .filter(|k| a.types.get(*k) != b.types.get(*k))
-        .map(|k| json!({"type": k, "before": a.types.get(k), "after": b.types.get(k)}))
-        .collect();
-    let target_changed = a.target() != b.target();
-    // Additions cannot invalidate an existing program. Everything else can, also under an unchanged version.
-    let breaking = !removed.is_empty()
-        || types.iter().any(|t| !t["before"].is_null())
-        || changed.iter().any(|c| c["change"] != "added" && !(c["change"] == "members" && c["before"].is_null()));
-    json!({
-        "from": {"target": a.target(), "fingerprint": a.fingerprint()},
-        "to": {"target": b.target(), "fingerprint": b.fingerprint()},
-        "added_classes": added, "removed_classes": removed, "changes": changed, "type_changes": types,
-        "target_changed": target_changed,
-        "catalog_changed": a.fingerprint() != b.fingerprint(),
-        "compatibility_review_required": target_changed || breaking,
-        // Earlier name of the previous field.
-        "migration_required": target_changed || breaking,
-    })
-}
-
-/// What is known about a class beyond its declared fields.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Capability {
-    KnownSchema,
-    StructuralRules,
-    ModeledSemantics,
-}
-
-/// Structural and semantic contract for one class.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Contract {
-    pub capability: Capability,
-    pub evidence: String,
-    pub min_inputs: u8,
-    /// `null` = variadic.
-    pub max_inputs: Option<u8>,
-    pub input_family: Option<String>,
-    pub outputs: u8,
-    #[serde(default)]
-    pub effects: Vec<String>,
-    #[serde(default)]
-    pub stateful: bool,
-    /// Reference parameters that read the previous frame rather than the current one.
-    #[serde(default)]
-    pub delayed_params: Vec<String>,
-    /// Units confirmed for a parameter in this profile.
-    #[serde(default)]
-    pub units: BTreeMap<String, String>,
-    /// Parameter changes that keep operator memory.
-    #[serde(default)]
-    pub state_safe_params: Vec<String>,
-    /// Reference model for the simulator.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<Model>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Adapters {
-    pub format: String,
-    pub name: String,
-    pub builds: Vec<String>,
-    pub live_status: String,
-    pub classes: BTreeMap<String, Contract>,
-    /// Parameters permitted by the restricted first-slice profile (§1.1), per class.
-    pub slice_fields: BTreeMap<String, Vec<String>>,
-    /// Uniform binding layouts confirmed for shader operators.
-    #[serde(default)]
-    pub uniform_bindings: BTreeMap<String, UniformBinding>,
-    /// Operation to operator. An operation without a rule has no native lowering.
-    pub lowering: BTreeMap<String, Rule>,
-    /// Operator that brings a patch input into the network, per family.
-    pub inputs: BTreeMap<String, Rule>,
-    pub foreign: BTreeMap<String, ForeignKind>,
-    pub code: CodeRules,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct UniformBinding {
-    pub name_param: String,
-    pub value_params: Vec<String>,
-    pub max: u32,
-    pub evidence: String,
-}
-
-impl Adapters {
-    pub fn parse(bytes: &[u8]) -> Res<Adapters> {
-        let a: Adapters = serde_json::from_slice(bytes).map_err(|e| Diagnostic::error("E401", format!("invalid adapter file: {e}")))?;
-        if a.format != ADAPTER_FORMAT {
-            return bad(format!("unsupported adapter format `{}`", a.format));
-        }
-        Ok(a)
-    }
-
-    pub fn load(path: &Path) -> Res<Adapters> {
-        let b = std::fs::read(path).map_err(|e| Diagnostic::error("E401", format!("cannot read adapters {}: {e}", path.display())))?;
-        Self::parse(&b)
-    }
-
-    /// Adapter rules must name real classes and parameters of the catalog they are used with.
-    pub fn check_against(&self, c: &Catalog) -> Res<()> {
-        if !self.builds.contains(&c.build) {
-            return Err(Diagnostic::error("E401", format!("adapter `{}` supports builds {:?}, catalog is {}", self.name, self.builds, c.build))
-                .fix(
-                    format!(
-                        "compare the catalogs with `tdl schema diff`, review the rules of `{}`, then add {:?} to its `builds` or select another file with --adapters",
-                        self.name, c.build
-                    ),
-                    None,
-                ));
-        }
-        for (name, k) in &self.classes {
-            let Some(cls) = c.classes.get(name) else { return bad(format!("adapter names unknown class {name}")) };
-            for p in k.delayed_params.iter().chain(k.units.keys()).chain(&k.state_safe_params) {
-                if !cls.params.contains_key(p) {
-                    return bad(format!("adapter names unknown parameter {name}.{p}"));
-                }
-            }
-        }
-        for (name, fields) in &self.slice_fields {
-            for f in fields {
-                if c.classes.get(name).is_none_or(|x| !x.params.contains_key(f)) {
-                    return bad(format!("slice profile names unknown field {name}.{f}"));
-                }
-            }
-        }
-        crate::rules::check(self, c).or_else(bad)
-    }
-
-    pub fn capability(&self, class: &str) -> Capability {
-        self.classes.get(class).map_or(Capability::KnownSchema, |c| c.capability)
-    }
 }
 
 /// Data of a target. Readable through `Target`, which never hands out a mutable reference.

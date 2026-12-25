@@ -8,14 +8,9 @@ use tdl::diag::{Diagnostic, Res};
 use tdl::expand::Budget;
 use tdl::ir::Program;
 use tdl::lower::Level;
-use tdl::scalar::Lit;
 use tdl::sim::{Sim, Val};
 
 const DT: f64 = 1.0 / 60.0;
-
-fn inputs(kv: &[(&str, f32)]) -> BTreeMap<String, Lit> {
-    kv.iter().map(|(k, v)| (k.to_string(), Lit::F32(*v))).collect()
-}
 
 fn value(s: &mut Sim, kv: &[(&str, f32)], out: &str) -> f32 {
     let f = ok(s.step(&inputs(kv), None, DT));

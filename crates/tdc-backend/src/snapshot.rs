@@ -203,19 +203,16 @@ impl Snapshot {
     /// `several` says that a reference may hold more than one operator, or a pattern, which stays a text.
     fn driver(&self, at: &str, v: &Value, kind: Option<ParKind>, ids: &Ids, several: bool) -> Value {
         let known = |n: &str| ids.get(local(n, &self.root)).cloned();
+        let id = |n: &str| known(n).unwrap_or_else(|| format!("{EXTERNAL}{n}"));
         match v["mode"].as_str() {
             Some("constant") => match (kind, &v["value"]) {
                 (Some(ParKind::Ref(_)), Value::String(s)) if several && tdc_schema::resolve::is_pattern(s) => {
                     json!({"mode": "constant", "value": s})
                 }
                 (Some(ParKind::Ref(_)), Value::String(s)) if several && s.split_whitespace().count() > 1 => {
-                    let id = |w: &str| known(w).unwrap_or_else(|| format!("{EXTERNAL}{w}"));
                     json!({"mode": "references", "targets": s.split_whitespace().map(id).collect::<Vec<_>>()})
                 }
-                (Some(ParKind::Ref(_)), Value::String(s)) if !s.is_empty() => {
-                    let id = known(s).unwrap_or_else(|| format!("{EXTERNAL}{s}"));
-                    json!({"mode": "reference", "target": id})
-                }
+                (Some(ParKind::Ref(_)), Value::String(s)) if !s.is_empty() => json!({"mode": "reference", "target": id(s)}),
                 (Some(ParKind::Bool), Value::Number(n)) => json!({"mode": "constant", "value": n.as_f64() != Some(0.0)}),
                 (_, x) => json!({"mode": "constant", "value": x}),
             },
@@ -228,9 +225,7 @@ impl Snapshot {
                 }
             }
             Some("export") => match v["source"].as_str() {
-                Some(s) => {
-                    json!({"mode": "export", "source": known(s).unwrap_or_else(|| format!("{EXTERNAL}{s}")), "channel": v["channel"].as_u64().unwrap_or(0)})
-                }
+                Some(s) => json!({"mode": "export", "source": id(s), "channel": v["channel"].as_u64().unwrap_or(0)}),
                 None => json!({"mode": "opaque", "raw": v}),
             },
             _ => json!({"mode": "opaque", "raw": v}),

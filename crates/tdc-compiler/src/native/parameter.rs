@@ -1,0 +1,291 @@
+//! Parameters of operators: which values the catalog lets them take, and what a build-time value becomes.
+use super::RESERVED;
+use crate::check::Checker;
+use crate::elab::{Elab, V};
+use std::rc::Rc;
+use tdc_ir::ir::*;
+use tdc_schema::resolve::{Fit, Proof, any_of};
+use tdc_schema::schema::{Class, ParKind, Param, nearest};
+use tdc_syntax::diag::{Diagnostic, Res};
+use tdc_syntax::syntax::{Origin, Syn};
+use tdc_types::scalar::Lit;
+use tdc_types::types::*;
+
+/// A value of a known type that is given to a parameter.
+struct Given<'a> {
+    class: &'a str,
+    /// The parameter: its name, its row in the catalog and what it takes.
+    name: &'a str,
+    p: &'a Param,
+    kind: &'a ParKind,
+    /// Type of the value, and the value in the source.
+    found: &'a Ty,
+    v: &'a Syn,
+}
+
+impl Checker<'_> {
+    /// Parameters of an operator or a component: name, place of the name, value.
+    pub(crate) fn fields(&mut self, class: &str, c: &Class, fields: Vec<(&str, &Syn, &Syn)>) -> Res<Vec<(String, Expr)>> {
+        let cat = &self.target.catalog;
+        let mut params: Vec<(String, Expr)> = vec![];
+        for (k, at, v) in fields {
+            let Some(p) = c.params.get(k) else {
+                let mut d =
+                    Diagnostic::error("E302", format!("{class} has no parameter `{k}`")).contract(&format!("catalog {}", cat.target()));
+                if RESERVED.contains(&k) {
+                    d = d.fix(format!("`:{k}` is a word of the language and stands outside `:pars`"), None);
+                } else if matches!(k, "class" | "as" | "initial") && c.family == "COMP" {
+                    d = d.fix(format!("`:{k}` belongs to a component with a network: `(component :class {class} :{k} ... body)`"), None);
+                } else if let Some(n) = nearest(k, c.params.keys().map(String::as_str)) {
+                    d = d.fix(format!("did you mean `:{n}`?"), Some(format!(":{n}")));
+                }
+                return Err(at.locate(d));
+            };
+            if params.iter().any(|x| x.0 == k) {
+                return Err(at.error("E202", format!("parameter `{k}` has two writers")));
+            }
+            if p.ty == tdc_schema::schema::Params::SEQUENCE {
+                let m = format!("`{k}` counts the numbered blocks of {class}, which is done for you; write the blocks, such as `:{k}1...`");
+                self.warnings.push(*at.locate(Diagnostic::warning("W312", m)));
+            }
+            params.push((k.to_string(), self.parameter(class, k, p, v)?));
+        }
+        Ok(params)
+    }
+
+    /// Checks a parameter that is read by name. Components may have custom parameters, which the catalog cannot list.
+    pub(crate) fn parameter_of(&mut self, s: &Syn, class: &str, name: &str) -> Res<()> {
+        if !name.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err(s.error("E302", format!("`{name}` is not a parameter name")));
+        }
+        match self.target.catalog.classes.get(class) {
+            Some(k) if k.params.contains_key(name) => {}
+            Some(k) if k.family != "COMP" => {
+                let d = Diagnostic::error("E302", format!("{class} has no parameter `{name}`"));
+                return Err(s.locate(match tdc_schema::schema::nearest(name, k.params.keys().map(String::as_str)) {
+                    Some(n) => d.fix(format!("did you mean `:{n}`?"), Some(format!(":{n}"))),
+                    None => d,
+                }));
+            }
+            _ => self.warnings.push(*s.locate(Diagnostic::warning("W312", format!("parameter `{name}` is not described by the catalog")))),
+        }
+        Ok(())
+    }
+
+    /// `[(ref a) (ref b)]` for a parameter that takes several operators. Each is checked on its own.
+    fn references(&mut self, class: &str, name: &str, p: &Param, v: &Syn, items: &[Syn]) -> Res<Expr> {
+        if !self.target.several(class, name) {
+            return Err(self.single(class, name, v));
+        }
+        if items.is_empty() {
+            return Err(v.error("E210", format!("{class}.{name} is an empty list; leave the parameter out instead")));
+        }
+        let mut out = vec![];
+        for x in items {
+            let e = self.parameter(class, name, p, x)?;
+            if !matches!(e.ty, Ty::Ref(_)) {
+                return Err(
+                    x.locate(Diagnostic::error("E210", "a list names operators one by one, each as `(ref x)`").types("(Ref OP)", &e.ty))
+                );
+            }
+            out.push(e);
+        }
+        Ok(self.expr(v, Kind::List(out), Ty::List(Box::new(Ty::Ref("OP".into())))))
+    }
+
+    fn single(&self, class: &str, name: &str, v: &Syn) -> Box<Diagnostic> {
+        let d = Diagnostic::error("E210", format!("{class}.{name} takes one operator, not a list")).types("(Ref OP)", "(List (Ref OP))");
+        v.locate(d).fix("write `(ref x)` without brackets", None)
+    }
+
+    fn parameter(&mut self, class: &str, name: &str, p: &Param, v: &Syn) -> Res<Expr> {
+        let kind = self.target.kind(class, name);
+        if let (ParKind::Ref(_), Some(items)) = (&kind, v.vector()) {
+            return self.references(class, name, p, v, items);
+        }
+        let hint = match &kind {
+            ParKind::Float => Some(Ty::F32),
+            ParKind::Int => Some(Ty::Int),
+            _ => None,
+        };
+        let e = self.infer_raw(v, hint.as_ref())?;
+        let target = self.target;
+        let fit = |c: &str| target.fit(class, name, c);
+        if let (ParKind::Ref(_), Ty::List(item)) = (&kind, &e.ty) {
+            let one = self.choose(self.expr(v, e.kind.clone(), (**item).clone()), v, &fit)?;
+            if matches!(&one.ty, Ty::Ref(c) if fit(c) != Fit::No) {
+                return self.made_list(class, name, e, one, v);
+            }
+        }
+        let e = self.choose(e, v, &fit)?;
+        let given = Given { class, name, p, kind: &kind, found: &e.ty, v };
+        if self.accepts(&given)? { Ok(e) } else { Err(self.refused(&given)) }
+    }
+
+    /// A list of references that was made elsewhere, for example by `for`. `item` is what an item of it means here.
+    fn made_list(&self, class: &str, name: &str, e: Expr, item: Expr, v: &Syn) -> Res<Expr> {
+        if !self.target.several(class, name) {
+            return Err(self.single(class, name, v));
+        }
+        let whole = matches!(&item.kind, Kind::Builtin("component", ..)) && !matches!(&e.kind, Kind::Builtin("component", ..));
+        let ty = Ty::List(Box::new(item.ty));
+        Ok(if whole { self.expr(v, Kind::Builtin("component", vec![e], vec![]), ty) } else { Expr { ty, ..e } })
+    }
+
+    /// Whether the parameter takes the value. Warns where that is not known.
+    fn accepts(&mut self, x: &Given) -> Res<bool> {
+        let Given { class, name, p, kind, found, v } = *x;
+        // The host calculates a live value and turns it into the number that the parameter takes.
+        let live = matches!(found, Ty::Driver(_));
+        let t = match found {
+            Ty::Sig(t, d) if d == FRAME => t,
+            Ty::Channel(t) | Ty::Driver(t) => t,
+            t => t,
+        };
+        if live && *t == Ty::Opaque("any".into()) {
+            return Ok(true);
+        }
+        Ok(match kind {
+            ParKind::Float => match t {
+                Ty::F32 | Ty::F64 => true,
+                Ty::Int => live,
+                Ty::Unit(d) => self.unit_of(class, name, *d, v).map(|()| true)?,
+                _ => false,
+            },
+            ParKind::Int => *t == Ty::Int || live && *t == Ty::Bool,
+            ParKind::Bool => *t == Ty::Bool,
+            ParKind::Str => *t == Ty::Str,
+            ParKind::Menu => matches!(t, Ty::Str | Ty::Kw) || *t == Ty::Menu(class.into(), name.into()),
+            ParKind::OpenMenu => matches!(t, Ty::Str | Ty::Kw | Ty::OpenMenu),
+            ParKind::Pulse => *t == Ty::Pulse,
+            ParKind::Ref(_) => match t {
+                Ty::Ref(source) => self.accepts_operator(x, source, live),
+                // A pattern of names. Elaboration looks at the text.
+                Ty::Str => self.target.several(class, name),
+                _ => false,
+            },
+            ParKind::Unknown => {
+                let hint = p.help_style.as_deref().unwrap_or("none");
+                let m = format!("the type of {class}.{name} is unresolved (help style: {hint})");
+                self.warnings.push(*v.locate(Diagnostic::warning("W312", m)));
+                matches!(t, Ty::F32 | Ty::F64 | Ty::Int | Ty::Bool | Ty::Str | Ty::Ref(_))
+            }
+        })
+    }
+
+    fn accepts_operator(&mut self, x: &Given, source: &str, live: bool) -> bool {
+        let Given { class, name, v, .. } = *x;
+        let fit = self.target.fit(class, name, source);
+        // What a person picks later is not known to be general.
+        if let (Fit::Open, false, Some(r)) = (fit, live, self.target.reference(class, name)) {
+            let m = format!("{class}.{name} takes {}; whether it takes {source} is not known", any_of(&r.accepts));
+            self.warnings.push(*v.locate(Diagnostic::warning("W312", m)).contract(&r.source));
+        }
+        fit != Fit::No
+    }
+
+    /// Requires that the adapter confirms the unit of a parameter.
+    fn unit_of(&self, class: &str, name: &str, d: Dim, v: &Syn) -> Res<()> {
+        let adapters = &self.target.adapters;
+        let known = adapters.classes.get(class).and_then(|c| c.units.get(name)).map(String::as_str);
+        if known == Some(d.name()) {
+            return Ok(());
+        }
+        Err(v.locate(
+            Diagnostic::error("E210", format!("the unit of {class}.{name} is not confirmed as {}", d.name()))
+                .types(known.unwrap_or("unknown unit"), d.name())
+                .contract(&format!("adapter {}", adapters.name)),
+        ))
+    }
+
+    fn refused(&self, x: &Given) -> Box<Diagnostic> {
+        let Given { class, name, p, kind, found, v } = *x;
+        let want = match kind {
+            ParKind::Ref(w) => format!("(Ref {})", w.join(" | ")),
+            k => format!("{k:?}"),
+        };
+        let contract = match self.target.reference(class, name) {
+            Some(r) if r.evidence != Proof::Unresolved => format!("{}; the catalog declares {}", r.source, p.ty),
+            _ => format!("declared type {}", p.ty),
+        };
+        let mut d = Diagnostic::error("E210", format!("{class}.{name} does not accept {found}")).types(want, found).contract(&contract);
+        if let (ParKind::Ref(_), Ty::Op(_) | Ty::Fam(_)) = (kind, found) {
+            d = d.fix("pass a reference, not the output", Some(format!("(ref {})", v.print())));
+        }
+        v.locate(d)
+    }
+}
+
+impl Elab<'_> {
+    /// Values of parameters, each with the place that its messages name.
+    pub(crate) fn params(&mut self, class: &str, all: &[(String, Expr)], env: &mut Vec<V>) -> Res<Vec<(String, PVal, Rc<Origin>)>> {
+        let one = |(k, x): &(String, Expr)| {
+            let v = self.at(k.clone(), |s| s.eval(x, env))?;
+            self.menu(class, k, &v, x)?;
+            Ok((k.clone(), self.pval(&v, x)?, x.origin.clone()))
+        };
+        all.iter().map(one).collect()
+    }
+
+    /// Value of a parameter.
+    pub(crate) fn pval(&mut self, v: &V, x: &Expr) -> Res<PVal> {
+        Ok(match v.peel() {
+            V::Ref(i) => PVal::Ref(*i),
+            V::List(all) => {
+                let one = |v: &V| if let V::Ref(i) = v.peel() { Some(*i) } else { None };
+                match all.iter().map(one).collect::<Option<Vec<_>>>() {
+                    Some(v) if v.is_empty() => {
+                        return self.fail("E210", "the list names no operator; leave the parameter out instead", &x.origin);
+                    }
+                    Some(v) if v.len() == 1 => PVal::Ref(v[0]),
+                    Some(v) => PVal::Refs(v),
+                    None => return self.fail("E210", "a list in a parameter holds only references, `(ref x)`", &x.origin),
+                }
+            }
+            V::Driver(d) => d.clone(),
+            v => PVal::Set(self.atom(v, x)?),
+        })
+    }
+
+    /// Compares a build-time menu key with the catalog. Only a closed menu rejects a value.
+    fn menu(&mut self, class: &str, param: &str, v: &V, x: &Expr) -> Res<()> {
+        let (V::Lit(Lit::Str(key)) | V::Kw(key)) = v.peel() else { return Ok(()) };
+        let cat = &self.target.catalog;
+        let Some(p) = cat.classes.get(class).and_then(|c| c.params.get(param)) else { return Ok(()) };
+        if cat.reference(p).is_some() {
+            if tdc_schema::resolve::is_pattern(key) {
+                return Ok(());
+            }
+            let m = format!("{key:?} is no pattern of names for {class}.{param}; it has no `*` or another sign of one");
+            return self.fail("E210", m, &x.origin).map_err(|d: Box<Diagnostic>| {
+                d.fix("name operators with `(ref x)`, several as `[(ref a) (ref b)]`; then they are checked and follow a new name", None)
+            });
+        }
+        let d = match &p.menu {
+            Some(m) if m.values.contains(key) => return Ok(()),
+            // A text field with a menu also takes several of the names, such as "P N".
+            Some(m) if cat.kind(p) == ParKind::OpenMenu && key.contains(' ') && key.split(' ').all(|k| m.values.iter().any(|v| v == k)) => {
+                return Ok(());
+            }
+            Some(m) if m.closed => {
+                return self
+                    .fail("E313", format!("{class}.{param} has no menu item {key:?}"), &x.origin)
+                    .map_err(|d: Box<Diagnostic>| d.contract(&m.source));
+            }
+            Some(m) => {
+                let d = Diagnostic::warning("W311", format!("{key:?} is not among the known items of {class}.{param}")).contract(&m.source);
+                match nearest(key, m.values.iter().map(String::as_str)) {
+                    Some(n) => d.fix(format!("did you mean {n:?}?"), Some(tdc_syntax::syntax::quote(&n))),
+                    None => d,
+                }
+            }
+            None if cat.kind(p) == ParKind::Menu => Diagnostic::warning("W312", format!("the menu items of {class}.{param} are unknown")),
+            None => return Ok(()),
+        };
+        let d = *d.at(&x.origin.span);
+        if !self.warnings.contains(&d) {
+            self.warnings.push(d);
+        }
+        Ok(())
+    }
+}

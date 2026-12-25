@@ -1,0 +1,197 @@
+"""Components hold operators: what goes into them, how they are wired, updated, removed, sorted and looked at."""
+import json
+import os
+import unittest
+
+from rig import td
+from scenes import Scenes
+
+WALK = """  (let [clock (td/constantCHOP :id "clock" :const0value 0.5)
+        leg (component
+              (let [own (td/nullCHOP :id "own" :inputs [clock])
+                    joint (td/nullCOMP :id "joint" :parentxformsrc "specify" :parentobject (ref base))
+                    knee (td/mathCHOP :id "knee" :inputs [own] :gain GAIN)]
+                knee))
+        out (td/nullCHOP :id "out" :inputs [leg])]
+    (outputs :v out))"""
+
+
+class Components(Scenes):
+    def walk(self, gain="2.0", **swap):
+        self.source(WALK.replace("GAIN", gain).replace("(let [clock", "(let [base (td/nullCOMP :id \"base\")\n        clock", 1))
+
+    def test_operators_live_inside_and_survive_an_update(self):
+        self.walk()
+        self.sync()
+        self.assertEqual(sorted(o.name for o in self.inside()), ["base", "clock", "leg", "out"])
+        self.assertEqual(sorted(o.name for o in self.op("leg").children), ["in_clock", "joint", "knee", "out_knee", "own"])
+        # TouchDesigner looks up an operator parameter from the network that holds it.
+        self.assertEqual(self.op("leg/joint").par.parentobject.val, "../base")
+        # The boxes are wired, and the value arrives through them.
+        self.assertEqual([w[0].name for w in self.op("leg")._row()], ["clock"])
+        self.assertEqual([(w[0].name, w[1]) for w in self.op("out")._row()], [("leg", 0)])
+        self.assertEqual(self.op("out")._value(), 1.0)
+        self.settled()
+        knee = self.op("leg/knee").id
+        self.walk("3.0")
+        self.assertEqual([(o["kind"], o["id"], o["after"]) for o in self.sync()], [("SetParam", "main/leg/@/knee", 3)])
+        self.assertEqual(self.op("leg/knee").id, knee)
+        self.settled()
+        td.reopen()
+        self.ok("sync", "adopt", "--confirm-session", self.runtime.host.session)
+        self.settled()
+
+    def test_connectors_may_change_their_order(self):
+        body = """  (let [a (td/constantCHOP :id "a" :const0value 1.0) b (td/constantCHOP :id "b" :const0value 2.0) c (td/constantCHOP :id "c" :const0value 4.0)
+        box (component (let [x (td/nullCHOP :id "x" :inputs [%s]) y (td/nullCHOP :id "y" :inputs [%s])] {:x x :y y}))
+        p (td/nullCHOP :id "p" :inputs [(get box :%s)]) q (td/nullCHOP :id "q" :inputs [(get box :%s)])]
+    (outputs :p p :q q))"""
+        for row in (("a", "b", "x", "y"), ("b", "a", "x", "y"), ("c", "b", "y", "x"), ("b", "c", "y", "y"), ("a", "b", "x", "y")):
+            value = dict(a=1.0, b=2.0, c=4.0)
+            inner = dict(x=value[row[0]], y=value[row[1]])
+            self.source(body % row)
+            self.approve_all()
+            self.assertEqual((self.op("p")._value(), self.op("q")._value()), (inner[row[2]], inner[row[3]]), row)
+            self.settled()
+
+    def test_a_change_by_hand_inside_is_seen(self):
+        self.walk()
+        self.sync()
+        self.op("leg/knee").par.gain.val = 5.0
+        self.assertEqual(self.plan()["operations"], [])
+        self.assertIn("main/leg/@/knee", self.ok("sync", "pull")["overrides"]["fields"])
+
+    def test_removal_takes_the_contents_first_and_spares_foreign_work(self):
+        self.walk()
+        self.sync()
+        mine = self.op("leg").create("nullCHOP", "mine")
+        self.source('  (let [clock (td/constantCHOP :id "clock" :const0value 0.5)]\n    (outputs :v clock))')
+        code, v = self.tdl("plan", "--out", self.change)
+        self.assertIn("E731", json.dumps(v))
+        self.assertNotEqual(code, 0)
+        mine.destroy()
+        self.approve_all()
+        self.assertEqual([o.name for o in self.inside()], ["clock"])
+
+    def test_components_of_other_classes_hold_operators(self):
+        self.scene()
+        self.sync()
+        self.settled()
+        stage, ball, shape = (self.op(n) for n in ("stage", "stage/ball", "stage/ball/shape"))
+        self.assertEqual([o.OPType for o in (stage, ball, shape)], ["containerCOMP", "geometryCOMP", "sphereSOP"])
+        self.assertEqual((stage.par.w.val, ball.par.scale.expr, ball.par.ry.expr), (640, "me.par.Lift", "op('in_spin')[0]"))
+        self.assertEqual((shape.par.radx.expr, self.op("stage/view").par.geometry.val), ("parent(3).par.Size", "ball"))
+        self.assertEqual([c.owner.name for c in self.op("look").inputConnectors[0].connections], ["stage"])
+        # What TouchDesigner puts into a new Geometry COMP is there, stays, and is reported.
+        self.assertIn("stage/ball/torus1 was put there by TouchDesigner", json.dumps(self.plan()["notes"]))
+        v = self.ok("verify", "look")
+        self.assertEqual((v["network_is_the_program"], v["not_in_the_program"]), (True, [{"name": "stage/ball/torus1", "class": "torusSOP", "from": "TouchDesigner", "drawn": True}]))
+        # A change reaches the objects that are there, in both networks.
+        ids = [o.id for o in (stage, ball, shape)]
+        ball.par.Lift.val = 1.5
+        self.scene("800", "2.0")
+        self.assertEqual(sorted((o["id"], o["field"]) for o in self.sync()), [("main/stage/@", "w"), ("main/stage/@/ball/@", "tx")])
+        self.settled()
+        self.assertEqual([self.op(n).id for n in ("stage", "stage/ball", "stage/ball/shape")], ids)
+        self.assertEqual((stage.par.w.val, ball.par.tx.val, ball.par.Lift.val, ball.op("torus1") is None), (800, 2.0, 1.5, False))
+        # A parameter that the program no longer names is left alone, as at every operator.
+        self.source(self.SCENE.replace("WIDTH", "800").replace(":tx SHIFT", ""))
+        self.sync()
+        self.settled()
+        self.assertEqual(ball.par.tx.val, 2.0)
+
+    def test_a_parameter_of_a_component_changed_by_hand_is_kept(self):
+        self.scene()
+        self.sync()
+        self.op("stage/ball").par.tx.val = 7.0
+        self.assertEqual(self.plan()["operations"], [])
+        self.assertIn("main/stage/@/ball/@", self.ok("sync", "pull")["overrides"]["fields"])
+        self.scene("800")
+        self.sync()
+        self.assertEqual((self.op("stage").par.w.val, self.op("stage/ball").par.tx.val), (800, 7.0))
+        self.scene("800", "3.0")
+        self.fails(3, "main/stage/@/ball/@", "plan")
+
+    def test_another_class_of_component_needs_another_name(self):
+        self.source('(let [a (component :class containerCOMP (td/constantCHOP :id "k"))] (outputs :v a))')
+        self.sync()
+        self.source('(let [a (component :class geometryCOMP (td/constantCHOP :id "k"))] (outputs :v a))')
+        self.assertIn("a new :id", self.fails(3, "class", "send")["next"])
+        self.assertEqual(self.op("a").OPType, "containerCOMP")
+
+    def test_components_follow_the_optimization_level(self):
+        self.scene()
+        self.sync()
+        ids = {n: self.op(n).id for n in ("stage", "stage/ball", "stage/ball/shape", "stage/view")}
+        for level in ("O0", "O1"):
+            self.tdl("--opt-level", level, "plan")
+            p = self.ok("--opt-level", level, "plan", "--out", self.change)
+            self.assertEqual([o for o in p["operations"] if o["kind"] in ("CreateNode", "DeleteNode")], [])
+        self.assertEqual({n: self.op(n).id for n in ids}, ids)
+
+    def test_a_copied_component_is_not_ours(self):
+        self.walk()
+        self.sync()
+        td.duplicate(self.op("leg"), "leg1")
+        self.assertEqual(self.plan()["operations"], [])
+
+    def test_layout_sorts_every_network(self):
+        self.walk()
+        self.sync()
+        v = self.ok("layout")
+        self.assertEqual(v["not_there"], 0)
+        inside = [o for o in self.op("leg")._kids if not o.utility]
+        self.assertEqual(len({(o.nodeX, o.nodeY) for o in inside}), len(inside))
+        self.ok("layout")
+        self.assertEqual(sum(o.utility for o in self.op("leg")._kids), 1)
+        self.settled()
+
+    def test_looking_inside(self):
+        self.walk()
+        self.sync()
+        v = self.ok("observe", "leg/knee", "main/leg/@/own", "--cook")
+        self.assertEqual([o["name"] for o in v["operators"]], ["leg/knee", "leg/own"])
+
+    # ---- the first steps of a project
+
+    def test_a_new_project_can_be_sent_at_once(self):
+        at = os.path.join(self.tmp, "my first-project")
+        self.fails(2, "address that the bridge printed", "new", at)
+        self.assertFalse(os.path.exists(at))
+        v = self.ok("new", at, self.url)
+        self.assertEqual(v["component"], "/project1/my_first_project")
+        self.assertIn("tdl.toml", v["written"])
+        skill = os.path.join(at, ".agents", "skills", "tdl", "SKILL.md")
+        with open(skill, "a") as f:
+            f.write("old")
+        self.edit_new = os.path.join(at, "src", "main.tdl")
+        with open(self.edit_new, "a") as f:
+            f.write("; mine\n")
+        # Again: only the skill is brought up to date.
+        self.assertEqual(self.ok("new", at)["written"], [".agents/skills/tdl/SKILL.md"])
+        with open(self.edit_new) as f:
+            self.assertTrue(f.read().endswith("; mine\n"))
+        with open(skill) as f:
+            self.assertFalse(f.read().endswith("old"))
+        self.dir = at
+        self.assertEqual(self.ok("check")["can_be_sent"], True)
+        found = self.ok("schema", "find", "NOISE", "top")
+        self.assertIn("noiseTOP", found["classes"])
+        self.assertNotIn("noiseCHOP", found["classes"])
+        self.assertEqual(json.loads(json.dumps(self.ok("build")))["ok"], True)
+
+    def test_send_says_what_happened(self):
+        self.source('(let [k (td/constantCHOP :id "k" :const0value 1.0)] (outputs :v k))')
+        v = self.ok("send", "--dry-run")
+        self.assertEqual((v["sent"], v["changes"]["create"], self.inside()), (False, 1, []))
+        v = self.ok("send")
+        self.assertEqual((v["sent"], v["outcome"], self.stderr), (True, "confirmed", ""))
+        self.assertEqual(self.ok("send")["sent"], False)
+        self.op("k").par.const0value.val = 5.0
+        self.source('(let [k (td/constantCHOP :id "k" :const0value 2.0)] (outputs :v k))')
+        self.assertEqual(self.fails(3, "main/k", "send")["sent"], False)
+        self.assertEqual(self.op("k").par.const0value.val, 5.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

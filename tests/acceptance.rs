@@ -426,9 +426,11 @@ fn check(id: &str, e: &Value) -> Evidence {
                 .push(serde_json::from_value(json!({"name": "mine", "class": "nullCHOP", "handle": "u"})).unwrap());
             assert_eq!(code(r.try_change(&stage(2.0))), "E731");
             assert_eq!(r.writes(), 0);
-            // No source file of the client can ask for a destructive import.
-            for f in ["tdc-sync/src/client", "tdc-sync/src/mcp", "tdc-sync/src/plan", "tdc-cli/src/main"] {
-                assert!(!read(&format!("crates/{f}.rs")).contains("\"clear_first\": true"));
+            // Nothing was sent that could write. `protocol::f36_no_request_asks_for_a_destructive_import` watches all other ways.
+            let calls = r.calls.take();
+            assert!(!calls.is_empty());
+            for c in &calls {
+                assert!(["tdl_sim_hello", "tdl_sim_snapshot"].iter().any(|n| c["name"] == *n), "{c}");
             }
             Modeled
         }
@@ -543,6 +545,7 @@ fn choices_are_spelled_as_documented() {
     }
 }
 
+/// Reads the text of the tests on purpose: a test program knows only its own tests, not those of the other suites.
 #[test]
 fn traceability_names_existing_tests() {
     let doc = read("docs/TRACEABILITY.md");

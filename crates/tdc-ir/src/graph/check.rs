@@ -1,0 +1,220 @@
+//! Checks of a finished graph: classes, slots, components and time.
+use super::{
+    CONTROLS, Driver, ENTER, EXTERNAL, FLAG, Graph, INITIAL, LEAVE, Node, ROOT_NAME, TOX, Wire, container, folder_of, is_component,
+    is_root, valid_path,
+};
+use crate::kernel::rank::{Dep, accept_temporal};
+use crate::kernel::slice::{NodeRow, SliceError, UNKNOWN, WireRow, validate_slice};
+use std::collections::{BTreeMap, BTreeSet};
+use tdc_schema::schema::Target;
+use tdc_syntax::diag::{Diagnostic, Res};
+
+fn family(f: &str) -> u8 {
+    tdc_types::types::FAMILIES.iter().position(|x| *x == f).map_or(UNKNOWN, |i| i as u8)
+}
+
+/// Whether an expression reads only parameters of a component that nothing drives, such as its controls. See the same in `validate`.
+fn reads_only_settings(n: &Node, d: &Driver) -> bool {
+    let Driver::Expression { expr, source, .. } = d else { return false };
+    let reads = |k: &str| {
+        let name = format!(".par.{k}");
+        expr.match_indices(&name).any(|(i, _)| !expr[i + name.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))
+    };
+    let driven = |(k, v): (&String, &Driver)| !matches!(v, Driver::Constant { .. }) && reads(k);
+    is_component(&n.id) && source == "td-expr" && !n.params.iter().any(driven)
+}
+
+/// What the kernel checks: interned operators and wires, and the operator, slot and source behind every wire.
+#[derive(Default)]
+struct Slice<'a> {
+    index: BTreeMap<&'a str, u32>,
+    rows: Vec<NodeRow>,
+    wires: Vec<WireRow>,
+    owners: Vec<(&'a Node, usize, Wire)>,
+}
+
+impl<'a> Slice<'a> {
+    fn node(&mut self, t: &Target, n: &'a Node) {
+        // The kernel compares interned identifiers, so duplicates keep their first number.
+        let next = self.index.len() as u32;
+        let id = *self.index.entry(n.id.as_str()).or_insert(next);
+        let k = t.adapters.classes.get(&n.class);
+        self.rows.push(NodeRow {
+            id,
+            family: family(&n.family),
+            input_family: k.and_then(|k| k.input_family.as_deref()).map_or(UNKNOWN, family),
+            max_inputs: k.and_then(|k| k.max_inputs).unwrap_or(UNKNOWN),
+            outputs: k.map_or(UNKNOWN, |k| k.outputs),
+        });
+    }
+
+    /// Something that only gives values, of which nothing but the family is known.
+    fn source(&mut self, id: u32, family: u8) {
+        self.rows.push(NodeRow { id, family, input_family: UNKNOWN, max_inputs: UNKNOWN, outputs: UNKNOWN });
+    }
+
+    fn find(&self, src: &str) -> Option<u32> {
+        self.index.get(src.strip_prefix(EXTERNAL).unwrap_or(src)).copied()
+    }
+
+    fn family_of(&self, id: u32) -> Option<&'static str> {
+        let r = self.rows.iter().find(|r| r.id == id)?;
+        tdc_types::types::FAMILIES.get(r.family as usize).copied()
+    }
+
+    /// Adds a wire. `from` is its source, if that is a component from a file.
+    fn wire(&mut self, t: &Target, n: &'a Node, slot: usize, w: Wire, from: Option<&Node>) -> Res<()> {
+        let src = self.find(&w.src).unwrap_or(u32::MAX);
+        let gives = from.map_or_else(|| self.family_of(src), |s| t.outlet(&s.class, w.out as usize));
+        if let (Some(want), Some(got)) = (t.inlet(&n.class, slot), gives)
+            && want != got
+        {
+            return fail("E320", n, format!("input {slot} of {} takes a {want} wire, found {got}", n.class));
+        }
+        // A component from a file gives at each connector what the file has there, not what its class says.
+        let listed = from.and_then(|s| t.tox(&s.class)).is_some_and(|x| (w.out as usize) < x.outputs.len());
+        let (src, src_out) = if listed {
+            let id = u32::MAX - 1 - self.rows.len() as u32;
+            self.source(id, gives.map_or(UNKNOWN, family));
+            (id, 0)
+        } else {
+            (src, w.out.min(254) as u8)
+        };
+        self.wires.push(WireRow { src, src_out, dst: self.index[n.id.as_str()], slot: slot.min(254) as u8 });
+        self.owners.push((n, slot, w));
+        Ok(())
+    }
+
+    fn check(&self, nodes: &[Node]) -> Res<()> {
+        let (i, why) = match validate_slice(&self.rows, &self.wires) {
+            Ok(()) => return Ok(()),
+            Err(SliceError::DuplicateId(i)) => return fail("E202", &nodes[i], format!("duplicate identifier {}", nodes[i].id)),
+            Err(SliceError::DanglingSource(i)) => (i, "comes from a missing operator"),
+            Err(SliceError::DanglingTarget(i)) => (i, "enters a missing operator"),
+            Err(SliceError::FamilyMismatch(i)) => (i, "joins incompatible families"),
+            Err(SliceError::SlotOutOfRange(i)) => (i, "uses a slot that the operator does not have"),
+            Err(SliceError::OutputOutOfRange(i)) => (i, "uses an output that the source does not have"),
+            Err(SliceError::SlotOrder(i)) => (i, "repeats or reorders a slot"),
+        };
+        let (n, slot, w) = &self.owners[i];
+        fail("E320", n, format!("wire {} -> {}[{slot}] {why}", w.src, n.id))
+    }
+}
+
+fn fail<T>(code: &str, n: &Node, m: String) -> Res<T> {
+    Err(Diagnostic::error(code, m).path(&n.id))
+}
+
+impl Graph {
+    /// Checks the whole graph again. Used after lowering, after a merge and after an import.
+    pub fn check(&self, t: &Target) -> Res<()> {
+        let mut names = BTreeSet::new();
+        let mut s = Slice::default();
+        for n in &self.nodes {
+            self.check_node(t, n, names.insert(&n.name))?;
+            s.node(t, n);
+        }
+        for (i, (name, fam)) in self.externals.iter().enumerate() {
+            let id = (self.nodes.len() + i) as u32;
+            s.index.insert(name, id);
+            s.source(id, family(fam));
+        }
+        let borders = self.borders();
+        for n in &self.nodes {
+            for (slot, w) in n.inputs.iter().enumerate().filter_map(|(slot, w)| Some((slot, w.as_ref()?))) {
+                // A component gives what the operator behind its output gives.
+                let inner = borders.get(&(w.src.as_str(), LEAVE, w.out)).map(|i| Wire { src: self.nodes[*i].id.clone(), out: 0 });
+                let w = inner.unwrap_or_else(|| w.clone());
+                let from = self.node(&w.src).filter(|s| t.tox(&s.class).is_some());
+                s.wire(t, n, slot, w, from)?;
+            }
+        }
+        s.check(&self.nodes)?;
+        for (k, v) in &self.outputs {
+            if let Some(w) = v.iter().find(|w| s.find(&w.src).is_none()) {
+                return Err(Diagnostic::error("E320", format!("output `{k}` refers to missing operator {}", w.src)));
+            }
+        }
+        self.check_time(t)
+    }
+
+    /// Class, name and parameters of one operator. `unique` says that no other one before it has the name.
+    fn check_node(&self, t: &Target, n: &Node, unique: bool) -> Res<()> {
+        let Some(c) = t.catalog.classes.get(&n.class) else {
+            return fail("E301", n, format!("operator class {} is not in the catalog", n.class));
+        };
+        if c.family != n.family {
+            return fail("E320", n, format!("{} belongs to {}, not {}", n.class, c.family, n.family));
+        }
+        if is_root(&n.id) != (n.name == ROOT_NAME) || !is_root(&n.id) && !valid_path(&n.name) || !unique {
+            return fail("E202", n, format!("operator name {:?} is invalid or used twice", n.name));
+        }
+        for (p, d) in &n.params {
+            let own =
+                p.starts_with(FLAG) || (p == CONTROLS || p == INITIAL) && n.id.ends_with("/@") || p == TOX && t.tox(&n.class).is_some();
+            if !own && !c.params.contains_key(p) {
+                return fail("E302", n, format!("{} has no parameter `{p}`", n.class));
+            }
+            let named: Vec<&str> = if let Driver::Expression { .. } = d { vec![] } else { d.sources() };
+            if let Some(x) = named.into_iter().find(|x| !x.starts_with(EXTERNAL) && self.node(x).is_none()) {
+                return fail("E320", n, format!("parameter `{p}` refers to missing operator {x}"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks that components exist, contain what their ids say, and that no wire crosses their border.
+    pub fn check_components(&self) -> Res<()> {
+        for n in &self.nodes {
+            let fail = |code: &str, m: String| Err(Diagnostic::error(code, m).path(&n.id));
+            let home = container(&n.id);
+            let folder = home.map_or(Some(""), |c| self.node(c).map(|c| c.name.as_str()));
+            let Some(folder) = folder else { return fail("E202", format!("the component of {} does not exist", n.name)) };
+            if folder_of(&n.name) != folder {
+                return fail(
+                    "E202",
+                    format!("{} belongs into {folder:?}; a component that was renamed by hand needs its old name back", n.name),
+                );
+            }
+            if let Some(w) = n.inputs.iter().flatten().find(|w| container(&w.src) != home) {
+                return fail("E320", format!("the wire {} -> {} crosses the border of a component", w.src, n.id));
+            }
+        }
+        Ok(())
+    }
+
+    /// Rejects instantaneous cycles through wires and parameter drivers of concrete operators.
+    fn check_time(&self, t: &Target) -> Res<()> {
+        let index: BTreeMap<&str, usize> = self.nodes.iter().enumerate().map(|(i, n)| (n.id.as_str(), i)).collect();
+        let borders = self.borders();
+        let mut deps = vec![];
+        for (to, n) in self.nodes.iter().enumerate() {
+            let delayed = |p: &str| t.adapters.classes.get(&n.class).is_some_and(|k| k.delayed_params.iter().any(|d| d == p));
+            for (slot, w) in n.inputs.iter().enumerate().filter_map(|(i, w)| Some((i as u32, w.as_ref()?))) {
+                let from = borders.get(&(w.src.as_str(), LEAVE, w.out)).or(index.get(w.src.as_str()));
+                let to = borders.get(&(n.id.as_str(), ENTER, slot)).copied().unwrap_or(to);
+                if let Some(from) = from {
+                    deps.push(Dep { from: *from, to, delayed: false });
+                }
+            }
+            for (p, d) in &n.params {
+                // A component may read its other parameters; `validate` looks at them one by one.
+                let own = is_component(&n.id) && matches!(d, Driver::Expression { .. });
+                let settings = |f: &str| index.get(f).is_some_and(|i| reads_only_settings(&self.nodes[*i], d));
+                deps.extend(
+                    d.sources().iter().filter(|f| !(settings(f) || own && **f == n.id)).filter_map(|f| index.get(f)).map(|from| Dep {
+                        from: *from,
+                        to,
+                        delayed: delayed(p),
+                    }),
+                );
+            }
+        }
+        if accept_temporal(self.nodes.len(), &deps).is_some() {
+            return Ok(());
+        }
+        let path = crate::validate::find_cycle(self.nodes.len(), &deps).unwrap_or_default();
+        let names: Vec<&str> = path.iter().map(|i| self.nodes[*i].id.as_str()).collect();
+        Err(Diagnostic::error("E410", format!("operators form an instantaneous cycle: {}", names.join(" -> "))))
+    }
+}

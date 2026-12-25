@@ -42,6 +42,7 @@ def _tick(td, comp, r):
 
 
 def stop():
+    """Ends the bridge of this process, whichever copy of the modules started it. The code in the component is not needed, so it may be broken."""
     runtime.stop()
 
 

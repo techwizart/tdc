@@ -110,6 +110,16 @@ const TOOLS: &[Tool] = &[
     ("set_parameter", &["op_path", "par_name"], &["value", "mode", "expr", "bind_expr"]),
 ];
 
+/// Whether a call asks for a destructive import. No client of this project may ever do that, so every test that reaches the
+/// simulated host in a debug build guards it, also through the command line.
+fn clears_first(tool: &str, args: &Value) -> bool {
+    match args.get("clear_first") {
+        Some(v) => *v != false,
+        // An import has to say it, whatever the default of the server is.
+        None => tool == "import_network",
+    }
+}
+
 impl Host {
     pub fn new(root: &str, project: &str, build: &str, target: Rc<Target>) -> Host {
         let mut snapshot = Snapshot::empty(root, project, "sim-1", build);
@@ -221,6 +231,7 @@ impl Host {
             }
             Some("tools/call") => {
                 let (name, args) = (m["params"]["name"].as_str().unwrap_or_default().to_string(), m["params"]["arguments"].clone());
+                debug_assert!(!clears_first(&name, &args), "a client asks {name} to empty the component first: {args}");
                 if !TOOLS.iter().any(|(n, ..)| *n == name) || self.state.disabled_tools.contains(&name) {
                     return fail(-32602, "unknown tool");
                 }

@@ -1,7 +1,7 @@
 //! What may happen to one custom parameter of a component when the list of controls changes.
 //!
 //! Finite: a table over a few facts, so the exhaustive test in `tests/bridge.rs` covers every case, and Kani proves the same statements.
-//! `bridge/introspect.py` holds the same table for the moment of the write; `tests/fixtures/bridge/ownership.json` keeps both equal.
+//! `bridge/rules.py` holds the same table for the moment of the write; `tests/fixtures/bridge/ownership.json` keeps both equal.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {

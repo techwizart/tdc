@@ -1,12 +1,7 @@
 mod common;
 use common::*;
 use std::collections::BTreeMap;
-use tdl::scalar::Lit;
 use tdl::sim::{Sim, Val};
-
-fn inputs(kv: &[(&str, f32)]) -> BTreeMap<String, Lit> {
-    kv.iter().map(|(k, v)| (k.to_string(), Lit::F32(*v))).collect()
-}
 
 fn ex(n: &str) -> String {
     read(&format!("examples/{n}"))

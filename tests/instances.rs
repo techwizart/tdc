@@ -3,32 +3,21 @@ mod common;
 use common::*;
 use proptest::prelude::*;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use tdl::diag::{Diagnostic, Res};
 use tdl::graph::{Driver, Graph, Node};
-use tdl::lower::{Level, Policy};
+use tdl::lower::Level;
 use tdl::optimizer::{OptLevel, Options};
 use tdl::resolve::{Contracts, expand_names, is_pattern};
 use tdl::snapshot::{Object, Snapshot};
 use tdl::sync::Decisions;
 
 fn at(text: &str, level: OptLevel) -> Res<tdl::compiler::Native> {
-    let (libs, assets) = (BTreeMap::new(), BTreeMap::new());
-    let policy = Policy { level: Level::References, rules: vec![], assets: &assets };
-    let budget = tdl::expand::Budget::default();
-    tdl::compiler::Job { file: "test.tdl", text, sources: &libs, patch: "main", target: target(), budget, strict: false }.native_with(
-        &policy,
-        ROOT,
-        &Options { level, ..Options::default() },
-    )
+    native_at(text, Level::References, &Options { level, ..Options::default() })
 }
 
 fn scene(body: &str) -> Res<tdl::compiler::Native> {
     at(&format!("(module t)\n(defpatch main []\n (let [{body}] (outputs :o r)))"), OptLevel::O0)
-}
-
-fn named<'a>(g: &'a Graph, name: &str) -> &'a Node {
-    g.nodes.iter().find(|n| n.name == name).unwrap_or_else(|| panic!("no operator {name}"))
 }
 
 fn driver(g: &Graph, name: &str, param: &str) -> Value {

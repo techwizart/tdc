@@ -1,0 +1,4 @@
+# Each use needs a reasoned `expect` at its place. `foreign::no_code_path_can_execute_foreign_code` checks it without Clippy as well.
+disallowed-methods = [
+    { path = "std::process::Command::new", reason = "tdl never runs project code; only the transport starts a program" },
+]

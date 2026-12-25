@@ -1,0 +1,163 @@
+//! `tdl plan`: the difference between the program and an observation, as a change that a person can review.
+use super::args::Common;
+use super::context::{Ctx, conflicts};
+use super::output::{Output, pretty};
+use clap::Args;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use tdl::client::{Info, Store, embody_calls, plan_change, ruleset};
+use tdl::compiler::Native;
+use tdl::diag::{Res, err};
+use tdl::graph::{Graph, Node, TOX, container, is_state};
+use tdl::journal::write_atomic;
+use tdl::project::GENERATOR;
+use tdl::readiness::Readiness;
+use tdl::schema::Target;
+use tdl::snapshot::Snapshot;
+use tdl::sync::{Base, Overrides};
+
+#[derive(Args, Default)]
+pub(super) struct PlanArgs {
+    pub(super) file: Option<PathBuf>,
+    /// Snapshot (JSON) or TDXN document. Default: read the host
+    #[arg(long)]
+    pub(super) against: Option<PathBuf>,
+    #[arg(long)]
+    pub(super) out: Option<PathBuf>,
+    /// Approval listed by an earlier plan, for example state:main/lag1
+    #[arg(long)]
+    pub(super) approve: Vec<String>,
+    /// Conflict decision ADDRESS=source|live|pin
+    #[arg(long)]
+    pub(super) decide: Vec<String>,
+    /// Also print the reviewed Embody calls. They are never sent
+    #[arg(long)]
+    pub(super) embody: bool,
+}
+
+pub(super) fn plan(c: &Common, a: PlanArgs) -> Res<Output> {
+    let mut x = Ctx::new(c, a.file.as_deref())?;
+    x.p.decisions = x.decisions(&a.decide)?;
+    let n = placed(&x, a.file.as_deref())?;
+    let (live, host) = x.observe(a.against.as_deref(), Some(&n.graph))?;
+    if let Some(h) = &host {
+        require_bridge(h, &n.graph, &x.p.target)?;
+    }
+    let start = Start::find(&x, &live, host.is_some())?;
+    let approved = a.approve.into_iter().collect();
+    let p = plan_change(&n.graph, start.base.as_ref(), &live, &start.overrides, &x.p.decisions, &approved, &x.p.target)?;
+    let Some(mut ch) = p.change else {
+        return Ok(Output::Failed(json!({"ok": false, "conflicts": conflicts(p.merged.as_ref())}), 3));
+    };
+    if let Some(h) = &host {
+        // The finished plan and not the program: a list may also come from a person, as an override.
+        needs(h.capabilities.lists, ch.plan.first_list(), "names several operators; the bridge needs version 2.10 for it")?;
+        if !ch.plan.control_lists().is_empty() {
+            let more = x.p.connect()?.control_approvals(&x.p.manifest.project.id, &x.p.info().root, &ch.plan)?;
+            ch.require(more);
+        }
+    }
+    let calls = if a.embody { json!(embody_calls(&ch.plan, &live, GENERATOR, &x.p.target)?) } else { Value::Null };
+    if let Some(o) = &a.out {
+        write_atomic(o, pretty(&json!(ch)).as_bytes())?;
+    }
+    let mut v = json!({"ok": true, "plan_hash": ch.plan_hash, "base_revision": ch.plan.base_revision, "operations": ch.plan.operations, "state": ch.plan.state,
+        "approvals_missing": ch.plan.missing_approvals(), "overrides": ch.overrides, "pulses_not_executed": ch.plan.pulses, "notes": start.notes(&ch.plan.notes), "written": a.out});
+    v["changes"] = json!(ch.plan.changes());
+    if start.base.is_some() || n.graph.optimized.is_some() {
+        let from = start.base.as_ref().map(|b| ruleset(&b.author));
+        v["optimizer"] = json!({"network": from, "program": ruleset(&n.graph)});
+    }
+    if a.embody {
+        v["embody_calls_preview"] = calls;
+    }
+    let pending = host.is_some() && unfinished(&x);
+    let r = Readiness::of(&n, &x.p.target).for_plan(&ch.plan, &live, host.as_ref(), x.p.info().mutations, pending);
+    v["readiness"] = json!(r);
+    v["unresolved"] = json!(r.unresolved);
+    Ok(Output::Json(v))
+}
+
+/// The compiled program. New operators get their place in the sorted network at once.
+fn placed(x: &Ctx, file: Option<&Path>) -> Res<Native> {
+    let mut n = x.native(file)?;
+    if let Some(l) = x.layout(&n, file)? {
+        for node in &mut n.graph.nodes {
+            node.position = l.positions.get(&node.id).copied().unwrap_or(node.position);
+        }
+    }
+    Ok(n)
+}
+
+/// Refuses a program that uses something the bridge on the host is too old for.
+fn require_bridge(h: &Info, g: &Graph, t: &Target) -> Res<()> {
+    let k = &h.capabilities;
+    let first = |f: &dyn Fn(&Node) -> bool| g.nodes.iter().find(|n| f(n)).map(|n| n.name.clone());
+    let component = g.nodes.iter().find_map(|n| container(&n.id)).map(String::from);
+    needs(k.component_wires, component, "is a component with operators; the bridge needs version 2.3 for it")?;
+    let later = |n: &Node| {
+        let class = t.catalog.classes.get(&n.class)?;
+        n.params.keys().find(|k| class.params.block(k).is_some()).map(|k| format!("{}.{k}", n.name))
+    };
+    needs(k.blocks, g.nodes.iter().find_map(later), "is a later block of a numbered list; the bridge needs version 2.7 for it")?;
+    needs(k.tox, first(&|n| n.params.contains_key(TOX)), "comes from a .tox file; the bridge needs version 2.12 for it")?;
+    let state = first(&|n| n.params.keys().any(|k| is_state(k)));
+    needs(k.flags, state, "has `:flags` or `:initial`; the bridge needs version 2.9 for them")?;
+    let personal = first(&|n| n.params.keys().any(|k| t.is_personal(k)));
+    needs(k.personal, personal, "has the flag `:active-viewer`; the bridge needs version 2.11 for it")
+}
+
+/// `user`: the first thing in the program that needs a capability, if there is one.
+fn needs(capable: bool, user: Option<String>, why: &str) -> Res<()> {
+    match user {
+        Some(u) if !capable => err("E702", format!("{u} {why}: run install.install()")),
+        _ => Ok(()),
+    }
+}
+
+/// What a plan starts from: the network as it was confirmed last.
+struct Start {
+    base: Option<Base>,
+    overrides: Overrides,
+    /// The base has the operators of a request that stopped in the middle.
+    resumed: bool,
+    /// The project had a network, and nothing of it is left.
+    lost: bool,
+}
+
+impl Start {
+    fn find(x: &Ctx, live: &Snapshot, host: bool) -> Res<Start> {
+        let mut base = if live.synthetic_identity { None } else { Store::read_base(&x.p.session_dir())? };
+        // Everything of this project is gone: the component was emptied, or the host project was opened without saving.
+        // One missing operator is a decision that is kept. A missing network is sent again.
+        let gone =
+            base.as_ref().is_some_and(|b| !b.objects.is_empty()) && live.complete && live.objects.iter().all(|o| o.logical_id.is_none());
+        if gone && live.objects.is_empty() {
+            base = None;
+        }
+        let overrides = if live.synthetic_identity { Overrides::default() } else { x.p.overrides(base.as_ref())? };
+        let resumed = if host && has_journal(x) { x.p.store().ok().and_then(|s| s.resumed(live, &x.p.target)) } else { None };
+        let (resumed, base) = (resumed.is_some(), resumed.or(base));
+        Ok(Start { lost: gone && base.is_none(), base, overrides, resumed })
+    }
+
+    fn notes(&self, plan: &[String]) -> Vec<String> {
+        let mut notes = plan.to_vec();
+        if self.resumed {
+            notes.push("a request stopped in the middle; this plan goes on with the operators that it had made".into());
+        }
+        if self.lost {
+            notes.push("nothing of the earlier network is left; this plan creates all of it again".into());
+        }
+        notes
+    }
+}
+
+fn has_journal(x: &Ctx) -> bool {
+    x.p.session_dir().join("journal.jsonl").exists()
+}
+
+/// A locked store means that another process is applying something right now.
+fn unfinished(x: &Ctx) -> bool {
+    has_journal(x) && x.p.store().map_or(true, |s| !s.journal.open_requests().is_empty())
+}

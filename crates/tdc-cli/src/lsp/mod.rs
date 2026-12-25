@@ -1,7 +1,9 @@
 //! Language server on standard input and output, for `tdl lsp`. Errors come from the ordinary compiler, suggestions from the
 //! catalog of the project. Values from a running TouchDesigner are only read, and only when the editor connects, saves or asks.
 pub mod live;
+mod requests;
 pub mod suggest;
+mod text;
 pub mod tree;
 pub mod words;
 
@@ -19,7 +21,8 @@ use std::rc::Rc;
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant, SystemTime};
 use suggest::{Import, World};
-use tree::{Item, Shape};
+use text::{range, uri_of};
+use tree::Item;
 
 /// Pause in typing after which the program is compiled.
 const QUIET: Duration = Duration::from_millis(150);
@@ -40,11 +43,13 @@ struct Built {
     sites: Vec<(usize, String)>,
 }
 
+/// A hover that waits for values of its operators.
 struct Waiting {
     token: u64,
     until: Instant,
     id: Value,
     help: String,
+    names: Vec<String>,
     range: Value,
 }
 
@@ -85,70 +90,6 @@ impl Sources for Overlay<'_> {
         let own = self.open.get(path.as_path()).map(|t| t.to_string());
         Some((shown, own.unwrap_or(text)))
     }
-}
-
-fn path_of(uri: &str) -> PathBuf {
-    let raw = uri.strip_prefix("file://").unwrap_or(uri).as_bytes();
-    let (mut out, mut i) = (vec![], 0);
-    while i < raw.len() {
-        let hex = raw.get(i + 1..i + 3).filter(|_| raw[i] == b'%').and_then(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok());
-        out.push(hex.unwrap_or(raw[i]));
-        i += if hex.is_some() { 3 } else { 1 };
-    }
-    let text = String::from_utf8_lossy(&out).into_owned();
-    // `/C:/work` names a drive: the first slash belongs to the address.
-    let drive = matches!(text.as_bytes(), [b'/', d, b':', ..] if d.is_ascii_alphabetic());
-    PathBuf::from(if drive { &text[1..] } else { &text })
-}
-
-fn uri_of(p: &Path) -> String {
-    let mut s = String::from("file://");
-    // Canonical paths of some systems start with this mark, which no editor uses.
-    let text = p.to_string_lossy().into_owned();
-    let mut text = text.strip_prefix(r"\\?\").unwrap_or(&text).to_string();
-    if matches!(text.as_bytes(), [d, b':', ..] if d.is_ascii_alphabetic()) {
-        text = format!("/{}", text.replace('\\', "/"));
-    }
-    for (i, b) in text.bytes().enumerate() {
-        if b == b':' && i == 2 {
-            s.push(':');
-            continue;
-        }
-        if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
-            s.push(b as char);
-        } else {
-            s += &format!("%{b:02X}");
-        }
-    }
-    s
-}
-
-fn offset(text: &str, p: &Value, utf8: bool) -> usize {
-    let (line, col) = (p["line"].as_u64().unwrap_or(0) as usize, p["character"].as_u64().unwrap_or(0) as usize);
-    let start = if line == 0 { 0 } else { text.match_indices('\n').nth(line - 1).map_or(text.len(), |m| m.0 + 1) };
-    let row = text[start..].split('\n').next().unwrap_or("");
-    let mut n = 0;
-    for (i, c) in row.char_indices() {
-        if n >= col {
-            return start + i;
-        }
-        n += if utf8 { c.len_utf8() } else { c.len_utf16() };
-    }
-    start + row.len()
-}
-
-fn position(text: &str, at: usize, utf8: bool) -> Value {
-    let mut at = at.min(text.len());
-    while !text.is_char_boundary(at) {
-        at -= 1;
-    }
-    let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
-    let row = &text[start..at];
-    json!({"line": text[..start].matches('\n').count(), "character": if utf8 { row.len() } else { row.encode_utf16().count() }})
-}
-
-fn range(text: &str, r: Range<usize>, utf8: bool) -> Value {
-    json!({"start": position(text, r.start, utf8), "end": position(text, r.end, utf8)})
 }
 
 /// Every name in the file with the form it stands for.
@@ -443,7 +384,7 @@ impl Server {
         let (now, later) = std::mem::take(&mut self.waiting).into_iter().partition(|w: &Waiting| w.token == a.token);
         self.waiting = later;
         for w in now {
-            let lines: Vec<String> = s_rows(&w.help, &self.rows);
+            let lines: Vec<String> = w.names.iter().filter_map(|n| self.rows.get(n)).map(live::line).collect();
             self.hovered(w.id, &w.help, &lines, w.range);
         }
         if whole {
@@ -455,9 +396,8 @@ impl Server {
     }
 
     fn hovered(&mut self, id: Value, help: &str, lines: &[String], range: Value) {
-        let shown = help.split(MARK).next().unwrap_or(help);
         let live = if lines.is_empty() { String::new() } else { format!("\n\n---\n{}", lines.join("\n\n")) };
-        self.answer(id, json!({"contents": {"kind": "markdown", "value": format!("{shown}{live}")}, "range": range}));
+        self.answer(id, json!({"contents": {"kind": "markdown", "value": format!("{help}{live}")}, "range": range}));
     }
 
     /// Answers that waited long enough for TouchDesigner, and the compiler after a pause in typing.
@@ -474,236 +414,6 @@ impl Server {
             }
         }
     }
-
-    // ---- requests
-
-    /// Handles one message. False when the editor is done.
-    fn message(&mut self, m: Value) -> bool {
-        let Some(method) = m["method"].as_str() else { return true };
-        let (p, id) = (&m["params"], m["id"].clone());
-        let uri = p["textDocument"]["uri"].as_str().unwrap_or_default().to_string();
-        match method {
-            "exit" => return false,
-            "textDocument/didOpen" => {
-                let text = p["textDocument"]["text"].as_str().unwrap_or_default().to_string();
-                self.docs.insert(uri.clone(), Doc { path: path_of(&uri), text, built: None });
-                self.dirty = true;
-            }
-            "textDocument/didChange" => {
-                let text = p["contentChanges"].as_array().and_then(|c| c.last()).and_then(|c| c["text"].as_str());
-                if let (Some(d), Some(t)) = (self.docs.get_mut(&uri), text) {
-                    d.text = t.into();
-                    self.dirty = true;
-                }
-            }
-            "textDocument/didClose" => {
-                self.docs.remove(&uri);
-                self.dirty = true;
-            }
-            "textDocument/didSave" => {
-                self.check();
-                if self.live {
-                    self.refresh();
-                }
-            }
-            _ if id.is_null() => {}
-            _ => {
-                let r = self.request(method, &uri, p, &id);
-                if let Some(r) = r {
-                    self.answer(id, r);
-                }
-            }
-        }
-        true
-    }
-
-    /// Result of a request, or `None` when it is answered later.
-    fn request(&mut self, method: &str, uri: &str, p: &Value, id: &Value) -> Option<Value> {
-        let utf8 = self.utf8;
-        let at = self.docs.get(uri).map_or(0, |d| offset(&d.text, &p["position"], utf8));
-        Some(match method {
-            "initialize" => {
-                let known = p["capabilities"]["general"]["positionEncodings"].as_array();
-                self.utf8 = known.is_some_and(|v| v.contains(&json!("utf-8")));
-                self.live = p["initializationOptions"]["live"] == true;
-                json!({"serverInfo": {"name": "tdl", "version": env!("CARGO_PKG_VERSION")}, "capabilities": {
-                    "positionEncoding": if self.utf8 { "utf-8" } else { "utf-16" },
-                    "textDocumentSync": {"openClose": true, "change": 1, "save": true},
-                    "completionProvider": {"triggerCharacters": ["(", ":", "/", "\"", "["]},
-                    "signatureHelpProvider": {"triggerCharacters": ["(", " "]},
-                    "hoverProvider": true, "definitionProvider": true, "documentSymbolProvider": true, "codeActionProvider": true, "inlayHintProvider": true,
-                    "executeCommandProvider": {"commands": ["tdl.live.start", "tdl.live.stop", "tdl.live.refresh", "tdl.operators"]},
-                }})
-            }
-            "textDocument/completion" => self.completion(uri, at)?,
-            "textDocument/hover" => return self.hover(uri, at, id),
-            "textDocument/signatureHelp" => {
-                let s = self.world(uri, |w| w.signatures(at)).flatten();
-                s.map_or(Value::Null, |(list, best, i)| {
-                    let rows: Vec<Value> = list
-                        .iter()
-                        .map(|(l, args, doc)| json!({"label": l, "documentation": {"kind": "markdown", "value": doc}, "parameters": args.iter().map(|a| json!({"label": a})).collect::<Vec<_>>()}))
-                        .collect();
-                    json!({"signatures": rows, "activeSignature": best, "activeParameter": i})
-                })
-            }
-            "textDocument/definition" => {
-                let here = self.world(uri, |w| w.definition(at)).flatten().map(|r| (self.docs[uri].path.clone(), r));
-                let far = || {
-                    let x = |w: &World| {
-                        w.word_at(at).and_then(|t| w.imports.iter().find(|m| m.label == t)).map(|m| (m.file.clone(), m.at..m.at))
-                    };
-                    self.world(uri, x).flatten()
-                };
-                here.or_else(far).map_or(Value::Null, |(p, r)| json!({"uri": uri_of(&p), "range": range(&self.text_of(&p), r, utf8)}))
-            }
-            "textDocument/documentSymbol" => self.docs.get(uri).map_or(json!([]), |d| symbols(&d.text, utf8)),
-            "textDocument/codeAction" => {
-                let fix = |d: &Value| {
-                    let (t, new) = (d["data"]["title"].as_str()?, d["data"]["text"].as_str()?);
-                    Some(
-                        json!({"title": t, "kind": "quickfix", "diagnostics": [d], "edit": {"changes": {uri: [{"range": d["range"], "newText": new}]}}}),
-                    )
-                };
-                json!(p["context"]["diagnostics"].as_array().into_iter().flatten().filter_map(fix).collect::<Vec<_>>())
-            }
-            "textDocument/inlayHint" => {
-                let Some(d) = self.docs.get(uri).filter(|_| self.connected) else { return Some(json!([])) };
-                let (from, to) = (offset(&d.text, &p["range"]["start"], utf8), offset(&d.text, &p["range"]["end"], utf8));
-                let hint = |(r, names): (Range<usize>, Vec<String>)| {
-                    let [one] = &names[..] else { return None };
-                    let v = live::short(self.rows.get(one)?).filter(|_| from <= r.start && r.end <= to)?;
-                    Some(json!({"position": position(&d.text, r.end, utf8), "label": format!("= {v}"), "paddingLeft": true}))
-                };
-                json!(self.named(d).into_iter().filter_map(hint).collect::<Vec<_>>())
-            }
-            "workspace/executeCommand" => {
-                match p["command"].as_str().unwrap_or_default() {
-                    "tdl.live.start" => {
-                        self.live = true;
-                        self.refresh();
-                    }
-                    "tdl.live.stop" => {
-                        (self.live, self.connected) = (false, false);
-                        self.rows.clear();
-                        self.show();
-                        self.state("off", "");
-                    }
-                    "tdl.live.refresh" => self.refresh(),
-                    "tdl.operators" => {
-                        let a = &p["arguments"][0];
-                        let uri = a["textDocument"]["uri"].as_str().unwrap_or_default().to_string();
-                        let at = self.docs.get(&uri).map_or(0, |d| offset(&d.text, &a["position"], utf8));
-                        return Some(json!(self.under(&uri, at)));
-                    }
-                    _ => {}
-                }
-                Value::Null
-            }
-            "shutdown" => Value::Null,
-            _ => {
-                (self.send)(
-                    json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": format!("{method} is not supported")}}),
-                );
-                return None;
-            }
-        })
-    }
-
-    fn completion(&mut self, uri: &str, at: usize) -> Option<Value> {
-        let utf8 = self.utf8;
-        let list = self.world(uri, |w| {
-            let o = w.complete(at);
-            let r = range(w.text, o.from..at, utf8);
-            let one = |x: &suggest::Offer| {
-                let mut v = json!({"label": x.label, "kind": x.sort as u8, "detail": x.detail, "filterText": x.label, "sortText": format!("{}{}", x.rank, x.label),
-                    "textEdit": {"range": r, "newText": x.snippet.as_ref().unwrap_or(&x.label)}, "insertTextFormat": if x.snippet.is_some() { 2 } else { 1 }});
-                if !x.doc.is_empty() {
-                    v["documentation"] = json!({"kind": "markdown", "value": x.doc});
-                }
-                v
-            };
-            o.list.iter().map(one).collect::<Vec<_>>()
-        });
-        Some(json!({"isIncomplete": false, "items": list.unwrap_or_default()}))
-    }
-
-    /// Operators that the name at an offset stands for, in the network.
-    fn under(&self, uri: &str, at: usize) -> Vec<String> {
-        let Some(d) = self.docs.get(uri) else { return vec![] };
-        let items = tree::read(&d.text);
-        let around = tree::chain(&items, at);
-        let named = self.named(d);
-        let exact = |r: &Range<usize>| named.iter().find(|n| n.0 == *r).map(|n| n.1.clone());
-        // The word itself, the name it refers to, or the innermost named form around the cursor.
-        if let Some(w) = around.last().filter(|w| w.shape == Shape::Atom) {
-            let own = tree::locals(&d.text, &around, d.text.len());
-            if let Some(v) = own.iter().rfind(|l| l.name == w.text(&d.text)).and_then(|l| exact(&l.at)) {
-                return v;
-            }
-        }
-        let mut all = vec![];
-        bound(&d.text, &items, &mut all);
-        let near = all.into_iter().filter(|(l, f)| l.at.start <= at && at <= f.end).min_by_key(|(l, f)| f.end - l.at.start);
-        near.and_then(|(l, _)| exact(&l.at)).unwrap_or_default()
-    }
-
-    fn hover(&mut self, uri: &str, at: usize, id: &Value) -> Option<Value> {
-        let utf8 = self.utf8;
-        let found = self
-            .world(uri, |w| w.hover(at).map(|(r, h)| (range(w.text, r, utf8), h, w.word_at(at).is_some_and(|t| t.starts_with(':')))))
-            .flatten();
-        let Some((r, help, keyword)) = found else { return Some(Value::Null) };
-        let names = if keyword { vec![] } else { self.under(uri, at) };
-        if self.connected && !names.is_empty() {
-            let names: Vec<String> = names.into_iter().take(16).collect();
-            if let Some(token) = self.look(Some(uri), names.clone(), false, false) {
-                let help = format!("{help}{MARK}{}", names.join(MARK));
-                self.waiting.push(Waiting { token, until: Instant::now() + PATIENCE, id: id.clone(), help, range: r });
-                return None;
-            }
-        }
-        Some(json!({"contents": {"kind": "markdown", "value": help}, "range": r}))
-    }
-}
-
-/// Separates the help of a waiting hover from the names of its operators.
-const MARK: &str = "\u{1f}";
-
-fn s_rows(help: &str, rows: &BTreeMap<String, Value>) -> Vec<String> {
-    help.split(MARK).skip(1).filter_map(|n| rows.get(n)).map(live::line).collect()
-}
-
-fn symbols(text: &str, utf8: bool) -> Value {
-    fn inner(text: &str, f: &Item, utf8: bool, out: &mut Vec<Value>) {
-        if f.head(text) == Some("let") {
-            for l in tree::binds(text, f) {
-                let Some(x) = l.form else { continue };
-                let mut children = vec![];
-                inner(text, x, utf8, &mut children);
-                let head = x.head(text).unwrap_or_default();
-                let kind = if head == "component" { 2 } else { 13 };
-                out.push(json!({"name": l.name, "detail": head, "kind": kind, "range": range(text, l.at.start..x.end, utf8),
-                    "selectionRange": range(text, l.at.clone(), utf8), "children": children}));
-            }
-        }
-        f.items.iter().filter(|x| x.shape == Shape::List).for_each(|x| inner(text, x, utf8, out));
-    }
-    let items = tree::read(text);
-    let one = |d: &tree::Def| {
-        let mut children = vec![];
-        if d.kind == "defpatch" {
-            d.form.items.iter().for_each(|x| inner(text, x, utf8, &mut children));
-        }
-        let kind = match d.kind {
-            "def" => 14,
-            "deftype" => 23,
-            "defpatch" => 5,
-            _ => 12,
-        };
-        json!({"name": d.name, "detail": d.kind, "kind": kind, "range": range(text, d.form.span(), utf8), "selectionRange": range(text, d.name_at.clone(), utf8), "children": children})
-    };
-    json!(tree::defs(text, &items).iter().map(one).collect::<Vec<_>>())
 }
 
 /// Names of all modules in the directories of a project.
@@ -783,23 +493,5 @@ pub fn serve() {
             Err(RecvTimeoutError::Timeout) => s.idle(),
             Ok(Event::End) | Err(RecvTimeoutError::Disconnected) => return,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn addresses_and_paths_agree() {
-        for (uri, path) in [
-            ("file:///home/a%20b/x.tdl", "/home/a b/x.tdl"),
-            ("file:///C:/my%20work/x.tdl", "C:/my work/x.tdl"),
-            ("file:///c%3A/x.tdl", "c:/x.tdl"),
-        ] {
-            assert_eq!(path_of(uri), PathBuf::from(path));
-            assert_eq!(path_of(&uri_of(Path::new(path))), PathBuf::from(path));
-        }
-        assert_eq!(uri_of(Path::new(r"\\?\C:\work\x.tdl")), "file:///C:/work/x.tdl");
     }
 }

@@ -34,6 +34,8 @@ proptest = "1"
 tempfile = "3"
 
 [workspace.lints.rust]
+# Foreign code cannot be called without it, so the compiler itself keeps it out. `foreign.rs` checks that every crate takes part.
+unsafe_code = "forbid"
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)', 'cfg(verus_only)', 'cfg(kani)'] }
 
 [profile.dev]

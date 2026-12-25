@@ -3,14 +3,12 @@
 `Play` stands for the part of TouchDesigner that cooks CHOPs. It follows the help of the few classes that are used here and evaluates the expressions
 that are really in the parameters. It shows that the arithmetic and the gating are right, not that TouchDesigner behaves as its help says."""
 import json
-import os
 import random
 import struct
 import types
 import unittest
 
-from rig import Rig, td
-import test_cli
+from rig import Rig, approving, td
 
 HOME = "/project1/paint/easel"
 CODE = {}
@@ -187,8 +185,7 @@ class Pointer(Rig):
         body = " ".join(
             '%s (mouse/pointer (ref glass) (ref size) mode "%s")' % ("p" + f, f) for f in fills)
         gives = " ".join(":%s (get p%s :now)" % (f, f) for f in fills)
-        with open(os.path.join(self.dir, "src", "main.tdl"), "w", encoding="utf-8") as f:
-            f.write("""(module paint)
+        self.write_file("src/main.tdl", """(module paint)
 (use tdl.panel :as mouse)
 (defpatch main []
   (let [glass (td/containerCOMP :id "glass") mode (td/constantCHOP :id "mode" :const0value 1.0)
@@ -216,8 +213,7 @@ class Pointer(Rig):
 
 
     def test_any_number_above_zero_switches_editing_on(self):
-        with open(os.path.join(self.dir, "src", "main.tdl"), "w", encoding="utf-8") as f:
-            f.write("""(module paint)
+        self.write_file("src/main.tdl", """(module paint)
 (use tdl.panel :as mouse)
 (defpatch main []
   (let [glass (td/containerCOMP :id "glass") mode (td/constantCHOP :id "mode" :const0value 1.0)
@@ -381,7 +377,7 @@ class Paint(Rig):
             self.edit_file("src/main.tdl", old, new)
             p = self.plan()
             self.assertFalse([a for a in p["approvals_missing"] if a.endswith(("/last", "/canvas"))], (new, p["approvals_missing"]))
-            self.sync(*[x for a in p["approvals_missing"] for x in ("--approve", a)])
+            self.sync(*approving(p["approvals_missing"]))
         self.settled()
         self.assertEqual({n: self.op(n).id for n in kept}, kept)
 
@@ -398,7 +394,7 @@ class Paint(Rig):
     def approve(self, *tokens):
         p = self.plan()
         self.assertLessEqual(set(tokens), set(p["approvals_missing"]))
-        self.sync(*[x for a in p["approvals_missing"] for x in ("--approve", a)])
+        self.sync(*approving(p["approvals_missing"]))
 
     def test_the_active_viewer_belongs_to_the_person(self):
         self.assertTrue(self.home.activeViewer)
@@ -418,8 +414,8 @@ class Paint(Rig):
         self.edit_file("src/main.tdl", "(td/lightCOMP :id \"lamp\"", "(td/lightCOMP :id \"lamp\" :flags {:active-viewer true}")
         self.edit_file("src/main.tdl", ':id "lamp"', ':id "lamp2"')
         p = self.plan()
-        self.plan(*[x for a in p["approvals_missing"] for x in ("--approve", a)])
-        _, repair = test_cli.Trouble.lose_reply(self)
+        self.plan(*approving(p["approvals_missing"]))
+        _, repair = self.lose_reply()
         self.fails(5, "E720", *self.apply_args())
         repair()
         self.assertTrue(self.op("lamp2").activeViewer)
@@ -428,21 +424,10 @@ class Paint(Rig):
         self.settled()
 
     def test_an_earlier_bridge_is_named_for_the_active_viewer(self):
-        calls = self.runtime.listener._server.service.calls
-        real = calls["tdl_hello"]
-
-        def earlier(a):
-            v = real(a)
-            v["capabilities"].pop("personal")
-            return v
-
-        calls["tdl_hello"] = earlier
-        try:
+        with self.bridge_without("personal"):
             self.fails(4, "version 2.11", "plan")
             self.edit_file("src/main.tdl", " :flags {:active-viewer true}", "")
             self.plan()
-        finally:
-            calls["tdl_hello"] = real
 
 
 if __name__ == "__main__":

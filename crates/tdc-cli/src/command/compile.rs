@@ -1,0 +1,185 @@
+//! Commands about the program itself, without a host: `tdl check`, `build`, `explain` and `lock`.
+use super::args::Common;
+use super::context::Ctx;
+use super::output::{Output, did_you_mean, pretty, write_or};
+use clap::{Args, ValueEnum};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use tdl::diag::{CODES, Diagnostic, Res, Span, err};
+use tdl::graph::Origin;
+use tdl::journal::write_atomic;
+use tdl::project::{GENERATOR, Options, Project, read_file};
+use tdl::readiness::Readiness;
+
+pub(super) fn check(c: &Common, file: Option<&Path>) -> Res<Output> {
+    let x = Ctx::new(c, file)?;
+    let (name, text) = x.p.source(file)?;
+    let l = x.p.logical(&name, &text, &x.patch)?;
+    let n = x.p.native(&name, &text, &x.patch)?;
+    let mut diags = n.graph.blockers.clone();
+    diags.extend(l.warnings.iter().cloned());
+    let r = Readiness::of(&n, &x.p.target);
+    Ok(Output::Json(
+        json!({"ok": true, "can_be_sent": n.graph.blockers.is_empty(), "module": l.program.module, "patch": l.program.patch, "bindings": l.program.bindings.len(), "states": l.program.states.len(),
+            "readiness": r, "unresolved": r.unresolved, "diagnostics": diags, "runtime_facts": l.notes, "inputs": x.p.inputs(&l.files)}),
+    ))
+}
+
+#[derive(Clone, Copy, PartialEq, ValueEnum)]
+enum Emit {
+    /// Native graph
+    Native,
+    /// Canonical logical program
+    Logical,
+    /// Readable A-normal form
+    Anf,
+    Tdxn,
+    TdxnJson,
+    /// Provenance map
+    Origins,
+    /// What the optimizer did and left alone. Needs O1
+    Optimization,
+    /// Operators and wires in every network, busiest first
+    Shape,
+}
+
+#[derive(Args)]
+pub(super) struct BuildArgs {
+    file: Option<PathBuf>,
+    #[arg(long, value_enum)]
+    emit: Option<Emit>,
+    #[arg(long, short)]
+    out: Option<PathBuf>,
+}
+
+pub(super) fn build(c: &Common, a: BuildArgs) -> Res<Output> {
+    let x = Ctx::new(c, a.file.as_deref())?;
+    let (name, text) = x.p.source(a.file.as_deref())?;
+    let Some(emit) = a.emit else { return build_all(&x, &name, &text, a.out) };
+    Ok(match write_or(a.out.as_ref(), artifact(&x, &name, &text, emit)?)? {
+        Some(t) => Output::Raw(t),
+        None => Output::Json(json!({"ok": true, "written": a.out})),
+    })
+}
+
+/// One result of the compiler as text.
+fn artifact(x: &Ctx, name: &str, text: &str, emit: Emit) -> Res<String> {
+    let logical = || x.p.logical(name, text, &x.patch);
+    let native = || x.p.native(name, text, &x.patch);
+    Ok(match emit {
+        Emit::Logical => pretty(&logical()?.program.canonical()),
+        Emit::Anf => logical()?.program.listing() + "\n",
+        Emit::Native => pretty(&json!(native()?.graph)),
+        Emit::Shape => pretty(&tdl::verify::shape(&native()?.graph)),
+        Emit::Origins => pretty(&json!(native()?.origins)),
+        Emit::Optimization => {
+            let r = native()?.logical.optimization;
+            pretty(&json!(r.ok_or_else(|| Diagnostic::error("E801", "there is no optimization report at O0; use --opt-level O1"))?))
+        }
+        Emit::Tdxn | Emit::TdxnJson => {
+            let doc = tdl::tdxn::export(&tdl::tdxn::snapshot_of(&native()?.graph)?, GENERATOR, Some(&x.p.target))?;
+            tdl::tdxn::check(&doc, &x.p.target)?;
+            if emit == Emit::Tdxn { tdl::tdxn::yaml(&doc) } else { pretty(&doc) }
+        }
+    })
+}
+
+/// Writes every result into the build directory and prints a summary.
+fn build_all(x: &Ctx, name: &str, text: &str, out: Option<PathBuf>) -> Res<Output> {
+    let start = std::time::Instant::now();
+    let mut n = x.p.native(name, text, &x.patch)?;
+    let total = start.elapsed();
+    let dir = out.unwrap_or_else(|| x.p.dir.join(".tdl/build").join(&x.p.name));
+    let mut files =
+        vec![("native.json", json!(n.graph)), ("origins.json", json!(n.origins)), ("logical.json", n.logical.program.canonical())];
+    let report = n.logical.optimization.take();
+    files.extend(report.as_ref().map(|r| ("optimization.json", json!(r))));
+    for (f, v) in &files {
+        write_atomic(&dir.join(f), pretty(v).as_bytes())?;
+    }
+    let readiness = Readiness::of(&n, &x.p.target);
+    let mut diags = n.graph.blockers.clone();
+    diags.extend(n.logical.warnings);
+    let mut v = json!({"ok": true, "fingerprint": n.graph.fingerprint(), "operators": n.graph.nodes.len(), "readiness": readiness, "unresolved": readiness.unresolved,
+        "written": files.iter().map(|f| f.0).collect::<Vec<_>>(), "directory": dir, "diagnostics": diags, "runtime_facts": n.logical.notes, "inputs": x.p.inputs(&n.logical.files)});
+    if let Some(r) = report {
+        v["optimization"] = json!({"level": r.level, "before": r.before, "after": r.after, "applied": r.applied.len(), "statistics": r.statistics, "skipped": r.skipped.len(), "converged": r.converged,
+            "build_ms": total.as_secs_f64() * 1e3, "optimizer_ms": r.elapsed.as_secs_f64() * 1e3});
+    }
+    Ok(Output::Json(v))
+}
+
+#[derive(Args)]
+pub(super) struct ExplainArgs {
+    /// Logical id such as main/scale1, or a code such as E410
+    subject: Option<String>,
+    #[arg(long)]
+    field: Option<String>,
+    /// Source position FILE:LINE:COLUMN
+    #[arg(long)]
+    at: Option<String>,
+    #[arg(long)]
+    file: Option<PathBuf>,
+}
+
+pub(super) fn explain(c: &Common, a: ExplainArgs) -> Res<Output> {
+    if let Some(m) = a.subject.as_deref().and_then(|s| CODES.iter().find(|c| c.0 == s)) {
+        return Ok(Output::Json(json!({"ok": true, "code": m.0, "meaning": m.1})));
+    }
+    let x = Ctx::new(c, a.file.as_deref())?;
+    let origins = x.native(a.file.as_deref())?.origins;
+    if let Some(at) = a.at {
+        let (name, off) = position(&x, &at)?;
+        let hit = |s: &Span| (s.file == name || Path::new(&s.file).ends_with(name)) && s.start <= off && off < s.end;
+        let here = origins.entries.iter().filter(|o| o.spans.iter().chain(&o.calls).chain(&o.macros).any(hit));
+        let rows: Vec<Value> = here.map(|o| origin(&x, o)).collect();
+        return Ok(Output::Json(json!({"ok": true, "position": at, "physical": rows})));
+    }
+    let id = a.subject.ok_or_else(|| Diagnostic::error("E801", "name a logical id, a diagnostic code or --at"))?;
+    let rows: Vec<Value> = origins.find(&id, a.field.as_deref()).into_iter().map(|o| origin(&x, o)).collect();
+    let gone: Vec<_> = origins.eliminated.iter().filter(|e| e.0 == id).collect();
+    if rows.is_empty() && gone.is_empty() {
+        let near = did_you_mean(&id, origins.entries.iter().map(|e| e.physical.as_str()));
+        return err("E201", format!("nothing is known about {id}{near}"));
+    }
+    Ok(Output::Json(json!({"ok": true, "id": id, "origins": rows, "eliminated": gone})))
+}
+
+/// File and offset of FILE:LINE:COLUMN.
+fn position<'a>(x: &Ctx, at: &'a str) -> Res<(&'a str, usize)> {
+    let bad = || Diagnostic::error("E801", "--at needs FILE:LINE:COLUMN");
+    let mut parts = at.rsplitn(3, ':');
+    let mut number = || parts.next().and_then(|s| s.parse::<usize>().ok()).ok_or_else(bad);
+    let (col, line) = (number()?, number()?);
+    let name = parts.next().ok_or_else(bad)?;
+    let text = read_file(Path::new(name)).or_else(|_| read_file(&x.p.dir.join(name)))?;
+    let off = text
+        .char_indices()
+        .map(|(i, _)| i)
+        .find(|i| tdl::syntax::line_col(&text, *i) == (line, col))
+        .ok_or_else(|| Diagnostic::error("E801", format!("{name} has no position {line}:{col}")))?;
+    Ok((name, off))
+}
+
+/// An operator or field with the places in the source that it comes from.
+fn origin(x: &Ctx, o: &Origin) -> Value {
+    let show = |s: &Span| {
+        let text = [PathBuf::from(&s.file), x.p.dir.join(&s.file)].iter().find_map(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+        let (l, col) = tdl::syntax::line_col(&text, s.start);
+        json!({"file": s.file, "line": l, "column": col, "start": s.start, "end": s.end, "text": text.get(s.start..s.end)})
+    };
+    json!({"physical": o.physical, "field": o.field, "logical": o.logical, "passes": o.passes, "inverse": o.inverse.as_deref().unwrap_or("unresolved"),
+        "source": o.spans.iter().map(show).collect::<Vec<_>>(), "calls": o.calls.iter().map(show).collect::<Vec<_>>(), "macros": o.macros.iter().map(show).collect::<Vec<_>>()})
+}
+
+pub(super) fn lock(c: &Common) -> Res<Output> {
+    // The existing lock stays in place until the new one replaces it in one step.
+    let o = Options {
+        dir: Some(c.project.clone().unwrap_or_else(|| ".".into())),
+        schemas: c.schemas.clone(),
+        target: c.target.clone(),
+        ignore_lock: true,
+        ..Options::default()
+    };
+    Ok(Output::Json(json!({"ok": true, "lock": Project::open(&o)?.write_lock()?})))
+}

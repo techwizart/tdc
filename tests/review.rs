@@ -6,7 +6,6 @@ use proptest::prelude::*;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use tdl::client::{Store, recover, settle};
 use tdl::journal::publish;
 use tdl::mock::Fault;
@@ -34,8 +33,8 @@ impl Out {
 }
 
 fn tdl(dir: &Path, args: &[&str]) -> Out {
-    let o = Command::new(env!("CARGO_BIN_EXE_tdl")).current_dir(dir).env_remove("TDL_SCHEMAS").args(args).output().unwrap();
-    Out { code: o.status.code().unwrap(), text: String::from_utf8(o.stdout).unwrap() }
+    let (code, text) = run_tdl(dir, args);
+    Out { code, text }
 }
 
 fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
@@ -592,10 +591,13 @@ fn r10_the_old_lock_survives_until_the_new_one_is_complete() {
     assert_eq!(std::fs::read(&lock).unwrap(), good);
     // No moment without a lock: a read-only directory would make removal impossible, so replacement must not need it.
     set("2025.33550-windows");
+    #[cfg(unix)]
     let inode = |p: &Path| std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(p).unwrap());
     let old = std::fs::File::open(&lock).unwrap();
+    #[cfg(unix)]
     let was = inode(&lock);
     assert_eq!(tdl(d.path(), &["--target", "a", "lock"]).code, 0);
+    #[cfg(unix)]
     assert_ne!(inode(&lock), was, "a finished file took the place of the old one");
     let mut text = String::new();
     std::io::Read::read_to_string(&mut &old, &mut text).unwrap();

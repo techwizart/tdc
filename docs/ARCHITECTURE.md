@@ -13,10 +13,10 @@ declared assets (`tdc-backend`).
 | `tdc-backend` | `lower` native lowering and policy, `snapshot` observed network, `tdxn` documents |
 | `tdc-optimizer` | passes of level O1 and their report ([OPTIMIZER.md](OPTIMIZER.md)) |
 | `tdc-cook` | offline model of cooking: contracts, dependencies, scheduling, reports. Reads native graphs and changes nothing ([COOK.md](COOK.md)) |
-| `tdc-compiler` | `check`, `native`, `builtins`, `foreign` type checking; `elab` elaboration; `compiler` pipeline |
+| `tdc-compiler` | `check` type checking; `elab` elaboration; `builtins`, `native`, `component`, `controls`, `foreign` both for one subject each; `compiler` pipeline |
 | `tdc-sync` | `plan`, `sync` merge, `import`, `writeback`, `journal`, `client`, `mcp` transports |
 | `tdc-simulator` | `sim` CPU reference model, `mock` simulated host |
-| `tdc-cli` | `project`, `repl`, the `tdl` binary, and the `tdl` library that re-exports every module under one path |
+| `tdc-cli` | `project`, `repl`, `lsp`, the `tdl` binary with one module of `command` for each group of commands, and the `tdl` library that re-exports every module under one path |
 
 Other directories: `schemas/` data for the compiler (catalog, `adapters/`, `tdxn/`), `stdlib/` library written in tdl, `bridge/`
 the host side in Python, `tests/` integration tests (built as targets of `tdc-cli`), `verification/` and `scripts/` proof
@@ -25,6 +25,31 @@ and check tooling, `tools/` offline schema extraction.
 `crates/tdc-ir/src/kernel/` holds the decisions that the proofs cover: field merge, edit generation, temporal ranks, write authorization,
 journal steps, slice validation, numeric identities and the removal of unneeded values. The product calls these functions; there is no second copy. See
 [VERIFICATION.md](VERIFICATION.md) for what is and is not proved.
+
+## Where to change what
+
+Paths leave out `crates/` and `src/`. Where a module has a directory of the same name, the file holds its types and entry points.
+
+| Subject | Module |
+|---|---|
+| Syntax; modules and macros | `tdc-syntax/syntax.rs`; `tdc-syntax/expand.rs`, `expand/rules.rs` |
+| A form of the language | `SPECIAL` in `tdc-syntax/expand.rs`, `tdc-compiler/check/forms.rs`, `elab/forms.rs` |
+| A built-in function | its row in `tdc-compiler/builtins.rs`, typing and evaluation side by side in `builtins/` |
+| Operators and their parameters | `tdc-compiler/native.rs`, `native/parameter.rs` |
+| Components; controls | `tdc-compiler/component.rs`; `controls.rs`, and `bridge/panel.py` |
+| Foreign code: declaration; expressions; reading, policy | `tdc-compiler/foreign.rs`; `foreign/expression.rs`; `tdc-backend/lower/source.rs`, `lower/policy.rs` |
+| Native form of a value; borders of components | `tdc-backend/lower/values.rs`, `lower/operators.rs`; `lower/borders.rs` |
+| Facts about operators | `schemas/`, read by `tdc-schema/schema.rs`, `schema/adapters.rs`, `resolve/contracts.rs` |
+| Checks of a program; of a graph | `tdc-ir/validate.rs`, `validate/`; `graph/check.rs` |
+| TDXN: writing; reading; strict checks | `tdc-backend/tdxn.rs`; `tdxn/read.rs`; `tdxn/strict.rs` |
+| Merge with manual edits | `tdc-sync/sync/merge.rs`, one field in `sync/fields.rs`, the confirmed state in `sync/base.rs` |
+| Steps of a plan; approvals; deletions; lost state | `tdc-sync/plan/build.rs`; `plan/approvals.rs`; `plan/removal.rs`; `plan/state.rs` |
+| Requests, recovery; transport | `tdc-sync/client/request.rs`, `client/authorize.rs`; `mcp.rs`, `mcp/http.rs` |
+| Import: from the network; to source text; the trial | `tdc-sync/import/read.rs`; `import/print.rs`; `import/rehearse.rs` |
+| A command; its options | the module of its subject in `tdc-cli/command/`; there or in `command/args.rs` |
+| Editor | `tdc-cli/lsp/requests.rs`, `lsp/suggest.rs` |
+| Bridge: checks before a write; the checked plan; the write; operators | `bridge/feasible.py`; `PreparedPlan` in `bridge/form.py`; `bridge/execute.py`; `bridge/reading.py`, `bridge/writing.py` |
+| A decision that is proved | `tdc-ir/kernel/`, with `verification/`; `kernel/own.rs` has a twin in `bridge/rules.py` |
 
 ## Data, not code
 
@@ -86,7 +111,7 @@ never rejects a document; `tdxn::validate` lists what stayed open.
 
 ## Import of components
 
-`import.rs` works on the network without borders: a wire that passes In and Out operators counts as a wire between its real ends, as in
+The import (`tdc-sync/src/import.rs` and `import/`) works on the network without borders: a wire that passes In and Out operators counts as a wire between its real ends, as in
 `Graph::direct`. Within each network the operators and components must have an order in which each stands after what it reads, because the source writes
 a component as one value. Then the import lets the compiler make the borders again (`lower::components`) and compares every name, class, connector
 and wire with the network. What differs teaches the next attempt one thing: a reference is kept as observed, a component lists its connectors with
@@ -94,7 +119,7 @@ and wire with the network. What differs teaches the next attempt one thing: a re
 
 `Graph::edges` names the In and Out operators that the compiler made; an id with `in` or `out` in it proves nothing. `Graph::keep_connectors` gives existing connectors their earlier places, from the program that was confirmed last or else from the network. `sync::steady` applies it
 before every merge and plan, `Merged::author` is the program with these places. Names of operators in a component are compared without the name of the component
-(`sync.rs` `Names`), and code that only follows a new name is no edit, so a renamed component is one override.
+(`sync/names.rs` `Names`), and code that only follows a new name is no edit, so a renamed component is one override.
 
 ## Guards on the confirmed base
 
@@ -148,7 +173,7 @@ locked or stopped operator would not take the rest. `plan::reopen` adds the step
 `stdlib/tdl` is compiled into the program (`LIBRARY` in `project.rs`); a file of the same name in a project comes first. `tdl.panel` maps the mouse in expressions
 of Constant CHOPs. The panel that takes the mouse is not the one that shows the picture, so the graph has no cycle. The state of a stroke is one Feedback CHOP, which holds what the
 pointer was at the last cook. A flag with `personal` in `contracts.json` is written only on new operators: `merge` takes it out of the program for all others, and the bridge
-does not remember it. `memory` names operators that keep an image; `plan.rs` follows their input back and asks when the size of the image changes.
+does not remember it. `memory` names operators that keep an image; `plan/state.rs` follows their input back and asks when the size of the image changes.
 
 Several operators in one parameter are one field, `{"mode": "references", "targets": [...]}` with logical ids, so a list merges as a whole and follows
 renames. One operator keeps the earlier form `reference`. TouchDesigner stores names separated by spaces, each relative to the operator; the bridge translates every
@@ -160,7 +185,7 @@ through an operator on each side of a border, with an id such as `main/leg/@/in/
 of a connector is known without asking the host. The optimizer, the merge and the kernel need no notion of a component; the checks of the graph
 follow a wire to the operator behind a connector. `Graph::direct` takes the borders out again for the cook model. Operator names in graphs, plans and snapshots are paths from the root;
 code (`op('../clock')`) and what TouchDesigner stores in an operator parameter are relative to the operator. `graph::relative`,
-`apply.relative` and `Host._outward` translate one way, `graph::resolve` and `Host._inward` back. Equal computations in two components are
+`form.relative` and `reading.outward` translate one way, `graph::resolve` and `reading.inward` back. Equal computations in two components are
 not shared. A plan makes components first and removes them last. The bridge sets parameters
 before wires, and connects components at the very end, because a change of the connect order moves connectors.
 
@@ -173,15 +198,15 @@ families of its connectors, which differ from the family of a component.
 The field `@tox` of such an operator holds path and hash as text. It is an ordinary field: it is merged, compared and sent like a parameter. A plan that changes the
 hash is an upgrade. The bridge keeps the text in the record of the operator and reports the learned class, so a snapshot fits the program.
 
-The file itself never is in a plan. `tdl` gives it to the bridge before the request (`tdl_asset`), which keeps it in memory by its hash. Only `Host._load` loads a file,
+The file itself never is in a plan. `tdl` gives it to the bridge before the request (`tdl_asset`), which keeps it in memory by its hash. Only `toxfile.load` loads a file,
 after it has compared the hash again, and only behind an approval that names path and hash. An approval is not needed again while a component from
 the same file stands in the project. Before the first write the bridge loads the file once in `/tdl_bridge/probe`, where nothing cooks, and checks every parameter
 and wire of the plan against what came. Code that a component runs when it is made therefore runs there once too.
 
-An upgrade makes a new operator, because `COMP.reload` replaces values of people and cannot be undone. `Host.replace` fills the new one beside the old one: moved values, values of the
+An upgrade makes a new operator, because `COMP.reload` replaces values of people and cannot be undone. `upgrade.replace` fills the new one beside the old one: moved values, values of the
 program, wires, flags. Then it deletes the old one and takes its name. The host object is another one afterwards, so the receipt has to name it, as for a new operator.
-`moved` is judged against what the file itself had set, which the record keeps. Whether a value goes over to the new parameter is one table, `carries`, in `plan.rs` for the
-question and in the bridge for the question and the write; a fixture compares both. A value that would go without its approval stops the upgrade while the old
+`moved` is judged against what the file itself had set, which the record keeps. Whether a value goes over to the new parameter is one table, `carries`, in `plan/replace.rs` for the
+question and in `bridge/rules.py` for the question and the write; a fixture compares both. A value that would go without its approval stops the upgrade while the old
 component still stands. Parameters through which TouchDesigner itself loads a file are the rows `loads` in `contracts.json`; the bridge has its own list.
 
 ## Not claimed
@@ -194,10 +219,12 @@ contract the client needs; it is not a model of an existing server.
 
 The host side runs in the TouchDesigner process and uses its Python only. HTTP threads check a request and put plain data into a bounded
 queue; the main thread takes it from there, once per frame and from a wall-clock timer, so a paused timeline does not stop it. Only
-`introspect.py` touches operators.
+`introspect.py` and the modules that it binds touch operators; [bridge/README.md](../bridge/README.md) lists them.
 
 - **One contract.** The host computes the snapshot revision and the plan hash itself. `bridge/canon.py` and `tdc-schema/src/canon.rs` are
   two implementations of one text form and share the vectors in `tests/fixtures/bridge/canonical.json`.
+- **Checked, then written.** `feasible.prepare` refuses a plan or returns a `PreparedPlan`, which nobody can change and which shares nothing with the
+  request or the checks. `execute.py` writes, reads back and answers from it alone.
 - **No permission lists.** The bridge accepts every operator class, expression and text. Access is limited by the network, the optional token
   and `mutations` in `tdl.toml`. A project can still restrict itself with `[policy]`.
 - **Created on demand.** A missing component reads as an empty one with the handle `new`; the first plan creates it with all parents.

@@ -1,6 +1,6 @@
 """tdl.snapshot/1 of a managed root and its revision, computed here and never taken from the client."""
 from . import canon
-from .introspect import ROOT
+from .rules import ROOT
 
 FORMAT = "tdl.snapshot/1"
 PROJECTION = "tdl.projection/1"
@@ -41,7 +41,7 @@ def build(host, scope, limits):
         x = root.op(o["name"]) if o["name"] != ROOT else None
         r = host.record(x) if o["logical_id"] is not None and x is not None else None
         if r and r.get("tox"):
-            o["interface"] = host._public(x, r, None if found is None else found[2])
+            o["interface"] = host.public(x, r, None if found is None else found[2])
     s = _document(host, scope, facts, objects)
     if utilities:
         s["opaque"] = {"utilities": utilities}

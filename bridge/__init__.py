@@ -1,4 +1,4 @@
-"""tdl bridge: the TouchDesigner side of tdl. Only `introspect` and `install` touch TouchDesigner objects."""
+"""tdl bridge: the TouchDesigner side of tdl. Which modules touch TouchDesigner objects is in README.md."""
 
-VERSION = "2.12.2"
+VERSION = "2.12.4"
 PROTOCOL = "tdl.host/1"

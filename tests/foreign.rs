@@ -760,45 +760,98 @@ fn f35_text_with_unknown_or_foreign_consumers_is_not_replaced() {
 
 // ---------------------------------------------------------------- no execution
 
-fn sources(dir: &Path, out: &mut Vec<(String, String)>) {
-    for e in std::fs::read_dir(dir).unwrap() {
-        let p = e.unwrap().path();
-        if p.is_dir() {
-            sources(&p, out);
-        } else {
-            out.push((p.strip_prefix(root().join("crates")).unwrap().display().to_string(), std::fs::read_to_string(&p).unwrap()));
+/// Nothing in the program can call foreign code: the compiler refuses `unsafe`, foreign functions and libraries loaded by hand
+/// (`unsafe_code`), no interpreter is linked, and Clippy lets only the transport start a process (`clippy.toml`). The text is read
+/// as well: `cargo test` does not run Clippy, the compiler skips code for other systems, and no behaviour shows an unused path.
+#[test]
+fn no_code_path_can_execute_foreign_code() {
+    let all = sources();
+    let toml = |t: &str| t.parse::<toml::Table>().unwrap();
+    assert_eq!(toml(&read("Cargo.toml"))["workspace"]["lints"]["rust"]["unsafe_code"].as_str(), Some("forbid"));
+    let mut crates = 0;
+    for (file, text) in all.iter().filter(|(f, _)| f.ends_with("Cargo.toml")) {
+        let lints = &toml(text)["lints"];
+        assert_eq!(lints["workspace"].as_bool(), Some(true), "{} does not take the lints of the workspace", file.display());
+        crates += 1;
+    }
+    assert!(crates > 10);
+
+    let mut transport = 0;
+    for (file, text) in &all {
+        let code = text.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+        for word in ["unsafe ", "extern \"C\""] {
+            assert!(!code.contains(word), "{} contains {word}", file.display());
         }
+        if file == Path::new("tdc-sync/src/mcp.rs") {
+            transport += code.matches("Command::new").count();
+            continue;
+        }
+        // These concern this process.
+        let code = ["process::id()", "process::exit(", "process::ExitCode"].iter().fold(code, |c, own| c.replace(own, ""));
+        for word in ["process::", "std::process", "Command::new"] {
+            assert!(!code.contains(word), "{} may start a process: {word}", file.display());
+        }
+    }
+    assert_eq!(transport, 1, "the transport starts exactly one thing: the configured server");
+
+    let lock = read("Cargo.lock");
+    for name in ["pyo3", "rustpython", "libloading", "dlopen", "mlua", "rquickjs", "boa_engine", "wasmtime", "naga", "shaderc"] {
+        assert!(!lock.contains(&format!("name = \"{name}")), "{name}");
     }
 }
 
-/// The guarantee is structural: foreign files are only read as text, and the crate has no means to run them.
+/// Runs the real program on a hostile project. Every interpreter and compiler that it could find is a trap.
+#[cfg(unix)]
 #[test]
-fn no_code_path_can_execute_foreign_code() {
-    let mut all = vec![];
-    sources(&root().join("crates"), &mut all);
-    assert!(all.len() > 20);
-    for (file, text) in &all {
-        let code: String = text.lines().map(|l| l.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
-        // `id`, `exit` and `ExitCode` concern this process. Only the transport may start another one.
-        let other =
-            code.match_indices("process::").any(|(i, m)| !["id()", "exit(", "ExitCode"].iter().any(|k| code[i + m.len()..].starts_with(k)));
-        if file != "tdc-sync/src/mcp.rs" {
-            assert!(!other && !code.contains("Command::new"), "{file} may start a process");
-        }
-        for word in ["use std::process;", "dlopen", "libloading", "pyo3", "extern \"C\"", "unsafe "] {
-            assert!(!code.contains(word), "{file} contains {word}");
-        }
+fn only_the_configured_server_is_started() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tempfile::tempdir().unwrap();
+    let (project, bin, log) = (d.path().join("project"), d.path().join("bin"), d.path().join("log"));
+    copy_dir(&root().join("tests/fixtures/scripts"), &project.join("scripts"));
+    std::fs::create_dir(&bin).unwrap();
+    for name in ["python", "python3", "python3.11", "sh", "bash", "env", "node", "uv", "glslangValidator", "glslc", "TouchDesigner"] {
+        let trap = bin.join(name);
+        std::fs::write(&trap, format!("#!/bin/sh\necho {name} \"$@\" >> '{}'\n", log.display())).unwrap();
+        std::fs::set_permissions(&trap, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    // The transport starts exactly one thing: the configured server command.
-    let mcp = &all.iter().find(|f| f.0 == "tdc-sync/src/mcp.rs").unwrap().1;
-    assert_eq!(mcp.matches("Command::new(").count(), 1);
-    for word in ["asset", "python", "glsl"] {
-        assert!(!mcp.to_lowercase().contains(word), "the transport does not know about {word}");
-    }
-    let lock = read("Cargo.lock");
-    for name in ["pyo3", "rustpython", "libloading", "mlua", "rquickjs", "boa_engine", "wasmtime", "naga", "shaderc"] {
-        assert!(!lock.contains(&format!("name = \"{name}")), "{name}");
-    }
+    std::fs::write(
+        project.join("main.tdl"),
+        format!(
+            "(module main) {EXTERN_PY} (defpatch main [] (let [c (td/constantCHOP :id \"c\") f (vendor c :id \"f\")] (outputs :v (td/mathCHOP :id \"m\" :inputs [f] :gain (py-expr F32 :source (asset \"scripts/scale.pyexpr\") :reads [(ref c)] :reason \"custom\")))))"
+        ),
+    )
+    .unwrap();
+    let server = |command: &str| {
+        let text = format!(
+            "[project]\nid = \"p\"\nmain = \"main.tdl\"\nmodules = [\".\"]\n[policy]\nlevel = \"declared\"\n[[policy.assets]]\npath = \"scripts/vendor.py\"\n[[policy.assets]]\npath = \"scripts/scale.pyexpr\"\n[target.stage]\nroot = \"{ROOT}\"\nmutations = true\n[target.stage.host]\nprofile = \"simulated\"\ncommand = {command}\n"
+        );
+        std::fs::write(project.join("tdl.toml"), text).unwrap();
+    };
+    let run = |args: &[&str]| {
+        let mut p = tdl_command();
+        p.args(args).current_dir(&project).env("PATH", &bin).env("TDL_TEST_MARKER", &log).env("TDL_SCHEMAS", root().join("schemas"));
+        let o = p.output().unwrap();
+        assert!(o.status.success(), "{args:?}: {o:?}");
+        serde_json::from_slice::<Value>(&o.stdout).unwrap_or(Value::Null)
+    };
+    server("[\"tdl\", \"mock\", \"serve\"]");
+    run(&["mock", "init"]);
+    run(&["lock"]);
+    run(&["check"]);
+    run(&["build"]);
+    let p = run(&["plan", "--out", "c.json"]);
+    run(&["apply", "c.json", "--expect-revision", p["base_revision"].as_str().unwrap()]);
+    run(&["snapshot"]);
+    run(&["status"]);
+    run(&["recover"]);
+    assert!(run(&["mock", "show"])["state"]["writes"].as_u64().unwrap() > 0, "the project really went to the host");
+    assert!(!log.exists(), "foreign code was executed: {}", std::fs::read_to_string(&log).unwrap());
+    // The traps work: configured as the server, one of them is started, and nothing else is.
+    server("[\"python3\", \"serve.py\"]");
+    let o =
+        tdl_command().arg("snapshot").current_dir(&project).env("PATH", &bin).env("TDL_SCHEMAS", root().join("schemas")).output().unwrap();
+    assert!(!o.status.success());
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "python3 serve.py\n");
 }
 
 #[test]
