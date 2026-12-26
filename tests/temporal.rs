@@ -491,14 +491,9 @@ fn strict_mode_needs_a_contract_for_dynamic_references() {
     assert_eq!(ok(job.logical()).certificate.unresolved.len(), 1);
     // An operator without an adapter may hide state, effects and references.
     assert_eq!(strict("(module t) (defpatch main [] (outputs :v (td/waveCHOP :id \"w\")))").err().unwrap().code, "W312");
-    // Callback code that does not declare its state is unknown as well.
-    let callback = |state: &str| {
-        format!(
-            "(module t) (extern f :kind :python-callback :operator :scriptCHOP :asset \"f.py\" :entry \"onCook\" :inputs [CHOP] :outputs [CHOP] {state} :reason \"r\") (defpatch main [[c CHOP]] (outputs :v (f c :id \"f\")))"
-        )
-    };
-    assert_eq!(strict(&callback("")).err().unwrap().code, "W312");
-    ok(strict(&callback(":state :none")));
+    // Code may read and keep anything.
+    let callback = "(module t) (defpatch main [[c CHOP]] (outputs :v (td/scriptCHOP :id \"f\" :inputs [c])))";
+    assert_eq!(strict(callback).err().unwrap().code, "W312");
 }
 
 // ---------------------------------------------------------------- effects
@@ -550,9 +545,14 @@ fn effects_are_not_lost_in_loops_or_unused_names() {
     assert_eq!(error(r).code, "E452");
     // Writers in a branch that is not elaborated do not exist.
     ok(patch("[a CHOP]", &format!("(outputs :v (if true {} {}))", send("x", ""), send("y", ""))));
-    let f = "(extern f :kind :python-callback :operator :scriptCHOP :asset \"f.py\" :entry \"onCook\" :inputs [CHOP] :outputs [CHOP] :state :none :effects [:external-write] :reason \"r\")";
-    let r = compile(&format!("(module t) {f} (defpatch main [[a CHOP]] (let [x (f a :id \"x\") y (f a :id \"y\")] (outputs :x x :y y)))"));
-    assert_eq!(error(r).code, "E452");
+    // Whoever names what an operator writes says that it writes, whatever the operator is.
+    let two = |x: &str, y: &str| {
+        let f = |id: &str, more: &str| format!("(td/scriptCHOP :id \"{id}\" :inputs [a] {more})");
+        compile(&format!("(module t) (defpatch main [[a CHOP]] (let [x {} y {}] (outputs :x x :y y)))", f("x", x), f("y", y)))
+    };
+    assert_eq!(error(two(":resource \"log\"", ":resource \"log\"")).code, "E452");
+    ok(two(":resource \"log\"", ":resource \"log\" :after [x]"));
+    ok(two("", ""));
 }
 
 // ---------------------------------------------------------------- loops inside one tick

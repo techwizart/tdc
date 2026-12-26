@@ -170,7 +170,6 @@ impl Checker<'_> {
                     let args = self.call_args(s, &items[1..], &ps, &n.text)?;
                     Ok(self.expr(s, Kind::Call(id, args), r))
                 }
-                GlobalKind::Extern => crate::foreign::check_call(self, s, &id, &items[1..]),
                 k => Err(h.error("E210", format!("`{}` is a {k:?} and cannot be called", n.text))),
             };
         }
@@ -203,7 +202,7 @@ impl Checker<'_> {
                 [_, Syn { node: Node::Str(p), .. }] => Ok(self.expr(s, Kind::Str(p.clone()), Ty::Resource("file".into()))),
                 _ => Err(s.error("E103", "expected `(asset \"relative/path\")`")),
             },
-            "td-expr" | "py-expr" => crate::foreign::check_driver(self, s, items),
+            "td-expr" | "py-expr" => crate::expression::check_driver(self, s, items),
             "state" | "next" => Err(s.error("E103", format!("`{}` is not allowed here", n.text))),
             _ => match crate::builtins::find(&n.text) {
                 Some(b) => b.check(self, s, &items[1..], hint),

@@ -128,7 +128,6 @@ impl Target {
             len(comps().filter(|k| f(self.contents(k).map(|x| (x.contents, x.evidence)))).count())
         };
         let missing: Vec<&str> = OPERATIONS.iter().map(|o| o.0).filter(|o| !self.adapters.lowering.contains_key(*o)).collect();
-        let idle: Vec<&str> = self.adapters.foreign.iter().filter(|k| k.1.code_param.is_none()).map(|k| k.0.as_str()).collect();
         let models = self.adapters.classes.values().filter(|k| k.model.is_some()).count();
         let told = classes
             .iter()
@@ -159,7 +158,6 @@ impl Target {
                 "operators: content": row([len(classes.keys().filter(|k| self.text(k).is_some()).count()), 0, 0, 0], "those that take `:content`; all others make it themselves".into()),
                 "operators: loops": row([len(classes.iter().filter(|(n, k)| self.delays_wires(n) || k.params.keys().any(|p| self.delays(n, p))).count()), 0, 0, 0], "those that read a loop one frame late".into()),
                 "operations of the language": row([len(OPERATIONS.len() - missing.len()), 0, 0, len(missing.len())], list("no operator implements", &missing)),
-                "foreign code": row([len(self.adapters.foreign.len() - idle.len()), 0, 0, len(idle.len())], list("checked only", &idle)),
                 "simulation": row([len(models), 0, 0, len(classes.len() - models)], "unsupported: `tdl sim` says so; the network is built all the same".into()),
             },
             "discrepancies": if all { self.conflicts(true) } else { self.open_conflicts() },

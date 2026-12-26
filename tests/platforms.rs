@@ -179,10 +179,9 @@ fn bad_schema_directories_are_refused() {
     let r = Registry::open(d.path()).unwrap();
     r.target(None, None).unwrap();
     type Edit = fn(&mut Value);
-    let edits: [(&str, Edit); 7] = [
+    let edits: [(&str, Edit); 6] = [
         ("no code rules", |a| drop(a.as_object_mut().unwrap().remove("code"))),
         ("code rules that see nothing", |a| a["code"]["class_prefixes"] = json!([])),
-        ("a driver outside the code rules", |a| a["foreign"]["glsl-pixel"]["classes"] = json!(["nullCHOP"])),
         ("an unknown operator", |a| a["lowering"]["clamp"]["class"] = json!("clampCHOP")),
         ("a missing operand", |a| drop(a["lowering"]["clamp"]["operands"].as_object_mut().unwrap().remove("low"))),
         ("an unknown operation", |a| a["lowering"]["levitate"] = a["lowering"]["text"].clone()),

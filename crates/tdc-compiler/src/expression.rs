@@ -1,5 +1,4 @@
 //! Expressions that the host evaluates: `td-expr` with its small grammar, and `py-expr` with declared code.
-use super::PROPERTIES;
 use crate::check::{Args, Checker, split_args};
 use crate::elab::{Elab, V};
 use std::collections::BTreeMap;
@@ -8,6 +7,9 @@ use tdc_ir::ir::{PVal, VId};
 use tdc_syntax::diag::{Diagnostic, Res};
 use tdc_syntax::syntax::{Name, Node, Syn};
 use tdc_types::types::*;
+
+/// Read-only operator properties that generated expressions may use.
+pub const PROPERTIES: [&str; 5] = ["width", "height", "numChans", "numSamples", "rate"];
 
 pub(crate) fn check_driver(c: &mut Checker, s: &Syn, items: &[Syn]) -> Res<Expr> {
     let t = c.ty(items.get(1).ok_or_else(|| s.error("E103", "a parameter expression states its result type"))?)?;

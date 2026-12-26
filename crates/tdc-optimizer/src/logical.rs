@@ -256,7 +256,6 @@ pub(crate) fn eliminate(p: &mut Program, t: &Target, o: &Options, r: &mut Report
             let why = match &b.rhs {
                 _ if computed(b) && o.protects(&b.path) => "it has a manual override",
                 Rhs::Native(_) => "an operator written in the program stays, connected or not",
-                Rhs::Foreign { .. } => "foreign code may have effects",
                 Rhs::Lag { .. } => "it owns a state cell",
                 Rhs::Prim(..) if !b.effects.is_empty() => "it reads the clock",
                 _ => continue,

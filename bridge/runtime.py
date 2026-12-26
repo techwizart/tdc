@@ -121,7 +121,7 @@ class Runtime:
             "platform": facts["platform"],
             "modeled": facts["modeled"],
             "capabilities": {"conditional_write": True, "object_identity": True, "status": True, "components": True, "component_wires": True, "blocks": True, "ownership": True,
-                             "flags": True, "lists": True, "personal": True, "tox": True, "under": True, "texts": True, "detail": True, "driven": True, "adopt": True, "exports": True},  # fmt: skip
+                             "flags": True, "lists": True, "personal": True, "tox": True, "under": True, "texts": True, "detail": True, "driven": True, "adopt": True, "exports": True, "looks": True},  # fmt: skip
             "bridge": {
                 "version": VERSION, "authentication": "token" if self.settings.token_env else "none", "listen": self.listener.authority,
                 "dispatcher": self.dispatcher.health(), "limits": self.settings.limits,

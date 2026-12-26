@@ -21,7 +21,6 @@ pub(crate) enum GlobalKind {
     Patch,
     Def,
     Type,
-    Extern,
 }
 
 pub struct Checker<'a> {
@@ -121,7 +120,6 @@ impl<'a> Checker<'a> {
                     GlobalKind::Fn | GlobalKind::Patch => self.function(&id, f)?,
                     GlobalKind::Def => drop(self.def_type(&id, f)?),
                     GlobalKind::Type => drop(self.alias_type(&id, f)?),
-                    GlobalKind::Extern => {}
                 }
             }
         }
@@ -136,8 +134,7 @@ impl<'a> Checker<'a> {
                     Some("defn") => GlobalKind::Fn,
                     Some("defpatch") => GlobalKind::Patch,
                     Some("def") => GlobalKind::Def,
-                    Some("deftype") => GlobalKind::Type,
-                    _ => GlobalKind::Extern,
+                    _ => GlobalKind::Type,
                 };
                 let name = items.get(1).and_then(Syn::sym).ok_or_else(|| f.error("E103", "a definition needs a name"))?;
                 self.globals.insert(Gid { module: m.clone(), name: name.clone() }, Global { kind, form: f.clone() });
@@ -151,17 +148,10 @@ impl<'a> Checker<'a> {
         for (id, g) in self.globals.clone() {
             self.module = id.module.clone();
             let items = g.form.list().expect("list");
-            match g.kind {
-                GlobalKind::Fn => {
-                    let ps = self.params(&items[2], None)?;
-                    let r = if gives_component(&items[3]) { component_result() } else { self.ty(&items[3])? };
-                    self.sigs.insert(id, (ps.into_iter().map(|p| p.1).collect(), r));
-                }
-                GlobalKind::Extern => {
-                    let e = crate::foreign::parse_extern(self, &g.form)?;
-                    self.unit.externs.insert(id, e);
-                }
-                _ => {}
+            if g.kind == GlobalKind::Fn {
+                let ps = self.params(&items[2], None)?;
+                let r = if gives_component(&items[3]) { component_result() } else { self.ty(&items[3])? };
+                self.sigs.insert(id, (ps.into_iter().map(|p| p.1).collect(), r));
             }
         }
         Ok(())

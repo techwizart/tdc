@@ -223,8 +223,13 @@ impl<'a> Importer<'a> {
     /// Switches that a program manages already, and those that change a result.
     pub(super) fn flags(&self, o: &Object) -> Vec<String> {
         let one = |f: &tdc_schema::resolve::Flag| {
-            let managed = o.params.get(&format!("{}{}", tdc_ir::graph::FLAG, f.attribute)).and_then(|v| v["value"].as_bool());
-            let v = managed.or_else(|| o.flags.get(&f.attribute).copied().filter(|v| self.target.chosen(&o.class, f, *v)))?;
+            let managed = o.params.get(&format!("{}{}", tdc_ir::graph::FLAG, f.attribute)).map(|v| &v["value"]);
+            if let Some(text) = managed.and_then(|v| v.as_str()) {
+                return Some(format!(":{} {}", f.name, quote(text)));
+            }
+            let v = managed
+                .and_then(|v| v.as_bool())
+                .or_else(|| o.flags.get(&f.attribute).copied().filter(|v| self.target.chosen(&o.class, f, *v)))?;
             (self.target.has_flag(&o.class, f) != Fit::No).then(|| format!(":{} {v}", f.name))
         };
         self.target.flags().iter().filter_map(one).collect()

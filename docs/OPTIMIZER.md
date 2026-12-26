@@ -32,7 +32,7 @@ Values are compared bit for bit, NaN with NaN. `x` stands for any signal.
 | `absorbing-operand` | `(and b false)`, `(or b true)` | the dropped operand may matter, as above |
 | `idempotent`, `involution`, `sign-ignored` | `abs(abs x)`, a clamp inside a wider clamp, `-(-x)`, `not(not b)`, `abs(-x)` | the inner value has other readers or a manual override |
 | `redundant-conversion` | `f32` of an F32 value, `f32(f64 x)` | `f32(int x)` and `int(f32 i)` lose digits |
-| `dead-value` | a generated computation that nothing needs | operators, lags, foreign code and clock readers stay, connected or not |
+| `dead-value` | a generated computation that nothing needs | operators, lags, clock readers and what code may name stay, connected or not |
 | `unread-operator` | a generated operator that only described the shape of an initial state | a graph with blockers is not trimmed: a missing reader proves nothing |
 
 There is no reassociation, distribution or fused rounding: `(x*0.1)*10` stays. Elaboration folds static expressions and `if` at every level, so
@@ -44,7 +44,7 @@ These rules work on the generated operators, after lowering:
 |---|---|---|
 | `fuse-operators` | `abs(x)*g`, `-x*g`, `(x+y)*g`, `x*y+o`, `max(x,y)*g` in one operator | `x*g+o`, `(x+o)*g`: the operator rounds once, two operators round twice. Also: the first operator has other readers, is an output, or was changed by hand |
 | `negate-and-offset` | `k-x` as `-x+k`, without an operator for `k` | the constant or the operator was changed by hand |
-| `common-subexpression` | equal operation, type, parameters and inputs | outputs keep their own operator; state, operators of the program, foreign code and operators changed by hand are never shared; `x+y` and `y+x` count as different |
+| `common-subexpression` | equal operation, type, parameters and inputs | outputs keep their own operator; state, operators of the program and operators changed by hand are never shared; `x+y` and `y+x` count as different |
 
 Combining runs before sharing. Sharing first would leave `x-y` alone in `(x-y)*2` and `(x-y)*3`, although each product can contain its own difference.
 Whether two operators fit into one never depends on a number, so turning a knob does not change the network.
@@ -62,7 +62,7 @@ The build was measured on one computer; run the script for another one.
 
 ## Guarantees
 
-- **Only computed values.** Candidates are scalar primitives without effects, loops and constants. Native operators, foreign code, lags, state cells,
+- **Only computed values.** Candidates are scalar primitives without effects, loops and constants. Native operators, lags, state cells,
   patch inputs and external operators are never candidates.
 - **All readers or none.** A value goes away only if every reader can use the replacement. If its operator has to stay, because it is an
   output, is wired, is referenced by name, feeds a state cell or carries a manual override, its readers keep reading it. An edit of that

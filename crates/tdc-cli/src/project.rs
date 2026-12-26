@@ -12,7 +12,7 @@ pub use manifest::{BudgetInfo, HostInfo, Manifest, OptimizationInfo, PolicyInfo,
 use crate::canon::{digest, sha256_hex};
 use crate::client::Store;
 use crate::compiler::{Job, Logical, Native};
-use crate::diag::{Diagnostic, Res, err};
+use crate::diag::{Diagnostic, Res, Span, err};
 use crate::expand::{Budget, Sources};
 use crate::files::write_atomic;
 use crate::lower::{Assets, Dir, Policy};
@@ -38,6 +38,8 @@ pub const LIBRARY: &[(&str, &str)] = &[
 pub struct Roots {
     pub base: PathBuf,
     pub dirs: Vec<PathBuf>,
+    /// What the project permits, for files with data.
+    pub policy: PolicyInfo,
 }
 
 impl Sources for Roots {
@@ -51,6 +53,11 @@ impl Sources for Roots {
             Some((shown.display().to_string(), std::fs::read_to_string(self.base.join(&shown)).ok()?))
         });
         own.or_else(|| LIBRARY.iter().find(|m| m.0 == name).map(|m| (format!("stdlib/{}", rel.display()), m.1.to_string())))
+    }
+
+    fn data(&self, path: &str) -> Res<(String, String)> {
+        let policy = Policy { level: self.policy.level, rules: self.policy.assets.clone(), assets: &Dir(self.base.clone()) };
+        Ok((path.into(), policy.listed(path, &Span::new(path, 0, 0))?))
     }
 }
 
@@ -100,7 +107,7 @@ impl Project {
         let (dir, manifest) = manifest::find(o.dir.as_deref())?;
         let name = manifest.select(o.target.as_deref())?;
         let (target, catalog) = declarations::load(o, &dir, &manifest.target[&name])?;
-        let roots = Roots { base: dir.clone(), dirs: manifest.project.modules.clone() };
+        let roots = Roots { base: dir.clone(), dirs: manifest.project.modules.clone(), policy: manifest.policy.clone() };
         let p = Project { dir, manifest, name, target, catalog, roots, schemas: o.schemas.clone() };
         if !o.ignore_lock {
             p.check_lock()?;

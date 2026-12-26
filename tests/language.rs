@@ -1,5 +1,6 @@
 use crate::common::*;
 use std::collections::BTreeMap;
+use tdl::expand::Budget;
 use tdl::sim::{Sim, Val};
 
 fn ex(n: &str) -> String {
@@ -174,4 +175,59 @@ fn unordered_effects_conflict() {
 fn instantaneous_cycle_next_to_a_delayed_edge() {
     let r = patch("[ext TOP]", "(outputs :v (rec [[a TOP] (cross ext b :amount 0.5) [b TOP] (cross a a :amount 0.5)] b))");
     assert_eq!(code(r), "E410");
+}
+
+#[test]
+fn a_data_file_stands_for_what_it_holds() {
+    struct Files(BTreeMap<String, String>);
+    impl tdl::expand::Sources for Files {
+        fn module(&self, _: &str) -> Option<(String, String)> {
+            None
+        }
+        fn data(&self, path: &str) -> tdl::diag::Res<(String, String)> {
+            let text = self.0.get(path).ok_or_else(|| tdl::diag::Diagnostic::error("E104", "no such file"))?;
+            Ok((path.into(), text.clone()))
+        }
+    }
+    let with = |json: &str, body: &str| {
+        let sources = Files(BTreeMap::from([("d.json".to_string(), json.to_string()), ("t.txt".to_string(), "a\n\"b\" \t".to_string())]));
+        let text = format!("(module t)\n(def data (asset-data \"d.json\"))\n(defpatch main [] (outputs :v {body}))");
+        let job = tdl::compiler::Job {
+            file: "t.tdl",
+            text: &text,
+            sources: &sources,
+            patch: "main",
+            target: target(),
+            budget: Budget { nodes: 200, ..Budget::default() },
+            strict: false,
+        };
+        job.logical().map(|l| (l.program.canonical(), l.files))
+    };
+    let rows = r#"[{"name": "one", "gain": 0.5, "on": true, "n": 3}, {"name": "two", "gain": 1700000000.125, "on": false, "n": 4}]"#;
+    let written = "[{:name \"one\" :gain 0.5 :on true :n 3} {:name \"two\" :gain 1700000000.125 :on false :n 4}]";
+    let each = |list: &str| {
+        format!(
+            "(separate-ports (for [r {list} :key (get r :name)] (td/constantCHOP :id (get r :name) :const0name (get r :name) :const0value (get r :gain))))"
+        )
+    };
+    let (a, files) = ok(with(rows, &each("data")));
+    // The same program as with the values written out, and the file belongs to the build.
+    assert_eq!(a, ok(with(rows, &each(written))).0);
+    assert_eq!(files["d.json"], tdl::canon::sha256_hex(rows.as_bytes()));
+    let (text, _) = ok(with(rows, "(td/textTOP :id \"t\" :text (asset-data \"t.txt\"))"));
+    assert!(text.to_string().contains(r#"a\n\"b\" \t"#), "{text}");
+    // A record gives the parameters of an operator.
+    let (p, _) = ok(with(r#"{"const0name": "x", "const0value": 2.5}"#, "(td/constantCHOP :id \"c\" :pars data)"));
+    assert_eq!(p, ok(with("0", "(td/constantCHOP :id \"c\" :pars {:const0name \"x\" :const0value 2.5})")).0);
+    for (json, body, want) in [
+        ("{", "(td/nullTOP :id \"a\")", "E101"),
+        ("null", "(td/nullTOP :id \"a\")", "E101"),
+        (&*format!("[{}]", vec!["1"; 300].join(",")), "(td/nullTOP :id \"a\")", "E121"),
+        (r#"{"gian": 1.0}"#, "(td/constantCHOP :id \"c\" :pars data)", "E302"),
+        ("3", "(td/constantCHOP :id \"c\" :pars data)", "E210"),
+        ("0", "(td/textTOP :id \"t\" :text (asset-data \"none.txt\"))", "E104"),
+        ("0", "(td/textTOP :id \"t\" :text (asset-data 1))", "E103"),
+    ] {
+        assert_eq!(code(with(json, body)), want, "{json} {body}");
+    }
 }

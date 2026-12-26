@@ -116,7 +116,7 @@ fn bindings(t: &Target, class: &str, x: &str, form: &str, end: &str) -> String {
         None => {}
     }
     let flags = t.flags().iter().filter(|f| !f.personal && t.has_flag(class, f) == Fit::Yes);
-    let flags: Vec<String> = flags.map(|f| format!(":{} true", f.name)).collect();
+    let flags: Vec<String> = flags.map(|f| format!(":{} {}", f.name, if f.text { "\"#336699\"" } else { "true" })).collect();
     format!(
         "{}\n        {x} ({form} :id \"{x}\"{more} :flags {{{}}} :pars {{{}}}{end})\n        ",
         before.join("\n        "),

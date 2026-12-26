@@ -1,19 +1,18 @@
-//! Lowering of operators that the program names itself, native and foreign, with the drivers of their parameters.
+//! Lowering of operators that the program names itself, with the drivers of their parameters.
 use super::Lower;
 use super::layout::node_name;
 use super::policy::Level;
-use super::source::{interface, one_expression};
+use super::source::one_expression;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_ir::graph::{CONTROLS, Content, Driver, EXTERNAL, ROOT_NAME, is_root, relative};
-use tdc_ir::ir::{self, Atom, Binding, Native, PVal, PortRef, VId};
+use tdc_ir::ir::{self, Atom, Binding, Native, PVal, Rhs, VId};
 use tdc_schema::canon::sha256_hex;
-use tdc_schema::rules::{ForeignKind, Language};
-use tdc_schema::schema::{ParKind, UniformBinding};
+use tdc_schema::schema::ParKind;
 use tdc_syntax::diag::{Diagnostic, Res, Span};
 use tdc_syntax::syntax::Origin;
 use tdc_types::scalar::Lit;
-use tdc_types::types::{Extern, PyAst, Ty};
+use tdc_types::types::{PyAst, Ty};
 
 impl<'a> Lower<'a> {
     /// Connects a dynamic scalar to a parameter: an export, or a channel expression when references are permitted.
@@ -63,7 +62,7 @@ impl<'a> Lower<'a> {
     fn code(&self, b: &Binding, x: &Native) -> Res<()> {
         let level = self.policy.level;
         let deny = |m: String, at: &Span, fix: &str| Err(Diagnostic::error("E610", m).at(at).path(&b.path).fix(fix, None));
-        let declare = "declare the code with `extern` and list its file in the manifest";
+        let declare = "put the code into a file that the manifest lists, and name an operator that holds nothing else: `(ref (td/CLASS :id \"code\" :content (asset \"file\")))`";
         if level < Level::Declared && self.t.adapters.code.runs_code(&x.class) {
             let m = format!("policy `{}` does not permit {}, which runs user code", level.name(), x.class);
             return deny(m, &b.origin.span, declare);
@@ -98,11 +97,21 @@ impl<'a> Lower<'a> {
                 return deny(m, &at.span, "put the file into the project and run `tdl schema learn FILE.tox`");
             }
             let python = !empty && tdc_schema::controls::find(&own, k).is_some_and(|p| p.ty == "ParPython");
+            if level == Level::Declared && !python && self.listed(v) {
+                continue;
+            }
             if level < Level::Open && (python || self.t.adapters.code.carries_code(&x.class, k, &self.t.kind(&x.class, k))) {
                 return deny(format!("{}.{k} holds or selects code that no manifest entry covers", x.class), &at.span, declare);
             }
         }
         Ok(())
+    }
+
+    /// Whether a value names an operator of the program that holds a file and nothing else. The policy looks at the file itself.
+    fn listed(&self, v: &PVal) -> bool {
+        let PVal::Ref(v) = v else { return false };
+        let Rhs::Native(x) = &self.p.bindings[*v].rhs else { return false };
+        matches!(x.content, Some(ir::Content::Asset(_))) && x.params.is_empty() && x.inputs.is_empty()
     }
 
     fn holds_python(&self, list: &PVal) -> bool {
@@ -144,7 +153,7 @@ impl<'a> Lower<'a> {
         let table = self.t.text(class).is_some_and(|t| t.table);
         match c {
             ir::Content::Asset(path) => {
-                let (text, _) = self.policy.asset(path, &b.origin.span)?;
+                let text = self.policy.asset(path, &b.origin.span)?;
                 // The last line of a file ends, the last row of a table does not.
                 let text = if table { text.replace("\r\n", "\n").trim_end_matches('\n').to_string() } else { text };
                 let width = |l: &str| l.matches('\t').count();
@@ -317,7 +326,7 @@ impl<'a> Lower<'a> {
 
     /// The expression that somebody wrote into a file.
     fn written(&self, asset: &str, at: &Origin) -> Res<String> {
-        let (text, _) = self.policy.asset(asset, &at.span)?;
+        let text = self.policy.asset(asset, &at.span)?;
         let expr = text.trim();
         if !one_expression(expr) {
             return Err(Diagnostic::error("E622", format!("{asset:?} must hold exactly one Python expression")).at(&at.span));
@@ -335,78 +344,5 @@ impl<'a> Lower<'a> {
             None => g,
         };
         Some(format!("{g}unit")).filter(|u| c.params.contains_key(u))
-    }
-
-    pub(super) fn foreign(&mut self, b: &Binding, contract: &str, inputs: &[PortRef], uniforms: &[(String, Vec<PVal>)]) -> Res<()> {
-        let e = &self.p.externs[contract];
-        let unknown = |l: &Self| Err(l.unsupported(b, &format!("foreign kind `{}`", e.kind)));
-        let Some(kind) = self.t.adapters.foreign.get(&e.kind) else { return unknown(self) };
-        let text = self.foreign_text(b, e, kind)?;
-        let Some(field) = kind.code_param.as_deref() else { return unknown(self) };
-        if !self.t.catalog.classes[&e.operator].params.contains_key(field) {
-            return Err(Diagnostic::error("E621", format!("{} has no `{field}` parameter in this catalog", e.operator)).at(&e.span));
-        }
-        let layout = if uniforms.is_empty() { None } else { Some(self.uniform_layout(b, e, uniforms.len())?) };
-
-        let code = format!("{}/code", b.path);
-        let (d, _) = self.operation(b, code.clone(), "text", vec![], "lower.foreign.asset")?;
-        self.g.nodes[d].effects = vec![];
-        self.g.nodes[d].content = Some(Content { sha256: sha256_hex(text.as_bytes()), text, asset: Some(e.asset.clone()) });
-        let pass = "lower.foreign.operator";
-        let wires = inputs.iter().map(|p| Some(self.port(p))).collect();
-        let n = self.push(b, b.path.clone(), &e.operator, wires, pass)?;
-        self.g.nodes[n].params.insert(field.into(), Driver::Reference { target: code });
-        self.origin(b, &b.path, Some(format!("par.{field}")), &b.origin, pass);
-        for (k, v) in &kind.values {
-            self.derived(b, n, k, v.clone(), pass);
-        }
-        if let Some(layout) = layout {
-            self.uniforms(b, n, layout, uniforms)?;
-        }
-        self.note(format!("{}: {} has not been compiled or run by TouchDesigner", b.path, e.asset));
-        Ok(())
-    }
-
-    /// The code of a foreign operator, after the comparison with its declared interface.
-    fn foreign_text(&mut self, b: &Binding, e: &Extern, kind: &ForeignKind) -> Res<String> {
-        let mut files = if kind.language == Language::Python {
-            vec![(e.asset.clone(), self.policy.asset(&e.asset, &e.span)?.0)]
-        } else {
-            self.policy.shader(&e.asset, &e.span)?
-        };
-        let open = interface(e, kind, &files.iter().map(|f| f.1.as_str()).collect::<Vec<_>>().join("\n"))?;
-        open.into_iter().for_each(|m| self.note(format!("{}: {m}", b.path)));
-        for (name, _) in &files[1..] {
-            self.note(format!("{}: the host must resolve the include {name:?}; it is not transferred", b.path));
-        }
-        Ok(files.swap_remove(0).1)
-    }
-
-    /// How the operator of a foreign file takes this number of uniforms.
-    fn uniform_layout(&self, b: &Binding, e: &Extern, count: usize) -> Res<&'a UniformBinding> {
-        let bad = |m: String| Err(Diagnostic::error("E621", m).at(&e.span).path(&b.path));
-        match self.t.adapters.uniform_bindings.get(&e.operator) {
-            None => bad(format!("no confirmed way to bind uniforms of {}", e.operator)),
-            Some(l) if count > l.max as usize => {
-                bad(format!("only {} uniform bindings of {} are described, found {count}", l.max, e.operator))
-            }
-            Some(l) => Ok(l),
-        }
-    }
-
-    fn uniforms(&mut self, b: &Binding, n: usize, layout: &UniformBinding, uniforms: &[(String, Vec<PVal>)]) -> Res<()> {
-        let pass = "lower.foreign.uniform";
-        for (i, (name, parts)) in uniforms.iter().enumerate() {
-            let at = |s: &str| s.replace("{n}", &i.to_string());
-            self.derived(b, n, &at(&layout.name_param), json!(name), pass);
-            for (a, p) in parts.iter().zip(&layout.value_params) {
-                match a {
-                    PVal::Set(Atom::Lit(l, o)) => self.set(b, n, &at(p), l, o.as_ref(), pass)?,
-                    a => self.drive(b, n, &at(p), a, &b.origin, &[])?,
-                }
-            }
-            self.note(format!("{}: uniform `{name}` uses {}", b.path, layout.evidence));
-        }
-        Ok(())
     }
 }

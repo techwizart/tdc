@@ -41,6 +41,9 @@ pub struct Object {
     /// hashed, because a program that does not name them does not depend on them.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub flags: BTreeMap<String, bool>,
+    /// The same for what is a text: the comment and the color.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub looks: BTreeMap<String, String>,
     /// Custom parameters of a component from a file: their kind, whether somebody moved them, who reads them. Not hashed; the host looks again
     /// before it replaces the component.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -260,7 +263,13 @@ impl Snapshot {
             let kind = match k.as_str() {
                 UNDER => Some(ParKind::Ref(vec!["COMP".into()])),
                 k if find(&own, k).is_some() => find(&own, k).map(|p| t.catalog.kind(p)),
-                _ => t.catalog.classes.get(&o.class).filter(|c| c.params.contains_key(k)).map(|_| t.kind(&o.class, k)),
+                _ => t
+                    .catalog
+                    .classes
+                    .get(&o.class)
+                    .filter(|c| c.params.contains_key(k))
+                    .map(|_| t.kind(&o.class, k))
+                    .or_else(|| t.custom(&o.class).get(k).map(|p| t.catalog.kind(p))),
             };
             f.insert(format!("par.{k}"), self.driver(&o.name, v, kind, ids, t.several(&o.class, k)).json());
         }

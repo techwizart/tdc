@@ -90,6 +90,10 @@ impl Sources for Overlay<'_> {
         let own = self.open.get(path.as_path()).map(|t| t.to_string());
         Some((shown, own.unwrap_or(text)))
     }
+
+    fn data(&self, path: &str) -> Res<(String, String)> {
+        self.roots.data(path)
+    }
 }
 
 /// Every name in the file with the form it stands for.

@@ -111,7 +111,7 @@ impl Present<'_> {
     fn in_base(&self, k: &str) -> Option<Value> {
         let defaults = self.confirmed.get("defaults_observed") == Some(&json!(true));
         // A base from before the switches says nothing about them, so what stands there now counts as unchanged.
-        let was_set = || switch(&self.known.flags, k).or_else(|| switch(&self.object.flags, k));
+        let was_set = || switch(&self.known.flags, &self.known.looks, k).or_else(|| switch(&self.object.flags, &self.object.looks, k));
         self.confirmed.get(k).cloned().or_else(was_set).or_else(|| (k.starts_with("par.") && defaults).then(default_value))
     }
 
@@ -275,7 +275,8 @@ impl<'a> Merge<'a> {
         // The same holds for a manual value of such a parameter: it stays a visible override.
         let manual = self.previous.fields.get(x.id).into_iter().flat_map(BTreeMap::keys);
         let mut returned = BTreeSet::new();
-        let own = x.node.own_params();
+        let mut own = x.node.own_params();
+        own.extend(s.t.custom(&x.node.class));
         for k in x.was.into_iter().flat_map(Fields::keys).chain(manual) {
             let Some(p) = k.strip_prefix("par.").filter(|_| !x.want.contains_key(k)) else { continue };
             let goes = match x.node.params.get(p) {

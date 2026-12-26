@@ -1,7 +1,7 @@
 //! Typed Lisp for TouchDesigner. One import path for all crates of the workspace.
 #![allow(clippy::result_large_err)]
 pub use tdc_backend::{lower, snapshot};
-pub use tdc_compiler::{builtins, check, compiler, elab, foreign, native};
+pub use tdc_compiler::{builtins, check, compiler, elab, expression, native};
 pub use tdc_cook as cook;
 pub use tdc_ir::{contracts, graph, ir, kernel, validate};
 pub use tdc_optimizer as optimizer;

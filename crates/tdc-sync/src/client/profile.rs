@@ -118,6 +118,9 @@ pub struct Caps {
     /// Makes and checks channel exports.
     #[serde(default)]
     pub exports: bool,
+    /// Writes the comment and the color of an operator.
+    #[serde(default)]
+    pub looks: bool,
     /// Content of tables and of all operators for text, not only of the Text DATs that the compiler makes.
     #[serde(default)]
     pub texts: bool,

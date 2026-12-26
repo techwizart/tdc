@@ -75,6 +75,7 @@ def replace(host, scope, name, handle, text, params, yes, mine):
         for o, i, k in _readers(root, old, new, name, mine):
             rewired.append((o, i, k))
             o.inputConnectors[i].connect(new.outputConnectors[k])
+        new.comment, new.color = old.comment, old.color
         for f in SWITCHES:
             have = reading.flag(old, f)
             if have is not None and reading.flag(new, f) != have:

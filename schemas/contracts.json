@@ -59,7 +59,7 @@
   {"classes": ["actorCOMP"], "contents": "program", "evidence": "confirmed", "source": "TouchDesigner help, Actor COMP: \"the SOPs selected will be all SOPs inside the Actor COMP with display and render flags on\""},
   {"classes": ["bulletsolverCOMP", "nvidiaflexsolverCOMP"], "contents": "program", "evidence": "confirmed", "source": "TouchDesigner help, Bullet Solver COMP and Nvidia Flex Solver COMP: \"contains any number of actors/bodies (Actor COMPs)\""},
   {"classes": ["ambientlightCOMP", "blendCOMP", "boneCOMP", "buttonCOMP", "cameraCOMP", "camerablendCOMP", "constraintCOMP", "environmentlightCOMP", "forceCOMP", "geotextCOMP", "glslCOMP", "handleCOMP", "lightCOMP", "listCOMP", "nullCOMP", "nvidiaflowemitterCOMP", "opviewerCOMP", "parameterCOMP", "sliderCOMP", "tableCOMP", "textCOMP", "widgetCOMP", "windowCOMP"], "contents": "program", "evidence": "inferred", "source": "TouchDesigner help, Common page of every component: \"The path to the Internal OP inside this component\", \"a name you can use anywhere inside the component\". Some of these come with operators of their own"},
-  {"classes": ["animationCOMP"], "contents": "own", "evidence": "confirmed", "source": "TouchDesigner help, Animation COMP: \"The component contains a pre-defined network utilizing a Keyframe CHOP and a number of Table DATs\""},
+  {"classes": ["animationCOMP"], "contents": "program", "brings": "a Keyframe CHOP and tables with channels, keys and attributes", "evidence": "inferred", "source": "TouchDesigner help, Animation COMP: \"The component contains a pre-defined network utilizing a Keyframe CHOP and a number of Table DATs\"; Keyframe CHOP: \"The path to the Animation Component holding the channel and key data\""},
   {"classes": ["timeCOMP"], "contents": "own", "evidence": "confirmed", "source": "TouchDesigner help, Time COMP: \"The Time Component contains a network of operators that can drive a Timeline\""},
   {"classes": ["fieldCOMP"], "contents": "own", "evidence": "confirmed", "source": "TouchDesigner help, Field COMP: \"Internally it contains a Text TOP which points to one cell of a DAT\"; deprecated, use Text COMP"},
   {"classes": ["annotateCOMP"], "contents": "own", "evidence": "confirmed", "source": "TouchDesigner help, Annotate COMP: \"colored rectangles containing user-authored text and graphics\" in the network editor"},
@@ -78,7 +78,29 @@
   {"name": "lock", "attribute": "lock", "accepts": ["CHOP", "COMP", "DAT", "SOP", "TOP"], "likely": ["MAT", "POP"], "plain": false, "about": "The operator keeps its data and does not cook. The data is saved in the project file", "source": "TouchDesigner help, Lock Flag: \"If a node is locked, it will not cook\"; pages of CHOP, DAT and Component"},
   {"name": "allow-cooking", "attribute": "allowCooking", "accepts": ["COMP"], "plain": true, "about": "`false` stops everything inside the component. After the project is opened again, what it gives is empty until it may cook", "source": "TouchDesigner help, Cooking Flag: \"on components only\"; OP Class: \"Only COMPs can disable this flag\""},
   {"name": "export", "attribute": "export", "accepts": ["CHOP", "DAT"], "plain": false, "about": "The operator drives the parameters that its Export Method names. For one parameter write `(export (channel op))` there", "source": "TouchDesigner help, Export Flag: \"found on all CHOPs and DATs\"; CHOP Class: \"Get or set Export Flag\""},
+  {"name": "comment", "attribute": "comment", "accepts": ["OP"], "text": true, "about": "The comment of the operator in the network editor", "source": "TouchDesigner help, OP Class: \"comment: Get or set the operator's comment string\""},
+  {"name": "color", "attribute": "color", "accepts": ["OP"], "text": true, "about": "The color of the operator in the network editor, such as \"#33aa66\"", "source": "TouchDesigner help, OP Class: \"color: Get or set the color value, expressed as a 3-tuple\""},
   {"name": "active-viewer", "attribute": "activeViewer", "accepts": ["OP"], "personal": true, "about": "The mouse works in the viewer of the operator, for example on a panel. Set only when the operator is made; afterwards it belongs to the person", "source": "TouchDesigner help, Viewer Active Flag: \"found in the lower-right corner of every node\"; First Things to Know: \"turn on the Viewer Active flag of container1 and operate the slider\""}
+ ],
+ "custom": [
+  {"class": "annotateCOMP", "params": {
+    "Backcoloralpha": {"type": "ParFloat", "page": "Settings", "style": "Float"},
+    "Backcolorb": {"type": "ParFloat", "page": "Settings", "style": "RGB"},
+    "Backcolorg": {"type": "ParFloat", "page": "Settings", "style": "RGB"},
+    "Backcolorr": {"type": "ParFloat", "page": "Settings", "style": "RGB"},
+    "Bodyfontsize": {"type": "ParFloat", "page": "Text", "style": "Float"},
+    "Bodylimitwidth": {"type": "ParToggle", "page": "Text", "style": "Toggle"},
+    "Bodymaxwidth": {"type": "ParFloat", "page": "Text", "style": "Float"},
+    "Bodytext": {"type": "ParStr", "page": "Text", "style": "Str"},
+    "Bodywordwrap": {"type": "ParToggle", "page": "Settings", "style": "Toggle"},
+    "Mode": {"type": "ParMenu", "page": "Settings", "style": "Menu"},
+    "Opacity": {"type": "ParFloat", "page": "Settings", "style": "Float"},
+    "Opviewer": {"type": "ParOP", "page": "OP Viewer", "style": "OP"},
+    "Opviewerdisplay": {"type": "ParToggle", "page": "OP Viewer", "style": "Toggle"},
+    "Smartquote": {"type": "ParToggle", "page": "Settings", "style": "Toggle"},
+    "Titlealign": {"type": "ParMenu", "page": "Text", "style": "Menu"},
+    "Titleheight": {"type": "ParFloat", "page": "Text", "style": "Float"},
+    "Titletext": {"type": "ParStr", "page": "Text", "style": "Str"}}, "source": "TouchDesigner help, Annotate COMP: the pages Text, Settings and OP Viewer"}
  ],
  "several": [
   {"params": ["actorCOMP.forces", "actorCOMP.sops", "*.lightmask", "*.camlightmask", "*.instancetexs", "bulletsolverCOMP.actors", "bulletsolverCOMP.forces", "lightCOMP.shadowcasters", "nvidiaflexsolverCOMP.actors", "nvidiaflexsolverCOMP.forces", "attributecombinePOP.input0pop", "blendPOP.input0pop", "dmxoutPOP.fixture0pop", "glsladvancedPOP.input0pops", "glslPOP.input0pops", "mathcombinePOP.input0pop", "mergePOP.input0pop", "switchPOP.input0pop", "chopexecuteDAT.chop", "clipDAT.component", "datexecuteDAT.dat", "keyboardinDAT.panels", "mergeDAT.dats", "opexecuteDAT.op", "panelexecuteDAT.panels", "parameterDAT.ops", "parameterexecuteDAT.op", "pargroupexecuteDAT.op", "audiorenderCHOP.mesh0object", "joinCHOP.chops", "keyboardinCHOP.panels", "mouseinCHOP.panels", "parameterCHOP.ops", "selectCHOP.chops", "compositeTOP.tops", "glslTOP.tops", "layoutTOP.tops", "nvidiaflowTOP.emitters", "renderTOP.camera", "renderTOP.geometry", "renderTOP.lights", "mergeSOP.sops", "objectmergeSOP.merge0sop", "selectSOP.sops"], "source": "TouchDesigner help, Pattern Matching Support: the table of node parameters with the pattern type \"Operator\""},

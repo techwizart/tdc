@@ -157,6 +157,9 @@ fn require_bridge(h: &Info, g: &Graph, t: &Target) -> Res<()> {
         first(&driven),
         "has custom parameters that the program sets, or a sequence among them; the bridge needs version 2.16 for it",
     )?;
+    let texts: Vec<String> = t.flags().iter().filter(|f| f.text).map(|f| format!("{}{}", tdl::graph::FLAG, f.attribute)).collect();
+    let looks = first(&|n| texts.iter().any(|k| n.params.contains_key(k)));
+    needs(k.looks, looks, "has a comment or a color; the bridge needs version 2.19 for it")?;
     let exports = |n: &Node| n.params.values().any(|d| matches!(d, Driver::Export { .. })) || n.params.contains_key(EXPORTS);
     needs(k.exports, first(&exports), "exports a channel or follows an export; the bridge needs version 2.18 for it")?;
     let plain = t.adapters.lowering.get("text").map(|r| r.class.as_str());

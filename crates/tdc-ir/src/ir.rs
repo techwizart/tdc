@@ -5,7 +5,7 @@ use std::rc::Rc;
 use tdc_syntax::diag::Span;
 use tdc_syntax::syntax::Origin;
 use tdc_types::scalar::Lit;
-use tdc_types::types::{Extern, PyAst, Ty};
+use tdc_types::types::{PyAst, Ty};
 
 pub type VId = usize;
 
@@ -88,11 +88,6 @@ pub enum Rhs {
     },
     ReadPrev(usize),
     Native(Native),
-    Foreign {
-        contract: String,
-        inputs: Vec<PortRef>,
-        uniforms: Vec<(String, Vec<PVal>)>,
-    },
     /// Bounded in-tick loop with block arguments, condition, carry and yield.
     Region {
         max: u32,
@@ -151,7 +146,6 @@ pub struct Program {
     pub bindings: Vec<Binding>,
     pub states: Vec<StateCell>,
     pub outputs: Vec<(String, Out)>,
-    pub externs: BTreeMap<String, Extern>,
     /// External operators that the author declares to read nothing from this program. Not proved.
     pub independent: BTreeSet<String>,
     /// Static evaluation steps spent.
@@ -220,10 +214,6 @@ impl Rhs {
                 n.inputs.iter_mut().flatten().for_each(|p| f(Wire, Slot::Port(p)));
                 n.after.iter_mut().for_each(|v| f(Operator, Slot::Id(v)));
                 n.params.iter_mut().for_each(|p| p.1.visit(f));
-            }
-            Rhs::Foreign { inputs, uniforms, .. } => {
-                inputs.iter_mut().for_each(|p| f(Wire, Slot::Port(p)));
-                uniforms.iter_mut().flat_map(|u| &mut u.1).for_each(|p| p.visit(f));
             }
             Rhs::Region { init, body, cond, yields, .. } => {
                 init.iter_mut().chain(cond).chain(yields).for_each(|a| f(Operand, Slot::Atom(a)));
@@ -361,11 +351,6 @@ impl Program {
                 }
                 v
             }
-            Rhs::Foreign { contract, inputs, uniforms } => json!({
-                "foreign": contract,
-                "inputs": inputs.iter().map(port).collect::<Vec<_>>(),
-                "uniforms": uniforms.iter().map(|(k, v)| json!([k, v.iter().map(|x| if let PVal::Set(a) = x { at(a) } else { self.pval(x) }).collect::<Vec<_>>()])).collect::<Vec<_>>(),
-            }),
             Rhs::Region { max, init, params, body, cond, yields } => json!({
                 "region": {"max": max, "init": init.iter().map(at).collect::<Vec<_>>(), "params": params.iter().map(|p| self.path(*p)).collect::<Vec<_>>(),
                 "body": body.iter().filter(|b| !matches!(b.rhs, Rhs::Argument)).map(|b| self.binding(b)).collect::<Vec<_>>(),

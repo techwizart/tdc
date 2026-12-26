@@ -323,7 +323,7 @@ impl<'a> World<'a> {
 
     /// Definitions that may stand at the top level.
     fn top(&self) -> Vec<Offer> {
-        let forms = ["module", "use", "def", "defn", "defpatch", "deftype", "define-syntax", "extern"];
+        let forms = ["module", "use", "def", "defn", "defpatch", "deftype", "define-syntax"];
         let body = |n: &str| match n {
             "defpatch" => "(defpatch ${1:main} []\n  (let [$2]\n    (outputs :${3:image} $0)))".to_string(),
             "defn" => "(defn ${1:name} [[${2:x} ${3:F32}]] ${4:F32}\n  $0)".into(),
@@ -342,7 +342,7 @@ impl<'a> World<'a> {
 
     fn heads(&self, made: &[Def]) -> Vec<Offer> {
         let mut v = vec![];
-        for d in made.iter().filter(|d| matches!(d.kind, "defn" | "define-syntax" | "extern")) {
+        for d in made.iter().filter(|d| matches!(d.kind, "defn" | "define-syntax")) {
             let args = d.calls.first().map_or(String::new(), |c| c.join(" "));
             v.push(Offer { doc: made_help(d.name, d.kind, &d.calls, &d.doc), ..offer(d.name, Sort::Function, args, 0) });
         }
@@ -350,9 +350,9 @@ impl<'a> World<'a> {
             let args = m.calls.first().map_or(String::new(), |c| c.join(" "));
             v.push(Offer { doc: made_help(&m.label, "imported", &m.calls, &m.doc), ..offer(&m.label, Sort::Function, args, 1) });
         }
-        let inner = WORDS.iter().filter(|w| {
-            !matches!(w.name, "module" | "use" | "def" | "defn" | "defpatch" | "deftype" | "extern" | "define-syntax" | "begin")
-        });
+        let inner = WORDS
+            .iter()
+            .filter(|w| !matches!(w.name, "module" | "use" | "def" | "defn" | "defpatch" | "deftype" | "define-syntax" | "begin"));
         v.extend(inner.map(|w| Offer { doc: word_help(w), ..offer(w.name, Sort::Keyword, w.calls[0], 2) }));
         let class = |(n, c): (&String, &Class)| Offer {
             doc: class_help(n, c, self.target),

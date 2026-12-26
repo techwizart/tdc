@@ -192,7 +192,7 @@ pub fn parse_type(s: &Syn, cat: &Catalog, alias: &dyn Fn(&Name) -> Option<Ty>) -
                 "Keyword" => Ty::Kw,
                 "Pulse" => Ty::Pulse,
                 "OP" => Ty::Fam("OP".into()),
-                _ if FAMILIES.contains(&t) => Ty::Fam(t.into()),
+                _ if FAMILIES.contains(&t) || cat.has_family(t) => Ty::Fam(t.into()),
                 _ => match t.strip_prefix("td/") {
                     Some(c) if cat.classes.contains_key(c) => Ty::Op(c.into()),
                     None if cat.classes.contains_key(t) => {
@@ -311,7 +311,6 @@ pub enum Kind {
     List(Vec<Expr>),
     Get(Box<Expr>, String),
     Op(String, Box<OpArgs>),
-    Foreign(Gid, Vec<Expr>, Option<Box<Expr>>, Vec<(String, Expr)>),
     Prev(usize),
     Outputs(Vec<(String, Expr)>),
     Iterate {
@@ -396,23 +395,6 @@ pub struct Func {
     pub span: Span,
 }
 
-/// Declared contract of a foreign code resource.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Extern {
-    pub kind: String,
-    pub operator: String,
-    pub asset: String,
-    pub entry: Option<String>,
-    pub inputs: Vec<Ty>,
-    pub outputs: Vec<Ty>,
-    pub uniforms: Vec<(String, Ty)>,
-    /// Remaining declared options, printed form by key.
-    pub options: BTreeMap<String, String>,
-    pub effects: Vec<String>,
-    pub reason: String,
-    pub span: Span,
-}
-
 /// A checked program: every name resolved and every expression typed.
 #[derive(Clone, Debug, Default)]
 pub struct Unit {
@@ -420,5 +402,4 @@ pub struct Unit {
     pub fns: BTreeMap<Gid, Func>,
     pub patches: BTreeMap<Gid, Func>,
     pub defs: BTreeMap<Gid, Expr>,
-    pub externs: BTreeMap<Gid, Extern>,
 }

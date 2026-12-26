@@ -186,16 +186,17 @@ pub fn default_value() -> Value {
 }
 
 /// Present value of a switch that the program did not manage so far.
-pub fn switch(flags: &BTreeMap<String, bool>, key: &str) -> Option<Value> {
-    let v = flags.get(key.strip_prefix("par.")?.strip_prefix(FLAG)?)?;
-    Some(LogicalDriver::Constant { value: json!(v) }.json())
+pub fn switch(flags: &BTreeMap<String, bool>, looks: &BTreeMap<String, String>, key: &str) -> Option<Value> {
+    let name = key.strip_prefix("par.")?.strip_prefix(FLAG)?;
+    let value = flags.get(name).map(|v| json!(v)).or_else(|| looks.get(name).map(|v| json!(v)))?;
+    Some(LogicalDriver::Constant { value }.json())
 }
 
 /// Observed value of a field: a listed value, a known default, or unknown.
 pub fn observed(o: &Object, f: &Fields, key: &str) -> Option<Value> {
     f.get(key)
         .cloned()
-        .or_else(|| switch(&o.flags, key))
+        .or_else(|| switch(&o.flags, &o.looks, key))
         .or_else(|| (key.starts_with("par.") && o.defaults_observed).then(default_value))
         .or_else(|| key.starts_with("in.").then_some(Value::Null))
 }

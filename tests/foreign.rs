@@ -126,7 +126,9 @@ fn driven_code(d: &str) -> String {
 
 // ---------------------------------------------------------------- policy
 
-const EXTERN_PY: &str = "(extern vendor :kind :python-callback :operator :scriptCHOP :asset \"scripts/vendor.py\" :entry \"onCook\" :inputs [CHOP] :outputs [CHOP] :state :opaque :reason \"decoder\")";
+/// A Script operator with its code in a file of the project: operators and a macro, nothing else.
+const VENDOR: &str = r#"(define-syntax vendor (syntax-rules () ((_ in :id name)
+  (td/scriptCHOP :id name :inputs [in] :callbacks (ref (td/textDAT :id (str "/" name "/code") :content (asset "scripts/vendor.py")))))))"#;
 
 #[test]
 fn f15_each_level_permits_what_it_names() {
@@ -137,13 +139,13 @@ fn f15_each_level_permits_what_it_names() {
     let dir = Dir(root().join("tests/fixtures"));
     let rules = || vec![rule("scripts/scale.pyexpr", &[]), rule("scripts/vendor.py", &[])];
     let min = |body: &str| {
-        let direct = format!("(module t) {EXTERN_PY} (defpatch main [[c CHOP]] (outputs :v {body}))");
+        let direct = format!("(module t) {VENDOR} (defpatch main [[c CHOP]] (outputs :v {body}))");
         // The same code must be judged alike when a macro, a function or a loop produces it.
         let mac = format!(
-            "(module t) {EXTERN_PY} (define-syntax make (syntax-rules () ((_ c) {body}))) (defpatch main [[c CHOP]] (outputs :v (make c)))"
+            "(module t) {VENDOR} (define-syntax make (syntax-rules () ((_ c) {body}))) (defpatch main [[c CHOP]] (outputs :v (make c)))"
         );
         let func = format!(
-            "(module t) {EXTERN_PY} (defn make [[c CHOP]] CHOP {body}) (defpatch main [[c CHOP]] (outputs :v (at (for [i [1] :key i] (make c)) 0)))"
+            "(module t) {VENDOR} (defn make [[c CHOP]] CHOP {body}) (defpatch main [[c CHOP]] (outputs :v (at (for [i [1] :key i] (make c)) 0)))"
         );
         let first = |text: &str| {
             let levels = [NATIVE, REFERENCES, DECLARED].map(|l| build(text, l, rules(), &dir));
@@ -185,11 +187,25 @@ fn native_constructors_cannot_smuggle_code() {
         ok(at(&main_patch("", &body), DECLARED));
     }
     ok(at(&main_patch("", "(td/timerCHOP :id \"s\" :callbacks (keep-observed))"), NATIVE));
-    // TDXN reads a leading `=` or `~` as an expression, so such a string is code.
-    for s in ["=me.time.frame", "~op('x').par.y"] {
-        assert_eq!(code(at(&main_patch("", &format!("(td/textTOP :id \"s\" :text {s:?})")), DECLARED)), "E610");
+    // A text is a text, whatever it begins with. Only a document reads it as code, so none is written.
+    for s in ["=me.time.frame", "~op('x').par.y", "a = b"] {
+        let g = ok(at(&main_patch("", &format!("(td/textTOP :id \"s\" :text {s:?})")), NATIVE));
+        assert_eq!(driver(&g, "main/s", "text"), &Driver::Constant { value: json!(s) });
+        let doc = tdl::tdxn::snapshot_of(&g).and_then(|s| tdl::tdxn::export(&s, "t", Some(target())));
+        assert_eq!(doc.err().map(|d| d.code), (!s.starts_with('a')).then(|| "E610".to_string()), "{s}");
     }
-    ok(at(&main_patch("", "(td/textTOP :id \"s\" :text \"a = b\")"), NATIVE));
+    // What holds the code has to be a listed file and nothing else, and the program has to own it.
+    let held = |dat: &str| {
+        let body = format!("(let [d {dat}] (td/glslTOP :id \"s\" :pixeldat (ref d)))");
+        let r = build(&main_patch("", &body), DECLARED, vec![rule("s.frag", &[])], &files(&[("s.frag", "x"), ("t.frag", "y")]));
+        r.map_or_else(|d| d.code.clone(), |_| String::new())
+    };
+    assert_eq!(held("(td/textDAT :id \"d\" :content (asset \"s.frag\"))"), "");
+    assert_eq!(held("(td/textDAT :id \"d\" :content (asset \"t.frag\"))"), "E610");
+    assert_eq!(held("(td/textDAT :id \"d\" :content \"void main() {}\")"), "E610");
+    assert_eq!(held("(td/textDAT :id \"d\" :content (asset \"s.frag\") :file \"other.frag\")"), "E610");
+    assert_eq!(held("(td/textDAT :id \"d\" :content (asset \"s.frag\") :inputs [(td/textDAT :id \"e\")])"), "E610");
+    assert_eq!(held("(td/textDAT :id \"d\")"), "E610");
 }
 
 #[test]
@@ -339,16 +355,12 @@ fn units_of_expression_targets_must_be_set() {
 
 const GRADE: &str = "uniform float uGain;\nout vec4 fragColor;\nvoid main() {\n    vec4 c = texture(sTD2DInputs[0], vUV.st);\n    fragColor = TDOutputSwizzle(vec4(c.rgb * uGain, c.a));\n}\n";
 
-fn pixel(asset: &str, inputs: &str, uniforms: &str) -> String {
-    format!(
-        ":kind :glsl-pixel :operator :glslTOP :asset \"{asset}\" :inputs {inputs} :outputs [TOP] :uniforms {uniforms} :alpha :preserve :color-space :linear :resolution :input0 :reason \"grade\""
-    )
-}
-
 fn grade(asset: &str) -> String {
     format!(
-        "(module t)\n(extern grade {})\n(defpatch main [[image TOP]]\n (outputs :image (grade image :id \"grade\" :uGain 1.5)))",
-        pixel(asset, "[TOP]", "{:uGain F32}")
+        r#"(module t)
+(defpatch main [[image TOP]]
+ (outputs :image (td/glslTOP :id "grade" :inputs [image] :mode "vertexpixel" :vec [{{:name "uGain" :valuex 1.5}}]
+                   :pixeldat (ref (td/textDAT :id "/grade/code" :content (asset "{asset}"))))))"#
     )
 }
 
@@ -422,40 +434,26 @@ fn asset_paths_stay_inside_the_project() {
 }
 
 #[test]
-fn every_included_file_is_declared_and_checked() {
+fn needed_files_are_listed_checked_and_delivered_as_operators() {
     let assets = Dir(root().join("tests/fixtures"));
     let (main, noise, hash) = ("shaders/include.frag", "shaders/lib/noise.glsl", "shaders/lib/hash.glsl");
     let with = |rules: Vec<AssetRule>| build(&grade(main), DECLARED, rules, &assets);
-    let all = || vec![rule(main, &[noise, hash]), rule(noise, &[hash]), rule(hash, &[])];
-    let g = ok(with(all()));
-    assert_eq!(g.unresolved.iter().filter(|u| u.contains("must resolve the include")).count(), 2);
-    // Neither directive is found by searching for `#include`, and both count.
-    for (i, wrong) in [rule(main, &[noise]), rule(main, &[hash]), rule(main, &[])].into_iter().enumerate() {
-        let mut r = all();
-        r[0] = wrong;
-        assert_eq!(code(with(r)), "E610", "{i}");
-    }
-    // An included file needs its own entry, its own includes and its own hash.
+    let all = || vec![rule(main, &[noise]), rule(noise, &[hash, main]), rule(hash, &[])];
+    // TouchDesigner finds an included file only in an operator, so each that is missing is named.
+    let open = |g: &Graph| g.unresolved.iter().filter(|u| u.contains("no operator of the program holds")).count();
+    assert_eq!(open(&ok(with(all()))), 2);
+    let text = grade(main).replace(
+        "(outputs :image",
+        r#"(let [noise (td/textDAT :id "noise" :content (asset "shaders/lib/noise.glsl"))
+      hash (td/textDAT :id "hash" :content (asset "shaders/lib/hash.glsl"))] (outputs :image"#,
+    ) + ")";
+    let g = ok(build(&text, DECLARED, all(), &assets));
+    assert_eq!((open(&g), g.node("main/noise").unwrap().content.as_ref().unwrap().asset.as_deref()), (0, Some(noise)));
+    // Every file on the way needs its own entry and its own hash.
     assert_eq!(code(with(vec![all().remove(0), all().remove(1)])), "E610");
-    let mut r = all();
-    r[1].includes.clear();
-    assert_eq!(code(with(r)), "E610");
     let mut r = all();
     r[2].sha256 = Some("0".repeat(64));
     assert_eq!(code(with(r)), "E610");
-    // A uniform hidden in an include is part of the interface. Includes may form a loop.
-    let hidden = files(&[("g.frag", &format!("#include \"h.glsl\"\n{GRADE}")), ("h.glsl", "uniform float uOther;\n#include \"g.frag\"\n")]);
-    let r = vec![rule("g.frag", &["h.glsl"]), rule("h.glsl", &["g.frag"])];
-    assert_eq!(code(build(&grade("g.frag"), DECLARED, r, &hidden)), "E621");
-    let split = files(&[("g.frag", &format!("#\\\ninclude \"h.glsl\"\n{GRADE}"))]);
-    assert_eq!(code(build(&grade("g.frag"), DECLARED, vec![rule("g.frag", &[])], &split)), "E610");
-    // A directive inside a comment includes nothing.
-    ok(build(
-        &grade("g.frag"),
-        DECLARED,
-        vec![rule("g.frag", &[])],
-        &files(&[("g.frag", &format!("// #include \"h\"\n/*\n#include \"h\"\n*/\n{GRADE}"))]),
-    ));
 }
 
 #[test]
@@ -475,219 +473,90 @@ fn asset_bytes_are_kept() {
     let grade = g.node("main/grade").unwrap();
     assert_eq!(grade.params["pixeldat"], Driver::Reference { target: "main/grade/code".into() });
     assert_eq!(grade.params["mode"], Driver::Constant { value: json!("vertexpixel") });
-    assert!(grade.content.is_none() && g.unresolved.iter().any(|u| u.contains("not been compiled")));
+    assert!(grade.content.is_none());
 }
 
-// ---------------------------------------------------------------- callbacks
+// ---------------------------------------------------------------- code in operators
 
+/// Every operator for shaders with its texts, uniforms, arrays and samplers, in ordinary parameters.
 #[test]
-fn callbacks_need_the_right_name_and_signature() {
-    let ext = |kind: &str, op: &str, entry: &str, fam: &str| {
-        format!(
-            "(module t) (extern f :kind :{kind} :operator :{op} :asset \"f.py\" {entry} :inputs [{fam}] :outputs [{fam}] :state :none :reason \"r\") (defpatch main [[c {fam}]] (outputs :v (f c :id \"f\")))"
-        )
-    };
-    let py = |t: &str| {
-        build(&ext("python-callback", "scriptCHOP", ":entry \"onCook\"", "CHOP"), DECLARED, vec![rule("f.py", &[])], &files(&[("f.py", t)]))
-    };
-    for t in [
-        "def onCook(scriptOp):\n    return\n",
-        "def onCook( scriptOp : 'scriptCHOP' = None ) -> None:\n    pass",
-        "def onCook(scriptOp, extra={'a': (1, 2)}):\n    pass",
-        "def onCook(\n    scriptOp,  # the operator\n):\n    pass",
-        "def onCook(*args, **kw):\n    pass",
-        "'''\ndef onCook():\n'''\ndef onCook(scriptOp):\r\n    pass",
-    ] {
-        ok(py(t));
+fn shader_operators_take_their_code_and_uniforms_as_parameters() {
+    let text = r#"(module t)
+(def names ["uA" "uB" "uC"])
+(defpatch main []
+  (let [src (td/constantTOP :id "src") lfo (td/constantCHOP :id "lfo") pts (td/boxPOP :id "pts") frag (td/textDAT :id "frag" :content (asset "s.glsl"))
+        multi (td/glslmultiTOP :id "multi" :inputs [src src src src] :pixeldat (ref frag) :vec (for [n names :key n] {:name n :valuex 0.5})
+                :array [{:name "uWave" :chop (ref lfo) :type "float"}])
+        pop (td/glslPOP :id "pop" :inputs [pts] :computedat (ref frag) :vec [{:name "uGain" :valuex (channel lfo 0)} {:name "uTint" :valuex 0.1 :valuey 0.2}]
+              :sampler [{:name "sMap" :top (ref src)}])
+        mat (td/glslMAT :id "mat" :pdat (ref frag) :vdat (ref frag) :vec [{:name "uGain" :valuex 1.0}] :sampler [{:name "sMap" :top (ref src)}])]
+    (outputs :a multi :b pop :c mat)))"#;
+    let g = ok(build(text, DECLARED, vec![rule("s.glsl", &[])], &files(&[("s.glsl", "#include <lib>\n\tvoid main() {}\r\n")])));
+    let is = |id: &str, par: &str, v: Value| assert_eq!(driver(&g, id, par), &Driver::Constant { value: v }, "{id}.{par}");
+    is("main/multi", "vec2name", json!("uC"));
+    is("main/multi", "vec2valuex", json!(0.5));
+    is("main/multi", "array0name", json!("uWave"));
+    is("main/pop", "vec1valuey", json!(0.2));
+    is("main/mat", "vec0name", json!("uGain"));
+    assert_eq!(expr(&g, "main/pop", "vec0valuex"), "op('lfo')[0]");
+    for (id, par, to) in
+        [("main/multi", "array0chop", "main/lfo"), ("main/pop", "sampler0top", "main/src"), ("main/mat", "vdat", "main/frag")]
+    {
+        assert_eq!(driver(&g, id, par), &Driver::Reference { target: to.into() });
     }
-    for t in [
-        "",
-        "def oncook(scriptOp):\n    pass",
-        "def onCookAll(scriptOp):\n    pass",
-        "# def onCook(scriptOp):\n",
-        "\"\"\"\ndef onCook(scriptOp):\n    pass\n\"\"\"\n",
-        "class A:\n    def onCook(self):\n        pass",
-        "def onCook():\n    pass",
-        "def onCook(scriptOp, frame):\n    pass",
-        "def onCook(scriptOp, *, frame):\n    pass",
-        "def onCook(*, scriptOp):\n    pass",
-        "def onCook(scriptOp):\n    pass\ndef onCook():\n    pass",
-    ] {
-        assert_eq!(code(py(t)), "E622", "{t}");
-    }
-    // The entry point belongs to the operator; the code cannot drive another one.
-    for (kind, op, entry, fam) in [
-        ("python-callback", "scriptCHOP", ":entry \"onFrameStart\"", "CHOP"),
-        ("python-callback", "scriptCHOP", "", "CHOP"),
-        ("python-callback", "mathCHOP", ":entry \"onCook\"", "CHOP"),
-        ("python-callback", "scriptTOP", ":entry \"onCook\"", "CHOP"),
-        ("glsl-pixel", "scriptTOP", "", "TOP"),
-        ("ruby", "scriptCHOP", ":entry \"onCook\"", "CHOP"),
-    ] {
-        assert_eq!(code(compile(&ext(kind, op, entry, fam))), "E622", "{kind} {op} {entry} {fam}");
-    }
-    // Event callbacks have no adapter yet. That is an explicit gap, not a silent success.
-    let g = ok(build(
-        &ext("python-events", "executeDAT", ":entry \"onStart\"", "DAT"),
-        DECLARED,
-        vec![rule("f.py", &[])],
-        &files(&[("f.py", "def onStart():\n    pass")]),
-    ));
-    assert_eq!(g.blockers.iter().map(|b| b.code.as_str()).collect::<Vec<_>>(), ["E460"]);
+    assert_eq!(g.node("main/frag").unwrap().content.as_ref().unwrap().text, "#include <lib>\n\tvoid main() {}\r\n");
+    let w = World::new(&g);
+    assert!(ok(World { ..w }.sync(&g, &Decisions::new())).operations.is_empty());
+    let bad = |v: &str| code(at(&main_patch("", &format!("(td/glslTOP :id \"s\" :vec {v})")), Level::Open));
+    assert_eq!(bad("[{:name \"a\" :valeux 1.0}]"), "E302");
+    assert_eq!(bad("[{:name 1.0}]"), "E210");
+    assert_eq!(bad("[1.0]"), "E210");
+    assert_eq!(bad("(for [i [1.0 2.0] :key (str i)] {:name i})"), "E210");
+    assert_eq!(bad("[{:name \"a\"}] :vec0name \"b\""), "E202");
+    assert_eq!(bad("(for [i [1.0 2.0] :key (str i)] {:valuex i}) :vec1valuex 3.0"), "E202");
 }
 
 #[test]
-fn contracts_state_their_reason_ports_and_options() {
-    let good = pixel("g.frag", "[TOP]", "{}");
-    let e = |s: &str| compile(&format!("(module t) (extern g {s}) (defpatch main [[i TOP]] (outputs :v (g i :id \"g\")))"));
-    ok(e(&good));
-    for (from, to) in [
-        (":reason \"grade\"", ""),
-        (":reason \"grade\"", ":reason \" \""),
-        (":alpha :preserve", ""),
-        (":color-space :linear", ""),
-        (":resolution :input0", ""),
-        (":outputs [TOP]", ":outputs [CHOP]"),
-        (":outputs [TOP]", ":outputs [TOP TOP]"),
-        (":inputs [TOP]", ":inputs [F32]"),
-        (":asset \"g.frag\"", ""),
-        (":alpha :preserve", ":alhpa :preserve"),
-        (":uniforms {}", ":uniforms {:uName Str}"),
-        (":uniforms {}", ":effects [:harmless]"),
-    ] {
-        let changed = good.replace(from, to);
-        assert_ne!(changed, good);
-        assert_eq!(code(e(&changed)), "E622", "{changed}");
+fn python_lives_in_ordinary_operators() {
+    let text = r#"(module t)
+(defpatch main []
+  (let [src (td/constantCHOP :id "src")
+        script (td/scriptCHOP :id "script" :inputs [src] :callbacks (ref (td/textDAT :id "script_code" :content "def onCook(scriptOp):\n\treturn\n")))
+        watch (td/chopexecuteDAT :id "watch" :chop (ref src) :content (asset "watch.py"))
+        rig (component :id "rig" :class baseCOMP :ext [{:object "op('./RigExt').module.RigExt(me)" :name "Rig" :promote true}]
+              (let [ext (td/textDAT :id "RigExt" :content (asset "ext.py"))] {}))]
+    (outputs :a script)))"#;
+    let f = files(&[
+        ("watch.py", "def onValueChange(channel, sampleIndex, val, prev):\n    return\n"),
+        ("ext.py", "class RigExt:\n    pass\n"),
+    ]);
+    let n = ok(native_with(text, Level::Open, &[], f.clone()));
+    let (g, facts) = (n.graph, n.logical.certificate.unresolved);
+    assert_eq!(driver(&g, "main/script", "callbacks"), &Driver::Reference { target: "main/script_code".into() });
+    assert_eq!(driver(&g, "main/rig/@", "ext0object"), &Driver::Constant { value: json!("op('./RigExt').module.RigExt(me)") });
+    assert_eq!(g.node("main/watch").unwrap().content.as_ref().unwrap().text, f["watch.py"]);
+    // Nobody knows what such an operator reads, and that is said.
+    for id in ["main/script", "main/watch"] {
+        assert!(facts.iter().any(|u| u.starts_with(&format!("{id}: "))), "{id} {facts:?}");
     }
-    let call = |c: &str| {
-        code(compile(&format!(
-            "(module t) (extern g {}) (defpatch main [[i TOP] [c CHOP]] (outputs :v {c}))",
-            pixel("g.frag", "[TOP]", "{:uGain F32}")
-        )))
-    };
-    assert_eq!(call("(g :id \"g\" :uGain 1.0)"), "E211");
-    assert_eq!(call("(g i i :id \"g\" :uGain 1.0)"), "E211");
-    assert_eq!(call("(g c :id \"g\" :uGain 1.0)"), "E210");
-    assert_eq!(call("(g i :id \"g\" :uGian 1.0)"), "E211");
-    assert_eq!(call("(g i :id \"g\")"), "E621");
-    assert_eq!(call("(g i :id \"g\" :uGain \"1\")"), "E210");
-}
-
-// ---------------------------------------------------------------- shader interface
-
-fn interface(inputs: &str, uniforms: &str, args: &str, text: &str) -> Res<Graph> {
-    let n = inputs.matches("TOP").count();
-    let src = format!(
-        "(module t) (extern g {}) (defpatch main [[i TOP]] (outputs :v (g {}:id \"g\" {args})))",
-        pixel("g.frag", inputs, uniforms),
-        "i ".repeat(n)
-    );
-    build(&src, DECLARED, vec![rule("g.frag", &[])], &files(&[("g.frag", text)]))
+    // The declaration that did the same before says what to write.
+    let d = compile("(module t) (extern f :kind :glsl-pixel) (defpatch main [] (outputs))").err().unwrap();
+    assert!(d.code == "E103" && d.fixes[0].message.contains(":content (asset"), "{d:?}");
 }
 
 #[test]
-fn uniforms_match_the_contract_in_both_directions() {
-    let main = "void main() { vec4 c = texture(sTD2DInputs[0], vUV.st) * uGain; }";
-    let one = |decl: &str| interface("[TOP]", "{:uGain F32}", ":uGain 1.0", &format!("{decl}\n{main}"));
-    for decl in [
-        "uniform float uGain;",
-        "uniform\n  highp float  uGain = 1.0;",
-        "layout(location = 3) uniform float uGain;",
-        "/* uniform vec4 uGain; */ uniform float uGain;",
-        "uniform sampler2D sTDNoiseMap; uniform float uGain, uTDTime;",
-    ] {
-        let g = ok(one(decl));
-        assert_eq!(g.node("main/g").unwrap().params["vec0name"], Driver::Constant { value: json!("uGain") });
-        assert_eq!(g.node("main/g").unwrap().params["vec0valuex"], Driver::Constant { value: json!(1.0) });
-    }
-    for (what, decl) in [
-        ("missing", ""),
-        ("only in a comment", "// uniform float uGain;"),
-        ("wrong type", "uniform vec2 uGain;"),
-        ("array", "uniform float uGain[4];"),
-        ("array type", "uniform float[4] uGain;"),
-        ("undeclared second uniform", "uniform float uGain; uniform float uBias;"),
-        ("undeclared name in a list", "uniform float uGain = max(1.0, 2.0), uBias;"),
-        ("undeclared sampler", "uniform float uGain; uniform sampler2D sExtra;"),
-        ("undeclared block", "uniform float uGain; layout(std140) uniform Block { vec4 a; };"),
-    ] {
-        assert_eq!(one(decl).err().map(|d| d.code).as_deref(), Some("E621"), "{what}");
-    }
-    // A vector uses the components of one binding. A signal may drive a component.
-    let g = ok(interface(
-        "[TOP]",
-        "{:uTint (Vec 3 F32)}",
-        ":uTint [0.1 0.2 0.3]",
-        &format!("uniform vec3 uTint;\n{}", main.replace("uGain", "uTint.x")),
-    ));
-    let p = &g.node("main/g").unwrap().params;
-    assert_eq!(
-        [&p["vec0valuex"], &p["vec0valuey"], &p["vec0valuez"]].map(|d| d.logical().unwrap()["value"].clone()),
-        [json!(0.1), json!(0.2), json!(0.3)]
-    );
-    assert!(!p.contains_key("vec0valuew"));
-    // A uniform that the code never reads is legal and is reported.
-    let g = ok(interface("[TOP]", "{:uGain F32}", ":uGain 1.0", "uniform float uGain; void main() {}"));
-    assert!(g.unresolved.iter().any(|u| u.contains("never read")), "{:?}", g.unresolved);
-}
-
-#[test]
-fn f16_a_uniform_without_a_binding_rule_is_refused() {
-    // Several uniforms of glslTOP use the later blocks of the same list.
-    let two = ok(interface(
-        "[TOP]",
-        "{:uA F32 :uB F32}",
-        ":uA 1.0 :uB 2.0",
-        "uniform float uA; uniform float uB; void main() { float x = uA + uB; }",
-    ));
-    assert_eq!(two.node("main/g").unwrap().params["vec1name"], Driver::Constant { value: json!("uB") });
-    assert_eq!(two.node("main/g").unwrap().params["vec1valuex"], Driver::Constant { value: json!(2.0) });
-    // The list ends somewhere.
-    let many = |f: &dyn Fn(usize) -> String| (0..33).map(f).collect::<String>();
-    let code_of =
-        format!("{} void main() {{ float x = {} 0.0; }}", many(&|i| format!("uniform float u{i};")), many(&|i| format!("u{i} +")));
-    let all = interface("[TOP]", &format!("{{{}}}", many(&|i| format!(":u{i} F32 "))), &many(&|i| format!(":u{i} 1.0 ")), &code_of);
-    assert_eq!(code(all), "E621");
-    // glslMAT has no rule at all; without uniforms the same contract builds.
-    let mat = |u: &str, args: &str| {
+fn the_optimizer_keeps_what_code_may_name() {
+    let o1 = tdl::optimizer::Options { level: tdl::optimizer::OptLevel::O1, ..Default::default() };
+    let names = |code: &str| {
         let text = format!(
-            "(module t) (extern m :kind :glsl-material :operator :glslMAT :asset \"m.frag\" :inputs [] :outputs [MAT] :uniforms {u} :reason \"r\") (defpatch main [] (outputs :v (m :id \"m\" {args})))"
+            r#"(module t) (defpatch main [[x (Signal F32)]] (let [half (* x 0.5) same (* x 0.5) d (td/executeDAT :id "d" :content {code})
+                 m (td/mathCHOP :id "m" :inputs [(td/constantCHOP :id "k")] :gain half :preoff same)] (outputs :v m)))"#
         );
-        build(
-            &text,
-            DECLARED,
-            vec![rule("m.frag", &[])],
-            &files(&[("m.frag", if u == "{}" { "void main() {}" } else { "uniform float uA; void main() { float x = uA; }" })]),
-        )
+        let n = ok(native_at(&text, Level::Open, &o1)).graph;
+        n.nodes.iter().any(|n| n.name == "same_mul")
     };
-    assert_eq!(code(mat("{:uA F32}", ":uA 1.0")), "E621");
-    assert!(ok(mat("{}", "")).node("main/m").unwrap().params.contains_key("pdat"));
-    // The refusal does not depend on what the program tries to bind.
-    assert_eq!(
-        code(at(
-            &main_patch("[i TOP]", "i").replace("(defpatch", &format!("(extern g {})\n(defpatch", pixel("g.frag", "[TOP]", "{:uA Str}"))),
-            NATIVE
-        )),
-        "E622"
-    );
-}
-
-#[test]
-fn sampled_inputs_fit_the_declared_count() {
-    let with = |inputs: &str, use_: &str| interface(inputs, "{}", "", &format!("void main() {{ vec4 c = {use_}; }}"));
-    ok(with("[TOP]", "texture(sTD2DInputs[0], vUV.st)"));
-    ok(with("[TOP TOP]", "texture(sTD2DInputs [ 1 ], vUV.st)"));
-    for (inputs, use_) in [
-        ("[TOP]", "texture(sTD2DInputs[1], vUV.st)"),
-        ("[TOP]", "texture(sTD2DInputs [ 1 ], vUV.st)"),
-        ("[]", "texture(sTD2DInputs[0], vUV.st)"),
-        ("[TOP]", "texture(sTD3DInputs[2u], vUV.sts)"),
-    ] {
-        assert_eq!(code(with(inputs, use_)), "E621", "{use_}");
-    }
-    for text in ["void main() { vec4 c = vec4(1.0; }", "void mian() {}", "", "// void main() {}"] {
-        assert_eq!(code(interface("[TOP]", "{}", "", text)), "E621", "{text}");
-    }
+    // Of two equal values one is enough, but not if code names the other one.
+    assert_eq!((names("\"pass\""), names("\"op('same_mul').cook()\"")), (false, true));
 }
 
 // ---------------------------------------------------------------- external edits
@@ -708,7 +577,7 @@ fn f17_an_evaluated_value_is_not_an_edit() {
 }
 
 fn callback(text: &str) -> Graph {
-    let src = format!("(module t) {EXTERN_PY} (defpatch main [[c CHOP]] (outputs :v (vendor c :id \"f\")))");
+    let src = format!("(module t) {VENDOR} (defpatch main [[c CHOP]] (outputs :v (vendor c :id \"f\")))");
     ok(build(&src, DECLARED, vec![rule("scripts/vendor.py", &[])], &files(&[("scripts/vendor.py", text)])))
 }
 
@@ -846,7 +715,7 @@ fn only_the_configured_server_is_started() {
     std::fs::write(
         project.join("main.tdl"),
         format!(
-            "(module main) {EXTERN_PY} (defpatch main [] (let [c (td/constantCHOP :id \"c\") f (vendor c :id \"f\")] (outputs :v (td/mathCHOP :id \"m\" :inputs [f] :gain (py-expr F32 :source (asset \"scripts/scale.pyexpr\") :reads [(ref c)] :reason \"custom\")))))"
+            "(module main) {VENDOR} (defpatch main [] (let [c (td/constantCHOP :id \"c\") f (vendor c :id \"f\")] (outputs :v (td/mathCHOP :id \"m\" :inputs [f] :gain (py-expr F32 :source (asset \"scripts/scale.pyexpr\") :reads [(ref c)] :reason \"custom\")))))"
         ),
     )
     .unwrap();
@@ -937,7 +806,7 @@ fn building_a_project_with_a_hostile_script_leaves_no_trace() {
     let marker = Path::new("/tmp/tdl-foreign-code-was-executed");
     assert!(!marker.exists(), "a leftover marker makes this test meaningless");
     let text = format!(
-        "(module t) {EXTERN_PY} (defpatch main [[c CHOP]] (let [f (vendor c :id \"f\")] (outputs :v (td/mathCHOP :id \"m\" :inputs [f] :gain (py-expr F32 :source (asset \"scripts/scale.pyexpr\") :reads [(ref c)] :reason \"custom\")))))"
+        "(module t) {VENDOR} (defpatch main [[c CHOP]] (let [f (vendor c :id \"f\")] (outputs :v (td/mathCHOP :id \"m\" :inputs [f] :gain (py-expr F32 :source (asset \"scripts/scale.pyexpr\") :reads [(ref c)] :reason \"custom\")))))"
     );
     let g = ok(build(
         &text,

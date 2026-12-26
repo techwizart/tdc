@@ -121,22 +121,15 @@ fn everything<'a>(p: &'a Program, t: &Target, deps: &[Dep]) -> Vec<Uses<'a>> {
     let data = |from: VId, late: bool| Need::Data { from, late };
     for b in &p.bindings {
         let u = &mut all[b.id];
-        match &b.rhs {
-            Rhs::Native(x) => {
-                let late = t.delays_wires(&x.class);
-                u.class = &x.class;
-                u.data = x.inputs.iter().flatten().map(|i| data(i.node, late)).chain(x.after.iter().map(|v| data(*v, false))).collect();
-                u.params = x.params.iter().map(|(k, v, _)| (k.as_str(), needs(v, t.delays(&x.class, k)))).collect();
-            }
-            Rhs::Foreign { inputs, uniforms, .. } => {
-                u.data = inputs.iter().map(|i| data(i.node, false)).collect();
-                u.params = uniforms.iter().map(|(k, v)| (k.as_str(), v.iter().flat_map(|v| needs(v, false)).collect())).collect();
-            }
-            _ => {}
+        if let Rhs::Native(x) = &b.rhs {
+            let late = t.delays_wires(&x.class);
+            u.class = &x.class;
+            u.data = x.inputs.iter().flatten().map(|i| data(i.node, late)).chain(x.after.iter().map(|v| data(*v, false))).collect();
+            u.params = x.params.iter().map(|(k, v, _)| (k.as_str(), needs(v, t.delays(&x.class, k)))).collect();
         }
         u.params.retain(|p| !p.1.is_empty());
     }
-    let computed = |i: usize| !matches!(p.bindings[i].rhs, Rhs::Native(_) | Rhs::Foreign { .. });
+    let computed = |i: usize| !matches!(p.bindings[i].rhs, Rhs::Native(_));
     deps.iter().filter(|d| computed(d.to)).for_each(|d| all[d.to].data.push(data(d.from, d.delayed)));
     all
 }
@@ -180,7 +173,7 @@ pub fn unconfirmed_loops(p: &Program, t: &Target) -> Vec<Diagnostic> {
 
 fn loop_text(p: &Program, g: &[VId]) -> String {
     // Reads and calculations between them have no meaning for a reader.
-    let operator = |i: &&VId| matches!(p.bindings[**i].rhs, Rhs::Native(_) | Rhs::Foreign { .. });
+    let operator = |i: &&VId| matches!(p.bindings[**i].rhs, Rhs::Native(_));
     let names: Vec<String> = g.iter().filter(operator).map(|i| p.path(*i)).collect();
     format!(
         "{} need each other. No value depends on itself, but it is not confirmed that TouchDesigner cooks them without a loop",
@@ -208,10 +201,6 @@ pub fn dependencies(p: &Program, t: &Target) -> Vec<Dep> {
                 }
             }
             Rhs::Native(x) => native_reads(p, t, b, x, &mut add),
-            Rhs::Foreign { inputs, uniforms, .. } => {
-                inputs.iter().for_each(|i| add(i.node, false));
-                uniforms.iter().flat_map(|u| &u.1).for_each(|v| drives(&mut add, v, false));
-            }
             Rhs::Region { init, body, cond, yields, .. } => {
                 let mut inner = vec![];
                 atoms(&mut inner, b.id, init);
@@ -272,7 +261,7 @@ pub fn validate(p: &Program, t: &Target, strict: bool) -> Res<Certificate> {
     unresolved.extend(entangled(p, &deps).iter().map(|g| loop_text(p, g)));
     for b in &p.bindings {
         unknown_facts(p, t, b, &mut unresolved);
-        if let Some(d) = host_ports(p, t, b).filter(Diagnostic::is_error) {
+        if let Some(d) = host_ports(t, b).filter(Diagnostic::is_error) {
             return Err(Box::new(d));
         }
         // A component of the program gets its connectors from what stands in it.
@@ -306,9 +295,6 @@ fn cycle_error(p: &Program, flow: &Flow) -> Box<Diagnostic> {
 /// What the catalog and the adapters do not tell about a value.
 fn unknown_facts(p: &Program, t: &Target, b: &Binding, out: &mut BTreeSet<String>) {
     match &b.rhs {
-        Rhs::Foreign { .. } if b.effects.iter().any(|e| e == "Unknown") => {
-            out.insert(format!("{}: the state and dependencies of foreign code are not declared", b.path));
-        }
         Rhs::External(name) if !p.independent.contains(name) => {
             out.insert(format!(
                 "{}: the inputs of external operator {name:?} are not known, so a cycle through it cannot be excluded",
@@ -322,6 +308,9 @@ fn unknown_facts(p: &Program, t: &Target, b: &Binding, out: &mut BTreeSet<String
             for (k, ..) in x.params.iter().filter(|q| matches!(&q.1, PVal::Opaque { reads, .. } if reads.is_empty())) {
                 out.insert(format!("{}: the opaque value of `{k}` is not interpreted, so nobody knows what it reads", b.path));
             }
+            if b.effects.iter().any(|e| e == "HostCode") {
+                out.insert(format!("{}: {} runs code, so nobody knows its state and what it reads", b.path, x.class));
+            }
             if !t.adapters.classes.contains_key(&x.class) {
                 // Where a running TouchDesigner of this build was asked for the number of inputs, only the rest is open.
                 let ports = if t.takes(&x.class).is_some_and(|k| k.elsewhere.is_none()) { "" } else { "ports, " };
@@ -334,14 +323,13 @@ fn unknown_facts(p: &Program, t: &Target, b: &Binding, out: &mut BTreeSet<String
 
 /// Numbers of wires that another build or platform would not take. Nobody asked the one of the program, so they are only warnings.
 pub fn doubtful_ports(p: &Program, t: &Target) -> Vec<Diagnostic> {
-    p.bindings.iter().filter_map(|b| host_ports(p, t, b)).filter(|d| !d.is_error()).collect()
+    p.bindings.iter().filter_map(|b| host_ports(t, b)).filter(|d| !d.is_error()).collect()
 }
 
 /// The number of wires that the host itself takes: an error where this build and platform said so, a warning where others did.
-fn host_ports(p: &Program, t: &Target, b: &Binding) -> Option<Diagnostic> {
+fn host_ports(t: &Target, b: &Binding) -> Option<Diagnostic> {
     let wires = match &b.rhs {
         Rhs::Native(x) => Some((x.class.as_str(), x.inputs.len(), x.inputs.iter().flatten().count())),
-        Rhs::Foreign { contract, inputs, .. } => p.externs.get(contract).map(|e| (e.operator.as_str(), inputs.len(), inputs.len())),
         _ => None,
     };
     // A component has the connectors that the program gives it.
@@ -449,7 +437,6 @@ fn effects(p: &Program, deps: &[Dep]) -> Res<()> {
         .filter(|b| b.effects.iter().any(|e| e == "ExternalWrite"))
         .map(|b| match &b.rhs {
             Rhs::Native(n) => (b, n.resource.as_deref(), n.class.as_str()),
-            Rhs::Foreign { contract, .. } => (b, None, contract.as_str()),
             _ => (b, None, ""),
         })
         .collect();

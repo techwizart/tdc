@@ -76,7 +76,6 @@ impl Elab<'_> {
             Kind::TdExpr { reads, body } => self.td_expr(reads, body, env)?,
             Kind::PyExpr { asset, reads, reason } => self.py_expr(asset, reads, reason, env)?,
             Kind::Op(class, a) => self.operator(class, a, e, env)?,
-            Kind::Foreign(id, inputs, key, uniforms) => self.foreign(id, inputs, key.as_deref(), uniforms, e, env)?,
             Kind::Iterate { init, max, cond, next } => self.region(init, *max, cond.as_deref(), next, e, env)?,
             Kind::Builtin("component", args, _) => builtins::component(self, &args[0], e, env)?,
             Kind::Builtin(name, args, kw) => match builtins::find(name) {

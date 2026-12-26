@@ -20,6 +20,8 @@ pub struct Known {
     /// person moved it in between.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub flags: BTreeMap<String, bool>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub looks: BTreeMap<String, String>,
 }
 
 /// Last state that was confirmed by a read-back. Replaced as a whole and never edited.
@@ -116,7 +118,13 @@ impl Base {
                 .map(|o| {
                     (
                         ids[&o.name].clone(),
-                        Known { name: o.name.clone(), class: o.class.clone(), handle: o.handle.clone(), flags: o.flags.clone() },
+                        Known {
+                            name: o.name.clone(),
+                            class: o.class.clone(),
+                            handle: o.handle.clone(),
+                            flags: o.flags.clone(),
+                            looks: o.looks.clone(),
+                        },
                     )
                 })
                 .collect(),
@@ -171,7 +179,10 @@ impl Base {
             seen.insert("name".into(), json!(name));
             seen.insert("defaults_observed".into(), json!(o.defaults_observed));
             b.confirmed.insert(n.id.clone(), seen);
-            b.objects.insert(n.id.clone(), Known { name, class: o.class.clone(), handle: o.handle.clone(), flags: o.flags.clone() });
+            b.objects.insert(
+                n.id.clone(),
+                Known { name, class: o.class.clone(), handle: o.handle.clone(), flags: o.flags.clone(), looks: o.looks.clone() },
+            );
             let sets = [
                 (&author.generated, &mut b.author.generated),
                 (&author.edges, &mut b.author.edges),

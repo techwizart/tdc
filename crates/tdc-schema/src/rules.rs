@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// Operations that lowering may ask for, with the operands a rule has to place.
-pub const OPERATIONS: [(&str, &[&str]); 30] = [
+pub const OPERATIONS: [(&str, &[&str]); 18] = [
     ("constant", &["value"]),
     ("scale", &["factor"]),
     ("offset", &["amount"]),
@@ -25,18 +25,6 @@ pub const OPERATIONS: [(&str, &[&str]); 30] = [
     ("export", &["channel", "name", "source"]),
     ("text", &[]),
     ("component", &[]),
-    ("enter CHOP", &["order"]),
-    ("enter TOP", &["order"]),
-    ("enter SOP", &["order"]),
-    ("enter POP", &["order"]),
-    ("enter DAT", &["order"]),
-    ("enter MAT", &["order"]),
-    ("leave CHOP", &["order"]),
-    ("leave TOP", &["order"]),
-    ("leave SOP", &["order"]),
-    ("leave POP", &["order"]),
-    ("leave DAT", &["order"]),
-    ("leave MAT", &["order"]),
 ];
 
 /// Implements one operation with one operator.
@@ -145,34 +133,6 @@ impl Model {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Language {
-    Python,
-    Glsl,
-}
-
-/// One kind of `extern` declaration.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ForeignKind {
-    pub language: Language,
-    pub evidence: String,
-    /// Operators that this kind of code may drive.
-    pub classes: Vec<String>,
-    /// Parameter that points to the text. Without it the kind has no lowering.
-    #[serde(default)]
-    pub code_param: Option<String>,
-    #[serde(default)]
-    pub values: BTreeMap<String, Value>,
-    /// Options an author has to state.
-    #[serde(default)]
-    pub required_options: Vec<String>,
-    /// Known callbacks and the name of their only argument. Empty: the names are not checked.
-    #[serde(default)]
-    pub callbacks: BTreeMap<String, String>,
-}
-
 /// Recognizes operators and parameters through which user code enters a network. There is no default:
 /// an adapter file without these rules is refused, because it would let code pass unnoticed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -218,7 +178,10 @@ fn has<'a>(c: &Catalog, what: &str, class: &str, names: impl IntoIterator<Item =
 
 fn lowering_fits(op: &str, r: &Rule, c: &Catalog) -> Result<(), String> {
     let what = format!("lowering rule `{op}`");
-    let Some((_, roles)) = OPERATIONS.iter().find(|o| o.0 == op) else { return Err(format!("{what} implements no known operation")) };
+    // An operator at the border of a component, for whatever family.
+    let border = op.strip_prefix("enter ").or(op.strip_prefix("leave ")).filter(|f| c.has_family(f)).map(|_| &["order"][..]);
+    let known = OPERATIONS.iter().find(|o| o.0 == op).map(|o| o.1).or(border);
+    let Some(roles) = known else { return Err(format!("{what} implements no known operation")) };
     has(c, &what, &r.class, r.values.keys().chain(r.operands.values()))?;
     if !r.operands.keys().map(String::as_str).eq(sorted(roles)) {
         return Err(format!("{what} must place exactly the operands {roles:?}"));
@@ -247,15 +210,6 @@ fn model_fits(name: &str, k: &Contract, c: &Catalog) -> Result<(), String> {
     Ok(())
 }
 
-fn driver_fits(kind: &str, k: &ForeignKind, class: &str, code: &CodeRules, c: &Catalog) -> Result<(), String> {
-    let what = format!("foreign kind `{kind}`");
-    has(c, &what, class, k.values.keys().chain(&k.code_param))?;
-    if !code.runs_code(class) {
-        return Err(format!("{what} drives {class}, which the code rules do not recognize"));
-    }
-    Ok(())
-}
-
 /// Every rule must name real operators and parameters of the catalog. Returns the first violation.
 pub(crate) fn check(a: &Adapters, c: &Catalog) -> Result<(), String> {
     a.lowering.iter().try_for_each(|(op, r)| lowering_fits(op, r, c))?;
@@ -264,7 +218,7 @@ pub(crate) fn check(a: &Adapters, c: &Catalog) -> Result<(), String> {
     if a.code.class_prefixes.is_empty() || a.code.param_suffixes.is_empty() {
         return Err("the code rules recognize nothing".into());
     }
-    a.foreign.iter().try_for_each(|(kind, k)| k.classes.iter().try_for_each(|n| driver_fits(kind, k, n, &a.code, c)))
+    Ok(())
 }
 
 /// Takes out what names operators or parameters that the catalog lacks, and says what that was. The rules for code stay, whatever they name.
@@ -285,17 +239,6 @@ pub(crate) fn fit(a: &mut Adapters, c: &Catalog) -> Vec<String> {
     }
     a.slice_fields.retain(|name, _| c.classes.contains_key(name));
     a.slice_fields.iter_mut().for_each(|(name, f)| f.retain(|p| c.classes[name].params.contains_key(p)));
-    a.uniform_bindings.retain(|name, b| {
-        // `{n}` stands for the number of a block. The catalog lists the first one.
-        let first: Vec<String> = b.value_params.iter().chain([&b.name_param]).map(|p| p.replace("{n}", "0")).collect();
-        keep(has(c, "the binding of uniforms", name, &first))
-    });
-    let code = a.code.clone();
-    for (kind, k) in &mut a.foreign {
-        let rule = k.clone();
-        k.classes.retain(|n| keep(driver_fits(kind, &rule, n, &code, c)));
-    }
-    a.foreign.retain(|_, k| !k.classes.is_empty());
     gone
 }
 

@@ -200,7 +200,7 @@ impl Graph {
                 || p == NAMED
                 || (p == CONTROLS || p == INITIAL) && n.id.ends_with("/@")
                 || p == CONTROLS && n.params.contains_key(CLONE)
-                || is_custom(p) && tdc_schema::controls::find(&controls, p).is_some()
+                || is_custom(p) && (tdc_schema::controls::find(&controls, p).is_some() || t.custom(&n.class).contains_key(p))
                 || p == TOX && t.tox(&n.class).is_some()
                 || p == UNDER
                     && n.family == "COMP"

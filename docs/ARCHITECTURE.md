@@ -9,12 +9,12 @@ only in `tdc-sync` and `tdc-cli`, clocks also in the report of the optimizer. In
 | `tdc-syntax` | `syntax` lossless tree and spans, `expand` modules and hygienic macros, `diag` diagnostics |
 | `tdc-schema` | `schema` catalogs and adapter contracts, `canon` canonical JSON and hashes |
 | `tdc-types` | `types` typed program, `scalar` arithmetic |
-| `tdc-ir` | `ir` A-normal form, `graph` native graph and origins, `validate` cycles and effects, `contracts` foreign-code facts, `kernel` verified decisions |
+| `tdc-ir` | `ir` A-normal form, `graph` native graph and origins, `validate` cycles and effects, `contracts` printed expressions, `kernel` verified decisions |
 | `tdc-backend` | `lower` native lowering and policy, `snapshot` observed network |
 | `tdc-optimizer` | passes of level O1 and their report ([OPTIMIZER.md](OPTIMIZER.md)) |
 | `tdc-simulator` | `sim` CPU reference model of programs, `native` of graphs |
 | `tdc-cook` | offline model of cooking: contracts, dependencies, scheduling, reports. Reads native graphs and changes nothing ([COOK.md](COOK.md)) |
-| `tdc-compiler` | `check` type checking; `elab` elaboration; `builtins`, `native`, `component`, `controls`, `foreign` both for one subject each; `compiler` pipeline |
+| `tdc-compiler` | `check` type checking; `elab` elaboration; `builtins`, `native`, `component`, `controls`, `expression` both for one subject each; `compiler` pipeline |
 | `tdc-sync` | `plan`, `sync` merge, `import`, `writeback`, `tdxn` documents, `journal`, `client`, `mcp` transports, `mock` simulated host for them |
 | `tdc-cli` | `project`, `repl`, `lsp`, the `tdl` binary with one module of `command` for each group of commands, and the `tdl` library that re-exports every module under one path |
 
@@ -44,7 +44,7 @@ Paths leave out `crates/` and `src/`. Where a module has a directory of the same
 | A built-in function | its row in `tdc-compiler/builtins.rs`, typing and evaluation side by side in `builtins/` |
 | Operators and their parameters | `tdc-compiler/native.rs`, `native/parameter.rs` |
 | Components; controls | `tdc-compiler/component.rs`; `controls.rs`, and `bridge/panel.py` |
-| Foreign code: declaration; expressions; reading, policy | `tdc-compiler/foreign.rs`; `foreign/expression.rs`; `tdc-backend/lower/source.rs`, `lower/policy.rs` |
+| Code: numbered lists, expressions, policy | `tdc-compiler/native/parameter.rs`, `expression.rs`; `tdc-backend/lower/operators.rs`, `lower/policy.rs` |
 | Native form of a value; borders of components | `tdc-backend/lower/values.rs`, `lower/operators.rs`; `lower/borders.rs` |
 | Facts about operators | `schemas/`, read by `tdc-schema/schema.rs`, `schema/adapters.rs`, `resolve/contracts.rs`; descriptions in `schema/texts.rs` |
 | What a fact means for a value or a wire: menus, ranges, kinds of constants, numbers and families of wires; operators in a reference | `tdc-schema/resolve/values.rs`; `Target::fit` in `tdc-schema/resolve.rs`. They decide; every consumer words it itself |
@@ -95,7 +95,7 @@ test enforces this. Files are read at run time, so a new catalog or a renamed op
   several items, the useful part is kept and the parameter lists the conflict (`tdl schema conflicts`). A menu that the help leaves out is taken over when
   at least two other classes of the family have the same list for the same parameter (name and page, or a long text of the help); its `source` names them.
 - `schemas/adapters/stage-a.json` holds what the compiler assumes beyond the catalog: ports, effects, delays, the operator and
-  parameters behind each generic operation, simulator models, foreign-code kinds, and the rules that recognize user code. A file
+  parameters behind each generic operation, simulator models, and the rules that recognize user code. A file
   without code rules is refused. Each entry
   names its evidence. `builds` lists the builds whose declarations somebody compared with the rules, `assumed` those that use them without that. For an assumed build
   the limits, models and harmless changes are dropped (`Adapters::loosened`), so the rules still say which operator does what, but refuse and simplify nothing. `tdl check`
@@ -179,9 +179,9 @@ before every merge and plan, `Merged::author` is the program with these places. 
 
 These give a diagnostic or an `unresolved` entry. None is replaced by generated code.
 
-- No native lowering: `iterate` (E451), scalar `state` cells, `python-events` callbacks (E460). They type-check, and the first two simulate.
-- Up to 32 uniforms per `glslTOP` have a binding rule; `glslMAT` has none (E621).
-- Included shader files are checked, but their transfer to a host stays unresolved.
+- No native lowering: `iterate` (E451), scalar `state` cells. They type-check and simulate.
+- Nothing looks into shaders or Python: a uniform without a value, a wrong callback or a missing include shows in TouchDesigner.
+- An included file without an operator that holds it (`includes` in the manifest) is an `unresolved` entry.
 - The simulator does not model multi-sample signals, resampling by mean or secondary outputs. It evaluates the demanded part anew every
   tick and has no dirty tracking.
 - Operator state is kept, or its reset needs an approval. There is no migration mechanism.

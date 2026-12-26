@@ -51,7 +51,6 @@ impl Elab<'_> {
             bindings,
             states: std::mem::take(&mut self.states),
             outputs,
-            externs: std::mem::take(&mut self.externs),
             steps: self.steps,
         };
         p.visit(&mut |_, s| match s {

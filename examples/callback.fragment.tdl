@@ -1,11 +1,4 @@
-(extern envelope-vendor
-  :kind :python-callback
-  :operator :scriptCHOP
-  :asset "scripts/vendor.py"
-  :entry "onCook"
-  :inputs [CHOP] :outputs [CHOP]
-  :state :opaque :effects [:host-code :read-input]
-  :reason "Vendor channel decoding")
-
-(let [decoded (envelope-vendor raw :id "decode")]
+; Python that decodes channels. The Script operator calls `onCook` of the text that `:callbacks` names.
+(let [code (td/textDAT :id "decode_code" :content (asset "scripts/vendor.py"))
+      decoded (td/scriptCHOP :id "decode" :inputs [raw] :callbacks (ref code))]
   (outputs :decoded decoded))

@@ -360,7 +360,7 @@ The rows of a table are equally long, and a file for one has a tab between cells
 text as code, therefore below the policy `declared` there is no `:content`, at `declared` only a listed file, and with `open` everything; a text that an override brings needs a listed file as well.
 Changed by hand it is an edit like that of a parameter. A table with more than 20000 cells is not read back. If somebody fills a table of the program with more, `plan` stops at `ID#content` with the reason
 `unreadable` and no choices, because nobody can say what would be lost: make it smaller, or take `:content` out. Contents that the program does not write may change at any time, for example a table that a script
-fills; that makes no plan stale. Other DATs have no content of their own (E302). It needs bridge 2.13, apart from the Text DATs that `extern` makes.
+fills; that makes no plan stale. Other DATs have no content of their own (E302). It needs bridge 2.13.
 
 **Flags.** `:flags {...}` sets the switches of an operator or a component, which are not parameters:
 
@@ -639,23 +639,22 @@ the command with which to go on. Refused are components with parameters that you
 with wires at the top and bottom. One file may have about 24 MB, because it travels in one request; one `send` takes at most 64 files with 256 MB together.
 Files with a password cannot be used. [examples/tox](../examples/tox) shows all steps.
 
-**Shaders and scripts.** Code stays in a file of the project. `extern` declares it, and the declared name is then used like a function. The compiler makes the
-operator and the Text DAT with the code:
+**Shaders and scripts.** Code is the content of an ordinary DAT, and the operator that runs it names that DAT in a parameter. There is no other form for it: every operator that takes code, also one of a later
+TouchDesigner, works this way. `tdl` passes the text on byte by byte and leaves its meaning to TouchDesigner; `tdl verify` shows the errors of the shader compiler with file and line.
 
 ```lisp
 (module coded)
-
-(extern shade :kind :glsl-pixel :operator :glslTOP :asset "shaders/shade.frag"
-  :inputs [TOP] :outputs [TOP] :uniforms {:uTime F32 :uAmount F32 :uTint (Vec 3 F32)}
-  :alpha :opaque :color-space :linear :resolution :input0 :reason "calculated per pixel")
 
 (defpatch main []
   (component [amount (slider 0.5 0.0 1.0) tint (color 1.0 0.5 0.2)]
     (let [size (td/constantTOP :id "size" :outputresolution "custom" :resolutionw 1280 :resolutionh 720)
           one (td/constantCHOP :id "one" :const0name "t" :const0value 1.0)
           clock (td/speedCHOP :id "clock" :inputs [one])
-          image (shade size :id "image" :uTime (channel clock 0) :uAmount amount
-                       :uTint [(get tint :r) (get tint :g) (get tint :b)])]
+          code (td/textDAT :id "code" :content (asset "shaders/shade.frag"))
+          image (td/glslTOP :id "image" :inputs [size] :pixeldat (ref code)
+                  :vec [{:name "uTime" :valuex (channel clock 0)}
+                        {:name "uAmount" :valuex amount}
+                        {:name "uTint" :valuex (get tint :r) :valuey (get tint :g) :valuez (get tint :b)}])]
       (outputs :image image))))
 ```
 
@@ -671,13 +670,28 @@ void main()
 }
 ```
 
-- The declaration and the code must agree: every uniform of the file is declared with its type and gets a value at the call. A uniform is `F32`, `Int` or `(Vec 2 F32)` to
-  `(Vec 4 F32)` and takes a number, a signal, a control or a `td-expr`. A GLSL TOP takes up to 32 of them here, and at most 3 inputs.
-- The first input decides the size of the image.
-- `tdl verify` shows the errors of the shader compiler of TouchDesigner with file and line. After a change the first image is black for a moment.
-- `:reason` says why code is needed. `:alpha`, `:color-space` and `:resolution` state what the shader assumes; `tdl` records them and does not check them.
-- Other kinds: `:glsl-compute` (needs `:dispatch`), `:glsl-material` (without uniforms so far), `:python-callback` for Script operators (needs `:entry`, such as `"onCook"`).
-  They compile, but have not been tried in TouchDesigner. `:python-events` is checked only and cannot be sent yet.
+- **Numbered lists.** `:vec [{...} {...}]` fills a numbered list of an operator, one record for each block; `:vec1valuex` still names one parameter alone. The list may be computed:
+  `:vec (for [n names :key n] {:name n :valuex 0.5})`. GLSL operators have `:vec`, `:const`, `:color`, `:array` (a CHOP as an array) and some `:sampler`; `tdl schema show CLASS` lists them. The same works for
+  every other list, such as `:const` of a Constant CHOP or `:ext` of a component.
+- The code parameter is `:pixeldat` or `:computedat` with `:mode "compute"` for a GLSL TOP and GLSL Multi TOP, `:computedat` for a GLSL POP, `:pdat` and `:vdat` for a GLSL MAT, `:callbacks` for Script operators.
+  Execute DATs hold their code themselves, `:content (asset "py/watch.py")`. An extension is a DAT in the component and `:ext [{:object "op('./MyExt').module.MyExt(me)" :name "MyExt" :promote true}]`.
+- **Includes.** TouchDesigner finds `#include "noise"` in an operator of that name, not in a file. Give the file an operator: `noise (td/textDAT :id "noise" :content (asset "shaders/noise.glsl"))`, and `:after [noise]` at
+  the DAT that includes it if the order matters. `includes = ["shaders/noise.glsl"]` in `[[policy.assets]]` makes a build depend on the second file; `unresolved` says if no operator holds it.
+- **Often the same shader.** Put the operator into a `defn`, or into a macro if the uniforms are controls or signals:
+
+```lisp
+(define-syntax shade
+  (syntax-rules ()
+    ((_ image :id name :uAmount amount)
+     (td/glslTOP :id name :inputs [image] :vec [{:name "uAmount" :valuex amount}]
+       :pixeldat (ref (td/textDAT :id (str "/" name "/code") :content (asset "shaders/shade.frag")))))))
+```
+
+- **Policy.** `open` takes everything. `declared` takes code only from files in `[[policy.assets]]`, and an operator may name only a DAT of the program that holds such a file and nothing else, without inputs or
+  parameters. A `sha256` there pins the file. Below that no operator that runs code is allowed.
+- Nobody knows what Python reads, so `unresolved` names every operator that runs it, strict mode refuses it, and the optimizer keeps every value whose operator the code may name. An operator that writes to something
+  outside says so with `:resource "name"`; two that write the same need an order, `:after`.
+- The first input decides the size of the image. A GLSL TOP takes at most 3 inputs, a GLSL Multi TOP more. After a change the first image is black for a moment.
 - One Python expression for a parameter: `(py-expr F32 :source (asset "py/value.py") :reads [(ref op)] :reason "...")`. The file holds exactly one expression.
 
 **Python expressions.** `td-expr` is a small typed form for arithmetic with channels, parameters and controls. Everything else is Python, which TouchDesigner has already, so `tdl` takes it as text
@@ -713,6 +727,45 @@ message names the request: the same command with `--request-id` asks again and n
 **Compiled and sendable.** `tdl check` says `"ok": true` for a program without errors and `"can_be_sent"` for one that has a form in TouchDesigner; `not_sendable` gives the reasons, for example a calculation for
 which no operator is known. What only the running TouchDesigner knows, such as the items of a menu, shows when you send.
 
+**`extern` is gone.** Older programs declared shaders with `(extern ...)`; now E103. Replace the declaration by a macro of the same name, as above, and leave the calls as they are:
+
+| In `extern` | Now |
+|---|---|
+| `:operator :glslTOP` | `(td/glslTOP ...)` |
+| `:kind :glsl-pixel` | `:mode "vertexpixel" :pixeldat (ref ...)`; `:glsl-compute`: `:mode "compute" :computedat`; `:glsl-material`: `:pdat`; `:python-callback`: `:callbacks` |
+| `:asset "f.frag"` | `(td/textDAT :id (str "/" name "/code") :content (asset "f.frag"))`. With exactly this `:id` the DAT keeps its identity, and so does a change that somebody made in it |
+| `:uniforms {:uA F32}`, `:uA x` at the call | `:uA x` in the pattern and `{:name "uA" :valuex x}` in `:vec`, in the order in which the call gave them; `[r g b]` is `:valuex r :valuey g :valuez b` |
+| `:inputs`, `:outputs`, `:alpha`, `:color-space`, `:resolution`, `:reason` | nothing; they only described the shader |
+
+A pattern matches the arguments in its order, so a macro needs one rule for each order that the calls use. Then `tdl lock` and `tdl plan`: the plan is empty if the graph is the same. `DeleteNode` and `CreateNode` of a DAT
+mean that its `:id` differs; a manual change in it would be lost, so correct the `:id` before you approve.
+
+**Data of the project.** `(asset-data "data/scenes.json")` stands for what the file holds, as if you had written it there: objects are records, arrays are lists. Any other file is one text. It may stand wherever a value may:
+
+```lisp
+(def lamps (asset-data "data/lamps.json"))         ; [{"name": "left", "level": 0.5}, ...]
+(for [l lamps :key (get l :name)] (td/constantCHOP :id (get l :name) :const0value (get l :level)))
+(td/constantCHOP :id "c" :pars (asset-data "data/desk.json"))   ; a record names the parameters
+```
+
+The file is a source like the program: it belongs to `inputs` and `tdl.lock`, stays inside the project and is read once for each build. Below `open` it has to be listed in `[[policy.assets]]`. The items of a list have one type, so write
+`1.0` and not `1` beside `2.5`; there is no value for `null`. `:pars` takes any record that is known at build time.
+
+**Comments, colors, annotations.** `:flags {:comment "main level" :color "#33aa66"}` sets what the network editor shows; bridge 2.19. Without them comment and color belong to the person, and one that a person wrote is a conflict and never
+replaced in silence. An Annotate COMP takes its texts as parameters: `(td/annotateCOMP :id "n" :Titletext "Sound" :Bodytext "from the desk")`.
+
+**Keyframes.** The keys of an Animation COMP are tables in it. A program brings them itself, in a component without the contents of TouchDesigner:
+
+```lisp
+(component :id "anim" :class animationCOMP :as self :initial :empty
+  (let [channels (td/tableDAT :id "channels" :content (asset "anim/channels.tsv"))
+        keys (td/tableDAT :id "keys" :content (asset "anim/keys.tsv"))
+        play (td/keyframeCHOP :id "play" :animation (ref self))]
+    {:out play}))
+```
+
+Take the columns from an Animation COMP of your TouchDesigner. This has not been tried in a real TouchDesigner yet.
+
 **Macros.** `define-syntax` with `syntax-rules`: literals, `_`, nested `...`. Names introduced by a template never
 capture names of the caller. A template that repeats a stateful argument is rejected (E122); bind it with `let`.
 
@@ -726,8 +779,8 @@ a project on purpose.
 
 `native` allows operators and constants. `references` adds typed expressions generated from `td-expr` and
 binds. `declared` adds files listed in the manifest. A denied construct gives E610. `tdl` never substitutes
-Python or GLSL for a missing native operator, and it never runs project code. A constant string that starts
-with `=` or `~` is refused, because TDXN would read it as an expression or a bind.
+Python or GLSL for a missing native operator, and it never runs project code. A constant string may start
+with `=`; only a TDXN document cannot hold it, because it would be read as an expression there (E610).
 
 ## Import
 

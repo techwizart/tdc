@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 
 const FILE: &str = "<repl>";
 const IT: &str = "repl-value";
-const FORMS: &[&str] = &["use", "def", "deftype", "defn", "defpatch", "define-syntax", "extern"];
+const FORMS: &[&str] = &["use", "def", "deftype", "defn", "defpatch", "define-syntax"];
 
 #[derive(Clone, Default)]
 struct Version {

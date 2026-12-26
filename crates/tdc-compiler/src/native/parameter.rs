@@ -5,7 +5,7 @@ use crate::elab::{Elab, V};
 use std::rc::Rc;
 use tdc_ir::ir::*;
 use tdc_schema::resolve::{Fit, Item, Proof, any_of};
-use tdc_schema::schema::{Class, ParKind, Param, nearest};
+use tdc_schema::schema::{Class, ParKind, Param, Params, nearest};
 use tdc_syntax::diag::{Diagnostic, Res};
 use tdc_syntax::syntax::{Node, Origin, Syn};
 use tdc_types::scalar::Lit;
@@ -56,13 +56,64 @@ impl Checker<'_> {
             if params.iter().any(|x| x.0 == k) {
                 return Err(at.error("E202", format!("parameter `{k}` has two writers")));
             }
-            if p.ty == tdc_schema::schema::Params::SEQUENCE {
+            if p.ty == Params::SEQUENCE {
+                if self.blocks(class, c, k, v, &mut params)? {
+                    continue;
+                }
                 let m = format!("`{k}` counts the numbered blocks of {class}, which is done for you; write the blocks, such as `:{k}1...`");
                 self.warnings.push(*at.locate(Diagnostic::warning("W312", m)));
             }
             params.push((k.to_string(), self.parameter(class, k, p, v)?));
         }
         Ok(params)
+    }
+
+    /// `:vec [{:name "uGain" :valuex 1.0} ...]`: one record for each numbered block. The list may be computed. False if `v` is no list.
+    fn blocks(&mut self, class: &str, c: &Class, list: &str, v: &Syn, out: &mut Vec<(String, Expr)>) -> Res<bool> {
+        let row = |i: usize, key: &str, at: &Syn| {
+            let name = format!("{list}{i}{key}");
+            c.params.get(&name).cloned().map(|p| (name, p)).ok_or_else(|| {
+                let first = format!("{list}0");
+                let known = c.params.keys().filter_map(|k| k.strip_prefix(&first));
+                let d = Diagnostic::error("E302", format!("a block of {class}.{list} has no `{key}`"));
+                at.locate(match nearest(key, known) {
+                    Some(n) => d.fix(format!("did you mean `:{n}`?"), Some(format!(":{n}"))),
+                    None => d,
+                })
+            })
+        };
+        if let Some(items) = v.vector().filter(|v| v.iter().all(|x| matches!(x.node, Node::Record(_)))) {
+            for (i, item) in items.iter().enumerate() {
+                let Node::Record(r) = &item.node else { unreachable!("every item is a record") };
+                for (key, _, x) in r {
+                    let (name, p) = row(i, key, x)?;
+                    if out.iter().any(|o| o.0 == name) {
+                        return Err(x.error("E202", format!("parameter `{name}` has two writers")));
+                    }
+                    let e = self.parameter(class, &name, &p, x)?;
+                    out.push((name, e));
+                }
+            }
+            return Ok(true);
+        }
+        let e = self.infer_raw(v, None)?;
+        let Ty::List(item) = &e.ty else { return Ok(false) };
+        let Ty::Rec(fields) = &**item else {
+            return Err(v.locate(
+                Diagnostic::error("E210", format!("{class}.{list} takes a list of records, one for each block"))
+                    .types("(List {...})", &e.ty),
+            ));
+        };
+        for (key, found) in fields {
+            let (name, p) = row(0, key, v)?;
+            let kind = self.kind_of(class, &name, &p);
+            let given = Given { class, name: &name, p: &p, kind: &kind, found, v };
+            if !self.accepts(&given)? {
+                return Err(self.refused(&given));
+            }
+        }
+        out.push((list.into(), e));
+        Ok(true)
     }
 
     /// Checks a parameter that is read by name. Components may have custom parameters, which the catalog cannot list.
@@ -290,13 +341,31 @@ impl Checker<'_> {
 impl Elab<'_> {
     /// Values of parameters, each with the place that its messages name.
     pub(crate) fn params(&mut self, class: &str, all: &[(String, Expr)], env: &mut Vec<V>) -> Res<Vec<(String, PVal, Rc<Origin>)>> {
-        let one = |(k, x): &(String, Expr)| {
+        let known = self.target.catalog.classes.get(class).map(|c| &c.params);
+        let mut out: Vec<(String, PVal, Rc<Origin>)> = vec![];
+        for (k, x) in all {
             let v = self.at(k.clone(), |s| s.eval(x, env))?;
-            self.menu(class, k, &v, x)?;
-            self.told_apart(class, k, &v, x)?;
-            Ok((k.clone(), self.pval(&v, x)?, x.origin.clone()))
-        };
-        all.iter().map(one).collect()
+            let list = if let V::List(v) = v.peel() { Some(v) } else { None };
+            let rows: Vec<(String, V)> = match list.filter(|_| known.and_then(|p| p.get(k)).is_some_and(|p| p.ty == Params::SEQUENCE)) {
+                Some(blocks) => {
+                    let fields = |(i, b): (usize, &V)| {
+                        if let V::Rec(r) = b.peel() { r.iter().map(|(f, v)| (format!("{k}{i}{f}"), v.clone())).collect() } else { vec![] }
+                    };
+                    blocks.iter().enumerate().flat_map(fields).collect()
+                }
+                None => vec![(k.clone(), v)],
+            };
+            for (k, v) in rows {
+                if out.iter().any(|o| o.0 == k) {
+                    return self.fail("E202", format!("parameter `{k}` has two writers"), &x.origin);
+                }
+                self.menu(class, &k, &v, x)?;
+                self.told_apart(class, &k, &v, x)?;
+                let p = self.pval(&v, x)?;
+                out.push((k, p, x.origin.clone()));
+            }
+        }
+        Ok(out)
     }
 
     /// Value of a parameter.

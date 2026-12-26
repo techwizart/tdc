@@ -8,8 +8,8 @@ mod findings;
 mod values;
 
 pub use contracts::{
-    Black, Contents, Contracts, Correction, Delays, FILE, FORMAT, Flag, Gives, Keeps, Length, LengthRule, Loads, Memory, NameRule, Names,
-    Proof, Reads, Risk, Setting, Several, Stateless, Style, Texts, When,
+    Black, Contents, Contracts, Correction, Custom, Delays, FILE, FORMAT, Flag, Gives, Keeps, Length, LengthRule, Loads, Memory, NameRule,
+    Names, Proof, Reads, Risk, Setting, Several, Stateless, Style, Texts, When,
 };
 pub use creation::Creation;
 pub use findings::Finding;
@@ -33,6 +33,7 @@ pub struct Resolved {
     names: Vec<Names>,
     lengths: Vec<Length>,
     stateless: Vec<Stateless>,
+    pub(crate) custom: Vec<Custom>,
     memory: Vec<Memory>,
     loads: Vec<Loads>,
     black: Option<Black>,
@@ -88,6 +89,7 @@ impl Resolved {
             names,
             lengths,
             stateless,
+            custom,
             memory,
             loads,
             black,
@@ -104,7 +106,7 @@ impl Resolved {
         } = self;
         let references: BTreeMap<String, &Correction> = references.iter().map(|((c, p), r)| (format!("{c}.{p}"), r)).collect();
         let mut v = json!({"references": references, "components": components, "flags": flags, "several": several, "settings": settings, "names": names,
-            "lengths": lengths, "stateless": stateless, "memory": memory, "loads": loads, "black": black, "outputs": outputs,
+            "lengths": lengths, "stateless": stateless, "custom": custom, "memory": memory, "loads": loads, "black": black, "outputs": outputs,
             "delays": delays, "reads": reads, "hierarchy": hierarchy, "texts": texts, "doubtful": elsewhere.is_some(), "reviewed": reviewed});
         for rows in v.as_object_mut().into_iter().flat_map(|m| m.values_mut()) {
             // Only of a row itself: deeper down such a name may be a parameter.
@@ -156,6 +158,11 @@ impl Target {
     /// Who fills components of this class, if anybody reviewed that.
     pub fn contents(&self, class: &str) -> Option<&Keeps> {
         self.sourced(class).map(|x| &x.keeps).or_else(|| self.contracts().components.get(class))
+    }
+
+    /// Custom parameters that the host gives to every operator of this class.
+    pub fn custom(&self, class: &str) -> BTreeMap<String, crate::schema::Param> {
+        self.contracts().custom.iter().filter(|c| c.class == class).flat_map(|c| c.params.clone()).collect()
     }
 
     /// Switches that a program may set.

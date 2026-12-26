@@ -248,6 +248,10 @@ impl tdl::expand::Sources for Swap<'_> {
         let (f, t) = self.inner.module(name)?;
         Some(if f == self.file { (f, self.text.to_string()) } else { (f, t) })
     }
+
+    fn data(&self, path: &str) -> Res<(String, String)> {
+        self.inner.data(path)
+    }
 }
 
 pub(super) fn status(c: &Common) -> Res<Output> {

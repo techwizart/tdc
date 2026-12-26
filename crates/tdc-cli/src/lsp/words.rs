@@ -65,7 +65,6 @@ pub const WORDS: &[Word] = &[
     w("defn", &["name [[x T] ...] T body"], "A function."),
     w("defpatch", &["name [[input T] ...] body"], "A network. It ends with `outputs`."),
     w("deftype", &["name T"], "Another name for a type."),
-    w("extern", &["name :field value ..."], "Declares foreign code: a shader or a script."),
     w("define-syntax", &["name (syntax-rules () ((_ x ...) template) ...)"], "A macro."),
     w("begin", &["definition ..."], "Several definitions from one macro."),
     w(
@@ -75,6 +74,11 @@ pub const WORDS: &[Word] = &[
     ),
     w("py-expr", &["(asset \"file\") :reads [...] :reason \"why\""], "A Python expression from a file."),
     w("asset", &["\"file\""], "A file of the project."),
+    w(
+        "asset-data",
+        &["\"file.json\""],
+        "What a file of the project holds, as if it were written here: JSON as records and lists, anything else as one text.",
+    ),
     w("+", &["a b ..."], "Sum."),
     w("-", &["a", "a b ..."], "Difference, or the negative of one value."),
     w("*", &["a b ..."], "Product."),

@@ -183,14 +183,10 @@ fn check(id: &str, e: &Value) -> Evidence {
             Offline
         }
         "F16" => {
-            // glslMAT has no confirmed uniform layout in the adapter file.
-            assert!(!target().adapters.uniform_bindings.contains_key("glslMAT"));
-            let src = "(module t)\n(extern shade :kind :glsl-material :operator :glslMAT :asset \"a.frag\" :inputs [] :outputs [MAT] :uniforms {:uGain F32} :reason \"r\")\n(defpatch main [] (outputs :m (shade :id \"s\" :uGain 1.0)))";
-            let assets = BTreeMap::from([(
-                "a.frag".to_string(),
-                "uniform float uGain;\nout vec4 c;\nvoid main() { c = vec4(uGain); }\n".to_string(),
-            )]);
-            assert_eq!(code(native_with(src, Level::Declared, &["a.frag"], assets).and_then(|n| n.graph.require_applicable())), text);
+            let src = "(module t)\n(defpatch main [] (outputs :m (td/glslMAT :id \"s\" :vec [{:name \"uGain\" :valuex 1.0}] :pdat (ref (td/textDAT :id \"c\" :content (asset \"a.frag\"))))))";
+            let assets = BTreeMap::from([("a.frag".to_string(), "uniform float uGain;\n".to_string())]);
+            let g = ok(native_with(src, Level::Declared, &["a.frag"], assets)).graph;
+            assert_eq!(g.node("main/s").unwrap().params["vec0name"].logical().unwrap()["value"], text);
             Offline
         }
         "F17" => {
@@ -205,7 +201,7 @@ fn check(id: &str, e: &Value) -> Evidence {
         }
         "F18" => {
             let g = |body: &str| {
-                let src = "(module t)\n(extern f :kind :python-callback :operator :scriptCHOP :asset \"cb.py\" :entry \"onCook\" :inputs [CHOP] :outputs [CHOP] :state :none :effects [:host-code] :reason \"r\")\n(defpatch main [] (outputs :v (f (td/constantCHOP :id \"c\") :id \"s\")))";
+                let src = "(module t)\n(defpatch main [] (outputs :v (td/scriptCHOP :id \"s\" :inputs [(td/constantCHOP :id \"c\")] :callbacks (ref (td/textDAT :id \"/s/code\" :content (asset \"cb.py\"))))))";
                 ok(native_with(
                     src,
                     Level::Declared,
@@ -399,7 +395,7 @@ fn check(id: &str, e: &Value) -> Evidence {
         }
         "F35" => {
             let g = |t: &str| {
-                let src = "(module t)\n(extern f :kind :python-callback :operator :scriptCHOP :asset \"cb.py\" :entry \"onCook\" :inputs [CHOP] :outputs [CHOP] :state :none :effects [:host-code] :reason \"r\")\n(defpatch main [] (outputs :v (f (td/constantCHOP :id \"c\") :id \"s\")))";
+                let src = "(module t)\n(defpatch main [] (outputs :v (td/scriptCHOP :id \"s\" :inputs [(td/constantCHOP :id \"c\")] :callbacks (ref (td/textDAT :id \"/s/code\" :content (asset \"cb.py\"))))))";
                 ok(native_with(
                     src,
                     Level::Declared,

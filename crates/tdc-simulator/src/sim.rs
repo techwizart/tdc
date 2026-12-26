@@ -392,7 +392,6 @@ impl<'a> Sim<'a> {
                     self.memory.insert(i, m);
                     v
                 }
-                Rhs::Foreign { contract, .. } => Val::Unsupported(format!("foreign code `{contract}` is not executed")),
                 Rhs::Region { max, init, params, body, cond, yields } => self.region(*max, init, params, body, cond.as_ref(), yields, &env),
                 Rhs::Project(v, k) => match &env[v] {
                     Val::Many(r) => Val::Lit(r[*k].clone()),

@@ -11,15 +11,14 @@ from rig import PROJECT, ROOT, SANDBOX, Rig, fake_td, td  # isort: skip
 from bridge import apply, canon, execute, feasible, form, settings, snapshot  # isort: skip
 
 PROGRAM = """(module stage)
-(extern shade :kind :glsl-pixel :operator :glslTOP :asset "shade.frag" :inputs [TOP] :outputs [TOP] :uniforms {} :alpha :opaque :color-space :linear
-  :resolution :input0 :reason "test")
 (defpatch main []
   (let [a (td/constantCHOP :id "a" :const0value %s)
         b (td/constantCHOP :id "b" :const0value 2.0)
         x (td/mathCHOP :id "%s" :inputs [%s] :gain 4.0)
         sum (td/mergeCHOP :id "sum" :inputs [%s])
         size (td/constantTOP :id "size")]
-    (outputs :s sum :x x :v (shade size :id "look"))))
+    (outputs :s sum :x x 
+      :v (td/glslTOP :id "look" :inputs [size] :pixeldat (ref (td/textDAT :id "/look/code" :content (asset "shade.frag")))))))
 """
 SHADE = "out vec4 c;\nvoid main() { c = vec4(%s); }\n"
 

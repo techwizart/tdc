@@ -101,7 +101,7 @@ Everything in this table is M: it ran against the simulated host over MCP messag
 | Bounded regions | `crates/tdc-compiler/src/check/forms.rs`, `crates/tdc-compiler/src/elab/forms.rs`, `crates/tdc-simulator/src/sim.rs` | T `temporal::iterate_runs_within_its_bound`, `temporal::iterate_has_no_native_backend` | no native backend |
 | REPL with failed redefinitions, plan, apply, undo | `crates/tdc-cli/src/repl.rs`, `crates/tdc-cli/src/repl/attached.rs` | T `cli::repl_session_with_failed_redefinition`, `cli::repl_plans_and_applies_on_the_simulated_host` | |
 
-## A7 and A8: foreign code, modules, macros (sections 5, 9)
+## A7 and A8: code, modules, macros (sections 5, 9)
 
 | Requirement | Code | Evidence | Open |
 |---|---|---|---|
@@ -110,10 +110,12 @@ Everything in this table is M: it ran against the simulated host over MCP messag
 | Code never appears through constants or import | `crates/tdc-backend/src/lower.rs`, `crates/tdc-sync/src/import/read.rs` | T `tdxn::constant_strings_never_become_code`, `tdxn::code_is_kept_as_observed_and_never_printed` | |
 | Policy after expansion and after lowering | `crates/tdc-backend/src/lower/policy.rs`, `crates/tdc-backend/src/lower/operators.rs`, `crates/tdc-sync/src/plan/approvals.rs` | T `foreign::f15_each_level_permits_what_it_names`, `foreign::native_constructors_cannot_smuggle_code`, `foreign::policy_holds_for_the_plan_as_well` | |
 | Four parameter modes, one writer | `crates/tdc-ir/src/graph.rs` | T `foreign::four_drivers_stay_distinct_through_a_host`, `foreign::a_driver_kind_is_never_guessed_from_a_value` | L |
-| Typed expressions, escaping, renames, units | `crates/tdc-compiler/src/foreign/expression.rs`, `crates/tdc-ir/src/graph.rs` | T `foreign::td_expr_accepts_only_its_small_grammar`, `foreign::names_in_generated_text_are_escaped`, `foreign::a_renamed_source_is_printed_again`, `foreign::units_of_expression_targets_must_be_set` | L: evaluation |
-| Declared files, includes, paths, exact bytes | `crates/tdc-backend/src/lower/policy.rs`, `crates/tdc-backend/src/lower/source.rs` | T `foreign::an_asset_needs_a_rule_and_its_pinned_bytes`, `foreign::every_included_file_is_declared_and_checked`, `foreign::asset_paths_stay_inside_the_project`, `foreign::asset_bytes_are_kept` | |
-| Callback names and signatures | `crates/tdc-compiler/src/foreign.rs`, `crates/tdc-backend/src/lower/source.rs` | T `foreign::callbacks_need_the_right_name_and_signature` | L: callback behavior |
-| Shader interface, uniforms, inputs | `crates/tdc-backend/src/lower/source.rs`, `crates/tdc-backend/src/lower/operators.rs` | T `foreign::uniforms_match_the_contract_in_both_directions`, `foreign::f16_a_uniform_without_a_binding_rule_is_refused`, `foreign::sampled_inputs_fit_the_declared_count` | L: compilation |
+| Typed expressions, escaping, renames, units | `crates/tdc-compiler/src/expression.rs`, `crates/tdc-ir/src/graph.rs` | T `foreign::td_expr_accepts_only_its_small_grammar`, `foreign::names_in_generated_text_are_escaped`, `foreign::a_renamed_source_is_printed_again`, `foreign::units_of_expression_targets_must_be_set` | L: evaluation |
+| Declared files, includes, paths, exact bytes | `crates/tdc-backend/src/lower/policy.rs`, `crates/tdc-backend/src/lower/source.rs` | T `foreign::an_asset_needs_a_rule_and_its_pinned_bytes`, `foreign::needed_files_are_listed_checked_and_delivered_as_operators`, `foreign::asset_paths_stay_inside_the_project`, `foreign::asset_bytes_are_kept` | |
+| Shaders, Python and extensions in ordinary operators | `native/parameter.rs` `blocks`, `lower/operators.rs` `listed` | T `foreign::shader_operators_take_their_code_and_uniforms_as_parameters`, `foreign::python_lives_in_ordinary_operators`, `foreign::native_constructors_cannot_smuggle_code`; `test_operators.py` | L: compilation and callbacks |
+| Nothing goes that code may name; what code reads is not known | `compiler.rs` `cautious`, `validate.rs` `unknown_facts` | T `foreign::the_optimizer_keeps_what_code_may_name`, `temporal::effects_are_not_lost_in_loops_or_unused_names` | names that a text puts together |
+| Data files become part of the source | `expand.rs` `data`, `project.rs` `Roots::data` | T `language::a_data_file_stands_for_what_it_holds`; `test_code.py` | |
+| Comments, colors and annotations | `contracts.json` `flags`, `custom`; `plan.rs` `switch`, `reading.py` `look_of` | `test_code.py` | L |
 | DAT ownership | `crates/tdc-sync/src/plan/build.rs` | T `foreign::f35_text_with_unknown_or_foreign_consumers_is_not_replaced`, `foreign::f18_text_changed_on_both_sides_is_a_conflict` | L |
 | Project code is never executed | whole workspace: `unsafe_code` in `Cargo.toml`, `clippy.toml` | T `foreign::no_code_path_can_execute_foreign_code`, `foreign::only_the_configured_server_is_started`, `foreign::building_a_project_with_a_hostile_script_leaves_no_trace` | |
 | Modules and dependency errors | `crates/tdc-syntax/src/expand.rs` | T `macros::modules_resolve_or_explain_why_not`, `macros::names_of_other_modules_need_an_alias` | |
@@ -180,7 +182,7 @@ The Python tests are in `tests/bridge` and run with `scripts/bridge-test.sh`. Al
 | Scalar rules hold for every value | `kernel/identity.rs`, `rules.rs` | **K** K7; **T** `optimizer::every_rule_fires_and_keeps_every_value`, `optimizer::unsound_or_inexact_rewrites_do_not_happen` | the arithmetic of TouchDesigner |
 | Same values and state as O0 | `logical.rs` | **O** `optimizer::generated_programs_behave_the_same`, `optimizer::extended_differential_run` | modeled operators only |
 | Only pure, unneeded, computed values go | `facts.rs`, `kernel/live.rs` | **V** V5; **T** `optimizer::dead_code_goes_only_when_it_is_pure_and_computed`, `optimizer::operands_with_state_operators_or_failures_are_not_dropped` | none |
-| Operators, state, drivers, outputs and foreign code stay | `lib.rs` (`contract`) | **T** `optimizer::a_driven_parameter_stays_driven`, `optimizer::feedback_and_state_survive`, `optimizer::foreign_and_external_parts_are_untouched` | none |
+| Operators, state, drivers and outputs stay | `lib.rs` (`contract`) | **T** `optimizer::a_driven_parameter_stays_driven`, `optimizer::feedback_and_state_survive`, `optimizer::foreign_and_external_parts_are_untouched` | none |
 | Manual edits keep their meaning | `project.rs`, `physical.rs` | **T** `optimizer::an_override_keeps_its_operator_and_all_readers`, `optimizer::write_back_refuses_a_literal_that_would_remove_its_operator_or_that_is_shared`, `optimizer::removal_from_a_live_network_needs_an_approval` | **L** |
 | Provenance and reports | `report.rs`, `physical.rs` | **T** `optimizer::removed_values_can_be_traced`, `optimizer::command_line_and_configuration` | none |
 

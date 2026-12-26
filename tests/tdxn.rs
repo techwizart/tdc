@@ -94,7 +94,9 @@ fn constant_strings_never_become_code() {
     for text in ["=op('x').par.y", "~op('x').par.y", "=", "~"] {
         let src =
             format!("(module t)\n(defpatch main [] (outputs :v (td/constantCHOP :id \"a\" :const0name {})))", tdl::syntax::quote(text));
-        assert_eq!(code(native_with(&src, tdl::lower::Level::Native, &[], BTreeMap::new())), "E610", "{text}");
+        // A program may say such a text, and the bridge takes it as one. Only a document cannot hold it.
+        let g = ok(native_with(&src, tdl::lower::Level::Native, &[], BTreeMap::new())).graph;
+        assert_eq!(code(tdxn::snapshot_of(&g).and_then(|s| tdxn::document(&s, "t"))), "E610", "{text}");
         let mut s = host(vec![object("a", "constantCHOP")]);
         s.objects[0].params.insert("const0name".into(), json!({"mode": "constant", "value": text}));
         assert_eq!(code(tdxn::document(&s, "t")), "E610", "{text}");
@@ -513,7 +515,8 @@ fn values_without_an_exact_form_are_kept() {
         o = set(o, k, v);
     }
     let (i, _) = accept(&host(vec![set(o, "Custom", json!(1))]));
-    for k in ["const0value", "rate", "first", "snap", "const0name", "exporttable", "left"] {
+    assert!(i.source.contains(":const0name \"=1\""), "{}", i.source);
+    for k in ["const0value", "rate", "first", "snap", "exporttable", "left"] {
         assert!(i.source.contains(&format!(":{k} (keep-observed)")), "{k}\n{}", i.source);
         reported(&i, &format!("a.{k}: "), "original in the overlay");
     }

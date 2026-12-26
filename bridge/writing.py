@@ -2,7 +2,7 @@
 import re
 
 from . import panel, reading, shapes, toxfile
-from .rules import CONTROLS, FLAG, INITIAL, INSIDE, KEY, PERSONAL, ROOT, SWITCHES, TOX, UNDER, HostError, block, same_float, tox
+from .rules import CONTROLS, FLAG, INITIAL, INSIDE, KEY, LOOKS, PERSONAL, ROOT, SWITCHES, TOX, UNDER, HostError, block, same_float, tox
 
 
 def create(host, scope, kind, name, logical, position, empty=False, file=None):
@@ -73,6 +73,12 @@ def empty_out(host, o):
 def switch(host, scope, name, handle, flag, value):
     """Moves one switch."""
     o = host.child(scope, name, handle)
+    if flag in LOOKS:
+        if reading.look_of(o, flag) != value:
+            setattr(o, flag, value if flag == "comment" else tuple(int(value[i:i + 2], 16) / 255 for i in (1, 3, 5)))
+        if reading.look_of(o, flag) != value:
+            raise HostError("%s: the %s does not become %r" % (name, flag, value))
+        return
     if flag not in SWITCHES:
         raise HostError("there is no switch %s" % flag)
     if bool(getattr(o, flag)) != value:
@@ -84,7 +90,7 @@ def switch(host, scope, name, handle, flag, value):
 def manage(host, scope, name, handle, flags):
     """Records which switches the program names now. The others belong to the person."""
     o = host.child(scope, name, handle)
-    for f in SWITCHES:
+    for f in SWITCHES + LOOKS:
         host.assign(o, FLAG + f, True if f in flags and f not in PERSONAL else None)
 
 

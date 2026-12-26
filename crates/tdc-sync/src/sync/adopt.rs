@@ -157,7 +157,8 @@ pub fn adopt(author: &Graph, base: Option<&Base>, live: &Snapshot, initial: &Ove
             b.author.nodes.push(node);
         }
         b.confirmed.insert(id.clone(), seen);
-        let known = Known { name: name.clone(), class: o.class.clone(), handle: o.handle.clone(), flags: o.flags.clone() };
+        let known =
+            Known { name: name.clone(), class: o.class.clone(), handle: o.handle.clone(), flags: o.flags.clone(), looks: o.looks.clone() };
         b.objects.insert(id.clone(), known);
     }
     Ok(Adoption { live: claimed, base: b, taken })

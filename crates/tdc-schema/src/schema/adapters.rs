@@ -1,6 +1,6 @@
 //! The adapter file: contracts of classes, and which operator implements an operation of the language.
 use super::{Catalog, bad};
-use crate::rules::{CodeRules, ForeignKind, Model, Rule};
+use crate::rules::{CodeRules, Model, Rule};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -64,23 +64,11 @@ pub struct Adapters {
     pub classes: BTreeMap<String, Contract>,
     /// Parameters permitted by the restricted first-slice profile (§1.1), per class.
     pub slice_fields: BTreeMap<String, Vec<String>>,
-    /// Uniform binding layouts confirmed for shader operators.
-    #[serde(default)]
-    pub uniform_bindings: BTreeMap<String, UniformBinding>,
     /// Operation to operator. An operation without a rule has no native lowering.
     pub lowering: BTreeMap<String, Rule>,
     /// Operator that brings a patch input into the network, per family.
     pub inputs: BTreeMap<String, Rule>,
-    pub foreign: BTreeMap<String, ForeignKind>,
     pub code: CodeRules,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct UniformBinding {
-    pub name_param: String,
-    pub value_params: Vec<String>,
-    pub max: u32,
-    pub evidence: String,
 }
 
 impl Adapters {

@@ -5,7 +5,7 @@ mod diff;
 mod import;
 mod texts;
 
-pub use adapters::{ADAPTER_FORMAT, Adapters, Capability, Contract, UniformBinding};
+pub use adapters::{ADAPTER_FORMAT, Adapters, Capability, Contract};
 pub use diff::{Change, Differences, Side, TypeChange, What, diff};
 pub use import::{BORROWED, NEIGHBOURS, QUOTES, REPEATED};
 pub use texts::{TEXTS_ENDING, TEXTS_FORMAT, Texts, Told, shorten};
@@ -391,6 +391,11 @@ impl Catalog {
     /// Declared restriction of a reference parameter, `None` for other parameters.
     pub fn reference(&self, p: &Param) -> Option<&str> {
         self.types.get(&p.ty)?.strip_prefix("Par['None | ")?.strip_suffix("']")
+    }
+
+    /// Whether the catalog has operators of this family. A new version of the host may bring one.
+    pub fn has_family(&self, name: &str) -> bool {
+        self.classes.values().any(|c| c.family == name)
     }
 
     /// Whether `class` is `wanted` or inherits from it (`OP` accepts everything).

@@ -88,8 +88,11 @@ class Components(Rig):
     # ---- shaders
 
     SHADER = """(module stage)
-(extern shade :kind :glsl-pixel :operator :glslTOP :asset "shade.frag" :inputs [TOP] :outputs [TOP] :uniforms {:uSpeed F32 :uSteps F32 :uTint (Vec 3 F32) :uTime F32}
-  :alpha :opaque :color-space :linear :resolution :input0 :reason "test")
+(define-syntax shade
+  (syntax-rules ()
+    ((_ image :id name :uSpeed s :uSteps n :uTint [r g b] :uTime t)
+     (td/glslTOP :id name :inputs [image] :mode "vertexpixel" :pixeldat (ref (td/textDAT :id (str "/" name "/code") :content (asset "shade.frag")))
+       :vec [{:name "uSpeed" :valuex s} {:name "uSteps" :valuex n} {:name "uTint" :valuex r :valuey g :valuez b} {:name "uTime" :valuex t}]))))
 (defpatch main []
   (component [speed (slider 0.5 0.0 2.0) steps (slider 3 1 8) tint (color 1.0 0.4 0.2)]
     (let [size (td/constantTOP :id "size") clock (td/constantCHOP :id "clock" :const0value 0.5)
@@ -119,7 +122,7 @@ void main() { c = vec4(uTint * uSpeed * uSteps, uTime); }
         self.assertEqual(len(look.docked), 2)
         # One uniform less: the others move up, and the parts of a color return to their defaults one by one.
         self.write_file("shade.frag", "uniform float uSpeed; uniform vec3 uTint; uniform float uTime; out vec4 c;\nvoid main() { c = vec4(uTint * uSpeed, uTime); }\n")
-        self.write_file("src/main.tdl", self.SHADER.replace(" :uSteps F32", "").replace(" :uSteps steps", ""))
+        self.write_file("src/main.tdl", self.SHADER.replace(" :uSteps n", "").replace(' {:name "uSteps" :valuex n}', "").replace(" :uSteps steps", ""))
         self.ok("send")
         self.assertEqual([look.par["vec%dname" % i].val for i in range(look.seq.vec.numBlocks)], ["uSpeed", "uTint", "uTime"])
         self.settled()
@@ -134,13 +137,13 @@ void main() { c = vec4(uTint * uSpeed * uSteps, uTime); }
 
     def test_a_shader_with_too_many_inputs_is_found(self):
         text = """(module stage)
-(extern shade :kind :glsl-pixel :operator :glslTOP :asset "shade.frag" :inputs [%s] :outputs [TOP] :uniforms {} :alpha :opaque :color-space :linear
-  :resolution :input0 :reason "test")
-(defpatch main [] (let [size (td/constantTOP :id "size")] (outputs :v (shade %s :id "look"))))
+(defpatch main []
+  (let [size (td/constantTOP :id "size")]
+    (outputs :v (td/glslTOP :id "look" :inputs [%s] :pixeldat (ref (td/textDAT :id "code" :content (asset "shade.frag")))))))
 """
         self.write_file("shade.frag", "out vec4 c;\nvoid main() { c = vec4(1.0); }\n")
         for n in (4, 3):
-            self.write_file("src/main.tdl", text % (" ".join(["TOP"] * n), " ".join(["size"] * n)))
+            self.write_file("src/main.tdl", text % " ".join(["size"] * n))
             self.assertEqual("glslTOP accepts at most 3 wires, found 4" in json.dumps(self.ok("check")["diagnostics"]), n == 4)
 
     def test_verify_names_what_is_wrong_and_what_stands_still(self):

@@ -95,7 +95,6 @@ pub(crate) struct Elab<'a> {
     used: HashMap<String, Span>,
     globals: HashMap<Gid, V>,
     forwards: HashMap<VId, V>,
-    pub(crate) externs: BTreeMap<String, Extern>,
     /// Operators of components, by path.
     pub(crate) homes: HashMap<String, VId>,
     /// Paths of all components so far, and whether they have options or controls.
@@ -126,7 +125,6 @@ pub fn elaborate(unit: &Unit, patch: &Gid, target: &Target, budget: &Budget) -> 
         used: HashMap::new(),
         globals: HashMap::new(),
         forwards: HashMap::new(),
-        externs: BTreeMap::new(),
         homes: HashMap::new(),
         places: HashMap::new(),
         in_region: false,

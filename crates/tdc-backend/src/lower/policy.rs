@@ -1,5 +1,4 @@
-//! What a project permits: the policy level, the manifest entries for foreign files, and access to the files themselves.
-use super::source::includes;
+//! What a project permits: the policy level, the manifest entries for files with code, and access to the files themselves.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use tdc_schema::canon::sha256_hex;
@@ -22,14 +21,14 @@ impl Level {
     }
 }
 
-/// Manifest entry that permits one foreign file.
+/// Manifest entry that permits one file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AssetRule {
     pub path: String,
     #[serde(default)]
     pub sha256: Option<String>,
-    /// Files included by this one. They must be listed too.
+    /// Files that this one needs, such as includes. They must be listed too, and a build depends on them.
     #[serde(default)]
     pub includes: Vec<String>,
 }
@@ -91,13 +90,35 @@ pub struct Policy<'a> {
 }
 
 impl Policy<'_> {
-    /// Text of a permitted asset. Checks the manifest and the pinned hash.
-    pub(super) fn asset(&self, path: &str, at: &Span) -> Res<(String, Option<&AssetRule>)> {
+    /// Text of a permitted asset, after the same check of all files that the manifest says it needs.
+    pub(super) fn asset(&self, path: &str, at: &Span) -> Res<String> {
         if self.level < Level::Declared {
-            return Err(
-                Diagnostic::error("E610", format!("policy `{}` does not permit foreign code from {path:?}", self.level.name())).at(at)
-            );
+            return Err(Diagnostic::error("E610", format!("policy `{}` does not permit code from {path:?}", self.level.name())).at(at));
         }
+        let text = self.listed(path, at)?;
+        for p in self.needs(path) {
+            self.listed(&p, at)?;
+        }
+        Ok(text)
+    }
+
+    /// Every file that the manifest says a file needs, directly or through another one.
+    pub(super) fn needs(&self, path: &str) -> Vec<String> {
+        let mut out: Vec<String> = vec![];
+        let mut open = vec![path.to_string()];
+        while let Some(p) = open.pop() {
+            for x in self.rules.iter().filter(|r| r.path == p).flat_map(|r| &r.includes).filter(|x| *x != path) {
+                if !out.contains(x) {
+                    out.push(x.clone());
+                    open.push(x.clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// Text of a file that is listed, or of any one without a restriction. Compares the pinned hash.
+    pub fn listed(&self, path: &str, at: &Span) -> Res<String> {
         let rule = self.rules.iter().find(|r| r.path == path);
         if rule.is_none() && self.level != Level::Open {
             return Err(Diagnostic::error("E610", format!("{path:?} is not listed in the project manifest")).at(at));
@@ -110,7 +131,7 @@ impl Policy<'_> {
                 .at(at)
                 .types(h, sha256_hex(text.as_bytes())));
         }
-        Ok((text, rule))
+        Ok(text)
     }
 
     /// Whether the project permits a component from a file, which may hold code. Returns whether the file is there. It must be the one whose
@@ -137,25 +158,5 @@ impl Policy<'_> {
                 .fix(format!("run `tdl schema learn {}`", x.path), None));
         }
         Ok(true)
-    }
-
-    /// A shader and everything it includes, main file first. Each file needs its own manifest entry.
-    pub fn shader(&self, path: &str, at: &Span) -> Res<Vec<(String, String)>> {
-        let mut out: Vec<(String, String)> = vec![];
-        let mut open = vec![path.to_string()];
-        while let Some(p) = open.pop() {
-            if out.iter().any(|x| x.0 == p) {
-                continue;
-            }
-            let (text, rule) = self.asset(&p, at)?;
-            for name in includes(&text) {
-                if self.level != Level::Open && !rule.is_some_and(|r| r.includes.contains(&name)) {
-                    return Err(Diagnostic::error("E610", format!("{p:?} includes undeclared file {name:?}")).at(at));
-                }
-                open.push(name);
-            }
-            out.push((p, text));
-        }
-        Ok(out)
     }
 }

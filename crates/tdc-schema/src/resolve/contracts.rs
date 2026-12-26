@@ -101,7 +101,19 @@ pub struct Flag {
     /// People move it all the time while they work. The program only says how a new operator starts; later nothing compares or writes it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub personal: bool,
+    /// It holds a text, such as the comment of an operator, and no `true` or `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub text: bool,
     pub about: String,
+    pub source: String,
+}
+
+/// Custom parameters that the host itself gives to every operator of a class. No declaration lists them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Custom {
+    pub class: String,
+    pub params: BTreeMap<String, crate::schema::Param>,
     pub source: String,
 }
 
@@ -344,6 +356,8 @@ pub struct Contracts {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub flags: Vec<Flag>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom: Vec<Custom>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub several: Vec<Several>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub settings: Vec<Setting>,
@@ -430,6 +444,7 @@ impl Contracts {
             .iter()
             .map(|s| &s.source)
             .chain(c.names.iter().map(|n| &n.source))
+            .chain(c.custom.iter().map(|n| &n.source))
             .chain(c.lengths.iter().map(|n| &n.source))
             .chain(c.stateless.iter().map(|s| &s.source))
             .chain(c.memory.iter().map(|m| &m.source))
@@ -464,6 +479,7 @@ impl Contracts {
             return out;
         }
         out.reviewed = true;
+        out.custom = self.custom.clone();
         out.styles = self.styles.clone();
         out.settings = self.settings.clone();
         out.lengths = self.lengths.clone();

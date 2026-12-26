@@ -180,13 +180,13 @@ control or a `td-expr`, so knobs and channels go in directly. Only many values a
 
 ```lisp
 (module coded)
-(extern shade :kind :glsl-pixel :operator :glslTOP :asset "shaders/shade.frag" :inputs [TOP] :outputs [TOP]
-  :uniforms {:uAmount F32 :uTint (Vec 3 F32)}
-  :alpha :opaque :color-space :linear :resolution :input0 :reason "what operators cannot do here")
 (defpatch main []
   (component [amount (slider 0.5 0.0 1.0) tint (color 1.0 0.5 0.2)]
     (let [source (td/noiseTOP :id "source")   ; the first input decides the size of the image
-          image (shade source :id "image" :uAmount amount :uTint [(get tint :r) (get tint :g) (get tint :b)])]
+          code (td/textDAT :id "code" :content (asset "shaders/shade.frag"))
+          image (td/glslTOP :id "image" :inputs [source] :pixeldat (ref code)
+                  :vec [{:name "uAmount" :valuex amount}   ; one record for each uniform
+                        {:name "uTint" :valuex (get tint :r) :valuey (get tint :g) :valuez (get tint :b)}])]
       (outputs :image image))))
 ```
 

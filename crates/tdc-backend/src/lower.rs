@@ -9,7 +9,7 @@ mod values;
 
 pub use borders::components;
 pub use policy::{AssetRule, Assets, Dir, Level, Policy};
-pub use source::{interface, one_expression};
+pub use source::one_expression;
 
 use layout::arrange;
 pub use layout::node_name;
@@ -71,6 +71,7 @@ pub fn lower(p: &Program, t: &Target, policy: &Policy, root: &str, files: BTreeM
     for (k, o) in &p.outputs {
         l.output(k, o);
     }
+    l.missing_files();
     l.g.unresolved.sort();
     l.g.unresolved.dedup();
     l.finish_origins();
@@ -82,6 +83,17 @@ pub fn lower(p: &Program, t: &Target, policy: &Policy, root: &str, files: BTreeM
 }
 
 impl<'a> Lower<'a> {
+    /// The host finds an included file only in an operator.
+    fn missing_files(&mut self) {
+        let held: Vec<(String, String)> =
+            self.g.nodes.iter().filter_map(|n| Some((n.id.clone(), n.content.as_ref()?.asset.clone()?))).collect();
+        for (id, path) in &held {
+            for x in self.policy.needs(path).into_iter().filter(|x| !held.iter().any(|h| h.1 == *x)) {
+                self.note(format!("{id}: {path:?} needs {x:?}, which no operator of the program holds"));
+            }
+        }
+    }
+
     /// Decides the physical address of a value before any operator is built, so that references may point forward.
     fn place(&mut self, b: &Binding) {
         let src = match &b.rhs {
@@ -130,7 +142,7 @@ impl<'a> Lower<'a> {
             after: vec![],
             effects: b.effects.clone(),
         });
-        if !matches!(b.rhs, Rhs::Native(_) | Rhs::Foreign { .. }) {
+        if !matches!(b.rhs, Rhs::Native(_)) {
             self.g.generated.insert(id.clone());
         }
         self.origin(b, &id, None, &b.origin, pass);
@@ -152,12 +164,6 @@ impl<'a> Lower<'a> {
 
     /// Writes a constant and remembers whether a source literal can absorb a later edit.
     fn set(&mut self, b: &Binding, n: usize, param: &str, a: &Lit, src: Option<&Rc<tdc_syntax::syntax::Origin>>, pass: &str) -> Res<()> {
-        if let Lit::Str(s) = a
-            && s.starts_with(['=', '~'])
-        {
-            return Err(Diagnostic::error("E610", format!("string {s:?} for `{param}` would become executable code in a TDXN document"))
-                .at(&src.unwrap_or(&b.origin).span));
-        }
         let id = self.g.nodes[n].id.clone();
         self.g.nodes[n].params.insert(param.into(), Driver::Constant { value: a.json() });
         self.origin(b, &id, Some(format!("par.{param}")), src.unwrap_or(&b.origin), pass);
@@ -217,7 +223,6 @@ impl<'a> Lower<'a> {
             }
             Rhs::ReadPrev(s) => self.feedback(b, &self.p.states[*s]),
             Rhs::Native(n) => self.native(b, n),
-            Rhs::Foreign { contract, inputs, uniforms } => self.foreign(b, contract, inputs, uniforms),
             Rhs::Region { .. } => {
                 Err(Diagnostic::error("E451", format!("in-tick loop at {} has no native backend", b.path)).at(&b.origin.span).path(&b.path))
             }

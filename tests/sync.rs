@@ -395,7 +395,7 @@ fn drivers_are_compared_by_mode_and_text() {
     assert_eq!(w.object("main/m").params["gain"]["expr"], "2.0");
 }
 
-const GRADE: &str = "(module t)\n(extern grade :kind :glsl-pixel :operator :glslTOP :asset \"shaders/grade.frag\"\n :inputs [TOP] :outputs [TOP] :uniforms {:uGain F32} :alpha :preserve :color-space :linear :resolution :input0 :reason \"grade\")\n(defpatch main [[image TOP] [gain F32]]\n (outputs :image (grade image :id \"grade\" :uGain 1.5)))";
+const GRADE: &str = "(module t)\n(defpatch main [[image TOP] [gain F32]]\n (outputs :image (td/glslTOP :id \"grade\" :inputs [image] :vec [{:name \"uGain\" :valuex 1.5}] :pixeldat (ref (td/textDAT :id \"/grade/code\" :content (asset \"shaders/grade.frag\"))))))";
 
 fn shader(text: &str) -> tdl::graph::Graph {
     let src = GRADE.replace(" [gain F32]", "");

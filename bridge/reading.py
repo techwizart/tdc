@@ -6,10 +6,11 @@ import posixpath
 import re
 
 from . import canon, shapes
-from .rules import CONTROLS, EMPTY, FLAG, INITIAL, INSIDE, ROOT, SWITCHES, TOX, UNDER, HostError, within
+from .rules import CONTROLS, EMPTY, FLAG, INITIAL, INSIDE, LOOKS, ROOT, SWITCHES, TOX, UNDER, HostError, within
 
 # Operator names in a parameter: `clock`, `../clock`, `../leg/knee`. Patterns and lists are left alone.
-NAMES = re.compile(r"(\.\./)*[A-Za-z_]\w*(/[A-Za-z_]\w*)*", re.ASCII)
+# `.` is the component around the operator.
+NAMES = re.compile(r"(\.\./)*[A-Za-z_]\w*(/[A-Za-z_]\w*)*|\.|\.\.(/\.\.)*", re.ASCII)
 # Which parameter page a person looks at. That is no edit.
 VIEW = "pageindex"
 # Flags that change what a network does. Whether a viewer is open is only a look.
@@ -25,6 +26,11 @@ def flag(o, name):
     except Exception:  # noqa: BLE001 - which error TouchDesigner raises is not documented
         return None
     return None if v is None else bool(v)
+
+
+def look_of(o, name):
+    """The comment as it is, the color as a program writes it."""
+    return str(o.comment or "") if name == "comment" else "#%02x%02x%02x" % tuple(round(max(0.0, min(1.0, x)) * 255) for x in tuple(o.color)[:3])
 
 
 def local(root, other):
@@ -270,7 +276,7 @@ def _controls_field(o, own):
     return {"mode": "constant", "value": own["text"] if now == own["seen"] else json.dumps(now)}
 
 
-def _fields(host, root, o, r, flags):
+def _fields(host, root, o, r, shown):
     """Parameters, controls, switches and states that a program can set, as far as they do not rest."""
     params, assigned, own = {}, r.get("assigned") or {}, r.get("controls") or {}
     if own:
@@ -283,7 +289,7 @@ def _fields(host, root, o, r, flags):
         if p.isPulse or p.isMomentary or p.style == "Header" or p.name not in assigned and (p.name == VIEW or rests(host, p)):
             continue
         params[p.name] = driver(host, root, p, assigned)
-    params.update((FLAG + f, {"mode": "constant", "value": v}) for f, v in flags.items() if FLAG + f in assigned)
+    params.update((FLAG + f, {"mode": "constant", "value": v}) for f, v in shown.items() if FLAG + f in assigned)
     if INITIAL in assigned:
         params[INITIAL] = {"mode": "constant", "value": "filled" if factory(host, o) else EMPTY}
     if r.get("tox"):
@@ -299,16 +305,18 @@ def operator_row(host, root, name, o, scope, logical, doubt, listed):
     r = host.record(o) if logical else None
     file = (r or {}).get("tox")
     flags = {f: v for f, v in ((f, flag(o, f)) for f in SWITCHES) if v is not None}
+    looks = {f: look_of(o, f) for f in LOOKS}
     text, odd = content(host, o)
     v = {
         "name": name,
         "class": file["class"] if file else o.OPType,
         "flags": flags,
+        "looks": looks,
         "handle": host.handle(o),
         "owner": scope.tag if logical else None,
         "logical_id": logical,
         "inputs": inputs(root, o),
-        "params": _fields(host, root, o, r or {}, flags),
+        "params": _fields(host, root, o, r or {}, dict(flags, **looks)),
         "defaults_observed": True,
         "content": text,
         "position": [o.nodeX, o.nodeY],

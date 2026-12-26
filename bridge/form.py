@@ -257,8 +257,9 @@ def holds(scope, obj, key, want, names):
         have = obj["inputs"][slot] if slot < len(obj["inputs"]) else None
         return canon.same(have, wire(want, names))
     have = obj["params"].get(key[4:])
-    if have is None and key[4:].startswith(FLAG) and key[4 + len(FLAG):] in obj.get("flags", {}):
-        have = {"mode": "constant", "value": obj["flags"][key[4 + len(FLAG):]]}
+    shown = dict(obj.get("flags", {}), **obj.get("looks", {}))
+    if have is None and key[4:].startswith(FLAG) and key[4 + len(FLAG):] in shown:
+        have = {"mode": "constant", "value": shown[key[4 + len(FLAG):]]}
     if have is None:
         have = {"mode": "default"} if obj["defaults_observed"] else None
     planned = physical(want, names, obj["name"])

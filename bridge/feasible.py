@@ -1,10 +1,12 @@
 """Checks one plan against the project as it is now, before the first change: names, files, values, wires, and that nothing is lost without a yes.
 
 Changes nothing outside the throw-away component in the bridge. `prepare` is the way in; the write gets only the `PreparedPlan` that it returns."""
+import re
+
 from . import canon, form
 from .form import EXTERNAL, Denied, join
 from .reading import CELLS
-from .rules import CONTROLS, DELAYS, EMPTY, FLAG, INITIAL, INSIDE, ROOT, SWITCHES, TOX, UNDER, block, controls, described, gift, load_token, style, tox, unchecked
+from .rules import CONTROLS, DELAYS, EMPTY, FLAG, INITIAL, INSIDE, LOOKS, ROOT, SWITCHES, TOX, UNDER, block, controls, described, gift, load_token, style, tox, unchecked
 from .settings import folder, valid_path
 
 # Kinds of operations in the order of the protocol.
@@ -306,6 +308,10 @@ class Check:
 
     def _switch(self, i, field, logical):
         name, flag, value = self.everyone[i], field[len(FLAG):], logical.get("value")
+        if flag in LOOKS and name != ROOT and logical.get("mode") == "constant" and isinstance(value, str):
+            if flag == "color" and not re.fullmatch("#[0-9a-f]{6}", value):
+                raise Denied("E210", "%s: the color %r is not written like #33aa66" % (name, value))
+            return
         if flag not in SWITCHES or name == ROOT or logical.get("mode") != "constant" or not isinstance(value, bool):
             raise Denied("E701", "%s has no such switch: %s" % (name, field))
         if i in self.files:

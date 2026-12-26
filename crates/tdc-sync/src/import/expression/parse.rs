@@ -1,6 +1,6 @@
 //! The text of an expression as `render` in `tdc-ir/contracts.rs` prints it, read back. Knows nothing about the network.
 use crate::import::leaf;
-use tdc_compiler::foreign::PROPERTIES;
+use tdc_compiler::expression::PROPERTIES;
 use tdc_ir::contracts::render;
 use tdc_types::types::PyAst;
 

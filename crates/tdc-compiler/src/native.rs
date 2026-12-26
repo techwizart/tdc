@@ -5,7 +5,7 @@ use tdc_ir::ir::*;
 use tdc_schema::resolve::{Fit, any_of};
 use tdc_schema::schema::{Class, nearest};
 use tdc_syntax::diag::{Diagnostic, Res};
-use tdc_syntax::syntax::{Node, Syn};
+use tdc_syntax::syntax::{Name, Node, Syn};
 use tdc_types::types::*;
 
 mod parameter;
@@ -36,6 +36,20 @@ impl Checker<'_> {
         }
         let (mut id, mut inputs, mut after, mut resource, mut content) = (None, None, None, None, None);
         let (mut fields, mut more): (Vec<(&str, &Syn, &Syn)>, _) = (vec![], vec![]);
+        // `:pars` may be any static record, such as a row of data.
+        let mut computed: Vec<(String, Syn)> = vec![];
+        for (.., v) in a.kw.iter().filter(|o| o.0 == "pars" && !matches!(o.2.node, Node::Record(_))) {
+            let e = self.infer(v, None)?;
+            let Ty::Rec(r) = e.ty.clone().plain() else {
+                return Err(v.locate(Diagnostic::error("E210", "`:pars` is a record of parameter values").types("{:name value}", &e.ty)));
+            };
+            if !e.ty.is_static() {
+                return Err(v.error("E221", "a computed `:pars` holds only values that are known at build time; write live ones out"));
+            }
+            let part =
+                |k: &String| v.with(Node::List(vec![v.with(Node::Sym(Name::plain("get"))), Syn::clone(v), v.with(Node::Kw(k.clone()))]));
+            computed.extend(r.keys().map(|k| (k.clone(), part(k))));
+        }
         for (k, ks, v) in &a.kw {
             let near = |d| reserved(d, class, c, k);
             match *k {
@@ -48,8 +62,10 @@ impl Checker<'_> {
                 "after" => after = Some(self.want(v, &Ty::List(Box::new(Ty::Fam("OP".into())))).map_err(near)?),
                 "resource" => resource = Some(self.want_static(v, &Ty::Str, "a resource name").map_err(near)?),
                 "pars" => {
-                    let Node::Record(r) = &v.node else { return Err(near(v.error("E103", "`:pars` is a record of parameter values"))) };
-                    fields.extend(r.iter().map(|(k, _, x)| (k.as_str(), x, x)));
+                    if let Node::Record(r) = &v.node {
+                        fields.extend(r.iter().map(|(k, _, x)| (k.as_str(), x, x)));
+                    }
+                    fields.extend(computed.iter().map(|(k, x)| (k.as_str(), x, x)));
                 }
                 _ => fields.push((k, ks, v)),
             }
@@ -57,8 +73,8 @@ impl Checker<'_> {
         // A clone has the custom parameters of its master, with values of its own.
         let master =
             fields.iter().find(|x| x.0 == tdc_ir::graph::CLONE && c.family == "COMP").map(|x| self.infer_raw(x.2, None)).transpose()?;
-        let own =
-            master.map_or(Own::default(), |e| if let Ty::Comp { own, .. } = &e.ty { own.clone() } else { crate::builtins::own_of(&e) });
+        let usual: Own = self.target.custom(class).into();
+        let own = master.map_or(usual, |e| if let Ty::Comp { own, .. } = &e.ty { own.clone() } else { crate::builtins::own_of(&e) });
         let mut params = self.settings(class, &own, fields)?;
         params.extend(more);
         let args = OpArgs { id, inputs, params, after, resource, content };
@@ -155,7 +171,8 @@ impl Checker<'_> {
                     return Err(x.locate(d).contract(&f.source));
                 }
             }
-            let e = self.want_static(x, &Ty::Bool, &format!("the flag `{k}`")).map_err(|d| {
+            let ty = if f.text { Ty::Str } else { Ty::Bool };
+            let e = self.want_static(x, &ty, &format!("the flag `{k}`")).map_err(|d| {
                 d.fix("a flag is switched when the program is sent and then stays, so no control or signal can move it; what changes while it runs is a parameter", None)
             })?;
             out.push((format!("{}{}", tdc_ir::graph::FLAG, f.attribute), e));
@@ -224,6 +241,9 @@ impl Elab<'_> {
         let mut effects = contract.map_or(vec!["Unknown".to_string()], |c| c.effects.clone());
         if contract.is_some_and(|c| c.stateful) {
             effects.push("ReadState".into());
+        }
+        if resource.is_some() && !effects.iter().any(|e| e == "ExternalWrite") {
+            effects.push("ExternalWrite".into());
         }
         if !effects.is_empty() {
             self.unique_effect("an operator with state or effects", at)?;

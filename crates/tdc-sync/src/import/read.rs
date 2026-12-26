@@ -27,7 +27,6 @@ fn names_one(id: &str) -> bool {
 /// Prints a constant so that the compiler reads back exactly the observed value.
 fn constant(kind: &ParKind, v: &Value) -> Result<Par, &'static str> {
     let text = |v: &Value| match v.as_str() {
-        Some(x) if x.starts_with(['=', '~']) => Err("a constant string with this prefix would become code"),
         Some(x) => Ok(Par::Text(quote(x))),
         None => Err("the value does not have the declared type"),
     };
@@ -70,7 +69,7 @@ impl<'a> Importer<'a> {
         match own {
             _ if k == UNDER => ParKind::Ref(vec!["COMP".into()]),
             Some(p) => self.target.catalog.kind(&p),
-            None => self.target.kind(&o.class, k),
+            None => self.target.custom(&o.class).get(k).map_or_else(|| self.target.kind(&o.class, k), |p| self.target.catalog.kind(p)),
         }
     }
 
@@ -253,7 +252,8 @@ impl<'a> Importer<'a> {
         let mut out = BTreeMap::new();
         let own = o.own_params();
         for k in o.params.keys().filter(|k| !k.starts_with(FLAG) && ![TOX, CONTROLS, INITIAL].contains(&k.as_str())) {
-            if k != UNDER && !class.params.contains_key(k) && tdc_schema::controls::find(&own, k).is_none() {
+            let known = class.params.contains_key(k) || self.target.custom(&o.class).contains_key(k);
+            if k != UNDER && !known && tdc_schema::controls::find(&own, k).is_none() {
                 self.note(format!("{}.{k}: {} declares no such parameter; kept in the overlay", o.name, o.class));
                 continue;
             }
