@@ -167,9 +167,7 @@ def tree_digest(host, o):
 def notes_of_people(host, scope, name):
     """Annotations that a person put into a component. They are not part of the network that plans describe."""
     o = host.child(scope, name)
-    mine = lambda x: (host.record(x) or {}).get("project") == scope.project  # noqa: E731
-    plain = {c.id for c in o.children}
-    return sorted(x.name for x in everything(o) if x.id not in plain and not mine(x))
+    return sorted(set(strangers(host, o)) - {c.name for c in o.children})
 
 
 def ours(o, own):
@@ -219,8 +217,11 @@ def _opaque_component(host, o, r, listed):
     x, file = {}, r.get("tox")
     # What is inside a component from a file belongs to the file, whatever happened there.
     if not file:
-        if not listed and not _all_known(host, o, r):
+        left = [] if listed else strangers(host, o)
+        if left and not _copied(host, o):
             x["children"] = len(everything(o))
+            if {factory(host, o).get(n) for n in left} == {"unknown"}:
+                x["reopened"] = True
         if o.isPrivate:
             x["private"] = True
     made = file["names"] if file else ours(o, r.get("controls") or {})
@@ -238,23 +239,24 @@ def _opaque_component(host, o, r, listed):
     return x
 
 
-def _all_known(host, o, r):
-    """Whether nothing in a component can be the work of a person: it is empty, or TouchDesigner put everything there and nobody changed it. Names and
-    types alone prove nothing, because a person can make an equal operator in the place of one."""
-    inside = everything(o)
-    if not inside or not r:
-        return not inside
-    found = factory(host, o)
-    return all(found.get(c.name) in ("untouched", "unknown") for c in inside) or _copied(host, o)
+def strangers(host, o):
+    """Names in a component that may be the work of a person: everything but what TouchDesigner surely put there and nobody changed, and the notes of
+    this project. Names, types and equal content prove nothing, and neither does `unknown`."""
+    found, project = factory(host, o), (host.record(o) or {}).get("project")
+    note = lambda c: "note" in (host.record(c) or {}) and host.record(c)["project"] == project  # noqa: E731
+    return sorted(c.name for c in everything(o) if found.get(c.name) != "untouched" and not note(c))
+
+
+def is_clone(host, o):
+    """Whether TouchDesigner fills this component from another one. Nothing is evaluated here, so only a plain name counts."""
+    p, on = o.par["clone"], o.par["enablecloning"]
+    constant = host.modes().CONSTANT
+    return p is not None and p.mode == constant and bool(str(p.val or "").strip()) and (on is None or on.mode == constant and bool(on.val))
 
 
 def _copied(host, o):
-    """Whether TouchDesigner filled this component from another one, with nothing else in it. Nothing is evaluated here, so only a plain name counts."""
-    p, on = o.par["clone"], o.par["enablecloning"]
-    constant = host.modes().CONSTANT
-    if p is None or p.mode != constant or not str(p.val or "").strip() or on is not None and (on.mode != constant or not on.val):
-        return False
-    master = o.parent().op(str(p.val))
+    """Whether everything in this component came from the one that it is a clone of."""
+    master = o.parent().op(str(o.par["clone"].val)) if is_clone(host, o) else None
     return master is not None and master.id != o.id and _copies(host, o, master)
 
 
@@ -263,11 +265,12 @@ def _copies(host, o, master):
     and may "exist in a clone that does not exist in the clone master". Such a one is the work of a person at every depth, and so is one that was
     added or changed since."""
     theirs = {c.name: state(host, c, marks=False) for c in everything(master)}
-    return all(not _immune(c) and theirs.get(c.name) == state(host, c, marks=False) for c in everything(o))
+    return not immune(o) and all( theirs.get(c.name) == state(host, c, marks=False) for c in everything(o))
 
 
-def _immune(o):
-    return bool(o.cloneImmune) or any(map(_immune, everything(o)))
+def immune(o):
+    """Names of what stays in a clone whatever its master holds."""
+    return sorted(c.name for c in everything(o) if c.cloneImmune or immune(c))
 
 
 def _controls_field(o, own):

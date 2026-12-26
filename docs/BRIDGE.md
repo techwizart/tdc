@@ -157,6 +157,7 @@ Edits made by hand in TouchDesigner:
 | No answer after `send` or `apply` (exit 5, E720) | `tdl recover`. Never send again first |
 | All operators are gone: deleted by hand, or the project was not saved | `tdl send`; everything is created again |
 | TouchDesigner or the project was reopened | `tdl doctor` shows the new session. Look at the network, then `tdl sync adopt --confirm-session SESSION` |
+| "cannot go with what is in it" after reopening | Nobody can tell any more who made the contents, for example the first torus of a Geometry COMP. Delete them in TouchDesigner, then send again |
 
 Taking over operators that you built by hand is explicit and needs nothing on the Windows side: `tdl plan --adopt '*'`, see
 [USAGE.md](USAGE.md#people-in-the-same-network). `install.unadopt([...])` in the Textport takes the marks off again.

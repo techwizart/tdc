@@ -44,7 +44,7 @@ PICKS = ("OP", "CHOP", "TOP", "SOP", "POP", "DAT", "COMP", "MAT", "Object", "Pan
 
 
 # A word that TouchDesigner reads as one operator: `clock`, `../clock`, `../leg/knee`, or dots alone. Patterns are none.
-WAY = re.compile(r"(\.\./)*[A-Za-z_][A-Za-z0-9_]*(/[A-Za-z_][A-Za-z0-9_]*)*|\.|\.\.(/\.\.)*", re.ASCII)
+WAY = re.compile(r"(?:[A-Za-z_][A-Za-z0-9_]*|\.\.?)(?:/(?:[A-Za-z_][A-Za-z0-9_]*|\.\.?)?)*", re.ASCII)
 
 
 class HostError(RuntimeError):
@@ -155,36 +155,42 @@ def block(sequences, name):
 
 
 
-def _walk(at, word):
-    """Where a word leads from the operator named `at`: empty for the root, None if it leaves it or is a full path. A name starts in
-    the network around the operator, dots alone start at the operator itself. Observed in build 2025.33230, in parameters and in `op('...')`. The same as
-    `walk` in `graph/names.rs`; tests/fixtures/bridge/paths.json holds cases for both."""
-    if not word or word.startswith("/"):
-        return None
-    dots = word == "." or set(word.split("/")) == {".."}
-    start = at if dots and at != ROOT else at.rpartition("/")[0]
-    parts = [p for p in start.split("/") if p]
+def _follow(parts, word):
+    """The names from the root after a walk from there. Empty ones and `.` lead nowhere. None above the root."""
     for p in word.split("/"):
         if p == "..":
             if not parts:
                 return None
             parts.pop()
-        elif p != ".":
+        elif p not in ("", "."):
             parts.append(p)
-        elif not dots:
-            return None
     return "/".join(parts)
+
+
+def _walk(at, word):
+    """Where a word leads from the operator named `at`: empty for the root, None if it leaves it or is a full path. `.` in front starts at the
+    operator itself, and so do dots alone that end with `..`; everything else starts in the network around it. Observed in build 2025.33230, in
+    parameters and in `op('...')`. The same as `walk` in `graph/names.rs`; tests/fixtures/bridge/paths.json holds cases for both."""
+    if not word or word.startswith("/"):
+        return None
+    parts = word.split("/")
+    own = parts[0] == "." or parts[-1] == ".." and set(parts) <= {".", ".."}
+    start = at if own and at != ROOT else at.rpartition("/")[0]
+    return _follow([p for p in start.split("/") if p], word)
 
 
 def place(at, word):
     """The path to which a word leads from the operator with the path `at`, or None if it leads out of the project."""
-    path = word[1:] if word.startswith("/") else _walk(at.strip("/"), word)
-    return None if path is None else "/" + path.rstrip("/")
+    path = _follow([], word) if word.startswith("/") else _walk(at.strip("/"), word)
+    return None if path is None else "/" + path
 
 
 def resolve(at, text):
-    """The operator that `op('text')` in the operator named `at` means, as a name from the root. Inverse of `relative`."""
-    name = _walk(at, text)
+    """The operator that `op('text')` in the operator named `at` means, as a name from the root. Inverse of `relative`. Unlike a parameter,
+    `op` finds nothing by a name with a slash behind it."""
+    if text.endswith("/") and text != "/" and not text.endswith("../"):
+        return text
+    name = place(at, text) if text.startswith("/") else _walk(at, text)
     return text if name is None else name or ROOT
 
 
@@ -205,7 +211,9 @@ def _ways(text):
 def inward(root, at, text):
     """Names from the root for what an operator parameter of the operator with the path `at` holds. Text in the root is such a name already."""
     words, near = _ways(text), at.rpartition("/")[0] == root
-    if words is None or len(words) == 1 and text.startswith("/") or near and not any(w.startswith(".") for w in words):
+    if words is not None and len(words) == 1 and text.startswith("/"):
+        return place(at, words[0]) or text
+    if words is None or near and all(w.startswith("/") or place(at, w) == root + "/" + w for w in words):
         return text
     out = []
     for w in words:

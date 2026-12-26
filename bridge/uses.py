@@ -121,7 +121,7 @@ def _operators_in(p):
 
 def _named(text, at, root, names):
     """The operators of `names` that a word in the operator with the path `at` means, or may mean if it is a pattern."""
-    path = posixpath.normpath(text) if text.startswith("/") else place(at, text)
+    path = place(at, text)
     if path is None or not path.startswith(root.path + "/"):
         return set()
     rest = path[len(root.path) + 1:]

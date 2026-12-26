@@ -2,7 +2,7 @@
 import re
 
 from . import panel, reading, shapes, toxfile
-from .rules import CONTROLS, FLAG, INITIAL, INSIDE, KEY, LOOKS, PERSONAL, ROOT, SWITCHES, TOX, UNDER, HostError, block, outward, same_float, tox
+from .rules import CONTROLS, FLAG, INITIAL, KEY, LOOKS, PERSONAL, ROOT, SWITCHES, TOX, UNDER, HostError, block, outward, same_float, tox
 
 
 def create(host, scope, kind, name, logical, position, empty=False, file=None):
@@ -317,12 +317,14 @@ def delete(host, scope, name, handle):
         panel.set_controls(host, o, None, name)
         host.unmark(o, scope)
         return
-    logical = (host.record(o) or {}).get("id")
-    if o.isCOMP and (logical or "").endswith(INSIDE):
-        known = reading.factory(host, o)
-        left = [c.name for c in o.children if known.get(c.name) != "untouched"] + reading.notes_of_people(host, scope, name)
+    r = host.record(o) or {}
+    logical = r.get("id")
+    # What is inside a component from a file belongs to the file.
+    if o.isCOMP and not r.get("tox"):
+        # A master may go before its clone, whose copies were compared with it before the first step.
+        left = reading.immune(o) if reading.is_clone(host, o) else reading.strangers(host, o)
         if left:
-            raise HostError("%s still has contents: %s" % (name, ", ".join(sorted(left)[:5])))
+            raise HostError("%s still has contents: %s" % (name, ", ".join(left[:5])))
     host.handle(o)
     o.destroy()
     if host.root(scope).op(name) is not None:

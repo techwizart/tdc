@@ -30,10 +30,14 @@ impl Project {
         if !path.is_file() {
             return Ok(None);
         }
-        toml::from_str(&read_file(&path)?).map(Some).map_err(|e| {
-            let m = format!("tdl.lock is not one of this version: {e}");
-            Diagnostic::error("E401", m).fix("run `tdl lock` after reviewing a plan", None)
-        })
+        let bad = |m: String| Diagnostic::error("E401", m).fix("run `tdl lock` after reviewing a plan", None);
+        let l: Lock = toml::from_str(&read_file(&path)?).map_err(|e| bad(format!("tdl.lock is not one of this version: {e}")))?;
+        for n in l.targets.keys().chain(l.facts.keys()) {
+            if !l.facts.contains_key(n) || !l.targets.contains_key(n) {
+                return Err(bad(format!("tdl.lock is incomplete: it pins only a part of the declarations of target `{n}`")));
+            }
+        }
+        Ok(Some(l))
     }
 
     /// Refuses declarations and optimizer rules other than those that the lock file pins, if there is one.

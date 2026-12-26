@@ -281,6 +281,27 @@ fn the_lock_pins_every_fact_that_decides_what_is_accepted() {
     put(d.path(), "tdl.lock", lock.split("[facts").next().unwrap());
     let said = run(&["check"]).json()["diagnostics"][0].clone();
     assert!(said["code"] == "E401" && said["fixes"][0]["message"].as_str().unwrap().contains("run `tdl lock`"), "{said}");
+    // One target without its facts, whichever it is, and facts without their target.
+    let (head, tail) = lock.split_at(lock.find("[facts").unwrap());
+    let name = head.split("[targets]\n").nth(1).unwrap().split(' ').next().unwrap().to_string();
+    let other = head.replace("[targets]\n", "[targets]\nzz = \"0\"\n");
+    let lonely = head.replace(&format!("{name} = "), "zz = ");
+    for (text, who) in [(format!("{head}[facts]\n"), name.as_str()), (format!("{other}{tail}"), "zz"), (format!("{lonely}{tail}"), "zz")] {
+        put(d.path(), "tdl.lock", &text);
+        for command in [&["check"][..], &["schema", "audit"]] {
+            let r = run(command);
+            assert!(
+                r.code == 4 && r.out.contains("E401") && r.out.contains("incomplete") && r.out.contains(&format!("`{who}`")),
+                "{}",
+                r.out
+            );
+            assert!(r.out.contains("run `tdl lock`") && !r.out.contains("pins catalog"), "{}", r.out);
+        }
+    }
+    // Facts of this target that are there but say nothing are not taken for proof.
+    put(d.path(), "tdl.lock", &format!("{head}[facts.{name}]\n"));
+    assert_eq!(run(&["check"]).code, 4);
+    assert!(!run(&["schema", "audit"]).out.contains("pins catalog"));
     assert_eq!((run(&["lock"]).code, run(&["check"]).code), (0, 0));
 }
 

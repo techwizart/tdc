@@ -124,7 +124,7 @@ in TouchDesigner, and sends nothing. The way back is the old line and `tdl lock`
   delete it and generate again to take those of a newer `tdl`.
 - **Texts.** Only `show`, `inspect`, `find`, the editor, the REPL and messages about unknown parameters read `td-KEY.help.json`. No fingerprint covers it. Without the file
   everything else works, and a catalog without own texts borrows those of the default catalog and says so.
-- **Locks.** `tdl.lock` pins catalog, adapters and the facts that decide what is accepted. One that lacks a part is refused (E401); `tdl lock` writes a new one.
+- **Locks.** `tdl.lock` pins catalog, adapters and the facts that decide what is accepted. One that lacks a part, for any of its targets, is refused (E401); `tdl lock` writes a new one.
   If they change later, for example with a newer `tdl`, E401 names them; `tdl lock` accepts them.
 - **Old projects.** Catalog files in the project and lists of custom operators work as before. Custom operators belong to one build: `tdl schema learn` again.
 

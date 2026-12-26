@@ -140,7 +140,10 @@ pub(super) fn authorize_removal(r: &Request, uses: &Uses, o: &Object, id: &str) 
     }
     if !readable(live, o) || !r.target.catalog.classes.contains_key(&o.class) {
         if o.opaque["children"].as_u64().is_some() {
-            let m = format!("{} contains operators that the program did not make", o.name);
+            let m = match o.opaque["reopened"] == true {
+                true => format!("{} cannot go with what is in it: {UNKNOWN}", o.name),
+                false => format!("{} contains operators that the program did not make", o.name),
+            };
             let fix = "delete them in TouchDesigner or move them out, then send again";
             return Err(Diagnostic::error("E731", m).path(id).fix(fix, None));
         }

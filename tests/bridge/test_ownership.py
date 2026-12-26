@@ -24,6 +24,7 @@ def new_containers_hold(fill):
         yield
     finally:
         fake_td.OP.create = make
+from bridge import writing
 
 
 class Components(Scenes):
@@ -331,6 +332,52 @@ class Components(Scenes):
         ball.create("torusSOP", "torus1")
         self.fails(3, message, "plan")
         ball.op("torus1").destroy()
+        self.approve_all()
+        self.assertIsNone(self.op("ball"))
+
+    BALL = '(let [%sk (td/constantCHOP :id "k")] (outputs :v k%s))'
+
+    def reopened(self):
+        """A component as the program made it, in a project that was opened again, and a program without it."""
+        self.source(self.BALL % ('ball (td/geometryCOMP :id "ball") ', " :b ball"))
+        self.sync()
+        td.reopen()
+        self.ok("sync", "adopt", "--confirm-session", self.runtime.host.session)
+        self.settled()
+        self.source(self.BALL % ("", ""))
+        return self.op("ball")
+
+    def test_an_equal_operator_made_after_opening_the_project_keeps_its_component(self):
+        ball = self.reopened()
+        ball.op("torus1").destroy()
+        mine = ball.create("torusSOP", "torus1")
+        mine.render = mine.display = True
+        n = self.writes()
+        self.fails(3, "opened again", "plan")
+        self.fails(3, "opened again", "send", "--approve", "delete:main/ball")
+        self.assertTrue(mine.valid and self.writes() == n)
+        # The host refuses it as well, whatever a client says.
+        with self.assertRaisesRegex(Exception, "still has contents: torus1"):
+            writing.delete(self.runtime.host, next(iter(self.runtime.scopes.values())), "ball", self.runtime.host.handle(ball))
+        self.assertTrue(mine.valid)
+        # The person removes it, and the way is free.
+        mine.destroy()
+        self.approve_all()
+        self.assertIsNone(self.op("ball"))
+
+    def test_work_of_a_person_is_kept_after_opening_the_project(self):
+        ball = self.reopened()
+        torus = ball.op("torus1")
+        self.fails(3, "opened again", "plan")
+        torus.comment = "mine"
+        self.fails(3, "did not make", "plan")
+        torus.destroy()
+        for kind, how in (("annotateCOMP", "utility"), ("baseCOMP", "cloneImmune")):
+            o = ball.create(kind, "extra")
+            setattr(o, how, True)
+            o.create("constantCHOP", "deep")
+            self.fails(3, "did not make", "plan")
+            o.destroy()
         self.approve_all()
         self.assertIsNone(self.op("ball"))
 

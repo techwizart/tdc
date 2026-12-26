@@ -71,9 +71,9 @@ class Canonical(unittest.TestCase):
         names = ["a", "box", "box/in", "box/b1"]
         for at, text, want in (
             ("/project1/x/box/in", "..", ["box"]), ("/project1/x/box/in", ".", ["box/in"]), ("/project1/x/box/in", "../..", []), ("/project1/x/box/in", "../a", ["a"]),
-            ("/project1/x/box/in", "b1", ["box/b1"]), ("/project1/x/a", "..", []), ("/project1/x/a", "box/new", ["box"]), ("/project1/x/a", "./box", []),
+            ("/project1/x/box/in", "b1", ["box/b1"]), ("/project1/x/a", "..", []), ("/project1/x/a", "box/new", ["box"]), ("/project1/x/a", "./box", ["a"]), ("/project1/x/box", "./in", ["box/in"]), ("/project1/x/box/in", "./..", ["box"]), ("/project1/x/a", "box//in", ["box/in"]),
             ("/project1/mine", "x/a", ["a"]), ("/project1/mine", "..", []), ("/project1/mine", "../project1/x/a", ["a"]), ("/project1/mine", "../../..", []),
-            ("/project1/mine", "/project1/x/box/../a", ["a"]), ("/project1/mine", "x/a*", ["a"]), ("/project1/mine", "x/[z]*", names), ("/project1/mine", "a", []),
+            ("/project1/mine", "/project1/x/box/../a", ["a"]), ("/project1/mine", "/project1/./x//box/in/", ["box/in"]), ("/project1/mine", "/../project1/x/a", []), ("/project1/mine", "x/a*", ["a"]), ("/project1/mine", "x/[z]*", names), ("/project1/mine", "a", []),
         ):  # fmt: skip
             self.assertEqual(uses._named(text, at, root, names), set(want), (at, text))
 

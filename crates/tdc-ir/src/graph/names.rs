@@ -123,33 +123,16 @@ pub fn called(from: &str, text: &str) -> Option<String> {
     }
 }
 
-/// Whether the host reads a word as one operator: `clock`, `../clock`, `../leg/knee`, or dots alone. Patterns are none.
+/// Whether the host reads a word as one operator: `clock`, `../clock`, `./leg//knee`, or dots alone. Patterns are none.
 fn is_way(w: &str) -> bool {
-    let mut rest = w;
-    while let Some(x) = rest.strip_prefix("../") {
-        rest = x;
-    }
-    is_dots(w) || valid_path(rest)
+    !w.is_empty() && w.split('/').all(|s| matches!(s, "" | "." | "..") || valid_name(s))
 }
 
-fn is_dots(w: &str) -> bool {
-    w == "." || w.split('/').all(|s| s == "..")
-}
-
-/// Where a path leads from an operator, empty for the root and `None` if it leaves the root or is a full path. A name starts in the network around the operator, dots alone start at the operator
-/// itself. Observed in build 2025.33230, in parameters and in `op('...')`. `rules.py` has the same rule; tests/fixtures/bridge/paths.json holds
-/// cases for both.
-fn walk(from: &str, word: &str) -> Option<String> {
-    if word.is_empty() || word.starts_with('/') {
-        return None;
-    }
-    let dots = is_dots(word);
-    let start = if dots && from != ROOT_NAME { from } else { folder_of(from) };
-    let mut at: Vec<&str> = start.split('/').filter(|s| !s.is_empty()).collect();
+/// The names from the root after a walk from there. Empty ones and `.` lead nowhere. `None` above the root.
+fn follow<'a>(mut at: Vec<&'a str>, word: &'a str) -> Option<String> {
     for s in word.split('/') {
         match s {
-            "." if dots => {}
-            "." => return None,
+            "" | "." => {}
             ".." => drop(at.pop()?),
             s => at.push(s),
         }
@@ -157,9 +140,31 @@ fn walk(from: &str, word: &str) -> Option<String> {
     Some(at.join("/"))
 }
 
-/// Inverse of `relative`. Text that leaves the root stays as it is.
+/// Where a path leads from an operator, empty for the root and `None` if it leaves the root or is a full path. `.` in front starts at the
+/// operator itself, and so do dots alone that end with `..`; everything else starts in the network around it. Observed in build 2025.33230,
+/// in parameters and in `op('...')`. `rules.py` has the same rule; tests/fixtures/bridge/paths.json holds cases for both.
+fn walk(from: &str, word: &str) -> Option<String> {
+    if word.is_empty() || word.starts_with('/') {
+        return None;
+    }
+    let dots = word.ends_with("..") && word.split('/').all(|s| s == "." || s == "..");
+    let own = word.split('/').next() == Some(".") || dots;
+    let start = if own && from != ROOT_NAME { from } else { folder_of(from) };
+    follow(start.split('/').filter(|s| !s.is_empty()).collect(), word)
+}
+
+/// The full path to which a word leads from the operator with the full path `at`. `None` if it leads out of the project.
+fn place(at: &str, word: &str) -> Option<String> {
+    let path = if word.starts_with('/') { follow(vec![], word) } else { walk(at.trim_start_matches('/'), word) };
+    path.map(|p| format!("/{p}"))
+}
+
+/// Inverse of `relative`. Text that leaves the root stays as it is. Unlike a parameter, `op` finds nothing by a name with a slash behind it.
 pub fn resolve(from: &str, text: &str) -> String {
-    match walk(from, text) {
+    if text.ends_with('/') && text != "/" && !text.ends_with("../") {
+        return text.into();
+    }
+    match if text.starts_with('/') { place(from, text) } else { walk(from, text) } {
         Some(root) if root.is_empty() => ROOT_NAME.into(),
         Some(name) => name,
         None => text.into(),
@@ -175,14 +180,15 @@ fn ways(text: &str) -> Option<Vec<&str>> {
 /// Names from the root for what an operator parameter of the operator with the full path `at` holds. Text of an operator directly in the root is
 /// such a name already.
 pub fn inward(root: &str, at: &str, text: &str) -> String {
-    let Some(words) = ways(text).filter(|w| w.len() > 1 || !text.starts_with('/')) else { return text.into() };
-    if folder_of(at) == root && !words.iter().any(|w| w.starts_with('.')) {
+    let Some(words) = ways(text) else { return text.into() };
+    if words.len() == 1 && text.starts_with('/') {
+        return place(at, words[0]).unwrap_or_else(|| text.into());
+    }
+    if folder_of(at) == root && words.iter().all(|w| w.starts_with('/') || place(at, w) == Some(format!("{root}/{w}"))) {
         return text.into();
     }
-    let one = |w: &&str| {
-        let full = if w.starts_with('/') { Some(w.to_string()) } else { walk(at.trim_start_matches('/'), w).map(|x| format!("/{x}")) };
-        full.and_then(|f| Some(f.strip_prefix(root)?.strip_prefix('/')?.to_string())).unwrap_or_else(|| w.to_string())
-    };
+    let one =
+        |w: &&str| place(at, w).and_then(|f| Some(f.strip_prefix(root)?.strip_prefix('/')?.to_string())).unwrap_or_else(|| w.to_string());
     words.iter().map(one).collect::<Vec<_>>().join(" ")
 }
 

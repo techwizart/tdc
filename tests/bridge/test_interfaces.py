@@ -140,6 +140,13 @@ class Interfaces(Rig):
         self.approve_all()
         self.assertIsNone(self.op("b"))
 
+    def test_a_clone_and_its_master_go_together(self):
+        """The master goes first, so the clone cannot be compared with it any more."""
+        self.filled_clone()
+        self.voices('(outputs :k (td/constantCHOP :id "k"))')
+        self.approve_all()
+        self.assertEqual([o.name for o in self.inside()], ["k"])
+
     def test_a_component_with_a_class_loses_all_its_controls(self):
         text = '(let [p (component :class containerCOMP %s (td/constantCHOP :id "c"))] (outputs :p p))'
         self.source(text % "[gain (slider 1.0 0.0 2.0)]")

@@ -210,8 +210,8 @@ This record decides about the removal of the whole component, too: anything else
 operator that is immune, or not equal to that of the master, is the work of a person.
 Snapshots then say of each whether it is untouched. Only untouched ones may go together with their component; the bridge looks again at the moment of the deletion.
 It records as well which operators they are, at every depth. One that a person made in the place of another is theirs, also if it is equal. TouchDesigner numbers
-operators anew when a project is opened, so from then on the answer is `unknown`: the first contents alone are not removed any more, the whole component
-only while all in it is exactly as TouchDesigner made it.
+operators anew when a project is opened, so from then on the answer is `unknown`. That proves nothing, so neither
+the first contents nor a component with them are removed; a person deletes the contents by hand first. A clone is still compared with its master.
 
 Flags are fields of an operator like its parameters, named `@flag.render` and so on, so the merge, plans, receipts and write-back treat them alike. The program names only
 those that it wants. A snapshot lists all flags beside the operator without hashing them; only managed ones are also in `params`. So a flag that no program names never makes a
