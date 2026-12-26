@@ -16,6 +16,11 @@ struct Differences {
     wrong: BTreeMap<String, String>,
 }
 
+/// What `Graph::name_of` says, with the names of all operators at hand.
+fn called<'x>(names: &BTreeMap<&str, &'x str>, id: &'x str) -> &'x str {
+    id.strip_prefix(EXTERNAL).unwrap_or_else(|| names.get(id).copied().unwrap_or(id))
+}
+
 impl Differences {
     fn say(&mut self, home: &str, why: String) {
         self.wrong.entry(home.into()).or_insert(why);
@@ -38,7 +43,7 @@ impl<'a> Importer<'a> {
         self.call_borders(&mut g);
         let first = g.clone();
         g.keep_connectors(&|n| {
-            let o = self.snapshot.object(&n.name)?;
+            let o = self.object(&n.name)?;
             o.params.get(n.params.keys().next()?).map_or(Some(0.0), |v| v["value"].as_f64())
         });
         let found = self.compare(&g, &first);
@@ -50,16 +55,20 @@ impl<'a> Importer<'a> {
     fn call_borders(&self, g: &mut Graph) {
         let known = g.nodes.iter().filter(|n| border(&n.id).is_none()).map(|n| (n.id.clone(), n.name.clone())).collect();
         let s = self.snapshot;
-        let kept = |id: &str, name: &str| s.covers(name) || s.object(name).and_then(|o| s.by_logical(o)) == Some(id);
-        for (id, name) in crate::sync::borders(g, s, &known, self.target).into_iter().filter(|(id, n)| kept(id, n)) {
-            g.nodes.iter_mut().filter(|n| n.id == id).for_each(|n| n.name = name.clone());
+        let kept = |id: &str, name: &str| s.covers(name) || self.object(name).and_then(|o| s.by_logical(o)) == Some(id);
+        let new: BTreeMap<String, String> =
+            crate::sync::borders(g, s, &known, self.target).into_iter().filter(|(id, n)| kept(id, n)).collect();
+        for n in &mut g.nodes {
+            if let Some(name) = new.get(&n.id) {
+                n.name = name.clone();
+            }
         }
     }
 
     /// The program as a graph, with nothing but what decides about borders: operators, wires and references.
     fn program(&self) -> Graph {
         let mut order = vec![];
-        self.walk("", &mut order);
+        self.walk("", &self.groups(&self.edges()), &mut order);
         let nodes: Vec<Node> = order.iter().map(|i| self.node(&self.ops[*i])).collect();
         let wires = nodes.iter().flat_map(|n| n.inputs.iter().flatten()).map(|w| w.src.as_str());
         let refs = nodes.iter().flat_map(|n| n.params.values()).flat_map(Driver::sources);
@@ -156,13 +165,14 @@ impl<'a> Importer<'a> {
     /// `first` is `g` before its connectors were put into the order of the network.
     fn compare(&self, g: &Graph, first: &Graph) -> Differences {
         let mut found = Differences::default();
+        let names: BTreeMap<&str, &str> = g.nodes.iter().map(|n| (n.id.as_str(), n.name.as_str())).collect();
         for (n, before) in g.nodes.iter().zip(&first.nodes) {
             let home = if self.open.contains(n.name.as_str()) { n.name.as_str() } else { folder_of(&n.name) };
-            let Some(o) = self.snapshot.object(&n.name).filter(|o| o.class == n.class) else {
+            let Some(o) = self.object(&n.name).filter(|o| o.class == n.class) else {
                 found.say(home, format!("the program would give it the operator {}, which is not there", n.name));
                 continue;
             };
-            if !self.same_wires(g, n, o) {
+            if !self.same_wires(&names, n, o) {
                 found.say(home, format!("the wires of {} go another way than a program leads them", n.name));
             }
             for (k, d) in &n.params {
@@ -171,28 +181,30 @@ impl<'a> Importer<'a> {
                     if value.as_f64() != have || before.params[k] != *d && self.is_enter(&n.name) {
                         found.say(home, format!("the connector of {} has another place than in a program", n.name));
                     }
-                } else if !self.same_reference(g, n, k, d) {
+                } else if !self.same_reference(&names, n, k, d) {
                     found.refs.push((n.name.clone(), k.clone()));
                 }
             }
         }
-        for b in self.borders.values().filter(|b| g.nodes.iter().all(|n| n.name != **b)) {
+        let made: BTreeSet<&str> = names.into_values().collect();
+        for b in self.borders.values().filter(|b| !made.contains(**b)) {
             found.say(folder_of(b), format!("nothing in the source needs {b}"));
         }
         found
     }
 
-    fn same_wires(&self, g: &Graph, n: &Node, o: &Object) -> bool {
+    fn same_wires(&self, names: &BTreeMap<&str, &str>, n: &Node, o: &Object) -> bool {
         let mut have: Vec<Option<(&str, u64)>> = o.inputs.iter().map(|w| self.origin(w)).collect();
         while have.last().is_some_and(Option::is_none) {
             have.pop();
         }
-        let want: Vec<Option<(String, u64)>> = n.inputs.iter().map(|w| w.as_ref().map(|w| (g.name_of(&w.src), u64::from(w.out)))).collect();
-        want.iter().map(|w| w.as_ref().map(|w| (w.0.as_str(), w.1))).eq(have)
+        let want: Vec<Option<(&str, u64)>> =
+            n.inputs.iter().map(|w| w.as_ref().map(|w| (called(names, &w.src), u64::from(w.out)))).collect();
+        want == have
     }
 
-    fn same_reference(&self, g: &Graph, n: &Node, param: &str, d: &Driver) -> bool {
-        let want: Vec<String> = d.sources().iter().map(|t| g.name_of(t)).collect();
+    fn same_reference(&self, names: &BTreeMap<&str, &str>, n: &Node, param: &str, d: &Driver) -> bool {
+        let want: Vec<&str> = d.sources().iter().map(|t| called(names, t)).collect();
         let i = self.index[n.name.as_str()];
         match &self.ops[i].params[param] {
             Par::Ref { seen, .. } | Par::Expression { seen, .. } => *seen == want,
@@ -207,7 +219,7 @@ impl<'a> Importer<'a> {
             self.learned.kept.extend(refs.into_iter().map(|k| (k, PASSES)));
             return false;
         }
-        let list = |n: &String| self.snapshot.object(n).is_some_and(|o| !o.inputs.is_empty()) && !self.learned.listed.contains(n);
+        let list = |n: &String| self.object(n).is_some_and(|o| !o.inputs.is_empty()) && !self.learned.listed.contains(n);
         let more: Vec<String> = wrong.keys().filter(|n| list(n)).cloned().collect();
         if !more.is_empty() {
             self.learned.listed.extend(more);

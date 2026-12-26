@@ -183,6 +183,7 @@ class Applier:
         view = snapshot.build(self.host, scope, self.settings.limits)
         if plan["root_object"] != view.snapshot["root_object"]:
             raise Denied("E712", "the managed component is another object now")
+        current = view.is_at(plan["base_revision"])
         taken = [o for o in plan["operations"] if o["kind"] == "AdoptNode"]
         may_adopt(self.host, scope, view, taken, set(plan["approvals"]))
         view.claim(scope, taken)
@@ -195,6 +196,6 @@ class Applier:
             for name, digest in (p.get("content") or {}).items():
                 if name not in view.objects or canon.digest(view.objects[name]["content"]) != digest:
                     raise Denied("E710", "somebody wrote into %s after planning, and that would be lost" % name)
-        if plan["base_revision"] not in view.revisions:
+        if not current:
             raise Denied("E710", "the network changed after planning")
         return view

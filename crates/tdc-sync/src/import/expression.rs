@@ -83,7 +83,7 @@ impl<'a> Importer<'a> {
     fn control(&self, o: &Object, name: &str, param: &str) -> Option<Named> {
         let around = name == ROOT_NAME || name == o.name || o.name.strip_prefix(name).is_some_and(|r| r.starts_with('/'));
         let usable = around && (name == ROOT_NAME || self.open.contains(name));
-        self.named_controls(self.snapshot.object(name).filter(|_| usable)?).remove(param)
+        self.named_controls(self.object(name).filter(|_| usable)?).remove(param)
     }
 
     /// What the body of a component calls the parameters of its controls.
@@ -115,11 +115,10 @@ impl<'a> Importer<'a> {
     fn typed(&self, o: &Object, k: &str, text: &str) -> Option<Par> {
         let kind = self.kind(o, k);
         let (body, reads) = parse(text)?;
-        let known = self.snapshot.ids();
         let mut places = vec![];
         for r in reads {
             let name = self.named_by(o, &r.path)?;
-            let id = known.get(&name).cloned().unwrap_or_else(|| format!("{EXTERNAL}{name}"));
+            let id = self.ids.get(&name).cloned().unwrap_or_else(|| format!("{EXTERNAL}{name}"));
             places.push((r, name, id));
         }
         if let PyAst::Param(key, p) = &body {

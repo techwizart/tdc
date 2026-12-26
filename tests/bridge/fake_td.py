@@ -405,6 +405,8 @@ class OP:
         c = CLASSES[kind]
         self.id, self._name, self._parent, self.OPType, self.family = next(ids), name, parent, kind, c["family"]
         self._valid, self._kids, self._wires, self.storage, self._tags = True, [], [], {}, set()
+        # Operators in this one by name, as far as they were counted. A new name or a removal starts it again.
+        self._names, self._counted = {}, 0
         self.nodeX, self.nodeY, self.comment, self.color = 0, 0, "", (0.5, 0.5, 0.5)
         self._outer = None
         self.isCustom, self.label, self.minInputs = bool(c.get("custom")), kind, {"feedbackTOP": 1, "crossTOP": 2}.get(kind, 0)
@@ -526,10 +528,14 @@ class OP:
 
     @name.setter
     def name(self, v):
-        while any(o is not self and o.name == v for o in self._parent._kids):
+        old, up = self._name, self._parent
+        if v == old and up._find(v) is self:
+            return
+        while any(o is not self and o._name == v for o in up._kids):
             v = re.sub(r"\d*$", lambda m: str(int(m[0] or 0) + 1), v, count=1)
-        old, self._name = self._name, v
-        if td.follow_renames:
+        self._name = v
+        up._names, up._counted = {}, 0
+        if td.follow_renames and v != old:
             for o in self._parent._kids:
                 for p in o._pars.values():
                     d = p.__dict__
@@ -619,13 +625,21 @@ class OP:
         # The declared interface requires the pattern.
         return [p for n, p in self._pars.items() if fnmatch.fnmatchcase(n, pattern)]
 
+    def _find(self, name):
+        """The first operator of this name in here. TouchDesigner finds it at once, so a large network must not make the stand-in slow."""
+        kids, names = self._kids, self._names
+        for k in kids[self._counted:]:
+            names.setdefault(k._name, k)
+        self._counted = len(kids)
+        return names.get(name)
+
     def op(self, path):
         o = self
         for part in path.split("/"):
             if part == "..":
                 o = o._parent
             elif part:
-                o = next((x for x in o._kids if x.name == part), None)
+                o = o._find(part)
                 if o is None:
                     return None
         return o
@@ -680,6 +694,7 @@ class OP:
             o._wires[:] = [None if w and w[0] is self else w for w in o._wires]
             o._trim()
         self._parent._kids.remove(self)
+        self._parent._names, self._parent._counted = {}, 0
         self._valid = False
         if self._flags.get("export"):
             self._export()

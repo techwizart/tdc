@@ -96,7 +96,8 @@ impl Base {
         // An operator that carries our tag but is not part of the program stays unknown, so a later program
         // cannot take it over silently.
         let program = overrides.apply(author);
-        let managed: Vec<&Object> = live.objects.iter().filter(|o| program.node(&ids[&o.name]).is_some()).collect();
+        let known: BTreeSet<&str> = program.nodes.iter().map(|n| n.id.as_str()).collect();
+        let managed: Vec<&Object> = live.objects.iter().filter(|o| known.contains(ids[&o.name].as_str())).collect();
         Base {
             format: "tdl.base/1".into(),
             root: live.root.clone(),

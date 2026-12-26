@@ -19,12 +19,21 @@ class View:
         self.controls = controls
         self.objects = {o["name"]: o for o in snapshot["objects"]}
         self.owned = {o["logical_id"]: o for o in snapshot["objects"] if o["logical_id"] is not None}
-        self.revision = revision(snapshot)
-        # By any of these a plan may name the network that it was made for.
-        self.revisions = {self.revision, revision(dict(snapshot, projection=PROJECTIONS[0]))}
+        self._revision = None
+
+    @property
+    def revision(self):
+        """Made when somebody asks: it is a hash of everything, and an answer to a client needs none."""
+        if self._revision is None:
+            self._revision = revision(self.snapshot)
+        return self._revision
+
+    def is_at(self, wanted):
+        """Whether a plan that names this revision was made for the network as it is here. An older client hashes the first projection."""
+        return wanted == self.revision or wanted == revision(dict(self.snapshot, projection=PROJECTIONS[0]))
 
     def claim(self, scope, taken):
-        """From here on the view shows operators that a plan takes over as ones of the program. Its revisions stay those of what is really there."""
+        """From here on the view shows operators that a plan takes over as ones of the program. Ask for its revision before."""
         for o in taken:
             row = self.objects.get(o["name"])
             if row is not None:
@@ -44,17 +53,15 @@ def build(host, scope, limits):
     if host.root(scope) is None:
         # Nothing there yet. The first plan creates it, so it reads as an empty component of this project.
         return View(_document(host, scope, facts, []), {}, [], {})
-    objects, utilities = host.children(scope, limits["objects"])
+    objects, utilities, kids = host.children(scope, limits["objects"])
     owned = {o["name"] for o in objects if o["logical_id"] is not None and o["name"] != ROOT}
-    found = host.consumers(scope, owned, limits["scan_operators"])
+    found = host.consumers(scope, kids, owned, limits["scan_operators"])
     for o in objects:
         o["consumers"] = [] if o["name"] == ROOT else None if found is None else sorted(found[0][o["name"]] | found[1][o["name"]])
-    root = host.root(scope)
-    for o in objects:
-        x = root.op(o["name"]) if o["name"] != ROOT else None
-        r = host.record(x) if o["logical_id"] is not None and x is not None else None
-        if r and r.get("tox"):
-            o["interface"] = host.public(x, r, None if found is None else found[2])
+    # Only a component from a file says what is inside.
+    for o in (o for o in objects if "inside" in o):
+        x = kids[o["name"]]
+        o["interface"] = host.public(x, host.record(x), None if found is None else found[2])
     s = _document(host, scope, facts, objects)
     if utilities:
         s["opaque"] = {"utilities": utilities}

@@ -88,6 +88,19 @@ fn nested_components_come_back_as_components() {
     assert!(!i.source.contains("inCHOP") && !i.source.contains("outCHOP"), "{}", i.source);
 }
 
+#[test]
+fn a_control_never_hides_an_operator_that_the_source_had_to_name_anew() {
+    // `if` is a word of the language and two operators are called `x`, so the source calls them `if-op`, `x` and `box--x`.
+    let text = r#"(let [cond (td/constantCHOP :id "if" :const0value 1.0)
+            x (td/constantCHOP :id "x" :const0value 2.0)
+            box (component :id "box" [if-op (slider 0.5 0.0 1.0) box--x (slider 0.25 0.0 1.0)]
+                  (let [inner (td/mathCHOP :id "x" :inputs [cond x] :gain if-op :postoff box--x)] inner))]
+        (outputs :v (td/nullCHOP :id "out" :inputs [box])))"#;
+    let (i, live) = round(&program(text));
+    whole(&i, &live);
+    assert!(i.source.contains("if-op (td/constantCHOP :id \"if\"") && i.source.contains("box--x (td/mathCHOP"), "{}", i.source);
+}
+
 const STAGE: &str = r#"(let [skin (td/constantMAT :id "skin")
         movie (td/constantTOP :id "movie")
         stage (component :class containerCOMP :w 640 :pars {:h 360} :flags {:viewer true}

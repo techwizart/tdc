@@ -276,7 +276,7 @@ impl Plan {
 
     /// Differences between the promised result and a later observation.
     pub fn verify(&self, live: &Snapshot, t: &Target) -> Vec<String> {
-        let ids = live.ids();
+        let (ids, owned) = (live.ids(), live.owned());
         let replaced = self.replaced();
         let mut out = vec![];
         // A component that the plan had to create first gets its handle only now.
@@ -288,7 +288,7 @@ impl Plan {
             out.push("the managed component is a different object".into());
         }
         for (id, want) in &self.result {
-            let Some(o) = live.by_id(id) else {
+            let Some(o) = owned.get(id.as_str()) else {
                 out.push(format!("{id} is missing"));
                 continue;
             };
@@ -301,7 +301,7 @@ impl Plan {
                 }
             }
         }
-        out.extend(self.removed.iter().filter(|id| live.by_id(id).is_some()).map(|id| format!("{id} still exists")));
+        out.extend(self.removed.iter().filter(|id| owned.contains_key(id.as_str())).map(|id| format!("{id} still exists")));
         out
     }
 

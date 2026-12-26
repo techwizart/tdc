@@ -1,11 +1,12 @@
 //! Wires of every kind: second outputs, connectors of components that nobody described, long and sparse lists of inputs, loops that wait a frame,
 //! and the wires between components from top to bottom.
 use crate::common::*;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use tdl::graph::Graph;
 use tdl::lower::Level;
 use tdl::optimizer::{OptLevel, Options};
-use tdl::snapshot::Snapshot;
+use tdl::snapshot::{Object, Snapshot};
 
 fn at(body: &str, level: OptLevel) -> tdl::diag::Res<Graph> {
     let text = format!("(module t)\n(defpatch main []\n  {body})");
@@ -477,6 +478,42 @@ fn an_operator_does_not_go_while_a_value_of_a_person_names_it() {
     let mut w = World::new(&body(one, ":top (ref a)", ":a a"));
     let p = ok(w.sync(&body("", "", ""), &Default::default()));
     assert_eq!(p.removed, ["main/a"]);
+}
+
+#[test]
+fn a_removal_names_the_first_operator_of_a_person_that_uses_it() {
+    let body = |more: &str| ok(at(&format!(r#"(let [a (td/constantCHOP :id "a") {more}] (outputs :a a))"#), OptLevel::O0));
+    let inside = |b: &str| body(&format!(r#"c (component :id "c" (let [k (td/constantCHOP :id "k") {b}] k))"#));
+    let full = inside(r#"b (td/constantCHOP :id "b")"#);
+    let user = |name: &str, text: &str| Object {
+        name: name.into(),
+        class: "textDAT".into(),
+        handle: Some(name.into()),
+        content: Some(text.into()),
+        ..Object::default()
+    };
+    let param = |v: Value| Object { params: BTreeMap::from([("p".into(), v)]), ..user("one", "") };
+    let path = format!("{}/c/b", full.root);
+    // The whole component goes, or only one operator in it, which a text has to name by its path.
+    for (used, less, one) in [
+        ("c", body(""), param(json!({"mode": "expression", "expr": "op('../c').x"}))),
+        ("c", body(""), user("one", "print(c)")),
+        ("c/b", inside(""), param(json!({"mode": "constant", "value": "c/b"}))),
+        ("c/b", inside(""), param(json!({"mode": "constant", "value": path}))),
+        ("c/b", inside(""), Object { inputs: vec![json!({"src": "c/b", "out": 0})], ..user("one", "") }),
+    ] {
+        let said = |users: &[&Object]| {
+            let mut w = World::new(&full);
+            w.live.objects.extend(users.iter().map(|o| (*o).clone()));
+            w.sync(&less, &Default::default()).map_err(|d| format!("{} {}", d.code, d.message))
+        };
+        let two = user("two", used);
+        let want = |by: &str| format!("E731 {used} is still used by the user operator {by}");
+        assert_eq!(said(&[&one, &two]).unwrap_err(), want("one"));
+        assert_eq!(said(&[&two, &one]).unwrap_err(), want("two"));
+        // A part of a word is no use, and neither is an operator that uses only what stays.
+        assert!(said(&[&user("other", "cb = abc + a")]).is_ok());
+    }
 }
 
 #[test]

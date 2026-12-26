@@ -72,7 +72,7 @@ def _scope(root=None):
 def adopt_preview(names=None, patch="main", root=None):
     """What `adopt` would mark, and why some operators are left out. Changes nothing."""
     r, s = _scope(root)
-    objects, _ = r.host.children(s, r.settings.limits["objects"])
+    objects, _, _ = r.host.children(s, r.settings.limits["objects"])
     rows = []
     for o in objects:
         if names is not None and o["name"] not in names:

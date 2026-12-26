@@ -524,7 +524,9 @@ class Check:
 
     def _nothing_inside(self, leaves):
         gone = {x["name"] for x in leaves}
-        with_them = {n for x in leaves for n in along(self.view, x) + untouched(self.view, x)} | self.emptied
+        # Only these can hold something that TouchDesigner made, so nothing else needs a search.
+        homes = {folder(n) for n, o in self.view.objects.items() if o["logical_id"] is None}
+        with_them = {n for x in leaves for n in along(self.view, x) + (untouched(self.view, x) if x["name"] in homes else [])} | self.emptied
         stay = {n for n in self.view.objects if n not in gone and n not in with_them}
         for n in stay | {o["name"] for o in self.created.values()}:
             while folder(n):

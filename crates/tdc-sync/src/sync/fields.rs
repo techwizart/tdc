@@ -104,7 +104,7 @@ impl<'a> Merge<'a> {
         let s = self.sides;
         let Some(was) = &s.base.author.optimized else { return };
         for (id, fields) in &was.fused {
-            let have = s.live.by_id(id).map(|o| (o, s.live.fields(o, &s.ids, s.t)));
+            let have = s.owned.get(id.as_str()).map(|o| (*o, s.live.fields(o, &s.ids, s.t)));
             for (key, place) in fields {
                 let from = (id.clone(), key.clone());
                 // Without a new place the field is judged where it is.

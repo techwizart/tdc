@@ -73,14 +73,15 @@ class Host:
         r = o.storage.get(KEY)
         return dict(r) if isinstance(r, dict) else None
 
-    def _claims(self, objects, scope):
+    def _claiming(self, objects, scope):
+        """The operators that say of themselves that they belong to the program, with their records."""
+        rows = ((o, self.record(o)) for o in objects)
+        return [(o, r) for o, r in rows if r is not None and r.get("project") == scope.project and scope.tag in o.tags and isinstance(r.get("id"), str)]
+
+    def _claims(self, rows, scope):
         """Logical id per operator, for claims that are beyond doubt, and the reason for every other claim."""
-        rows, by_id = [], {}
-        for o in objects:
-            r = self.record(o)
-            if r is None or r.get("project") != scope.project or scope.tag not in o.tags or not isinstance(r.get("id"), str):
-                continue
-            rows.append((o, r))
+        by_id = {}
+        for o, r in rows:
             by_id.setdefault(r["id"], []).append((o, r))
         good, doubt = {}, {}
         for o, r in rows:
@@ -105,14 +106,18 @@ class Host:
         """Every operator of the root by name, and the claims. The contents of a component that the program made belong
         to it, with the name `component/operator`. What is inside other components is not followed."""
         found, open_ = {o.name: o for o in root.children}, {}
+        rows = self._claiming(found.values(), scope)
         while True:
-            good, doubt = self._claims(found.values(), scope)
+            # Again with everything found deeper, because a rival of an earlier claim may be there.
+            good, doubt = self._claims(rows, scope)
             shown = lambda n, o: good.get(o.id, "").endswith(INSIDE) or n in scope.opened and o.id not in good and self.closed(o) is None  # noqa: E731
             more = {n: o for n, o in found.items() if n not in open_ and o.isCOMP and shown(n, o)}
             if not more:
                 return found, good, doubt, open_
             open_.update(more)
-            found.update({"%s/%s" % (n, x.name): x for n, o in more.items() for x in o.children})
+            deeper = {"%s/%s" % (n, x.name): x for n, o in more.items() for x in o.children}
+            found.update(deeper)
+            rows += self._claiming(deeper.values(), scope)
 
     def closed(self, o):
         """Why nobody but its maker decides about what is in a component, or None. Such a one can only be taken over as one operator."""
@@ -205,12 +210,11 @@ class Host:
 
     def assign(self, o, name, value):
         """Notes in the record that the program sets a field, or with None that it does not any more."""
+        self.assign_all(o, {name: value})
+
+    def assign_all(self, o, fields):
         r = self.record(o)
-        assigned = dict(r.get("assigned") or {})
-        if value is None:
-            assigned.pop(name, None)
-        else:
-            assigned[name] = value
+        assigned = {k: v for k, v in {**(r.get("assigned") or {}), **fields}.items() if v is not None}
         if assigned != r.get("assigned"):
             r["assigned"] = assigned
             o.store(KEY, r)

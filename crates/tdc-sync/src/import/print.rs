@@ -1,5 +1,5 @@
 //! Prints the operators that are left as source text.
-use super::order::{Group, cyclic};
+use super::order::{Group, Groups, cyclic};
 use super::{Importer, KEEP, Par, leaf};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -31,10 +31,64 @@ fn binder(name: &str) -> String {
     if taken { format!("{name}-op") } else { name.to_string() }
 }
 
+/// What the text of every network needs to know about the whole program. Made once, when no operator changes any more.
+struct Shape<'a> {
+    edges: Vec<BTreeSet<usize>>,
+    groups: Groups<'a>,
+    /// Results of the program: operators themselves, for a component what it gives.
+    shown: Vec<usize>,
+    /// Operators in a component that something outside of it names, by component, in the order of the snapshot.
+    exposed: BTreeMap<&'a str, BTreeSet<usize>>,
+    /// Components that something in them names.
+    named: BTreeSet<usize>,
+    /// Classes with several external writers.
+    writers: BTreeSet<String>,
+}
+
+impl Shape<'_> {
+    /// Operators of a network that nothing in it reads: its only observable results.
+    fn results(&self, home: &str) -> Vec<usize> {
+        self.groups.get(home).into_iter().flatten().filter_map(Group::result).collect()
+    }
+}
+
+/// The components around a name, the inner ones first.
+fn around(name: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(Some(folder_of(name)), |n| Some(folder_of(n))).take_while(|n| !n.is_empty())
+}
+
 impl<'a> Importer<'a> {
+    fn shape(&self) -> Shape<'a> {
+        let edges = self.edges();
+        let groups = self.groups(&edges);
+        let mut s =
+            Shape { edges, groups, shown: vec![], exposed: BTreeMap::new(), named: BTreeSet::new(), writers: self.several_writers() };
+        s.shown = self.shown("", &s);
+        for (i, o) in self.ops.iter().enumerate() {
+            let wires = o.wires.iter().filter(|_| self.lists_inputs(o)).map(|w| &w.id);
+            for j in wires.chain(o.refs().flat_map(|(_, ids)| ids)).filter_map(|id| self.place_index(id)) {
+                let (name, reader) = (self.ops[j].object.name.as_str(), self.ops[i].object.name.as_str());
+                let outside = |home: &&str| !reader.strip_prefix(*home).is_some_and(|r| r.starts_with('/'));
+                for home in around(name).filter(|_| !self.holds(i, j)).filter(outside) {
+                    s.exposed.entry(home).or_default().insert(j);
+                }
+            }
+            for j in o.refs().flat_map(|(_, ids)| ids).filter_map(|id| self.place_index(id)).filter(|j| self.holds(*j, i)) {
+                s.named.insert(j);
+            }
+        }
+        for j in &s.shown {
+            for home in around(&self.ops[*j].object.name) {
+                s.exposed.entry(home).or_default().insert(*j);
+            }
+        }
+        s
+    }
+
     pub(super) fn source(&mut self, module: &str) -> String {
+        let shape = self.shape();
         // The host does not record an order between external writers.
-        for c in self.several_writers() {
+        for c in &shape.writers {
             self.note(format!(
                 "several {c} operators write outside the network; `:resource` treats their targets as distinct, which is not confirmed"
             ));
@@ -49,7 +103,7 @@ impl<'a> Importer<'a> {
                 }
             }
         }
-        let top = self.snapshot.object(ROOT_NAME).and_then(|o| self.controls(o));
+        let top = self.object(ROOT_NAME).and_then(|o| self.controls(o));
         let _ = write!(s, "(defpatch {} []\n  ", self.patch);
         if let Some(c) = &top {
             let _ = write!(s, "(component {c}\n  ");
@@ -59,9 +113,9 @@ impl<'a> Importer<'a> {
             self.note("no operator could be expressed; the program is empty".into());
             return s + "(outputs :empty true)" + end;
         }
-        let outputs: Vec<String> = self.shown("").iter().map(|i| self.field(*i, "")).collect();
+        let outputs: Vec<String> = shape.shown.iter().map(|i| self.field(*i, "")).collect();
         let outputs = if outputs.is_empty() { ":empty true".into() } else { outputs.join(" ") };
-        let _ = write!(s, "(let [{}]\n    (outputs {outputs}))", self.network("", 8).join("\n        "));
+        let _ = write!(s, "(let [{}]\n    (outputs {outputs}))", self.network("", &shape, 8).join("\n        "));
         s + end
     }
 
@@ -75,12 +129,12 @@ impl<'a> Importer<'a> {
     }
 
     /// Bindings of one network.
-    fn network(&self, home: &str, pad: usize) -> Vec<String> {
-        let (edges, writers) = (self.edges(), self.several_writers());
-        let form = |i: usize| self.constructor(i, writers.contains(&self.ops[i].object.class), pad);
+    fn network(&self, home: &str, shape: &Shape, pad: usize) -> Vec<String> {
+        let edges = &shape.edges;
+        let form = |i: usize| self.constructor(i, shape, pad);
         let (mut rows, mut cycles) = (vec![], 0);
-        for g in self.sorted(home) {
-            if !cyclic(&g.members, &edges) {
+        for g in shape.groups.get(home).into_iter().flatten() {
+            if !cyclic(&g.members, edges) {
                 rows.push(format!("{} {}", self.binder(g.members[0]), form(g.members[0])));
                 continue;
             }
@@ -99,9 +153,8 @@ impl<'a> Importer<'a> {
             let bind = |i: &usize| format!("[{} {}] {}", self.binder(*i), ty(*i), form(*i));
             let bound: Vec<String> = g.members.iter().map(bind).collect();
             let outside = |i: &usize| edges[*i].iter().any(|j| !g.members.contains(j));
-            let exposed = self.exposed(home);
-            let used: Vec<usize> =
-                g.members.iter().copied().filter(|i| Some(*i) == g.result() || outside(i) || exposed.contains(i)).collect();
+            let exposed = |i: &usize| shape.exposed.get(home).is_some_and(|e| e.contains(i));
+            let used: Vec<usize> = g.members.iter().copied().filter(|i| Some(*i) == g.result() || outside(i) || exposed(i)).collect();
             let field = |i: &usize| leaf(&self.ops[*i].object.name);
             let fields: Vec<String> = used.iter().map(|i| format!(":{} {}", field(i), self.binder(*i))).collect();
             rows.push(format!("{name} (rec [{}]\n{gap}  {{{}}})", bound.join(&format!("\n{gap}       ")), fields.join(" ")));
@@ -110,8 +163,8 @@ impl<'a> Importer<'a> {
         rows
     }
 
-    /// The form of one operator, for a component with everything in it. `resource` says that its target outside gets a name of its own.
-    fn constructor(&self, i: usize, resource: bool, pad: usize) -> String {
+    /// The form of one operator, for a component with everything in it.
+    fn constructor(&self, i: usize, shape: &Shape, pad: usize) -> String {
         let o = &self.ops[i];
         let path = self.own_path(&o.object.name);
         let id = quote(&if path.contains(['/', '%', '@', ':']) { format!("/{path}") } else { path });
@@ -122,7 +175,7 @@ impl<'a> Importer<'a> {
         if o.open && self.target.adapters.lowering.get("component").is_none_or(|r| r.class != o.object.class) {
             let _ = write!(s, " :class {}", o.object.class);
         }
-        if o.open && self.names_itself(i) {
+        if o.open && shape.named.contains(&i) {
             let _ = write!(s, " :as {}", self.itself(i));
         }
         if let Some(n) = self.other_name(&o.object.name) {
@@ -139,8 +192,8 @@ impl<'a> Importer<'a> {
             let _ = write!(s, " :flags {{{}}}", flags.join(" "));
         }
         if o.open {
-            s += &self.inside(i, pad);
-        } else if resource {
+            s += &self.inside(i, shape, pad);
+        } else if shape.writers.contains(&o.object.class) {
             let _ = write!(s, " :resource {}", quote(&o.object.name));
         }
         s + ")"
@@ -198,7 +251,7 @@ impl<'a> Importer<'a> {
     }
 
     /// The part of a component that no other operator has: its controls, its network and the record of what it gives.
-    fn inside(&self, i: usize, pad: usize) -> String {
+    fn inside(&self, i: usize, shape: &Shape, pad: usize) -> String {
         let o = self.ops[i].object;
         let mut s = String::new();
         if o.params.get(INITIAL).is_some_and(|v| v["value"] == EMPTY) {
@@ -207,13 +260,13 @@ impl<'a> Importer<'a> {
         if let Some(c) = self.controls(o) {
             let _ = write!(s, " {c}");
         }
-        let mut given = self.exposed(&o.name);
+        let mut given = shape.exposed.get(o.name.as_str()).cloned().unwrap_or_default();
         if given.is_empty() {
-            given.extend(self.results(&o.name).last());
+            given.extend(shape.results(&o.name).last());
         }
         let record: Vec<String> = given.iter().map(|j| self.field(*j, &o.name)).collect();
         let (record, gap) = (record.join(" "), " ".repeat(pad));
-        let rows = self.network(&o.name, pad + 8);
+        let rows = self.network(&o.name, shape, pad + 8);
         if rows.is_empty() {
             return format!("{s}\n{gap}  {{{record}}}");
         }
@@ -242,8 +295,12 @@ impl<'a> Importer<'a> {
 
     /// Whether something else in the source has this name, so that a control needs another one.
     pub(super) fn hides(&self, n: &str) -> bool {
-        let own = |i: usize| self.binder(i) == n || leaf(&self.ops[i].object.name) == n;
-        SPECIAL.contains(&n) || NAMES.contains(&n) || ["true", "false"].contains(&n) || (0..self.ops.len()).any(own)
+        SPECIAL.contains(&n)
+            || NAMES.contains(&n)
+            || ["true", "false"].contains(&n)
+            || self.ops.iter().any(|o| leaf(&o.object.name) == n)
+            // A binder that is not simply the last part of a name has one of these forms.
+            || (n.ends_with("-op") || n.contains("--")) && (0..self.ops.len()).any(|i| self.binder(i) == n)
     }
 
     fn external(&self, name: &str) -> String {
@@ -262,31 +319,10 @@ impl<'a> Importer<'a> {
         }
     }
 
-    /// Operators of a network that nothing in it reads: its only observable results.
-    fn results(&self, home: &str) -> Vec<usize> {
-        self.sorted(home).iter().filter_map(Group::result).collect()
-    }
-
     /// Results of a network: an operator itself, for a component what it gives.
-    fn shown(&self, home: &str) -> Vec<usize> {
-        let one = |i: usize| if self.ops[i].open { self.shown(&self.ops[i].object.name) } else { vec![i] };
-        self.results(home).into_iter().flat_map(one).collect()
-    }
-
-    /// Operators in a component that something outside of it names, in the order of the snapshot.
-    fn exposed(&self, home: &str) -> BTreeSet<usize> {
-        let mut out = BTreeSet::new();
-        if home.is_empty() {
-            return out;
-        }
-        let within = |i: usize| self.ops[i].object.name.strip_prefix(home).is_some_and(|r| r.starts_with('/'));
-        for (i, o) in self.ops.iter().enumerate().filter(|x| !within(x.0)) {
-            let wires = o.wires.iter().filter(|_| self.lists_inputs(o)).map(|w| &w.id);
-            let named = wires.chain(o.refs().flat_map(|(_, ids)| ids)).filter_map(|id| self.place_index(id));
-            out.extend(named.filter(|j| within(*j) && !self.holds(i, *j)));
-        }
-        out.extend(self.shown("").into_iter().filter(|j| within(*j)));
-        out
+    fn shown(&self, home: &str, shape: &Shape) -> Vec<usize> {
+        let one = |i: usize| if self.ops[i].open { self.shown(&self.ops[i].object.name, shape) } else { vec![i] };
+        shape.results(home).into_iter().flat_map(one).collect()
     }
 
     /// Name of the field with which the network `home` gives an operator that stands deeper in it.
@@ -315,7 +351,9 @@ impl<'a> Importer<'a> {
     fn binder(&self, i: usize) -> String {
         let name = self.ops[i].object.name.as_str();
         let own = leaf(name);
-        if !name.contains('/') || self.ops.iter().filter(|o| leaf(&o.object.name) == own).count() == 1 {
+        // While the operators are still being collected nobody has counted them.
+        let twins = || self.leaves.get(own).copied().unwrap_or_else(|| self.ops.iter().filter(|o| leaf(&o.object.name) == own).count());
+        if !name.contains('/') || twins() == 1 {
             return binder(own);
         }
         name.replace('/', "--")
@@ -323,11 +361,6 @@ impl<'a> Importer<'a> {
 
     fn itself(&self, i: usize) -> String {
         format!("{}-self", self.binder(i))
-    }
-
-    fn names_itself(&self, i: usize) -> bool {
-        let named = |id: &String| self.place_index(id) == Some(i);
-        self.ops.iter().enumerate().any(|(j, o)| self.holds(i, j) && o.refs().any(|(_, ids)| ids.iter().any(named)))
     }
 }
 

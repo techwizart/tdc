@@ -21,13 +21,14 @@ pub fn merge(base: &Base, author: &Graph, live: &Snapshot, decisions: &Decisions
     let kept = steady(author, Some(&base.author), live);
     // Switches that people move while they work say only how a new operator starts.
     let mut open = kept.clone();
-    for n in open.nodes.iter_mut().filter(|n| live.by_id(&n.id).is_some()) {
+    let owned = live.owned();
+    for n in open.nodes.iter_mut().filter(|n| owned.contains_key(n.id.as_str())) {
         n.params.retain(|k, _| !t.is_personal(k));
     }
     let modern = base.modern(t);
     let base = modern.as_ref().unwrap_or(base);
-    let sides =
-        Sides { base, author: &open, live, t, ids: live.ids(), old: base.author.all_fields(), names: Names::new(base, &open, live) };
+    let names = Names::new(base, &open, &owned);
+    let sides = Sides { base, author: &open, live, t, ids: live.ids(), owned, old: base.author.all_fields(), names };
     let mut m = Merge::new(&sides, decisions);
     m.relocate();
     for (at, n) in open.nodes.iter().enumerate() {
@@ -153,7 +154,7 @@ impl<'a> Merge<'a> {
         let s = self.sides;
         let id = n.id.as_str();
         let want = s.author.fields(n);
-        let here = s.live.by_id(id);
+        let here = s.owned.get(id).copied();
         if s.base.overrides.tombstones.contains(id) && here.is_none() {
             // The note about it was given when the tombstone was made.
             let _stays_deleted = self.deleted_by_hand(id, &want);
@@ -401,7 +402,7 @@ impl<'a> Merge<'a> {
         let a = &x.want[key];
         if key == "name" {
             // The folder of a name belongs to the component around, which has a name of its own.
-            let home = container(id).and_then(|c| self.sides.author.node(c)).map(|c| c.name.as_str());
+            let home = container(id).and_then(|c| names.program.get(c)).copied();
             let same = |n: &BTreeMap<&str, &str>, v: Option<Value>| v.map(|v| Names::within(n, id, &v, home).unwrap_or(v));
             let from = Origins { old: same(&names.before, old), base: same(&names.base, base), live: same(&names.live, live) };
             self.field(id, key, from, a);
@@ -420,10 +421,10 @@ impl<'a> Merge<'a> {
     /// An operator of the confirmed program. It goes if the new program does not have it and nobody edited it.
     fn dropped(&mut self, id: &str, was: &Fields) {
         let s = self.sides;
-        if s.author.node(id).is_some() || s.base.overrides.tombstones.contains(id) {
+        if s.names.program.contains_key(id) || s.base.overrides.tombstones.contains(id) {
             return;
         }
-        let (Some(o), Some(b)) = (s.live.by_id(id), s.base.confirmed.get(id)) else { return };
+        let (Some(o), Some(b)) = (s.owned.get(id).copied(), s.base.confirmed.get(id)) else { return };
         let have = s.under_old_names(id, o, b);
         if s.base.objects.get(id).is_none_or(|k| k.handle != o.handle) {
             let v = Values { base: json!(b), source: Value::Null, live: json!(have) };

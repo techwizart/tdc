@@ -90,8 +90,7 @@ def switch(host, scope, name, handle, flag, value):
 def manage(host, scope, name, handle, flags):
     """Records which switches the program names now. The others belong to the person."""
     o = host.child(scope, name, handle)
-    for f in SWITCHES + LOOKS:
-        host.assign(o, FLAG + f, True if f in flags and f not in PERSONAL else None)
+    host.assign_all(o, {FLAG + f: True if f in flags and f not in PERSONAL else None for f in SWITCHES + LOOKS})
 
 
 def _sequences(o):

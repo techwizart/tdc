@@ -24,7 +24,7 @@ impl<'a> Importer<'a> {
         if !o.params.contains_key(CLONE) || self.learned.kept.contains_key(&(o.name.clone(), CLONE.to_string())) {
             return None;
         }
-        let fields = s.fields(o, &s.ids(), self.target);
+        let fields = s.fields(o, &self.ids, self.target);
         let Some(LogicalDriver::Reference { target }) = fields.get(&format!("par.{CLONE}")).and_then(LogicalDriver::read) else {
             return None;
         };
@@ -108,12 +108,13 @@ impl<'a> Importer<'a> {
             list.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.name.cmp(&b.1.name)));
             for (k, (_, o)) in list.iter().enumerate() {
                 let wired = match side {
-                    ENTER => s.object(home).and_then(|h| h.inputs.get(k)).is_some_and(|w| w["src"].is_string()),
+                    ENTER => self.object(home).and_then(|h| h.inputs.get(k)).is_some_and(|w| w["src"].is_string()),
                     _ => read.contains(&(home, k as u64)),
                 };
                 // One that nothing is connected to is an operator like others.
                 if wired {
                     self.borders.insert((home, side, k), &o.name);
+                    self.border_at.insert(&o.name, (home, side, k));
                 }
             }
         }
@@ -151,11 +152,11 @@ impl<'a> Importer<'a> {
     }
 
     pub(super) fn is_border(&self, name: &str) -> bool {
-        self.borders.values().any(|b| *b == name)
+        self.border_at.contains_key(name)
     }
 
     pub(super) fn is_enter(&self, name: &str) -> bool {
-        self.borders.iter().any(|(k, b)| k.1 == ENTER && *b == name)
+        self.border_at.get(name).is_some_and(|b| b.1 == ENTER)
     }
 
     /// Where a wire really comes from, through the borders of the components that are taken apart.
@@ -164,9 +165,9 @@ impl<'a> Importer<'a> {
         for _ in 0..=self.snapshot.objects.len() {
             let next = if self.open.contains(name) {
                 let b = self.borders.get(&(name, LEAVE, usize::try_from(out).ok()?))?;
-                self.snapshot.object(b)?.inputs.first()?
-            } else if let Some(((home, _, k), _)) = self.borders.iter().find(|x| x.0.1 == ENTER && *x.1 == name) {
-                self.snapshot.object(home)?.inputs.get(*k)?
+                self.object(b)?.inputs.first()?
+            } else if let Some((home, _, k)) = self.border_at.get(name).filter(|b| b.1 == ENTER) {
+                self.object(home)?.inputs.get(*k)?
             } else {
                 return Some((name, out));
             };
@@ -177,11 +178,10 @@ impl<'a> Importer<'a> {
 
     /// References by what they stand for: an operator at a border leads to its source.
     pub(super) fn reference(&self, ids: Vec<String>) -> Par {
-        let known = self.snapshot.ids();
         let seen: Vec<String> = ids.iter().map(|id| self.outer_name(id).to_string()).collect();
         let real = |id: String| {
             let at = self.names.get(&id).filter(|n| self.is_border(n)).and_then(|n| self.real(n, 0)).filter(|x| x.1 == 0);
-            at.map_or(id, |(n, _)| known.get(n).cloned().unwrap_or_else(|| format!("{EXTERNAL}{n}")))
+            at.map_or(id, |(n, _)| self.ids.get(n).cloned().unwrap_or_else(|| format!("{EXTERNAL}{n}")))
         };
         Par::Ref { ids: ids.into_iter().map(real).collect(), seen }
     }
@@ -206,7 +206,7 @@ impl<'a> Importer<'a> {
     /// What the identity of an operator adds to that of the component around it. A document gives identities only by name.
     pub(super) fn own_path(&self, name: &str) -> String {
         let home = self.home_id(name);
-        let id = self.snapshot.object(name).filter(|_| !self.snapshot.synthetic_identity).and_then(|o| self.snapshot.by_logical(o));
+        let id = self.object(name).filter(|_| !self.snapshot.synthetic_identity).and_then(|o| self.snapshot.by_logical(o));
         let rest = id.and_then(|i| i.strip_prefix(home.as_str())?.strip_prefix('/'));
         let rest = if self.open.contains(name) { rest.and_then(|r| r.strip_suffix("/@")) } else { rest };
         let plain = |r: &&str| r.split('/').all(|p| !p.is_empty() && p != INSIDE);
@@ -216,7 +216,7 @@ impl<'a> Importer<'a> {
     /// What the host calls an operator, where the compiler would find another name for its identity.
     pub(super) fn other_name(&self, name: &str) -> Option<&'a str> {
         let made = tdc_backend::lower::node_name(&self.program_id(name));
-        let own = leaf(&self.snapshot.object(name)?.name);
+        let own = leaf(&self.object(name)?.name);
         (leaf(&made) != own).then_some(own)
     }
 

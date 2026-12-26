@@ -1,9 +1,9 @@
 //! What may go: who uses an operator, what the host put next to it, and what therefore disappears with it or keeps it.
 use super::{Plan, Request};
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use tdc_backend::snapshot::{Ids, Object, Snapshot, owner_tag};
-use tdc_ir::graph::{Driver, Node, UNDER, folder_of};
+use tdc_ir::graph::{Driver, Node, UNDER, folder_of, leaf};
 use tdc_ir::kernel::own::{Gift, Given, gift};
 use tdc_schema::canon::digest;
 use tdc_schema::schema::Target;
@@ -58,8 +58,7 @@ fn of_a_person(n: &Node, field: &str) -> bool {
 
 /// Whether the driver of a parameter refers to this operator. Code may spell the path in many ways, so there its last part is enough.
 fn names(v: &Value, name: &str, root: &str) -> bool {
-    let own = name.rsplit('/').next().unwrap_or(name);
-    let code = |s: &str| s.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').any(|w| w == own);
+    let code = |s: &str| words(s).any(|w| w == leaf(name));
     v["value"].as_str().is_some_and(|s| s.split_whitespace().any(|w| w == name || w == format!("{root}/{name}")))
         || v["expr"].as_str().is_some_and(code)
 }
@@ -75,9 +74,58 @@ pub(super) fn factory(r: &Request, o: &Object) -> Vec<String> {
     r.live.objects.iter().filter(inside).map(|x| x.name.clone()).collect()
 }
 
+/// What the operators that stay say about others, gathered once for all removals of a plan. Every entry leads to the first operator of the snapshot
+/// that says it, by its place there.
+pub(super) struct Uses<'a> {
+    /// Texts of operators that the program did not make, and the words in them.
+    foreign: BTreeMap<&'a str, usize>,
+    /// What our operators stand under, by a wire that the program leaves to a person.
+    under: BTreeMap<&'a str, usize>,
+    /// Names in values that the program leaves to a person, and the words of such code, with the parameter.
+    values: BTreeMap<&'a str, (usize, &'a str)>,
+    code: BTreeMap<&'a str, (usize, &'a str)>,
+    /// Operators that stay, by every component around them.
+    inside: BTreeMap<&'a str, usize>,
+}
+
+impl<'a> Uses<'a> {
+    pub(super) fn new(r: &Request<'a>, ids: &Ids, along: &BTreeSet<String>) -> Uses<'a> {
+        let (live, graph) = (r.live, r.graph);
+        let nodes: BTreeMap<&str, &Node> = graph.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+        let mut u = Uses {
+            foreign: BTreeMap::new(),
+            under: BTreeMap::new(),
+            values: BTreeMap::new(),
+            code: BTreeMap::new(),
+            inside: BTreeMap::new(),
+        };
+        for (i, x) in live.objects.iter().enumerate() {
+            if !along.contains(&x.name) && live.by_logical(x).is_none() {
+                for s in texts(x) {
+                    std::iter::once(s).chain(words(s)).for_each(|w| _ = u.foreign.entry(w).or_insert(i));
+                }
+            }
+            let ours = x.logical_id.as_deref().filter(|id| !r.deletes.contains(*id)).and_then(|id| nodes.get(id));
+            for (k, v) in x.params.iter().filter(|(k, _)| ours.is_some_and(|n| of_a_person(n, k))) {
+                let (value, expr) = (v["value"].as_str(), v["expr"].as_str());
+                if let Some(home) = value.filter(|_| k == UNDER) {
+                    u.under.entry(home).or_insert(i);
+                }
+                value.into_iter().flat_map(str::split_whitespace).for_each(|w| _ = u.values.entry(w).or_insert((i, k)));
+                expr.into_iter().flat_map(words).for_each(|w| _ = u.code.entry(w).or_insert((i, k)));
+            }
+            if !r.deletes.contains(&ids[&x.name]) && !along.contains(&x.name) {
+                x.name.match_indices('/').for_each(|(end, _)| _ = u.inside.entry(&x.name[..end]).or_insert(i));
+            }
+        }
+        u
+    }
+}
+
 /// Refuses to remove an operator that is not surely ours, that others use, or in which something of a person would be lost.
-pub(super) fn authorize_removal(r: &Request, ids: &Ids, o: &Object, id: &str, along: &BTreeSet<String>) -> Res<()> {
+pub(super) fn authorize_removal(r: &Request, uses: &Uses, o: &Object, id: &str) -> Res<()> {
     let live = r.live;
+    let full = format!("{}/{}", live.root, o.name);
     let deny = |m: String| Err(Diagnostic::error("E731", m).path(id));
     if o.owner.as_deref() != Some(owner_tag(&live.project).as_str()) {
         return deny(format!("ownership of {} is not confirmed", o.name));
@@ -98,35 +146,25 @@ pub(super) fn authorize_removal(r: &Request, ids: &Ids, o: &Object, id: &str, al
         }
         return deny(format!("{} holds data that this version cannot interpret", o.name));
     }
-    let foreign =
-        |x: &Object| x.name != o.name && !along.contains(&x.name) && live.by_id(x.logical_id.as_deref().unwrap_or_default()).is_none();
-    if let Some(x) = live.objects.iter().find(|x| foreign(x) && mentions(x, &o.name, &live.root)) {
-        return deny(format!("{} is still used by the user operator {}", o.name, x.name));
+    let (name, own) = (o.name.as_str(), leaf(&o.name));
+    // Conservative: any text that contains the name counts as a use.
+    if let Some(i) = [name, &full].iter().filter_map(|w| uses.foreign.get(w)).min() {
+        return deny(format!("{} is still used by the user operator {}", o.name, live.objects[*i].name));
     }
     // A wire that a person led to the top of one of ours, and that the program does not name.
-    let hangs = |x: &&Object| {
-        let ours = x.logical_id.as_deref().filter(|i| !r.deletes.contains(*i)).and_then(|i| r.graph.node(i));
-        ours.is_some_and(|n| of_a_person(n, UNDER)) && x.params.get(UNDER).is_some_and(|v| v["value"] == o.name.as_str())
-    };
-    if let Some(x) = live.objects.iter().find(hangs) {
+    if let Some(x) = uses.under.get(name).map(|i| &live.objects[*i]) {
         let m = format!("{} cannot go: {} stands under it, by a wire that the program leaves to a person", o.name, x.name);
         let fix = format!("lead {} elsewhere in TouchDesigner, or give it `:under (ref ...)` in the program", x.name);
         return Err(Diagnostic::error("E731", m).path(id).fix(fix, None));
     }
     // The same for a parameter. The program would leave it alone, and it would lead nowhere.
-    let named = live.objects.iter().filter(|x| x.name != o.name).find_map(|x| {
-        let n = x.logical_id.as_deref().filter(|i| !r.deletes.contains(*i)).and_then(|i| r.graph.node(i))?;
-        let (k, _) = x.params.iter().find(|(k, v)| of_a_person(n, k) && names(v, &o.name, &live.root))?;
-        Some(format!("{}.{k}", x.name))
-    });
-    if let Some(at) = named {
+    let named = [uses.values.get(name), uses.values.get(full.as_str()), uses.code.get(own)].into_iter().flatten().min();
+    if let Some(at) = named.map(|(i, k)| format!("{}.{k}", live.objects[*i].name)) {
         let m = format!("{} is still used by {at}, a value that the program leaves to a person", o.name);
         let fix = format!("change {at} in TouchDesigner or set it in the program first");
         return Err(Diagnostic::error("E731", m).path(id).fix(fix, None));
     }
-    let inside = format!("{}/", o.name);
-    let stays = |x: &&Object| x.name.starts_with(&inside) && !r.deletes.contains(&ids[&x.name]) && !along.contains(&x.name);
-    match live.objects.iter().find(stays) {
+    match uses.inside.get(name).map(|i| &live.objects[*i]) {
         Some(x) => {
             let m = format!("{} still contains {}{}", o.name, x.name, why_it_stays(x));
             let fix = format!("the program did not make {}: delete it in TouchDesigner or move it out, then send again", x.name);
@@ -160,11 +198,12 @@ fn why_it_stays(x: &Object) -> String {
     }
 }
 
-/// Conservative: any text that contains the name counts as a use.
-fn mentions(x: &Object, name: &str, root: &str) -> bool {
-    let full = format!("{root}/{name}");
-    let word = |s: &str| s == name || s == full || s.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').any(|w| w == name);
-    let mut hit = x.inputs.iter().any(|w| w["src"].as_str().is_some_and(word));
-    hit |= x.params.values().any(|v| ["value", "expr", "source"].iter().any(|k| v[*k].as_str().is_some_and(word)));
-    hit | x.content.as_deref().is_some_and(word)
+fn words(s: &str) -> impl Iterator<Item = &str> {
+    s.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+}
+
+/// Everything about an operator that may name another one.
+fn texts(x: &Object) -> impl Iterator<Item = &str> {
+    let params = x.params.values().flat_map(|v| ["value", "expr", "source"].into_iter().filter_map(|k| v[k].as_str()));
+    x.inputs.iter().filter_map(|w| w["src"].as_str()).chain(params).chain(x.content.as_deref())
 }

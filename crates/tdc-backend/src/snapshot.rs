@@ -315,6 +315,17 @@ impl Snapshot {
         o.logical_id.as_deref().filter(|_| self.synthetic_identity || o.owner.as_ref() == Some(&owner_tag(&self.project)))
     }
 
+    /// What `by_id` finds, for all ids at once. For work that asks about every operator.
+    pub fn owned(&self) -> BTreeMap<&str, &Object> {
+        let mut all = BTreeMap::new();
+        for o in &self.objects {
+            if let Some(id) = self.by_logical(o) {
+                all.entry(id).or_insert(o);
+            }
+        }
+        all
+    }
+
     /// Object that carries a logical id, if its ownership is confirmed (or the snapshot is synthetic).
     pub fn by_id(&self, id: &str) -> Option<&Object> {
         let owner = owner_tag(&self.project);

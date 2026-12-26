@@ -6,6 +6,7 @@ use crate::compiler::Native;
 use crate::diag::Span;
 use crate::graph::{Driver, Node, container, is_root};
 use serde::Serialize;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Distance of operators in network units. A tile is 130 by 90.
@@ -86,9 +87,13 @@ fn ranks(edges: &[BTreeSet<usize>]) -> Vec<usize> {
             break;
         }
     }
+    let mut users = vec![vec![]; edges.len()];
+    for (k, all) in edges.iter().enumerate() {
+        all.iter().filter(|i| **i != k).for_each(|i| users[*i].push(k));
+    }
     // An item moves to the right until it stands before its first user.
     for i in (0..edges.len()).rev().chain(0..edges.len()) {
-        if let Some(first) = (0..edges.len()).filter(|k| *k != i && edges[*k].contains(&i)).map(|k| rank[k]).min() {
+        if let Some(first) = users[i].iter().map(|k| rank[*k]).min() {
             rank[i] = rank[i].max(first.saturating_sub(1));
         }
     }
@@ -192,30 +197,54 @@ fn item<'x>(home: Option<&str>, mut id: &'x str) -> Option<&'x str> {
     Some(id)
 }
 
-/// Blocks of one network: the root, or the inside of the component with the id `home`.
-fn blocks(n: &Native, file: &str, text: &str, home: Option<&str>) -> Vec<Block> {
-    let start = text.find("(defpatch").unwrap_or(0);
-    let parts = paragraphs(text, start);
-    // Where the patch itself mentions each operator.
-    let mut place: BTreeMap<&str, &Span> = BTreeMap::new();
-    for o in n.origins.entries.iter().filter(|o| o.field.is_none()) {
-        let mine = o.macros.iter().chain(&o.calls).chain(&o.spans).filter(|s| s.file == file && s.start >= start);
-        if let Some(s) = mine.min_by_key(|s| (s.start, usize::MAX - s.end)) {
-            place.insert(&o.physical, s);
+/// The operators of one network, with their numbers in the program.
+type Members<'a> = Vec<(usize, &'a Node)>;
+
+/// What the source says about the whole program, which every network needs.
+struct Source<'a> {
+    text: &'a str,
+    parts: Vec<(usize, usize, String)>,
+    /// Where the patch itself mentions each operator.
+    place: BTreeMap<&'a str, &'a Span>,
+    /// Where the macros and functions begin that somebody asked for.
+    begins: RefCell<BTreeMap<String, Option<usize>>>,
+}
+
+impl<'a> Source<'a> {
+    fn new(n: &'a Native, file: &str, text: &'a str) -> Source<'a> {
+        let start = text.find("(defpatch").unwrap_or(0);
+        let mut place: BTreeMap<&str, &Span> = BTreeMap::new();
+        for o in n.origins.entries.iter().filter(|o| o.field.is_none()) {
+            let mine = o.macros.iter().chain(&o.calls).chain(&o.spans).filter(|s| s.file == file && s.start >= start);
+            if let Some(s) = mine.min_by_key(|s| (s.start, usize::MAX - s.end)) {
+                place.insert(&o.physical, s);
+            }
         }
+        Source { text, parts: paragraphs(text, start), place, begins: RefCell::default() }
     }
-    let members: Vec<(usize, &Node)> =
-        n.graph.nodes.iter().enumerate().filter(|x| container(&x.1.id) == home && !is_root(&x.1.id)).collect();
-    let site = |id: &str| place.get(id).map_or(usize::MAX, |s| s.start);
-    let about = |name: &str| {
-        ["(define-syntax ", "(defn "].iter().find_map(|k| text.find(&format!("{k}{name}\n")).or(text.find(&format!("{k}{name} "))))
-    };
+
+    fn about(&self, name: &str) -> Option<usize> {
+        if let Some(known) = self.begins.borrow().get(name) {
+            return *known;
+        }
+        let find = |k: &&str| self.text.find(&format!("{k}{name}\n")).or(self.text.find(&format!("{k}{name} ")));
+        let at = ["(define-syntax ", "(defn "].iter().find_map(find);
+        self.begins.borrow_mut().insert(name.into(), at);
+        at
+    }
+}
+
+/// Blocks of one network: the root, or the inside of the component `home`.
+fn blocks(source: &Source, members: &Members, home: Option<&Node>) -> Vec<Block> {
+    let (text, parts) = (source.text, &source.parts);
+    let site = |id: &str| source.place.get(id).map_or(usize::MAX, |s| s.start);
+    let about = |name: &str| source.about(name);
     // A component that one macro or function made is one block, whatever its parts are.
     let whole = home.filter(|_| {
         let at = members.first().map_or(usize::MAX, |x| site(&x.1.id));
         at < text.len() && about(head(text, at)).is_some() && members.iter().all(|x| site(&x.1.id) == at)
     });
-    let name = home.and_then(|h| n.graph.node(h)).map_or("", |h| h.name.as_str());
+    let (name, home) = (home.map_or("", |h| h.name.as_str()), home.map(|h| h.id.as_str()));
     let group = |id: &str| {
         if whole.is_some() {
             return Some(name.to_string());
@@ -224,13 +253,13 @@ fn blocks(n: &Native, file: &str, text: &str, home: Option<&str>) -> Vec<Block> 
         rest.split_once('/').map(|x| x.0.to_string()).filter(|g| g != "from")
     };
     let mut size: BTreeMap<String, usize> = BTreeMap::new();
-    for (_, x) in &members {
+    for (_, x) in members {
         if let Some(g) = group(&x.id) {
             *size.entry(g).or_default() += 1;
         }
     }
     let mut out: BTreeMap<String, Block> = BTreeMap::new();
-    for (i, x) in members {
+    for &(i, x) in members {
         let at = site(&x.id);
         let instance = group(&x.id).filter(|g| whole.is_some() || size[g] >= LARGE);
         let (key, kind, order, title, note) = if let Some(g) = instance {
@@ -266,29 +295,46 @@ fn blocks(n: &Native, file: &str, text: &str, home: Option<&str>) -> Vec<Block> 
 
 /// None when the program has nothing to group: one paragraph without a comment.
 pub fn layout(n: &Native, file: &str, text: &str) -> Option<Layout> {
-    let homes: BTreeSet<&str> = n.graph.nodes.iter().filter_map(|x| container(&x.id)).collect();
-    let all = blocks(n, file, text, None);
+    let nodes = &n.graph.nodes;
+    let mut homes: BTreeMap<&str, Members> = BTreeMap::new();
+    let mut top: Members = vec![];
+    for (i, x) in nodes.iter().enumerate() {
+        match container(&x.id) {
+            Some(h) => homes.entry(h).or_default().push((i, x)),
+            None if !is_root(&x.id) => top.push((i, x)),
+            None => {}
+        }
+    }
+    let index: BTreeMap<&str, usize> = nodes.iter().enumerate().map(|(i, x)| (x.id.as_str(), i)).collect();
+    let source = Source::new(n, file, text);
+    let all = blocks(&source, &top, None);
     if all.is_empty() || homes.is_empty() && all.len() == 1 && all[0].text.is_empty() {
         return None;
     }
-    let mut out = network(n, all, None);
-    for h in homes {
-        let more = network(n, blocks(n, file, text, Some(h)), Some(h));
+    let uses = uses(nodes, &index);
+    let mut out = network(nodes, &uses, all, "");
+    for (h, members) in homes {
+        let home = index.get(h).map(|i| &nodes[*i]);
+        let more = network(nodes, &uses, blocks(&source, &members, home), home.map_or("", |h| h.name.as_str()));
         out.positions.extend(more.positions);
         out.notes.extend(more.notes);
     }
     Some(out)
 }
 
-/// For every operator the items of the network `home` that its own item needs. A component needs what its contents need.
-fn uses(nodes: &[Node], home: Option<&str>) -> Vec<BTreeSet<usize>> {
-    let index: BTreeMap<&str, usize> = nodes.iter().enumerate().map(|(i, x)| (x.id.as_str(), i)).collect();
-    let place = |id: &str| item(home, id).and_then(|x| index.get(x)).copied();
+/// For every operator the items of its own network that it needs. A component needs what its contents need, so an operator speaks for itself and for
+/// every component around it.
+fn uses(nodes: &[Node], index: &BTreeMap<&str, usize>) -> Vec<BTreeSet<usize>> {
     let mut out = vec![BTreeSet::new(); nodes.len()];
     for x in nodes {
-        let Some(a) = place(&x.id) else { continue };
         // The project component is not in its own network.
-        out[a].extend(needs(x).into_iter().filter(|y| !is_root(y)).filter_map(place).filter(|b| *b != a));
+        let needs: Vec<&str> = needs(x).into_iter().filter(|y| !is_root(y)).collect();
+        for id in std::iter::successors(Some(x.id.as_str()), |id| container(id)) {
+            let Some(a) = index.get(id).copied() else { continue };
+            let home = container(id);
+            let near = needs.iter().filter_map(|y| index.get(item(home, y)?).copied());
+            out[a].extend(near.filter(|b| *b != a));
+        }
     }
     out
 }
@@ -311,11 +357,8 @@ impl Block {
 
 /// Left upper corner of every block.
 fn corners(all: &[Block], uses: &[BTreeSet<usize>]) -> Vec<[i64; 2]> {
-    let mut block = vec![0; uses.len()];
-    for (k, b) in all.iter().enumerate() {
-        b.nodes.iter().for_each(|i| block[*i] = k);
-    }
-    let between = |(k, b): (usize, &Block)| b.nodes.iter().flat_map(|i| &uses[*i]).map(|j| block[*j]).filter(|j| *j != k).collect();
+    let block: BTreeMap<usize, usize> = all.iter().enumerate().flat_map(|(k, b)| b.nodes.iter().map(move |i| (*i, k))).collect();
+    let between = |(k, b): (usize, &Block)| b.nodes.iter().flat_map(|i| &uses[*i]).map(|j| block[j]).filter(|j| *j != k).collect();
     let edges: Vec<BTreeSet<usize>> = all.iter().enumerate().map(between).collect();
     let mut corner = vec![[0i64; 2]; all.len()];
     let mut x = 0;
@@ -347,14 +390,12 @@ fn stacks(all: &[Block], column: &[usize]) -> Vec<Vec<usize>> {
     stacks
 }
 
-fn network(n: &Native, mut all: Vec<Block>, home: Option<&str>) -> Layout {
-    let nodes = &n.graph.nodes;
-    let uses = uses(nodes, home);
-    all.iter_mut().for_each(|b| b.arrange(&uses));
-    let label = home.and_then(|h| n.graph.node(h)).map_or("", |h| h.name.as_str());
+/// One network with its blocks in place. `label` is the name of its component, empty for the root.
+fn network(nodes: &[Node], uses: &[BTreeSet<usize>], mut all: Vec<Block>, label: &str) -> Layout {
+    all.iter_mut().for_each(|b| b.arrange(uses));
     let mut out = Layout::default();
     let mut colors: BTreeMap<String, usize> = BTreeMap::new();
-    for (b, [left, top]) in all.iter().zip(corners(&all, &uses)) {
+    for (b, [left, top]) in all.iter().zip(corners(&all, uses)) {
         // Rows are counted downwards, network coordinates upwards.
         for (i, c) in b.nodes.iter().zip(&b.cells) {
             let y = top + b.header + PAD + c[1] * CELL[1] + TILE[1];

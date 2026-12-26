@@ -292,8 +292,8 @@ def _fields(host, root, o, r, shown):
     return params
 
 
-def operator_row(host, root, name, o, scope, logical, doubt, listed):
-    """One operator as a snapshot lists it. `logical` is its id if the program owns it."""
+def operator_row(host, root, name, o, scope, logical, doubt, listed, made):
+    """One operator as a snapshot lists it. `logical` is its id if the program owns it, `made` tells what TouchDesigner put into a component."""
     r = host.record(o) if logical else None
     file = (r or {}).get("tox")
     flags = {f: v for f, v in ((f, flag(o, f)) for f in SWITCHES) if v is not None}
@@ -323,7 +323,7 @@ def operator_row(host, root, name, o, scope, logical, doubt, listed):
         x["cells"] = odd
     up = o.parent()
     if logical is None and up.path != root.path:
-        here = factory(host, up).get(o.name)
+        here = made(up).get(o.name)
         if here is not None:
             x["factory"] = here
     if x:
@@ -345,16 +345,24 @@ def root_row(host, root, scope):
 
 
 def children(host, scope, limit):
-    """All operators of the root, plus the names of utility nodes, which are not described further."""
+    """All operators of the root, the names of utility nodes, which are not described further, and the operators themselves by name."""
     root = host.root(scope)
     kids, good, doubt, open_ = host.operators(root, scope)
     if len(kids) > limit:
         raise HostError("%s holds %d operators, the limit is %d" % (root.path, len(kids), limit))
-    rows = [operator_row(host, root, n, o, scope, good.get(o.id), doubt.get(o.id), n in open_) for n, o in kids.items()]
+    known = {}
+
+    def made(up):
+        # Once for each component, and not again for everything in it.
+        if up.id not in known:
+            known[up.id] = factory(host, up)
+        return known[up.id]
+
+    rows = [operator_row(host, root, n, o, scope, good.get(o.id), doubt.get(o.id), n in open_, made) for n, o in kids.items()]
     rows += root_row(host, root, scope)
     inside = [("", root)] + [(n + "/", o) for n, o in open_.items()]
     extra = sorted(at + x.name for at, o in inside for x in o.ops("*", includeUtility=True) if x.parent().path == o.path and at + x.name not in kids)
-    return sorted(rows, key=lambda r: r["name"]), extra
+    return sorted(rows, key=lambda r: r["name"]), extra, kids
 
 
 def holds_value(host, p):

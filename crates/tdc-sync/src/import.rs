@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_backend::lower::Level;
-use tdc_backend::snapshot::{Object, Snapshot};
+use tdc_backend::snapshot::{Ids, Object, Snapshot};
 use tdc_ir::graph::{EXTERNAL, LogicalDriver, folder_of, leaf};
 use tdc_schema::schema::{Class, Contract, Target};
 use tdc_syntax::diag::{Diagnostic, Res};
@@ -143,12 +143,18 @@ struct Importer<'a> {
     learned: Learned,
     /// Components that the source takes apart.
     open: BTreeSet<&'a str>,
-    /// In and Out operators that the compiler makes, by component, side and connector.
+    /// In and Out operators that the compiler makes, by component, side and connector, and the other way round.
     borders: BTreeMap<(&'a str, &'static str, usize), &'a str>,
+    border_at: BTreeMap<&'a str, (&'a str, &'static str, usize)>,
+    /// The operators of the snapshot by name, and their logical ids.
+    objects: BTreeMap<&'a str, &'a Object>,
+    ids: Ids,
     /// Logical id to operator name.
     names: BTreeMap<String, &'a str>,
     ops: Vec<Op<'a>>,
     index: BTreeMap<&'a str, usize>,
+    /// How many operators have the same last part of their name. Made together with `index`.
+    leaves: BTreeMap<&'a str, usize>,
     /// Types of operators outside the program.
     externals: BTreeMap<String, String>,
     report: Vec<String>,
@@ -181,9 +187,13 @@ pub fn import_for(s: &Snapshot, module: &str, patch: &str, t: &Target, level: Le
             learned,
             open: BTreeSet::new(),
             borders: BTreeMap::new(),
+            border_at: BTreeMap::new(),
+            objects: s.objects.iter().map(|o| (o.name.as_str(), o)).collect(),
+            ids: s.ids(),
             names: BTreeMap::new(),
             ops: vec![],
             index: BTreeMap::new(),
+            leaves: BTreeMap::new(),
             externals: BTreeMap::new(),
             report: vec![],
         };
@@ -246,13 +256,19 @@ impl<'a> Importer<'a> {
     /// The network may have the operator from the program that this source replaces. Then its absence is a request to remove it. A document
     /// gives every operator an identity, but no program made them.
     fn leave_out(&mut self, name: &str, why: &str) {
-        let managed = !self.snapshot.synthetic_identity && self.snapshot.object(name).is_some_and(|o| o.logical_id.is_some());
+        let managed = !self.snapshot.synthetic_identity && self.object(name).is_some_and(|o| o.logical_id.is_some());
         let so = if managed { "; a program made it, so a plan of this source would remove it from the network" } else { "" };
         self.note(format!("{name}: {why}; the operator stays in the overlay{so}"));
     }
 
     fn reindex(&mut self) {
         self.index = self.ops.iter().enumerate().map(|(i, o)| (o.object.name.as_str(), i)).collect();
+        self.leaves.clear();
+        self.ops.iter().for_each(|o| *self.leaves.entry(leaf(&o.object.name)).or_default() += 1);
+    }
+
+    fn object(&self, name: &str) -> Option<&'a Object> {
+        self.objects.get(name).copied()
     }
 
     fn keep(&mut self, name: &str, param: &str, why: &str) {
@@ -268,7 +284,7 @@ impl<'a> Importer<'a> {
         if !id.starts_with(EXTERNAL) || name.contains('/') && !self.open.contains(folder_of(name)) {
             return Place::Lost(name);
         }
-        let class = self.snapshot.object(name).map(|o| o.class.as_str()).filter(|c| self.target.catalog.classes.contains_key(*c));
+        let class = self.object(name).map(|o| o.class.as_str()).filter(|c| self.target.catalog.classes.contains_key(*c));
         Place::External(name, class)
     }
 

@@ -2,7 +2,7 @@
 use super::{Change, Client, Info};
 use crate::plan::{self, Operation, Plan, observed};
 use serde_json::{Value, json};
-use tdc_backend::snapshot::{Ids, RootObject, Snapshot, owner_tag};
+use tdc_backend::snapshot::{Ids, Object, RootObject, Snapshot, owner_tag};
 use tdc_ir::kernel::authz::{Deny, Outcome, Prior, RequestFacts, TargetFacts, decide};
 use tdc_schema::canon::{Interner, canonical};
 use tdc_schema::schema::Target;
@@ -45,7 +45,7 @@ struct Identity {
 }
 
 /// The operator that an operation is planned for, and the one that is there now. A new operator is authorized against the root.
-fn identities(op: &Operation, p: &Plan, live: &Snapshot) -> (Option<Identity>, Option<Identity>) {
+fn identities(op: &Operation, p: &Plan, live: &Snapshot, o: Option<&Object>) -> (Option<Identity>, Option<Identity>) {
     if let Operation::CreateNode { .. } = op {
         let root = |r: &RootObject| Identity { handle: r.handle.clone(), class: "root".into(), owner: r.owner.clone() };
         return (p.root_object.as_ref().map(root), live.root_object.as_ref().map(root));
@@ -54,16 +54,14 @@ fn identities(op: &Operation, p: &Plan, live: &Snapshot) -> (Option<Identity>, O
         .preconditions
         .get(op.id())
         .and_then(|c| Some(Identity { handle: c.handle.clone()?, class: c.class.clone(), owner: c.owner.clone() }));
-    let now =
-        live.by_id(op.id()).and_then(|o| Some(Identity { handle: o.handle.clone()?, class: o.class.clone(), owner: o.owner.clone() }));
+    let now = o.and_then(|o| Some(Identity { handle: o.handle.clone()?, class: o.class.clone(), owner: o.owner.clone() }));
     (planned, now)
 }
 
 /// What an operation expects to find, and what is there now.
-fn values(op: &Operation, live: &Snapshot, ids: &Ids, t: &Target) -> (Value, Value) {
-    let o = live.by_id(op.id());
+fn values(op: &Operation, live: &Snapshot, o: Option<&Object>, ids: &Ids, t: &Target) -> (Value, Value) {
     if let Operation::CreateNode { name, .. } = op {
-        let free = live.object(name).is_none() && o.is_none();
+        let free = !ids.contains_key(name) && o.is_none();
         return (json!("absent"), json!(if free { "absent" } else { "occupied" }));
     }
     match (op.change(), o) {
@@ -76,11 +74,12 @@ fn values(op: &Operation, live: &Snapshot, ids: &Ids, t: &Target) -> (Value, Val
 
 /// Facts about every operation, taken from the plan and from a fresh observation.
 fn targets(p: &Plan, live: &Snapshot, t: &Target, pool: &mut Interner) -> Vec<TargetFacts> {
-    let ids = live.ids();
+    let (ids, owned) = (live.ids(), live.owned());
     let ours = owner_tag(&p.project);
     let mut one = |op: &Operation| {
-        let (planned, now) = identities(op, p, live);
-        let (before, value) = values(op, live, &ids, t);
+        let o = owned.get(op.id()).copied();
+        let (planned, now) = identities(op, p, live, o);
+        let (before, value) = values(op, live, o, &ids, t);
         let class_ok = planned.as_ref().is_some_and(|e| e.class == "root" || e.class == op.class());
         let mut text = |v: Option<&String>| v.map_or(0, |s| pool.text(s));
         TargetFacts {

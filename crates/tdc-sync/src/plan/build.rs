@@ -1,6 +1,6 @@
 //! Making a plan: the difference between a program and a snapshot of the network, as ordered steps.
 use super::approvals::{check_policy, require_files};
-use super::removal::{UNKNOWN, authorize_removal, companions, companions_of_all, factory, given};
+use super::removal::{UNKNOWN, Uses, authorize_removal, companions, companions_of_all, factory, given};
 use super::replace::{replace, upgrade};
 use super::state::{impact, lost_images, resizes};
 use super::{FORMAT, Operation, Plan, Precondition, compatible_host, default_value, observed, split};
@@ -24,10 +24,11 @@ pub struct Request<'a> {
 
 pub fn build(r: &Request) -> Res<Plan> {
     check(r)?;
-    let mut d = Draft::new(r);
-    d.remove()?;
+    let owned = r.live.owned();
+    let mut d = Draft::new(r, &owned);
+    d.remove(&owned)?;
     for n in &r.graph.nodes {
-        match r.live.by_id(&n.id) {
+        match owned.get(n.id.as_str()) {
             Some(o) => d.update(n, o)?,
             None => d.create(n)?,
         }
@@ -87,7 +88,7 @@ struct Draft<'a> {
 }
 
 impl<'a> Draft<'a> {
-    fn new(r: &'a Request<'a>) -> Draft<'a> {
+    fn new(r: &'a Request<'a>, owned: &BTreeMap<&str, &Object>) -> Draft<'a> {
         let (g, live) = (r.graph, r.live);
         let mut plan = Plan {
             format: FORMAT.into(),
@@ -124,18 +125,22 @@ impl<'a> Draft<'a> {
             ids: live.ids(),
             plan,
             steps: Steps::default(),
-            along: r.deletes.iter().filter_map(|id| live.by_id(id)).flat_map(along).collect(),
+            along: r.deletes.iter().filter_map(|id| owned.get(id.as_str()).copied()).flat_map(along).collect(),
             emptied: BTreeSet::new(),
             resized: BTreeMap::new(),
         }
     }
 
     /// The operators that the request deletes.
-    fn remove(&mut self) -> Res<()> {
+    fn remove(&mut self, owned: &BTreeMap<&str, &Object>) -> Res<()> {
+        if self.r.deletes.is_empty() {
+            return Ok(());
+        }
+        let uses = Uses::new(self.r, &self.ids, &self.along);
         let p = &mut self.plan;
         for id in self.r.deletes {
-            let Some(o) = self.r.live.by_id(id) else { continue };
-            authorize_removal(self.r, &self.ids, o, id, &self.along)?;
+            let Some(o) = owned.get(id.as_str()).copied() else { continue };
+            authorize_removal(self.r, &uses, o, id)?;
             let mut before = precondition(o);
             if o.params.contains_key(TOX) {
                 before.inside = o.inside.clone();
@@ -155,7 +160,7 @@ impl<'a> Draft<'a> {
     /// An operator that the network does not have yet.
     fn create(&mut self, n: &Node) -> Res<()> {
         let (live, want) = (self.r.live, self.r.graph.fields(n));
-        if live.object(&n.name).is_some_and(|o| !self.r.deletes.contains(&self.ids[&o.name])) {
+        if self.ids.get(&n.name).is_some_and(|id| !self.r.deletes.contains(id)) {
             return Err(
                 Diagnostic::error("E731", format!("name {} is taken by an operator that this project does not manage", n.name)).path(&n.id)
             );

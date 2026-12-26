@@ -3,7 +3,7 @@ use super::{Importer, Input, OPAQUE, Op, PASSES, Par, plain_path};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use tdc_backend::lower::Level;
-use tdc_backend::snapshot::{Ids, Object, local, opaque_bind};
+use tdc_backend::snapshot::{Object, local, opaque_bind};
 use tdc_ir::graph::{
     CONTROLS, EMPTY, EXTERNAL, FLAG, Fields, INITIAL, LogicalDriver, ROOT_NAME, TOX, UNDER, folder_of, is_custom, valid_path,
 };
@@ -88,10 +88,9 @@ impl<'a> Importer<'a> {
         for k in opaque_keys(&s.opaque) {
             self.note(format!("network data `{k}` has no language form; kept in the overlay"));
         }
-        let ids = s.ids();
-        self.names = s.objects.iter().map(|o| (ids[&o.name].clone(), o.name.as_str())).collect();
-        let unowned = ids.values().filter(|i| i.starts_with(EXTERNAL)).count();
-        if unowned > 0 && unowned == ids.len() {
+        self.names = s.objects.iter().map(|o| (self.ids[&o.name].clone(), o.name.as_str())).collect();
+        let unowned = self.ids.values().filter(|i| i.starts_with(EXTERNAL)).count();
+        if unowned > 0 && unowned == self.ids.len() {
             self.note(format!("{unowned} operators have no confirmed identity; the source manages them only after an explicit adoption"));
         }
         for (id, name) in self.names.clone() {
@@ -107,7 +106,6 @@ impl<'a> Importer<'a> {
     }
 
     pub(super) fn collect(&mut self) {
-        let ids = self.snapshot.ids();
         for o in &self.snapshot.objects {
             if o.name == ROOT_NAME {
                 if o.params.contains_key(CONTROLS) && self.controls(o).is_none() {
@@ -137,8 +135,8 @@ impl<'a> Importer<'a> {
                 self.leave_out(&o.name, "the name is not valid in the language");
                 continue;
             }
-            let (wires, trouble) = self.wires(o, &ids);
-            let params = self.params(o, class, &self.snapshot.fields(o, &ids, self.target));
+            let (wires, trouble) = self.wires(o);
+            let params = self.params(o, class, &self.snapshot.fields(o, &self.ids, self.target));
             let contract = self.target.adapters.classes.get(&o.class);
             self.ops.push(Op { object: o, open, class, contract, wires, trouble, params });
         }
@@ -231,7 +229,7 @@ impl<'a> Importer<'a> {
     }
 
     /// Filled inputs with their real sources, and what is wrong with one of them.
-    fn wires(&self, o: &'a Object, ids: &Ids) -> (Vec<Input>, Option<String>) {
+    fn wires(&self, o: &'a Object) -> (Vec<Input>, Option<String>) {
         let (mut wires, mut trouble) = (vec![], vec![]);
         for (slot, w) in o.wires().enumerate() {
             let Some(w) = w else { continue };
@@ -243,7 +241,7 @@ impl<'a> Importer<'a> {
             };
             // An operator that the snapshot does not list keeps the path with which it is named.
             let far = if name == near { src } else { name };
-            wires.push(Input { slot, id: ids.get(name).cloned().unwrap_or_else(|| format!("{EXTERNAL}{far}")), out });
+            wires.push(Input { slot, id: self.ids.get(name).cloned().unwrap_or_else(|| format!("{EXTERNAL}{far}")), out });
         }
         (wires, (!trouble.is_empty()).then(|| trouble.join("; ")))
     }
