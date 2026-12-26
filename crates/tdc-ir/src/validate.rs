@@ -8,7 +8,8 @@ use crate::graph::is_component;
 use crate::ir::*;
 use crate::kernel::rank::{Dep, accept_temporal};
 use std::collections::BTreeSet;
-use tdc_schema::schema::{Contract, Takes, Target};
+use tdc_schema::resolve::{Fit, Wires};
+use tdc_schema::schema::{Contract, Target};
 use tdc_syntax::diag::{Diagnostic, Res};
 use tdc_types::scalar::Lit;
 use tdc_types::types::{PyAst, Ty};
@@ -273,30 +274,25 @@ fn host_ports(p: &Program, t: &Target, b: &Binding) -> Option<Diagnostic> {
     };
     // A component has the connectors that the program gives it.
     let (class, slots, filled) = wires.filter(|_| !is_component(&b.path))?;
-    let Takes { least, most, evidence, elsewhere } = t.takes(class)?;
-    let (m, want, found) = if filled < least {
-        (format!("{class} needs at least {least} wire(s), found {filled}"), least, filled)
-    } else if slots > most {
-        (format!("{class} accepts at most {most} wires, found {slots}"), most, slots)
-    } else {
-        return None;
+    let takes = t.takes(class)?;
+    let (m, want, found) = match takes.wires(filled, slots)? {
+        Wires::Few(least) => (format!("{class} needs at least {least} wire(s), found {filled}"), least, filled),
+        Wires::Many(most) => (format!("{class} accepts at most {most} wires, found {slots}"), most, slots),
     };
-    let d = match elsewhere {
+    let d = match takes.elsewhere {
         None => Diagnostic::error("E320", m),
         Some(other) => Diagnostic::warning("W312", format!("{m}; that is known for {other}, not for {}", t.catalog.target())),
     };
-    Some(*d.at(&b.origin.span).path(&b.path).types(want, found).contract(evidence))
+    Some(*d.at(&b.origin.span).path(&b.path).types(want, found).contract(takes.evidence))
 }
 
 /// The number of wires in the contract of the class.
 fn contract_ports(b: &Binding, x: &Native, c: &Contract) -> Res<()> {
     let wires = x.inputs.len();
-    let (m, want) = match c.max_inputs {
-        Some(most) if wires > most as usize => (format!("{} accepts at most {most} wires, found {wires}", x.class), most),
-        _ if x.inputs.iter().flatten().count() < c.min_inputs as usize => {
-            (format!("{} needs at least {} wire(s)", x.class, c.min_inputs), c.min_inputs)
-        }
-        _ => return Ok(()),
+    let (m, want) = match c.takes().wires(x.inputs.iter().flatten().count(), wires) {
+        None => return Ok(()),
+        Some(Wires::Many(most)) => (format!("{} accepts at most {most} wires, found {wires}", x.class), most),
+        Some(Wires::Few(least)) => (format!("{} needs at least {least} wire(s)", x.class), least),
     };
     Err(Diagnostic::error("E320", m).at(&b.origin.span).path(&b.path).types(want, wires).contract(&c.evidence))
 }
@@ -311,9 +307,8 @@ fn wire_families(p: &Program, t: &Target, b: &Binding, x: &Native, c: &Contract)
             (Ty::Fam(f), _) => Some(f.as_str()),
             _ => None,
         };
-        if let (Some(want), Some(got)) = (t.inlet(&x.class, i).or(c.input_family.as_deref()), family)
-            && want != got
-            && !["OP", "COMP"].contains(&got)
+        if let (Some(want), Some(got)) = (t.input_family(&x.class, i), family)
+            && t.carries_wire(&x.class, i, family) == Fit::No
         {
             return Err(Diagnostic::error("E320", format!("input {i} of {} takes a {want} wire, found {got}", x.class))
                 .at(&b.origin.span)

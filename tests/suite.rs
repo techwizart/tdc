@@ -10,6 +10,7 @@ mod cli;
 mod components;
 mod connections;
 mod cook;
+mod decisions;
 mod drivers;
 mod extract;
 mod foreign;

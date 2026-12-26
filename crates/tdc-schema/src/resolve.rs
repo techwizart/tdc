@@ -5,6 +5,7 @@
 mod contracts;
 mod creation;
 mod findings;
+mod values;
 
 pub use contracts::{
     Black, Contents, Contracts, Correction, Delays, FILE, FORMAT, Flag, Gives, Keeps, Length, LengthRule, Loads, Memory, NameRule, Names,
@@ -12,6 +13,7 @@ pub use contracts::{
 };
 pub use creation::Creation;
 pub use findings::Finding;
+pub use values::{Ends, Item, Limit, Wires, switch};
 
 use crate::schema::{ParKind, Target};
 use serde::Serialize;

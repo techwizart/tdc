@@ -6,6 +6,7 @@
 //! `portable` what looks like a path, a device or a font. Neither gets into the file.
 use crate::custom::{Learned, Told};
 use crate::resolve::Fit;
+use crate::resolve::switch;
 use crate::schema::{Catalog, Class, Evidence, Fact, Menu, Observed, ParKind, Param, Params, Target};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -397,14 +398,13 @@ fn param(c: &Catalog, p: &mut Param, x: &Told, closes: bool, source: &str) {
 
 /// A default in the form that a program writes. A value of another kind, such as the number of a menu item, is no answer to rely on.
 fn fitting(kind: &ParKind, v: &Value) -> Option<Value> {
-    let good = match kind {
-        ParKind::Float => v.is_number(),
-        ParKind::Int => v.is_i64() || v.is_u64(),
-        ParKind::Bool => return v.as_bool().or_else(|| v.as_f64().map(|x| x != 0.0)).map(Value::Bool),
-        ParKind::Str | ParKind::Menu | ParKind::OpenMenu | ParKind::Ref(_) => v.is_string(),
-        ParKind::Pulse | ParKind::Unknown => false,
-    };
-    good.then(|| v.clone())
+    match kind {
+        ParKind::Bool => switch(v).map(Value::Bool),
+        // A whole number that is written as a fraction is no answer of a whole kind.
+        ParKind::Int if v.is_f64() => None,
+        ParKind::Pulse => None,
+        k => (k.stores(v) == Some(true)).then(|| v.clone()),
+    }
 }
 
 /// Whether two values mean the same: numbers count, not how they are written.

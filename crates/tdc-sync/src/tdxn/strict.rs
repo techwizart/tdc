@@ -1,10 +1,10 @@
 //! Strict validation of a TDXN document against the catalog. Independent of the lowering code.
 use super::{MAX_SLOTS, check_schema, whole};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_ir::graph::valid_name;
-use tdc_schema::resolve::Fit;
-use tdc_schema::schema::{Evidence, ParKind, Param, Target, nearest};
+use tdc_schema::resolve::{Fit, Item, Limit, Wires};
+use tdc_schema::schema::{ParKind, Param, Target, nearest};
 use tdc_syntax::diag::{Diagnostic, Res};
 
 /// Strict validation: the document must agree with everything that is known about the target.
@@ -108,7 +108,7 @@ impl Strict<'_> {
                 }
                 _ => {
                     self.value(at, k, p, &kind, v)?;
-                    self.limits(at, k, p, &kind, v)?;
+                    self.limits(at, k, p, v)?;
                     self.references(at, k, &kind, v)?;
                 }
             }
@@ -145,44 +145,42 @@ impl Strict<'_> {
 
     /// The type of a constant.
     fn value(&mut self, at: &Place, k: &str, p: &Param, kind: &ParKind, v: &Value) -> Res<()> {
-        let number = v.as_f64();
-        let want = match kind {
-            ParKind::Float if !v.is_number() => "a number",
-            ParKind::Int if number.is_none_or(|x| x.fract() != 0.0) => "a whole number",
-            ParKind::Bool if !v.is_boolean() && !matches!(number, Some(x) if x == 0.0 || x == 1.0) => "a switch value",
-            ParKind::Pulse if *v != json!(false) && number != Some(0.0) => "no stored value, because it is a pulse",
-            ParKind::Str | ParKind::Menu | ParKind::OpenMenu | ParKind::Ref(_) if !v.is_string() => "text",
-            ParKind::Unknown => {
+        match kind.stores(v) {
+            Some(true) => return Ok(()),
+            Some(false) => {}
+            None => {
                 self.leave_open(at, k, format!("the type `{}` is not described", p.ty));
                 return Ok(());
             }
-            _ => return Ok(()),
+        }
+        let want = match kind {
+            ParKind::Float => "a number",
+            ParKind::Int => "a whole number",
+            ParKind::Bool => "a switch value",
+            ParKind::Pulse => "no stored value, because it is a pulse",
+            _ => "text",
         };
         at.fail("E210", format!("{}.{k} takes {want}, found {v}", at.class))
     }
 
     /// The menu and the range of a constant.
-    fn limits(&mut self, at: &Place, k: &str, p: &Param, kind: &ParKind, v: &Value) -> Res<()> {
+    fn limits(&mut self, at: &Place, k: &str, p: &Param, v: &Value) -> Res<()> {
         let fail = |m: String| at.fail("E313", format!("{}.{k}: {m}", at.class));
-        match (&p.menu, v.as_str()) {
-            // A text with a menu takes every text.
-            (Some(m), Some(x)) if *kind == ParKind::Menu && !m.values.iter().any(|y| y == x) => {
-                if m.closed {
-                    return fail(format!("{x:?} is not in the closed menu {:?}", m.values));
-                }
-                self.leave_open(at, k, format!("{x:?} is not among the menu names known from {}", m.source));
+        if let Some(x) = v.as_str() {
+            match self.t.catalog.item(p, x) {
+                Item::Free | Item::Listed => {}
+                Item::Refused(m) => return fail(format!("{x:?} is not in the closed menu {:?}", m.values)),
+                Item::Unlisted(m) => self.leave_open(at, k, format!("{x:?} is not among the menu names known from {}", m.source)),
+                Item::NoList => self.leave_open(at, k, "the menu names are not known".into()),
             }
-            (None, _) if *kind == ParKind::Menu => self.leave_open(at, k, "the menu names are not known".into()),
-            _ => {}
         }
-        let (Some(r), Some(x)) = (&p.range, v.as_f64()) else { return Ok(()) };
-        let bound = |i: usize| r.value[i].as_f64();
-        if bound(0).is_some_and(|b| x < b) || bound(1).is_some_and(|b| x > b) {
-            // TouchDesigner moves such a value to the limit, so it is a warning here as it is in `check`.
-            if r.evidence >= Evidence::Declared && r.evidence != Evidence::Observed {
-                return fail(format!("{x} is outside the range {}", r.value));
+        let Some(x) = v.as_f64() else { return Ok(()) };
+        match p.limit(x) {
+            Limit::Inside => {}
+            Limit::Refused(r) => return fail(format!("{x} is outside the range {}", r.value)),
+            Limit::Moved(r) | Limit::Mentioned(r) => {
+                self.leave_open(at, k, format!("{x} is outside the range {} that {} mentions", r.value, r.source));
             }
-            self.leave_open(at, k, format!("{x} is outside the range {} that {} mentions", r.value, r.source));
         }
         Ok(())
     }
@@ -210,18 +208,22 @@ impl Strict<'_> {
         let class = at.class;
         let inputs = if op["inputs"].is_array() { &op["inputs"] } else { &self.defaults[class]["inputs"] };
         let used = self.connections(at, "inputs", inputs)?;
-        match self.t.adapters.classes.get(class) {
-            Some(k) => {
-                if let (Some(max), Some(last)) = (k.max_inputs, used.last())
-                    && *last >= u64::from(max)
-                {
-                    return at.fail("E320", format!("{class} has {max} input(s), slot {last} does not exist"));
-                }
-                if used.len() < usize::from(k.min_inputs) {
-                    return at.fail("E320", format!("{class} needs at least {} input(s), found {}", k.min_inputs, used.len()));
-                }
+        let slots = used.last().map_or(0, |last| *last as usize + 1);
+        // What was measured, and what the adapter says. A component with a network has the connectors that this one gives it.
+        let told = [self.t.takes(class).filter(|_| !at.filled.contains(at.name)), self.t.adapters.classes.get(class).map(|k| k.takes())];
+        for takes in told.iter().flatten() {
+            let m = match takes.wires(used.len(), slots) {
+                None => continue,
+                Some(Wires::Many(most)) => format!("{class} has {most} input(s), slot {} does not exist", slots - 1),
+                Some(Wires::Few(least)) => format!("{class} needs at least {least} input(s), found {}", used.len()),
+            };
+            match takes.elsewhere {
+                None => return at.fail("E320", m),
+                Some(other) => drop(self.open.insert(format!("{}/{}: {m}; that is known for {other}", at.path, at.name))),
             }
-            None => drop(self.open.insert(format!("{}/{}: the inputs of {class} are not described", at.path, at.name))),
+        }
+        if told.iter().all(Option::is_none) {
+            self.open.insert(format!("{}/{}: the inputs of {class} are not described", at.path, at.name));
         }
         self.connections(at, "comp_inputs", &op["comp_inputs"]).map(|_| ())
     }
@@ -242,9 +244,9 @@ impl Strict<'_> {
                 }
                 return at.fail("E320", format!("{key} refers to missing operator {src:?}"));
             };
-            match self.t.adapters.classes.get(*source) {
-                Some(k) if out >= u64::from(k.outputs) => {
-                    return at.fail("E320", format!("{source} {near:?} has {} output(s), output {out} does not exist", k.outputs));
+            match self.t.outputs(source) {
+                Some(n) if out >= u64::from(n) => {
+                    return at.fail("E320", format!("{source} {near:?} has {n} output(s), output {out} does not exist"));
                 }
                 None if out > 0 || self.t.gives(source).is_none() => {
                     self.open.insert(format!("{path}/{near}: the outputs of {source} are not described"));
@@ -256,11 +258,19 @@ impl Strict<'_> {
                 self.open.insert(format!("{path}/{near}: the network in it decides what output {out} gives"));
                 continue;
             }
-            let want = self.t.adapters.classes.get(at.class).and_then(|k| k.input_family.as_deref());
-            if let (Some(want), Some(got), "inputs") = (want, family, key)
-                && want != got
-            {
-                return at.fail("E320", format!("input {slot} of {} takes a {want}, {near:?} is a {got}", at.class));
+            if key != "inputs" {
+                continue;
+            }
+            let slot = slot as usize;
+            let given = self.t.outlet(source, out as usize).or(family);
+            match (self.t.carries_wire(at.class, slot, given), self.t.input_family(at.class, slot), given) {
+                (Fit::No, Some(want), Some(got)) => {
+                    return at.fail("E320", format!("input {slot} of {} takes a {want}, {near:?} is a {got}", at.class));
+                }
+                (Fit::Open, ..) if family == Some("COMP") => {
+                    self.open.insert(format!("{path}/{near}: the network in it decides what output {out} gives"));
+                }
+                _ => {}
             }
         }
         Ok(used)

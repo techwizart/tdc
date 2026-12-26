@@ -1,5 +1,5 @@
 //! The file of reviewed corrections, `schemas/contracts.json`: its rows, its checks, and what applies to one catalog.
-use super::Resolved;
+use super::{Ends, Resolved};
 use crate::schema::Catalog;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -157,6 +157,10 @@ pub struct Setting {
 }
 
 impl Setting {
+    pub fn ends(&self) -> Ends {
+        Ends { min: self.min, max: self.max }
+    }
+
     /// Whether the row limits a number. `when` then says in which mode the limit holds, and says nothing about the other modes.
     pub fn ranged(&self) -> bool {
         self.min.is_some() || self.max.is_some() || self.not_above.is_some()

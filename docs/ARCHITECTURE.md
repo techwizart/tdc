@@ -47,6 +47,7 @@ Paths leave out `crates/` and `src/`. Where a module has a directory of the same
 | Foreign code: declaration; expressions; reading, policy | `tdc-compiler/foreign.rs`; `foreign/expression.rs`; `tdc-backend/lower/source.rs`, `lower/policy.rs` |
 | Native form of a value; borders of components | `tdc-backend/lower/values.rs`, `lower/operators.rs`; `lower/borders.rs` |
 | Facts about operators | `schemas/`, read by `tdc-schema/schema.rs`, `schema/adapters.rs`, `resolve/contracts.rs`; descriptions in `schema/texts.rs` |
+| What a fact means for a value or a wire: menus, ranges, kinds of constants, numbers and families of wires; operators in a reference | `tdc-schema/resolve/values.rs`; `Target::fit` in `tdc-schema/resolve.rs`. They decide; every consumer words it itself |
 | Declarations of a new build; what they change | `tools/schema/extract/`, `tdc-schema/schema/import.rs`, `tdc-cli/command/generate.rs`; `schema/diff.rs`, `tdc-cli/command/upgrade.rs`, `schema/coverage.rs` |
 | What a running TouchDesigner adds to a catalog | `tdc-schema/learned.rs`, which operators may be made for it `resolve/creation.rs`; `tdc-cli/command/enrich.rs`; `detail` in `bridge/shapes.py` |
 | Checks of a program; of a graph | `tdc-ir/validate.rs`, `validate/`; `graph/check.rs` |

@@ -24,7 +24,7 @@ pub const CATALOG_FORMAT: &str = "tdl.catalog/1";
 /// Entry of the provenance of a catalog whose files are of another build or platform than its name says.
 pub const LABEL: &str = "label";
 
-/// How strongly a property is known. Only `VerifiedContract` may reject a program.
+/// How strongly a property is known. `certain` and `measured` say what may follow from it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Default)]
 pub enum Evidence {
     #[default]
@@ -306,7 +306,7 @@ impl Catalog {
             }
             for (p, x) in &c.params {
                 let Some(m) = x.menu.as_ref().filter(|m| m.closed) else { continue };
-                if m.evidence < Evidence::Declared {
+                if !m.evidence.certain() {
                     return bad(format!("{name}.{p}: a hint cannot close a menu"));
                 }
                 if self.kind(x) == ParKind::OpenMenu {

@@ -4,7 +4,7 @@ use crate::check::Checker;
 use crate::elab::{Elab, V};
 use std::rc::Rc;
 use tdc_ir::ir::*;
-use tdc_schema::resolve::{Fit, Proof, any_of};
+use tdc_schema::resolve::{Fit, Item, Proof, any_of};
 use tdc_schema::schema::{Class, ParKind, Param, nearest};
 use tdc_syntax::diag::{Diagnostic, Res};
 use tdc_syntax::syntax::{Origin, Syn};
@@ -274,24 +274,21 @@ impl Elab<'_> {
                 d.fix("name operators with `(ref x)`, several as `[(ref a) (ref b)]`; then they are checked and follow a new name", None)
             });
         }
-        if cat.kind(p) != ParKind::Menu {
-            return Ok(());
-        }
-        let d = match &p.menu {
-            Some(m) if m.values.contains(key) => return Ok(()),
-            Some(m) if m.closed => {
+        let d = match cat.item(p, key) {
+            Item::Free | Item::Listed => return Ok(()),
+            Item::Refused(m) => {
                 return self
                     .fail("E313", format!("{class}.{param} has no menu item {key:?}"), &x.origin)
                     .map_err(|d: Box<Diagnostic>| d.contract(&m.source));
             }
-            Some(m) => {
+            Item::Unlisted(m) => {
                 let d = Diagnostic::warning("W311", format!("{key:?} is not among the known items of {class}.{param}")).contract(&m.source);
                 match m.named(key).map(String::from).or_else(|| nearest(key, m.values.iter().map(String::as_str))) {
                     Some(n) => d.fix(format!("did you mean {n:?}?"), Some(tdc_syntax::syntax::quote(&n))),
                     None => d,
                 }
             }
-            None => Diagnostic::warning("W312", format!("the menu items of {class}.{param} are unknown")),
+            Item::NoList => Diagnostic::warning("W312", format!("the menu items of {class}.{param} are unknown")),
         };
         let d = *d.at(&x.origin.span);
         if !self.warnings.contains(&d) {

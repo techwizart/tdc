@@ -3,8 +3,8 @@ use super::provides::{length, name_of};
 use crate::ir::*;
 use serde_json::Value;
 use std::collections::BTreeSet;
-use tdc_schema::resolve::{Proof, Setting, When};
-use tdc_schema::schema::{Evidence, Target};
+use tdc_schema::resolve::{Ends, Limit, Proof, Setting, When};
+use tdc_schema::schema::{Fact, Target};
 use tdc_syntax::diag::{Diagnostic, Res, Severity, Span};
 use tdc_types::scalar::Lit;
 
@@ -83,7 +83,7 @@ impl<'a> Operator<'a> {
         let asleep: BTreeSet<&str> = idle.iter().flat_map(|i| i.names.iter().copied()).collect();
         for (k, v, at) in self.n.params.iter().filter(|q| !off.contains(q.0.as_str())) {
             if !asleep.contains(k.as_str()) {
-                self.told(k, v, &at.span, r);
+                self.told(k, v, &at.span, r)?;
             }
             for s in self.rows(k, v) {
                 if !asleep.contains(k.as_str()) {
@@ -163,20 +163,28 @@ impl<'a> Operator<'a> {
         self.at(Diagnostic::note("N330", m), at).fix(format!("set `:{} {is}` if that is meant", w.param), None)
     }
 
-    /// What a running TouchDesigner told about the parameter. Reviewed rows know more, so where one gives a range this is silent.
-    fn told(&self, k: &str, v: &PVal, at: &Span, r: &mut Report) {
+    /// What the catalog knows about the parameter, most of it from a running TouchDesigner. Reviewed rows know more, so where one gives a range this is silent.
+    fn told(&self, k: &str, v: &PVal, at: &Span, r: &mut Report) -> Res<()> {
         let class = &self.n.class;
-        let Some(p) = self.t.catalog.classes.get(class).and_then(|c| c.params.get(k)) else { return };
+        let Some(p) = self.t.catalog.classes.get(class).and_then(|c| c.params.get(k)) else { return Ok(()) };
         if p.read_only {
             let m = format!("{class}.{k} is read-only in TouchDesigner, which refuses the value");
             r.out.push(*self.at(Diagnostic::warning("W326", m), at));
         }
-        let Some(f) = p.range.as_ref().filter(|f| f.evidence == Evidence::Observed) else { return };
-        let end = |i: usize| f.value.get(i).and_then(Value::as_f64);
-        let Some(x) = number(v).filter(|x| end(0).is_some_and(|e| *x < e) || end(1).is_some_and(|e| *x > e)) else { return };
-        if self.rows(k, v).all(|s| !s.ranged()) {
-            let m = format!("{class}.{k} is {x}, but TouchDesigner keeps it {}", ends(end(0), end(1)));
-            r.out.push(*self.at(Diagnostic::warning("W324", m), at).contract(&f.source));
+        let Some(x) = number(v).filter(|_| self.rows(k, v).all(|s| !s.ranged())) else { return Ok(()) };
+        let range = |f: &Fact<Value>| in_words(Ends::of(&f.value));
+        match p.limit(x) {
+            // A sentence of the help about a range is no reason to doubt a program.
+            Limit::Inside | Limit::Mentioned(_) => Ok(()),
+            Limit::Moved(f) => {
+                let m = format!("{class}.{k} is {x}, but TouchDesigner keeps it {}", range(f));
+                r.out.push(*self.at(Diagnostic::warning("W324", m), at).contract(&f.source));
+                Ok(())
+            }
+            Limit::Refused(f) => {
+                let m = format!("{class}.{k} is {x}, but it has to be {}", range(f));
+                Err(self.at(Diagnostic::error("E313", m), at).contract(&f.source))
+            }
         }
     }
 
@@ -295,16 +303,16 @@ fn counts(s: &Setting, v: &PVal) -> bool {
 }
 
 fn outside(s: &Setting, x: f64) -> bool {
-    s.min.is_some_and(|m| x < m) || s.max.is_some_and(|m| x > m)
+    !s.ends().holds(x)
 }
 
 fn range(s: &Setting) -> String {
-    ends(s.min, s.max)
+    in_words(s.ends())
 }
 
-fn ends(min: Option<f64>, max: Option<f64>) -> String {
+fn in_words(e: Ends) -> String {
     let end = |m: Option<f64>, word: &str| m.map(|m| format!("{word} {m}"));
-    [end(min, "at least"), end(max, "at most")].into_iter().flatten().collect::<Vec<_>>().join(" and ")
+    [end(e.min, "at least"), end(e.max, "at most")].into_iter().flatten().collect::<Vec<_>>().join(" and ")
 }
 
 /// Values in words: `"a" or "b"`.

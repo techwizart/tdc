@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use tdc_backend::snapshot::Object;
 use tdc_ir::graph::{Fields, Node, TOX};
 use tdc_schema::custom::{Told, Tox};
+use tdc_schema::resolve::Ends;
 use tdc_schema::schema::Target;
 use tdc_syntax::diag::{Diagnostic, Res};
 
@@ -108,9 +109,8 @@ pub fn carries(have: &Value, to: Option<&Told>) -> &'static str {
     match b {
         "ParMenu" => good(v.as_str().is_some_and(|v| to.menu.iter().flatten().any(|m| m == v))),
         "ParInt" | "ParFloat" => {
-            let edge = |i: usize| to.range.as_ref().and_then(|r| r[i].as_f64());
-            let x = v.as_f64().unwrap_or_default();
-            good(edge(0).is_none_or(|e| x >= e) && edge(1).is_none_or(|e| x <= e))
+            let ends = to.range.as_ref().map_or(Ends::default(), |r| Ends::of(&json!(r)));
+            good(ends.holds(v.as_f64().unwrap_or_default()))
         }
         "ParOP" if style.ends_with("Multi") && !to.style.ends_with("Multi") => {
             good(v.as_str().unwrap_or_default().split_whitespace().count() < 2)

@@ -246,7 +246,7 @@ impl Snapshot {
                     json!({"mode": "references", "targets": s.split_whitespace().map(id).collect::<Vec<_>>()})
                 }
                 (Some(ParKind::Ref(_)), Value::String(s)) if !s.is_empty() => json!({"mode": "reference", "target": id(s)}),
-                (Some(ParKind::Bool), Value::Number(n)) => json!({"mode": "constant", "value": n.as_f64() != Some(0.0)}),
+                (Some(ParKind::Bool), x @ Value::Number(_)) => json!({"mode": "constant", "value": tdc_schema::resolve::switch(x)}),
                 (_, x) => json!({"mode": "constant", "value": x}),
             },
             Some("expression") => json!({"mode": "expression", "expr": v["expr"]}),

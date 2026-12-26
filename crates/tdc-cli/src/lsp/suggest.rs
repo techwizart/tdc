@@ -2,7 +2,7 @@
 use super::tree::{Def, Item, Local, Shape, chain, component, defs, keys, locals, option, settle};
 use super::words::{COMPONENT, Keywords, RESERVED, WORDS, Word, keywords, word};
 use crate::resolve::{Contents, Fit, Flag, Proof, any_of};
-use crate::schema::{Class, Evidence, Menu, ParKind, Param, Target};
+use crate::schema::{Class, Menu, ParKind, Param, Target};
 use crate::types::FAMILIES;
 use std::ops::Range;
 
@@ -115,9 +115,9 @@ fn param_help(class: &str, name: &str, p: &Param, t: &Target) -> String {
         let gap = if items.iter().any(|i| i.contains(' ')) { "\n- " } else { " " };
         s += &format!("\n\nMenu:{gap}{}", items.join(gap));
     }
-    for (what, f) in [("Default", &p.default), ("Range", &p.range)] {
-        if let Some(f) = f.as_ref().filter(|f| f.value != serde_json::json!([null, null])) {
-            let how = if f.evidence >= Evidence::Observed { "as TouchDesigner tells" } else { "from the help, not measured" };
+    for (what, f) in [("Default", p.default.as_ref()), ("Range", p.ends().map(|e| e.1))] {
+        if let Some(f) = f {
+            let how = if f.evidence.measured() { "as TouchDesigner tells" } else { "from the help, not measured" };
             s += &format!("\n\n{what}: `{}` ({how})", f.value);
         }
     }
@@ -526,10 +526,7 @@ impl<'a> World<'a> {
             v.push(offer(
                 d.value.to_string(),
                 Sort::Value,
-                format!(
-                    "default of {class}, {}",
-                    if d.evidence >= Evidence::Observed { "as TouchDesigner tells" } else { "from the help" }
-                ),
+                format!("default of {class}, {}", if d.evidence.measured() { "as TouchDesigner tells" } else { "from the help" }),
                 1,
             ));
         }

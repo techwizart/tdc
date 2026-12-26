@@ -111,8 +111,8 @@ fn block(t: &Target, class: &str, all: bool) -> Option<String> {
         if let Some(u) = p.group.as_ref().map(|g| format!("{g}unit")).filter(|u| k.params.contains_key(u)) {
             text += &format!("  unit: {u}");
         }
-        if let Some(r) = p.range.as_ref().and_then(|r| r.value.as_array()).filter(|r| r.len() == 2 && r.iter().any(|x| !x.is_null())) {
-            let end = |i: usize| if r[i].is_null() { String::new() } else { r[i].to_string() };
+        if let Some((_, r)) = p.ends() {
+            let end = |i: usize| if r.value[i].is_null() { String::new() } else { r.value[i].to_string() };
             text += &format!("  {}..{}", end(0), end(1));
         }
         if p.read_only {
