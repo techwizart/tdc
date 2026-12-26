@@ -67,6 +67,15 @@ impl Menu {
     }
 }
 
+/// JSON of a file with one line for each class, so that a comparison of two versions shows the classes that changed.
+pub(crate) fn by_class<T: Serialize>(file: &impl Serialize, classes: &BTreeMap<String, T>) -> String {
+    let mut head = json!(file);
+    head.as_object_mut().map(|h| h.remove("classes"));
+    let head = head.to_string();
+    let rows = classes.iter().map(|(n, k)| format!("{}:{}", json!(n), serde_json::to_string(k).expect("a class serializes")));
+    format!("{},\"classes\":{{\n{}\n}}}}\n", head.strip_suffix('}').unwrap_or(&head), rows.collect::<Vec<_>>().join(",\n"))
+}
+
 /// Takes what only explains out of the JSON of a parameter, so that a better text is no other fact.
 fn without_texts(param: &mut Value) {
     if let Some(m) = param.get_mut("menu").and_then(Value::as_object_mut) {
@@ -314,7 +323,7 @@ impl Catalog {
     }
 
     pub fn to_json(&self) -> String {
-        serde_json::to_string(self).expect("catalog serializes") + "\n"
+        by_class(self, &self.classes)
     }
 
     /// Digest of the canonical form without the texts that only explain a menu. Written class by class, because every command that compiles

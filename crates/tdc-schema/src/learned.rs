@@ -137,11 +137,7 @@ impl Answers {
 
     /// One line for each class, so that a version control system shows what changed.
     pub fn to_json(&self) -> String {
-        let mut head = json!(self);
-        head.as_object_mut().map(|h| h.remove("classes"));
-        let head = head.to_string();
-        let rows = self.classes.iter().map(|(n, k)| format!("{}:{}", json!(n), serde_json::to_string(k).expect("serializable")));
-        format!("{},\"classes\":{{\n{}\n}}}}\n", head.strip_suffix('}').unwrap_or(&head), rows.collect::<Vec<_>>().join(",\n"))
+        crate::schema::by_class(self, &self.classes)
     }
 
     /// Whether that TouchDesigner was asked about a class already.

@@ -1,4 +1,4 @@
-"""Writes schemas/adapters/stage-a.json. Every rule states its evidence. `MEASURED` was observed in TouchDesigner."""
+"""Writes schemas/adapters/stage-a.json: gen_adapters.py FILE. Every rule states its evidence. `MEASURED` was observed in TouchDesigner."""
 import json, sys
 SPEC = "Typed_Lisp_TD_Spec_0.2 section 1.1 profile rule"
 HYP = "model hypothesis from the offline help; live conformance pending"
@@ -88,4 +88,7 @@ doc = dict(format="tdl.adapters/2", lowering=lowering, inputs=inputs, foreign=fo
   uniform_bindings={"glslTOP": dict(name_param="vec{n}name", value_params=["vec{n}valuex","vec{n}valuey","vec{n}valuez","vec{n}valuew"], max=32,
     evidence="names and values of the vec sequence from the catalog; adding blocks observed in build 2025.33230")},
   classes=k)
-json.dump(doc, open(sys.argv[1], "w"), indent=1, sort_keys=True); open(sys.argv[1], "a").write("\n")
+if len(sys.argv) != 2:
+    sys.exit("usage: gen_adapters.py schemas/adapters/stage-a.json")
+with open(sys.argv[1], "w", encoding="utf-8", newline="\n") as f:
+    f.write(json.dumps(doc, indent=1, sort_keys=True) + "\n")
