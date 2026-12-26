@@ -6,7 +6,7 @@ import re
 
 from . import canon
 from .rules import FLAG, MOST, ROOT, relative, resolve
-from .settings import Scope, folder, valid_path
+from .settings import Scope, valid_path
 
 PLAN = "tdl.plan/1"
 EXTERNAL = "external:"

@@ -7,10 +7,7 @@ use tdc_schema::canon;
 use tdc_schema::schema::{ParKind, Target};
 use tdc_syntax::diag::{Diagnostic, Res, err};
 
-pub const FORMAT: &str = "tdl.snapshot/1";
-/// Versions of the hashed projection. Changing the projection needs another string. The second one leaves out what operators hold as text, so a
-/// script that goes on writing into a table makes no plan stale; the host compares each content that a plan promises, writes or removes.
-pub const PROJECTIONS: [&str; 2] = ["tdl.projection/1", "tdl.projection/2"];
+pub const FORMAT: &str = "tdl.snapshot/2";
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Object {
@@ -103,9 +100,6 @@ pub struct RootObject {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
     pub format: String,
-    /// What the host hashes. Absent for the first projection. Every host takes the first one from a client that does not know a later one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub projection: Option<String>,
     pub build: String,
     /// Operating system family of the host, when it reports one. The same build differs between platforms.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -142,7 +136,6 @@ impl Snapshot {
     pub fn empty(root: &str, project: &str, session: &str, build: &str) -> Snapshot {
         Snapshot {
             format: FORMAT.into(),
-            projection: None,
             build: build.into(),
             platform: None,
             root: root.into(),
@@ -182,7 +175,10 @@ impl Snapshot {
 
     pub fn validate(&self) -> Res<()> {
         if self.format != FORMAT {
-            return err("E701", format!("unsupported snapshot format {}", self.format));
+            return err(
+                "E701",
+                format!("the snapshot has the format {}, this version reads {FORMAT}; read the network again", self.format),
+            );
         }
         let mut names = std::collections::BTreeSet::new();
         let mut handles = std::collections::BTreeSet::new();
@@ -205,9 +201,9 @@ impl Snapshot {
         self.objects.iter().find(|o| o.name == name)
     }
 
-    /// Hash of the state that a write depends on. Session, samples and layout are excluded.
+    /// Hash of the state that a write depends on. Session, samples and layout are excluded, and so is what operators hold as text: a script that goes on
+    /// writing into a table makes no plan stale, because the host compares each content that a plan promises, writes or removes.
     pub fn revision(&self) -> String {
-        let second = self.projection.as_deref() == Some(PROJECTIONS[1]);
         let mut objects: Vec<&Object> = self.objects.iter().collect();
         objects.sort_by(|a, b| a.name.cmp(&b.name));
         let rows: Vec<Value> = objects
@@ -216,9 +212,7 @@ impl Snapshot {
                 let mut row = json!({"name": o.name, "class": o.class, "handle": o.handle, "owner": o.owner, "logical_id": o.logical_id,
                     "inputs": o.inputs, "params": o.params, "defaults_observed": o.defaults_observed,
                     "consumers": o.consumers, "opaque": o.opaque});
-                if !second {
-                    row["content"] = json!(o.content);
-                } else if let Some(m) = row["opaque"].as_object_mut()
+                if let Some(m) = row["opaque"].as_object_mut()
                     && m.remove(CELLS).is_some()
                     && m.is_empty()
                 {
@@ -227,13 +221,8 @@ impl Snapshot {
                 row
             })
             .collect();
-        let mut projection = json!({"projection": PROJECTIONS[usize::from(second)], "build": self.build, "root": self.root, "project": self.project,
-            "complete": self.complete, "synthetic": self.synthetic_identity, "root_object": self.root_object, "objects": rows});
-        // Hosts that report no platform keep their earlier revisions.
-        if let Some(p) = &self.platform {
-            projection["platform"] = json!(p);
-        }
-        canon::digest(&projection)
+        canon::digest(&json!({"build": self.build, "platform": self.platform, "root": self.root, "project": self.project,
+            "complete": self.complete, "synthetic": self.synthetic_identity, "root_object": self.root_object, "objects": rows}))
     }
 
     /// Name to logical id. Operators without a confirmed logical id belong to the user.
@@ -368,7 +357,7 @@ impl HostDriver {
 
 /// Id of the operator and name of the parameter that a bind of the operator named `at` means, however it is written; `bound` in
 /// `bridge/form.py` is the same. `known` gives the id of an operator by its name. `None` if it names no single parameter of an operator.
-pub fn bound(at: &str, expr: &str, known: &dyn Fn(&str) -> Option<String>) -> Option<(String, String)> {
+pub(crate) fn bound(at: &str, expr: &str, known: &dyn Fn(&str) -> Option<String>) -> Option<(String, String)> {
     let (op, param) = expr.split_once(".par.")?;
     let name = called(at, op)?;
     let outside = || valid_path(name.strip_prefix('/').unwrap_or(&name)).then(|| format!("{EXTERNAL}{name}"));

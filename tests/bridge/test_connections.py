@@ -123,14 +123,6 @@ class Hierarchy(Rig):
             self.assertEqual(e.exception.code, code, v)
             make[i]["params"] = old
 
-    def test_an_older_bridge_is_told_apart(self):
-        self.source(SCENE % " :under (ref arm)")
-        with self.bridge_without("under"):
-            self.fails(4, "2.13", "plan")
-        self.source('(outputs :t (td/tableDAT :id "t" :content [["a"]]))')
-        with self.bridge_without("texts"):
-            self.fails(4, "2.13", "plan")
-        self.assertEqual(self.inside(), [])
 
 
 class Loops(Rig):
@@ -265,22 +257,6 @@ class Content(Rig):
         n = self.writes()
         self.fails(3, "the text of main/t changed after planning", *self.apply_args())
         self.assertEqual((self.op("t").text, self.op("m").par.const0value.val, self.writes()), ("b\n", 2.0, n))
-
-    def test_an_older_client_compares_everything_as_before(self):
-        self.source(self.LOGS % "1.0")
-        self.sync()
-        self.source(self.LOGS % "2.0")
-        self.plan()
-        plan = planned(self)
-        # It does not know the new projection, so it hashes every content.
-        document = snapshot.build(self.runtime.host, scope(plan), self.runtime.settings.limits).snapshot
-        plan["base_revision"] = snapshot.revision({k: v for k, v in document.items() if k != "projection"})
-        send = lambda i: self.runtime.applier.run(  # noqa: E731
-            dict({k: plan[k] for k in ("session", "project", "root", "target", "base_revision")}, protocol="tdl.host/1", request_id=i, plan_hash=canon.digest(plan), plan=plan))
-        self.op("log").appendRow(["one"])
-        self.assertEqual((send("one")["code"], self.op("m").par.const0value.val), ("E710", 1.0))
-        self.op("log").clear()
-        self.assertEqual((send("two")["outcome"], self.op("m").par.const0value.val), ("applied", 2.0))
 
     def test_what_somebody_wrote_in_the_meantime_is_not_deleted(self):
         body = '(let [m (td/constantCHOP :id "m")%s] (outputs :m m))'

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use tdc_backend::snapshot::Snapshot;
 use tdc_ir::graph::{Driver, Graph};
 use tdc_optimizer::{OptLevel, Options};
-use tdc_syntax::diag::{Diagnostic, Res};
+use tdc_syntax::diag::Diagnostic;
 
 mod adopt;
 mod base;
@@ -228,10 +228,4 @@ pub struct Merged {
     pub conflicts: Vec<Conflict>,
     pub deletes: BTreeSet<String>,
     pub notes: Vec<String>,
-}
-
-impl Merged {
-    pub fn require_clean(&self) -> Res<()> {
-        self.conflicts.first().map_or(Ok(()), |c| Err(c.diagnostic()))
-    }
 }

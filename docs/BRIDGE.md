@@ -58,7 +58,11 @@ tdl new my-visuals http://192.168.1.100:9876/mcp
 Its component `/project1/my_visuals` does not have to exist: the first `tdl send` creates it. Another place: change `root` in `tdl.toml` before that. Use the
 printed address also when `tdl` and TouchDesigner run on the same computer, because the bridge listens only there, not on `127.0.0.1`.
 
-**Use the bridge that comes with your `tdl`.** With an older one `tdl` says what is missing. `install.install()` is also the update.
+**Use the bridge that comes with your `tdl`.** Both speak one version of the protocol, and another one is refused with E702. `install.install()` is also the update.
+
+**State of another version.** `tdl` reads only files of its own format. If it refuses `.tdl/sessions/TARGET/base.json`, delete that file. `tdl plan --adopt '*'` then lists every place where the
+network differs from the program, also what people changed by hand. Sending makes these places what the program says, so bring what should stay into the program first, then run
+`tdl send --adopt '*'` with the approvals that it names. No operator is made again. For `custom-operators.json` run `tdl schema learn` again, for `tdl.lock` run `tdl lock`.
 
 ## 3. First run
 
@@ -155,8 +159,7 @@ Edits made by hand in TouchDesigner:
 | TouchDesigner or the project was reopened | `tdl doctor` shows the new session. Look at the network, then `tdl sync adopt --confirm-session SESSION` |
 
 Taking over operators that you built by hand is explicit and needs nothing on the Windows side: `tdl plan --adopt '*'`, see
-[USAGE.md](USAGE.md#people-in-the-same-network). It needs version 2.17 of the bridge. `install.unadopt([...])` in the Textport takes the marks off again. The earlier way
-still works: `install.adopt_preview()` and `install.adopt(['noise1', 'null1'])` in the Textport, then `tdl sync adopt --existing --confirm-session SESSION`.
+[USAGE.md](USAGE.md#people-in-the-same-network). `install.unadopt([...])` in the Textport takes the marks off again.
 
 ## 5. Maintenance on Windows
 
@@ -215,9 +218,10 @@ The log is `%LOCALAPPDATA%\tdl-bridge\bridge.log`, the request record is `journa
 
 ### Protocol
 
-`tdl.host/1` over MCP Streamable HTTP with JSON replies; protocol versions 2025-06-18, 2025-03-26 and 2024-11-05. A component that does not
-exist yet reads as an empty one with the handle `new`. A snapshot names the projection that its revision covers. Since bridge 2.14 that is `tdl.projection/2`, without contents; a plan may as well name
-the revision of `tdl.projection/1`, with all contents, which is what an older `tdl` calculates and what a `tdl` uses with an older bridge. `tdl_classes` with `detail` (capability `detail`, since 2.15) describes built-in operators completely and names what `varies` and which names are `left` for another request; without it the answer is that of earlier versions. Since 2.15 `names` need `approvals`, so an older `tdl` cannot learn operators from this bridge; everything else of it works. A new `tdl` learns plugins from older bridges. A `not_applied` status is a promise: the bridge refuses that request from then on.
+`tdl.host/2` over MCP Streamable HTTP with JSON replies; protocol versions 2025-06-18, 2025-03-26 and 2024-11-05. A component that does not
+exist yet reads as an empty one with the handle `new`. The revision of a snapshot leaves out
+contents; the bridge compares each one that a plan promises, writes or removes. `tdl_classes` with `detail` describes built-in operators completely and names what `varies` and which names
+are `left` for another request. Every name needs its approval in `approvals`. A `not_applied` status is a promise: the bridge refuses that request from then on.
 
 ## Appendix A. Optional shared token
 

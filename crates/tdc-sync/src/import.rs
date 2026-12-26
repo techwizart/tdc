@@ -10,7 +10,6 @@ mod read;
 mod rehearse;
 mod settle;
 
-use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_backend::lower::Level;
@@ -205,17 +204,6 @@ pub fn import_for(s: &Snapshot, module: &str, patch: &str, t: &Target, level: Le
     };
     let overlay = json!({"format": FORMAT, "module": module, "patch": patch, "snapshot": s});
     Ok(Imported { source, overlay, report: i.report })
-}
-
-/// Restores the snapshot that an import started from.
-pub fn reexport(overlay: &Value) -> Res<Snapshot> {
-    if overlay["format"] != FORMAT {
-        return Err(Diagnostic::error("E701", format!("unsupported import overlay format {}", overlay["format"])));
-    }
-    let s = Snapshot::deserialize(&overlay["snapshot"])
-        .map_err(|e| Diagnostic::error("E701", format!("invalid snapshot in the overlay: {e}")))?;
-    s.validate()?;
-    Ok(s)
 }
 
 fn plain_path(n: &str) -> bool {

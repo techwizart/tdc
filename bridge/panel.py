@@ -51,7 +51,7 @@ def control_facts(host, o, name, rows, users):
     out = {}
     for n in dict.fromkeys([*have, *want]):
         p, k = have.get(n), want.get(n)
-        out[n] = {"exists": n in have, "origin": _origin(host, o, known, n, name == ROOT), "wanted": n in want, **_compared(host, o, p, k), "used": first_users(users, n)}
+        out[n] = {"exists": n in have, "origin": _origin(host, o, known, n), "wanted": n in want, **_compared(host, o, p, k), "used": first_users(users, n)}
         if n in driven:
             # The program set it, so no position of a person is lost.
             out[n]["moved"] = False
@@ -92,13 +92,13 @@ def _members(o, name):
     return [p for p in o.customPars if within([name], p.name)]
 
 
-def _origin(host, o, known, n, root):
+def _origin(host, o, known, n):
     """Who made the parameter `n`, by the record of the controls."""
     if n not in known.get("names", []):
         return "program" if _from_master(host, o, n) else "person"
     taken = known.get("adopted")
-    # Earlier versions took parameters of the root over without a note, so there nobody knows who made one.
-    return "adopted" if n in (taken or {}) or taken is None and root else "program"
+    # Without that note nobody knows who made one, so it counts as taken over.
+    return "adopted" if taken is None or n in taken else "program"
 
 
 def _from_master(host, o, n):
@@ -185,7 +185,7 @@ def set_controls(host, o, text, name):
     bad = [n for n, x in fates.items() if x == "refuse"]
     if bad:
         raise HostError(refusal(o.path, bad[0], facts[bad[0]]))
-    adopted = _hand_over(o, known, fates, name == ROOT)
+    adopted = _hand_over(o, known, fates)
     saved = {p.name: (p.mode, p.val, p.expr, p.bindExpr) for p in o.customPars if fates.get(p.name) == "remake" and p.style != "Sequence" and not reading.rests(host, p)}
     for n in [n for n, x in fates.items() if x in ("remove", "remake")]:
         p = _have(o).get(n)
@@ -245,11 +245,10 @@ def _page(k):
     return k.get("page", PAGE)
 
 
-def _hand_over(o, known, fates, root):
+def _hand_over(o, known, fates):
     """Gives parameters back to the person, and notes how those look that the program takes over. Returns the notes of all that it has now."""
     adopted = dict(known.get("adopted") or {})
-    # Earlier versions took parameters of the root over without a note.
-    unnoted = known.get("names", []) if root and "adopted" not in known else []
+    unnoted = [] if "adopted" in known else known.get("names", [])
     for n, p in _have(o).items():
         if fates.get(n) == "release":
             give_back(o, p, adopted.pop(n, None) or look_of(p))

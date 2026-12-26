@@ -116,7 +116,7 @@
   },
   "plan_hash": "<plan_hash>",
   "project": "cd86f61b-83ca-442d-ac85-3c21fdd3410a",
-  "protocol": "tdl.host/1",
+  "protocol": "tdl.host/2",
   "request_id": "<request_id>",
   "root": "/project1/tdl_sandbox",
   "session": "<session>",

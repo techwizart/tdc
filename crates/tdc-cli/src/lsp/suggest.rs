@@ -1,6 +1,5 @@
 //! What fits at one place of a program: the suggestions of the editor.
 use super::help::{class_help, flag_help, made_help, param_help, param_line, plain, word_help};
-pub use super::navigate::Signature;
 use super::tree::{Def, Item, Local, Shape, chain, component, defs, keys, locals, option, settle};
 use super::words::{BETWEEN, COMPONENT, Keywords, RESERVED, WORDS, control_options, keywords, word};
 use crate::resolve::{Contents, Fit, Flag, Proof};

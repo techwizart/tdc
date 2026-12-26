@@ -19,8 +19,9 @@ mod state;
 use approvals::UNCHECKED;
 pub use approvals::{check_policy, control_approvals};
 pub use build::{Request, build};
-pub use model::{apply_model, apply_one, names_after};
-pub use removal::guard_contents;
+pub use model::apply_model;
+pub(crate) use model::{apply_one, names_after};
+pub(crate) use removal::guard_contents;
 pub use replace::carries;
 pub use state::reopen;
 
@@ -361,25 +362,8 @@ impl Plan {
         self.operations.iter().filter_map(one).collect()
     }
 
-    /// A parameter with several operators that this plan writes, replaces or compares.
-    pub fn first_list(&self) -> Option<String> {
-        let list = |v: &Value| v["mode"] == "references";
-        let result = self.result.iter().flat_map(|(id, f)| f.iter().map(move |(k, v)| (id, k, v)));
-        let shown = |id: &str, k: &str| format!("{id}.{}", k.trim_start_matches("par."));
-        result.into_iter().find(|x| list(x.2)).map(|x| shown(x.0, x.1)).or_else(|| {
-            self.operations.iter().find_map(|o| match o {
-                Operation::SetParam { id, field, mode, before_mode, .. }
-                    if mode == "references" || before_mode.as_deref() == Some("references") =>
-                {
-                    Some(shown(id, field))
-                }
-                _ => None,
-            })
-        })
-    }
-
     /// Controls that the program starts to set or drive, by component. Until now their positions belonged to a person.
-    pub fn taken_controls(&self) -> BTreeSet<(String, String)> {
+    pub(crate) fn taken_controls(&self) -> BTreeSet<(String, String)> {
         let one = |o: &Operation| match o {
             Operation::SetParam { id, field, before_mode, .. }
                 if is_custom(field)

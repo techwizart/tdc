@@ -155,6 +155,16 @@ pub fn inputs(kv: &[(&str, f32)]) -> BTreeMap<String, Lit> {
 }
 
 /// Author, base and host of one synchronized project. The host is a model.
+/// The first conflict of a merge as an error.
+pub fn clean(m: &tdl::sync::Merged) -> Res<()> {
+    m.conflicts.first().map_or(Ok(()), |c| Err(c.diagnostic()))
+}
+
+/// The snapshot that an import started from, out of its overlay.
+pub fn restored(overlay: &serde_json::Value) -> Res<tdl::snapshot::Snapshot> {
+    tdl::snapshot::Snapshot::parse(&overlay["snapshot"].to_string())
+}
+
 pub struct World {
     pub live: tdl::snapshot::Snapshot,
     pub base: tdl::sync::Base,
@@ -188,7 +198,7 @@ impl World {
     /// Pull, plan, modeled apply and read-back. All approvals are granted.
     pub fn sync(&mut self, g: &tdl::graph::Graph, d: &tdl::sync::Decisions) -> Res<tdl::plan::Plan> {
         let m = self.merge(g, d);
-        m.require_clean()?;
+        clean(&m)?;
         let none = Default::default();
         let r = tdl::plan::Request { graph: &m.graph, live: &self.live, target: target(), deletes: &m.deletes, approvals: &none };
         let first = tdl::plan::build(&r)?;

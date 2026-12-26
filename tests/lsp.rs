@@ -385,7 +385,7 @@ fn questions_are_shown_as_information() {
 #[test]
 fn learned_operators_are_suggested() {
     let file = |build: &str| {
-        json!({"format": "tdl.custom/1", "build": build, "classes": {"beatfinderCHOP": {"label": "Beat Finder", "family": "CHOP", "custom": true,
+        json!({"format": "tdl.custom/2", "build": build, "classes": {"beatfinderCHOP": {"label": "Beat Finder", "family": "CHOP", "custom": true,
             "min_inputs": 1, "max_inputs": 1, "outputs": 1, "params": {"Method": {"type": "ParMenu", "label": "Method", "page": "Beat", "style": "Menu",
             "menu": ["energy", "flux"], "default": "energy"}}}}})
         .to_string()

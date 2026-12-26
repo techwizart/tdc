@@ -410,27 +410,6 @@ fn an_import_keeps_lists_and_patterns() {
     assert_eq!(have["par.camera"], json!({"mode": "references", "targets": ["external:cam2", "external:cam1"]}));
 }
 
-#[test]
-fn a_base_from_before_lists_shows_no_edit() {
-    let g = ok(scene(&format!("{CAMS} r (td/renderTOP :id \"r\")"))).graph;
-    let mut w = World::new(&g);
-    let i = w.live.objects.iter().position(|o| o.name == "r").unwrap();
-    for (param, text) in [("camera", "a /elsewhere/b"), ("geometry", "bo* ^box7")] {
-        w.live.objects[i].params.insert(param.into(), json!({"mode": "constant", "value": text}));
-    }
-    ok(w.sync(&g, &Decisions::new()));
-    // As an earlier version wrote it.
-    let f = w.base.confirmed.get_mut("main/r").unwrap();
-    f.insert("par.camera".into(), json!({"mode": "reference", "target": "external:a /elsewhere/b"}));
-    f.insert("par.geometry".into(), json!({"mode": "reference", "target": "external:bo* ^box7"}));
-    let without = ok(scene(&format!("{CAMS} r (td/constantCHOP :id \"k\")"))).graph;
-    let m = ok(tdl::sync::merge(&w.base, &without, &w.live, &Decisions::new(), target()));
-    assert!(m.conflicts.is_empty() && m.deletes.contains("main/r"), "{:?}", m.conflicts);
-    // A real edit still is one.
-    w.live.objects[i].params.insert("camera".into(), json!({"mode": "constant", "value": "b a"}));
-    assert_eq!(ok(tdl::sync::merge(&w.base, &without, &w.live, &Decisions::new(), target())).conflicts.len(), 1);
-}
-
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(400))]
     /// What a program lists comes back from the network as the same list, in the same order and with nothing asked again.

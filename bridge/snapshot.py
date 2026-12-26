@@ -1,11 +1,10 @@
-"""tdl.snapshot/1 of a managed root and its revision, computed here and never taken from the client."""
+"""tdl.snapshot/2 of a managed root and its revision, computed here and never taken from the client."""
 from . import canon
 from .rules import ROOT
 
-FORMAT = "tdl.snapshot/1"
-# What the revision covers. The first one has every content as well, so a script that goes on writing into a table makes each plan stale. The second
-# one leaves contents out: `feasible` compares those that a plan promises, writes or removes. A client that does not know the second one hashes the first.
-PROJECTIONS = ("tdl.projection/1", "tdl.projection/2")
+FORMAT = "tdl.snapshot/2"
+# What the revision covers besides `opaque`. Contents are left out, or a script that goes on writing into a table would make each plan stale:
+# `feasible` compares those that a plan promises, writes or removes.
 HASHED = ("name", "class", "handle", "owner", "logical_id", "inputs", "params", "defaults_observed", "consumers")
 
 
@@ -27,10 +26,6 @@ class View:
         if self._revision is None:
             self._revision = revision(self.snapshot)
         return self._revision
-
-    def is_at(self, wanted):
-        """Whether a plan that names this revision was made for the network as it is here. An older client hashes the first projection."""
-        return wanted == self.revision or wanted == revision(dict(self.snapshot, projection=PROJECTIONS[0]))
 
     def claim(self, scope, taken):
         """From here on the view shows operators that a plan takes over as ones of the program. Ask for its revision before."""
@@ -71,7 +66,6 @@ def build(host, scope, limits):
 def _document(host, scope, facts, objects):
     return {
         "format": FORMAT,
-        "projection": PROJECTIONS[1],
         "build": facts["build"],
         "platform": facts["platform"],
         "root": scope.root,
@@ -85,19 +79,17 @@ def _document(host, scope, facts, objects):
 
 
 def revision(s):
-    """Of a document as a client gets it. One without a projection is of the first."""
-    rows, projection = [], s.get("projection", PROJECTIONS[0])
+    """Of a document as a client gets it."""
+    rows = []
     for o in sorted(s["objects"], key=lambda o: o["name"].encode("utf-8")):
         row = {k: o.get(k) for k in HASHED}
         row["opaque"] = o.get("opaque")
-        if projection == PROJECTIONS[0]:
-            row["content"] = o.get("content")
-        elif row["opaque"]:
+        if row["opaque"]:
             row["opaque"] = {k: v for k, v in row["opaque"].items() if k != "cells"} or None
         rows.append(row)
     p = {
-        "projection": projection,
         "build": s["build"],
+        "platform": s.get("platform"),
         "root": s["root"],
         "project": s["project"],
         "complete": s["complete"],
@@ -105,6 +97,4 @@ def revision(s):
         "root_object": s.get("root_object"),
         "objects": rows,
     }
-    if s.get("platform") is not None:
-        p["platform"] = s["platform"]
     return canon.digest(p)

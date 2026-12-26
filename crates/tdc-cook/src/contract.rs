@@ -345,7 +345,7 @@ pub struct Found<T> {
 }
 
 /// `true`, `1` and `1.0` are one value for a switch.
-pub fn same_value(a: &Value, b: &Value) -> bool {
+fn same_value(a: &Value, b: &Value) -> bool {
     let n = |v: &Value| v.as_bool().map(|b| f64::from(u8::from(b))).or_else(|| v.as_f64());
     match (n(a), n(b)) {
         (Some(x), Some(y)) => x == y,

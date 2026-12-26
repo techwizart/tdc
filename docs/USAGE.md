@@ -124,7 +124,7 @@ in TouchDesigner, and sends nothing. The way back is the old line and `tdl lock`
   delete it and generate again to take those of a newer `tdl`.
 - **Texts.** Only `show`, `inspect`, `find`, the editor, the REPL and messages about unknown parameters read `td-KEY.help.json`. No fingerprint covers it. Without the file
   everything else works, and a catalog without own texts borrows those of the default catalog and says so.
-- **Locks.** A `tdl.lock` of an earlier version stays valid and pins catalog and adapters. After the next `tdl lock` it also pins the facts that decide what is accepted.
+- **Locks.** `tdl.lock` pins catalog, adapters and the facts that decide what is accepted. One that lacks a part is refused (E401); `tdl lock` writes a new one.
   If they change later, for example with a newer `tdl`, E401 names them; `tdl lock` accepts them.
 - **Old projects.** Catalog files in the project and lists of custom operators work as before. Custom operators belong to one build: `tdl schema learn` again.
 
@@ -132,7 +132,7 @@ in TouchDesigner, and sends nothing. The way back is the old line and `tdl lock`
 
 The files of an installation do not say everything: most defaults, limits and numbers of inputs are missing, and no menu is known to be complete. `tdl schema audit` shows this by
 feature, and under `learning` what a running TouchDesigner could add. Asking is optional, and `tdl schema learn` is the only command about declarations that
-connects to TouchDesigner. It needs bridge 2.15 and the build and platform of the catalog.
+connects to TouchDesigner. It needs the build and platform of the catalog.
 
 ```sh
 tdl schema learn --missing --list        # for which operators; asks nobody
@@ -282,7 +282,7 @@ nobody knows whether an operator fits, `check` warns with W312 and goes on.
 
 Parameters such as `:camera`, `:geometry` and `:lights` of a Render TOP, `:tops` of a Composite TOP or `:lightmask` take **several operators**, `[(ref a) (ref b)]`, in this order,
 or the result of a `for`. Each is checked, follows a new name and reaches through components. They also take a **pattern** as text, `"geo* ^geo7"`; TouchDesigner
-reads it in the network of the operator, and `tdl` does not know what it finds. `tdl schema show CLASS` names these parameters. Lists need bridge 2.10.
+reads it in the network of the operator, and `tdl` does not know what it finds. `tdl schema show CLASS` names these parameters.
 
 **Operators that nobody described.** Every class of the catalog works, also where `tdl` knows nothing but its parameters: any output with `port`, any number of inputs with gaps,
 what comes out of a component. The optimizer never merges, removes or moves such an operator, the simulator says that it has no value, and `unresolved` lists what is open. A loop needs
@@ -366,7 +366,7 @@ never removed. Taking `:initial :empty` out of the program brings nothing back. 
 `(td/cameraCOMP :id "eye" :under (ref arm))`, also on `(component ...)`. Each has one parent, of its own kind and in the same network; a component inside another one has that one as its parent
 already. For a 3D object elsewhere use `:parentxformsrc "specify" :parentobject (ref other)`. Without `:under` in the program a wire that a person made stays, and one that the program made
 goes when you take it out; the plan says so and asks where the component keeps state. `:under (keep-observed)` leaves the wire to the person instead, whatever it leads to. `tdl import` writes it for a parent that
-the program cannot name, for example in a circle. A component does not go while another one hangs on it by such a wire (E731), and TDXN has no form for it (E460). It needs bridge 2.13.
+the program cannot name, for example in a circle. A component does not go while another one hangs on it by such a wire (E731), and TDXN has no form for it (E460).
 
 **Content.** Text DAT, Table DAT, Clip DAT and the Execute DATs hold what somebody writes. `:content` writes it: a text, the rows of a table, or a file of the project with either:
 
@@ -381,7 +381,7 @@ The rows of a table are equally long, and a file for one has a tab between cells
 text as code, therefore below the policy `declared` there is no `:content`, at `declared` only a listed file, and with `open` everything; a text that an override brings needs a listed file as well.
 Changed by hand it is an edit like that of a parameter. A table with more than 20000 cells is not read back. If somebody fills a table of the program with more, `plan` stops at `ID#content` with the reason
 `unreadable` and no choices, because nobody can say what would be lost: make it smaller, or take `:content` out. Contents that the program does not write may change at any time, for example a table that a script
-fills; that makes no plan stale. Other DATs have no content of their own (E302). It needs bridge 2.13.
+fills; that makes no plan stale. Other DATs have no content of their own (E302).
 
 **Flags.** `:flags {...}` sets the switches of an operator or a component, which are not parameters:
 
@@ -399,7 +399,7 @@ The values are `true` and `false`. They may be calculated while the program is b
 
 **A flag that you do not name belongs to the person** and is never changed or compared. Only bypass and lock that somebody switched on by hand also protect their operator:
 `tdl` does not remove it. A flag that you name behaves like a parameter: moved by hand it is an edit, `tdl sync` can keep it or give it back
-(`tdl sync release main/box flags.bypass`), and one that you take out of the program keeps its present value, because nobody knows a default for it. Flags need bridge 2.9.
+(`tdl sync release main/box flags.bypass`), and one that you take out of the program keeps its present value, because nobody knows a default for it.
 
 **Locks.** Where the program itself says `:lock true`, a change opens the operator and locks it again; the plan shows this as a step. Data that a person froze by hand is never
 replaced: the change is written behind the lock, and the plan notes that it shows only after unlocking.
@@ -484,10 +484,10 @@ shows the picture: `"off"`, `"horizontal"`, `"vertical"`, `"best"`, `"outside"` 
 What people draw lives in a feedback loop: a Feedback TOP with an empty image as its input, which gives the size, and `:top` pointing to the end of the loop. The drawing survives
 other changes of the program. Take the size of the operators in the loop from the empty image (`:size` of a Composite TOP), not from the
 loop, which would keep an old one. `send` asks for `state:ID` before a change that may clear it, also if only the size of the empty image changes. It is not saved in the project file.
-`(f/with-feedback name start [previous] step)` from `tdl.forms` writes such a loop. (Without `start`, as in earlier versions, the loop had no size and TouchDesigner showed an error.)
+`(f/with-feedback name start [previous] step)` from `tdl.forms` writes such a loop.
 
 To use the mouse, open the viewer of the component (right click, View...), or switch on **Viewer Active** at its node, the arrow at the lower right.
-`:flags {:active-viewer true}` switches it on when the component is made; after that it belongs to you, and `tdl` neither compares nor changes it. It needs bridge 2.11.
+`:flags {:active-viewer true}` switches it on when the component is made; after that it belongs to you, and `tdl` neither compares nor changes it.
 In a `td-expr`, `(menu-index tool)` is the place of the chosen item of a `choice`, from 0, for example for the input of a Switch TOP.
 
 [examples/paint](../examples/paint) is a complete panel: an Edit button in the viewer, a brush with preview, painting, erasing, softening, clearing, and a scene behind it that turns
@@ -582,7 +582,7 @@ The controls of a component are its interface. A function with the result type `
 **Whose value is it?** One that the program names belongs to the program, like every other parameter: if a person moves it, that is an edit, which stays and which `tdl sync` shows. The others
 belong to the person. When the program starts to set a control that somebody has moved, `send` asks for `reset:ID#Name`. When it stops, the control goes back to its start value and is free again.
 
-Setting controls from the program, sequences, Python parameters, labels and clones with controls need version 2.16 of the bridge. [examples/mixer](../examples/mixer) shows all of this in one small project.
+[examples/mixer](../examples/mixer) shows all of this in one small project.
 
 **On the project component.** Written directly as the content of the patch, `component` means the component of the whole project, the `root` of
 `tdl.toml`. It adds no box and moves no operator:
@@ -739,7 +739,7 @@ and does not read it: conditions, `math`, `absTime`, table cells, texts.
 **Exports.** `:tx (export (channel lfo "tx"))` lets TouchDesigner write a channel into the parameter. `tdl` puts a Select CHOP beside the target that takes this one channel, calls it `ball:tx` and has the
 export flag on, with the method "Channel Name is Path:Parameter"; name and channel follow later changes. It fits numbers, toggles and menus and is no code, so every policy takes it. Without a channel name,
 `(export signal)`, the source should have one channel. For many parameters at once write the exporting operator yourself, `:exportmethod "autoname" :flags {:export true}`, and `(keep-observed)` at the targets;
-an import shows every export of the program in this form. It needs version 2.18 of the bridge. `tdl send` fails if TouchDesigner does not show the export afterwards.
+an import shows every export of the program in this form. `tdl send` fails if TouchDesigner does not show the export afterwards.
 
 **Numbers.** A number that stands at a parameter keeps all digits that the parameter can hold: `:const0value 16777217.0`. Calculations of the language have single precision; W212 says where a number loses digits, and
 `(f64 16777217.0)` keeps them.
@@ -749,19 +749,6 @@ message names the request: the same command with `--request-id` asks again and n
 
 **Compiled and sendable.** `tdl check` says `"ok": true` for a program without errors and `"can_be_sent"` for one that has a form in TouchDesigner; `not_sendable` gives the reasons, for example a calculation for
 which no operator is known. What only the running TouchDesigner knows, such as the items of a menu, shows when you send.
-
-**`extern` is gone.** Older programs declared shaders with `(extern ...)`; now E103. Replace the declaration by a macro of the same name, as above, and leave the calls as they are:
-
-| In `extern` | Now |
-|---|---|
-| `:operator :glslTOP` | `(td/glslTOP ...)` |
-| `:kind :glsl-pixel` | `:mode "vertexpixel" :pixeldat (ref ...)`; `:glsl-compute`: `:mode "compute" :computedat`; `:glsl-material`: `:pdat`; `:python-callback`: `:callbacks` |
-| `:asset "f.frag"` | `(td/textDAT :id (str "/" name "/code") :content (asset "f.frag"))`. With exactly this `:id` the DAT keeps its identity, and so does a change that somebody made in it |
-| `:uniforms {:uA F32}`, `:uA x` at the call | `:uA x` in the pattern and `{:name "uA" :valuex x}` in `:vec`, in the order in which the call gave them; `[r g b]` is `:valuex r :valuey g :valuez b` |
-| `:inputs`, `:outputs`, `:alpha`, `:color-space`, `:resolution`, `:reason` | nothing; they only described the shader |
-
-A pattern matches the arguments in its order, so a macro needs one rule for each order that the calls use. Then `tdl lock` and `tdl plan`: the plan is empty if the graph is the same. `DeleteNode` and `CreateNode` of a DAT
-mean that its `:id` differs; a manual change in it would be lost, so correct the `:id` before you approve.
 
 **Data of the project.** `(asset-data "data/scenes.json")` stands for what the file holds, as if you had written it there: objects are records, arrays are lists. Any other file is one text. It may stand wherever a value may:
 
@@ -774,7 +761,7 @@ mean that its `:id` differs; a manual change in it would be lost, so correct the
 The file is a source like the program: it belongs to `inputs` and `tdl.lock`, stays inside the project and is read once for each build. Below `open` it has to be listed in `[[policy.assets]]`. The items of a list have one type, so write
 `1.0` and not `1` beside `2.5`; there is no value for `null`. `:pars` takes any record that is known at build time.
 
-**Comments, colors, annotations.** `:flags {:comment "main level" :color "#33aa66"}` sets what the network editor shows; bridge 2.19. Without them comment and color belong to the person, and one that a person wrote is a conflict and never
+**Comments, colors, annotations.** `:flags {:comment "main level" :color "#33aa66"}` sets what the network editor shows. Without them comment and color belong to the person, and one that a person wrote is a conflict and never
 replaced in silence. An Annotate COMP takes its texts as parameters: `(td/annotateCOMP :id "n" :Titletext "Sound" :Bodytext "from the desk")`.
 
 **Keyframes.** The keys of an Animation COMP are tables in it. A program brings them itself, in a component without the contents of TouchDesigner:

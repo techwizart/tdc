@@ -146,7 +146,7 @@ class Files(Rig):
         host, plan = self.runtime.host, c["plan"]
         for drop in ("approvals", "approvals_required"):
             plan[drop] = []
-        a = {"protocol": "tdl.host/1", "request_id": "r1", "plan_hash": canon.digest(plan), "plan": plan}
+        a = {"protocol": "tdl.host/2", "request_id": "r1", "plan_hash": canon.digest(plan), "plan": plan}
         a.update({k: plan[k] for k in ("session", "project", "root", "target", "base_revision")})
         r = self.runtime.applier.run(a)
         self.assertEqual((r["outcome"], r["code"], token in r["message"], td.loaded, self.op()), ("refused", "E731", True, [], None))
@@ -510,7 +510,7 @@ class Files(Rig):
 
         def run(n, **more):
             p = dict(plan, **more)
-            a = {"protocol": "tdl.host/1", "request_id": n, "plan_hash": canon.digest(p), "plan": p}
+            a = {"protocol": "tdl.host/2", "request_id": n, "plan_hash": canon.digest(p), "plan": p}
             a.update({k: p[k] for k in ("session", "project", "root", "target", "base_revision")})
             return self.runtime.applier.run(a)
 
@@ -526,11 +526,6 @@ class Files(Rig):
             self.write_file("tdl.toml", text + '\n[policy]\nlevel = "%s"\n' % level)
             self.fails(1, "tdl schema learn", "check")
 
-    def test_an_older_bridge_says_so(self):
-        _, token = self.learn(pulse())
-        with self.bridge_without("tox"):
-            self.fails(4, "needs version 2.12", "send", "--approve", token)
-            self.fails(4, "needs version 2.12", "schema", "learn", FILE, "--approve", token)
 
 
 class Part(Rig):

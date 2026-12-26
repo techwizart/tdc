@@ -239,7 +239,7 @@ fn f36_no_request_asks_for_a_destructive_import() {
     assert_eq!(ok(recover(&mut r.client(), r.store(), target()))[0].phase, "confirmed");
     r.host.borrow_mut().restart(false);
     let live = r.live();
-    let moved = ok(r.store().base.clone().unwrap().rebind(&live));
+    let moved = ok(r.store().base.clone().unwrap().rebind(&live, &Default::default()));
     ok(r.store().save_base(moved));
     let c = r.change(&stage(5.0));
     ok(r.apply(&c));
@@ -256,7 +256,6 @@ fn f36_no_request_asks_for_a_destructive_import() {
         *tool = Some("tdl_sim_status".into());
     }
     let mut bridge = ok(r.connect_as(p));
-    bridge.info.capabilities.tox = true;
     let before = r.calls.borrow().len();
     let _ = bridge.observe(PROJECT, ROOT, &["scale1".into()], 1, true, true);
     let _ = bridge.describe(&["nullCHOP".into()], false);
@@ -357,7 +356,7 @@ fn f38_ambiguous_timeout_stays_unknown() {
     assert_eq!(r.base_gain(), json!(2.0));
     assert_eq!(code(r.try_change(&stage(3.0))), "E712");
     let live = r.live();
-    let moved = ok(r.store().base.clone().unwrap().rebind(&live));
+    let moved = ok(r.store().base.clone().unwrap().rebind(&live, &Default::default()));
     ok(r.store().save_base(moved));
     assert!(r.change(&stage(3.0)).plan.operations.is_empty());
     assert_eq!(r.writes(), 4);

@@ -194,7 +194,7 @@ class Trouble(Rig):
         # The way out: the request is closed without a base, then the marked operators are taken over explicitly.
         self.assertEqual(self.ok("recover")["requests"], [])
         self.fails(3, "E731", "plan")
-        self.ok("sync", "adopt", "--existing", "--confirm-session", self.runtime.host.session)
+        self.ok("send", "--adopt", "*", *[x for t in self.ok("plan", "--adopt", "*")["approvals_missing"] for x in ("--approve", t)])
         self.settled()
 
 

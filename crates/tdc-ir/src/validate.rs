@@ -6,7 +6,6 @@ mod settings;
 pub use settings::settings;
 
 use crate::contracts::uses;
-pub use crate::flow::find_cycle;
 use crate::flow::{Flow, Need, Place, Uses, entangled, reached, readers};
 use crate::graph::is_component;
 use crate::ir::*;

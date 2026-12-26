@@ -297,10 +297,6 @@ impl Expander<'_> {
             "defn" | "defpatch" => out.push(self.function(f, &h.text, depth)?),
             "def" => out.push(self.children(f, 2, &env, depth)?),
             "deftype" => out.push(f.clone()),
-            "extern" => {
-                let fix = "write the operator itself, in a function if it is used often: `(td/CLASS ... :DATPARAMETER (ref (td/CLASS :content (asset \"file\"))))`; docs/USAGE.md, Shaders and scripts";
-                return Err(f.locate(Diagnostic::error("E103", "`extern` is no part of the language any more").fix(fix, None)));
-            }
             other => return Err(f.error("E103", format!("`{other}` is not a top-level form"))),
         }
         Ok(())

@@ -310,7 +310,31 @@ class Components(Scenes):
         self.ok("send")
         self.settled()
 
-    def test_a_record_of_an_earlier_bridge_proves_nothing(self):
+    def test_a_component_goes_only_with_what_touchdesigner_put_there(self):
+        """The whole component this time, not only its first contents."""
+        self.source('(let [ball (td/geometryCOMP :id "ball") k (td/constantCHOP :id "k")] (outputs :v k :b ball))')
+        self.sync()
+        self.source('(let [k (td/constantCHOP :id "k")] (outputs :v k))')
+        ball, message = self.op("ball"), "contains operators that the program did not make"
+        torus = ball.op("torus1")
+        self.ok("plan")
+        torus.cloneImmune = True
+        self.fails(3, message, "plan")
+        torus.cloneImmune = False
+        note = ball.create("annotateCOMP", "note")
+        note.utility = True
+        self.fails(3, message, "plan")
+        note.destroy()
+        self.ok("plan")
+        # One of a person in its place, with the same name and type.
+        torus.destroy()
+        ball.create("torusSOP", "torus1")
+        self.fails(3, message, "plan")
+        ball.op("torus1").destroy()
+        self.approve_all()
+        self.assertIsNone(self.op("ball"))
+
+    def test_a_record_without_identities_proves_nothing(self):
         self.scene()
         self.sync()
         self.op("stage/ball").storage["tdl_bridge"].pop("who", None)

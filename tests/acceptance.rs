@@ -63,7 +63,7 @@ fn check(id: &str, e: &Value) -> Evidence {
         }
         "F02" => {
             let s = "; Комментарий\r\n(module m)\r\n(def x 1.50) ; хвост\r\n";
-            assert_eq!(ok(tdl::syntax::Cst::from_bytes("a.tdl", s.as_bytes())).print().as_bytes(), s.as_bytes());
+            assert_eq!(ok(tdl::syntax::Cst::parse("a.tdl", s)).print().as_bytes(), s.as_bytes());
             assert_eq!(text, "byte identical");
             Offline
         }
@@ -249,7 +249,7 @@ fn check(id: &str, e: &Value) -> Evidence {
             let mut w = World::new(&g);
             w.edit("main/a/mul", "gain", 3.0);
             let m = w.merge(&g, &Default::default());
-            assert_eq!(m.require_clean().unwrap_err().code, e["expected"].as_str().unwrap());
+            assert_eq!(clean(&m).unwrap_err().code, e["expected"].as_str().unwrap());
             assert_eq!(m.conflicts[0].shares, ["main/b/mul"]);
             Offline
         }
@@ -258,7 +258,7 @@ fn check(id: &str, e: &Value) -> Evidence {
             let after: Value = serde_json::from_str(&read("tests/fixtures/stage_after.json")).unwrap();
             let live = ok(tdl::tdxn::read(&doc, "main", target()));
             let g = stage(3.0);
-            assert_eq!(ok(tdl::tdxn::document(&ok(tdl::tdxn::snapshot_of(&g)), "tdl-spec/0.2")), after);
+            assert_eq!(ok(tdl::tdxn::export(&ok(tdl::tdxn::snapshot_of(&g)), "tdl-spec/0.2", target())), after);
             let none = Default::default();
             let plan = |s: &tdl::snapshot::Snapshot| {
                 ok(tdl::plan::build(&tdl::plan::Request { graph: &g, live: s, target: target(), deletes: &none, approvals: &none }))

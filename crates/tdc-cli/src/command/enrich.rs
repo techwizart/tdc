@@ -134,7 +134,6 @@ pub(super) fn enrich(x: &Ctx, a: &LearnArgs) -> Res<Value> {
     let asked = s.ask.len();
     if asked > 0 {
         let mut client = x.p.connect()?;
-        client.require_detail()?;
         client.compatible(t)?;
         if client.info.platform.is_none() {
             return err("E401", "the host does not say on which platform it runs, so its answers belong to no catalog");

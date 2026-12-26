@@ -8,7 +8,7 @@ import sys
 import threading
 import time
 
-from . import PROTOCOL, VERSION, apply, introspect, journal, protocol, server, settings, snapshot
+from . import PROTOCOL, VERSION, apply, introspect, journal, protocol, rules, server, settings, snapshot
 from .dispatcher import Dispatcher
 
 # Survives a reload of the modules, so that a second start finds and stops the first.
@@ -120,8 +120,7 @@ class Runtime:
             "build": facts["build"],
             "platform": facts["platform"],
             "modeled": facts["modeled"],
-            "capabilities": {"conditional_write": True, "object_identity": True, "status": True, "components": True, "component_wires": True, "blocks": True, "ownership": True,
-                             "flags": True, "lists": True, "personal": True, "tox": True, "under": True, "texts": True, "detail": True, "driven": True, "adopt": True, "exports": True, "looks": True},  # fmt: skip
+            "capabilities": {"conditional_write": True, "object_identity": True, "status": True},
             "bridge": {
                 "version": VERSION, "authentication": "token" if self.settings.token_env else "none", "listen": self.listener.authority,
                 "dispatcher": self.dispatcher.health(), "limits": self.settings.limits,
@@ -201,9 +200,9 @@ class Runtime:
             raise protocol.ToolError("name 1 to 16 classes")
 
         # `tdl` says yes for what its rules call harmless, and otherwise only if a person did.
-        missing = [t for t in map(introspect.make_token, names) if t not in a.get("approvals", [])]
+        missing = [t for t in map(rules.make_token, names) if t not in a.get("approvals", [])]
         if missing:
-            raise protocol.ToolError("making an operator to describe it needs an approval, here %s; an older tdl sends none, so bring it up to date" % ", ".join(missing))
+            raise protocol.ToolError("making an operator to describe it needs an approval, here %s" % ", ".join(missing))
         detail = bool(a.get("detail"))
         look = self.host.detail if detail else self.host.describe
 
@@ -246,7 +245,7 @@ class Runtime:
         """Loads a file that was given before into the throw-away component and describes what came. Its code may run, so it needs a yes."""
         if a["session"] != self.host.session:
             raise protocol.ToolError("the session has ended")
-        if a["approval"] != introspect.load_token(a["path"], a["sha256"]):
+        if a["approval"] != rules.load_token(a["path"], a["sha256"]):
             raise protocol.ToolError("loading %s is not approved" % a["path"])
 
         def work():

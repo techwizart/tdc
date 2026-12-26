@@ -439,7 +439,7 @@ fn run(acts: &[Act], like: &Graph, tally: &mut Tally) -> Result<(), String> {
                 for o in &mut w.live.objects {
                     o.handle = o.handle.as_ref().map(|h| h.clone() + "'");
                 }
-                w.base = w.base.rebind(&w.live).map_err(|e| e.to_string())?;
+                w.base = w.base.rebind(&w.live, &Default::default()).map_err(|e| e.to_string())?;
             }
             Act::DryRun | Act::Sync(_) => {
                 tally.syncs += 1;

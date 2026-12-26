@@ -443,25 +443,6 @@ class Learning(Rig):
 
     # ---- old and new
 
-    def test_an_older_bridge_is_named(self):
-        with self.bridge_without("detail"):
-            self.fails(4, "it needs version 2.15", "schema", "learn", "mathCHOP")
-        self.assertEqual(self.made, [])
-        # An older program asks without `detail` and gets what it knows.
-        v = self.runtime.host.describe("mathCHOP")
-        self.assertEqual(sorted(v), ["custom", "family", "label", "max_inputs", "min_inputs", "outputs", "params"])
-        self.assertEqual(sorted(v["params"]["gain"]), ["default", "label", "page", "range", "style", "type"])
-
-    def test_plugins_are_learned_from_an_older_bridge_too(self):
-        service = self.runtime.listener._server.service
-        props = sys.modules[type(service).__module__].TOOLS["tdl_classes"][1]
-        real, seen = service.calls["tdl_classes"], []
-        for k in ("approvals", "detail"):
-            self.addCleanup(props.__setitem__, k, props.pop(k))
-        service.calls["tdl_classes"] = lambda a: seen.append(a) or real(dict(a, approvals=["create:" + n for n in a.get("names", [])]))
-        self.assertEqual([c["class"] for c in self.learn("beatfinderCHOP")["learned"]], ["beatfinderCHOP"])
-        self.assertNotIn("approvals", seen[-1])
-
     def test_only_learning_asks_touchdesigner(self):
         listener = self.runtime.listener
         self.learn("mathCHOP", "--write")

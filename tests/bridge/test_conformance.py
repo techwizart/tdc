@@ -75,9 +75,6 @@ class Conformance(Rig):
         self.op("source1").destroy()
         self.op().create("constantCHOP", "source1").par.const0value.val = 0.25
 
-    def do_adopt_source1(self):
-        quiet(install.adopt, ["source1"])
-
     def do_reopen(self):
         td.reopen()
 

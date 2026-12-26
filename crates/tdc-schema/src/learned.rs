@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use tdc_syntax::diag::{Diagnostic, Res};
 
-pub const LEARNED_FORMAT: &str = "tdl.learned/1";
+const LEARNED_FORMAT: &str = "tdl.learned/1";
 /// Ending of the file, in place of `.json`.
 pub const LEARNED_ENDING: &str = ".learned.json";
 /// Begins every conflict with a declaration.

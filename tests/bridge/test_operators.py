@@ -257,18 +257,6 @@ void main() { c = vec4(uTint * uSpeed * uSteps, uTime); }
         self.approve_all()
         self.assertIsNone(self.op("b"))
 
-    def test_an_earlier_bridge_is_named_for_lists_only(self):
-        with self.bridge_without("lists"):
-            self.staged()
-            self.fails(4, "version 2.10", "plan")
-            body = '(let [a (td/cameraCOMP :id "a") b (td/cameraCOMP :id "b") r (td/renderTOP :id "r" :camera [(ref a)] :geometry "geo*" %s)] (outputs :v r))'
-            self.source(body % "")
-            self.sync()
-            # A list that a person made is as unknown to that bridge as one of the program.
-            self.op("r").par.camera.val = "a b"
-            self.source(body % ":resolutionw 640")
-            self.fails(4, "main/r.camera names several operators", "plan")
-            self.assertEqual(self.op("r").par.camera.val, "a b")
 
 
 if __name__ == "__main__":

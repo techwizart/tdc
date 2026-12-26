@@ -206,7 +206,7 @@ fn a_changed_catalog_is_caught_by_the_lock() {
 }
 
 #[test]
-fn corrections_reach_every_command_and_keep_old_locks() {
+fn corrections_reach_every_command() {
     let d = demo();
     let old = tempfile::tempdir().unwrap();
     for f in ["default.json", "td-2025.33550-windows.json", "adapters/stage-a.json"] {
@@ -215,10 +215,6 @@ fn corrections_reach_every_command_and_keep_old_locks() {
     let schemas = old.path().to_str().unwrap();
     let text = "(module main)\n(defpatch main []\n  (let [where (td/noiseCHOP :id \"where\")\n        dots (td/geometryCOMP :id \"dots\" :instanceop (ref where))]\n    (outputs :dots dots)))\n";
     put(d.path(), "src/main.tdl", text);
-    // A lock from a time without corrections stays valid, and the program that was refused then is accepted now.
-    assert_eq!(tdl(d.path(), &["--schemas", schemas, "lock"]).code, 0);
-    let lock = std::fs::read_to_string(d.path().join("tdl.lock")).unwrap();
-    put(d.path(), "tdl.lock", lock.split("[facts").next().unwrap());
     assert_eq!(tdl(d.path(), &["--schemas", schemas, "check"]).json()["diagnostics"][0]["code"], "E210");
     let r = tdl(d.path(), &["check"]);
     assert_eq!(r.code, 0, "{}{}", r.out, r.err);
@@ -280,12 +276,12 @@ fn the_lock_pins_every_fact_that_decides_what_is_accepted() {
         reset(file);
         assert_eq!(run(&["check"]).code, 0);
     }
-    // Without what earlier versions did not know a lock pins what they pinned.
+    // A lock that does not pin all of it is refused, and `tdl lock` writes a whole one.
     let lock = std::fs::read_to_string(d.path().join("tdl.lock")).unwrap();
     put(d.path(), "tdl.lock", lock.split("[facts").next().unwrap());
-    edit("ports.json", &|v| v["build"] = json!("2025.33550"));
-    assert_eq!(run(&["check"]).code, 0);
-    assert!(run(&["schema", "audit"]).json()["lock"].as_str().unwrap().contains("pins only catalog and adapters"));
+    let said = run(&["check"]).json()["diagnostics"][0].clone();
+    assert!(said["code"] == "E401" && said["fixes"][0]["message"].as_str().unwrap().contains("run `tdl lock`"), "{said}");
+    assert_eq!((run(&["lock"]).code, run(&["check"]).code), (0, 0));
 }
 
 #[test]

@@ -12,7 +12,6 @@ except ImportError as e:
     # An installer that was loaded before an upgrade copies the new files, but only those that it knows.
     raise ImportError("modules of the bridge are missing (%s); restart TouchDesigner, then run install.install() again" % e) from e
 from .rules import INSIDE, KEY, ROOT, HostError
-from .rules import carries, fate, gift, load_token, make_token  # noqa: F401 - used from here by the runtime and the tests
 
 # Handle of a managed component that does not exist yet.
 NEW = "new"
@@ -240,18 +239,9 @@ class Host:
         r = self.record(o) or {}
         if r.get("id") != logical or r.get("session") != self.session or r.get("op") != o.id:
             # What the program had set on it before, in an earlier session, stays noted. A copy starts without such notes.
-            kept = {k: v for k, v in r.items() if k in ("assigned", "controls", "blocks", "kids")} if r.get("id") == logical else {}
+            kept = {k: v for k, v in r.items() if k in ("assigned", "controls", "blocks", "made", "who")} if r.get("id") == logical else {}
             self.mark(o, scope, dict(kept, id=logical, adopted=True))
         return self.bind(scope, logical, o)
-
-    def adopt(self, scope, name, logical):
-        """The same from the local console, for one operator without contents."""
-        o = self.child(scope, name)
-        if self.record(o) is not None or any(t.startswith("tdl:") for t in o.tags):
-            raise HostError("%s already carries an owner" % name)
-        # Its present values become explicit, so that they read back even where they equal a default.
-        self.mark(o, scope, {"id": logical, "adopted": True})
-        return self.handle(o)
 
     # ---- the rest of the interface: functions of these modules with the host as first argument
 

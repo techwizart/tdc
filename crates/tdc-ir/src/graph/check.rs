@@ -256,7 +256,7 @@ impl Graph {
     }
 
     /// Rejects instantaneous cycles through wires and parameter drivers of concrete operators.
-    pub fn check_time(&self, t: &Target) -> Res<()> {
+    fn check_time(&self, t: &Target) -> Res<()> {
         let Some(path) = self.circle(t, &|_| true) else { return Ok(()) };
         Err(Diagnostic::error("E410", format!("operators form an instantaneous cycle: {}", way(&path))))
     }

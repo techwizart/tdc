@@ -4,7 +4,7 @@ use proptest::prelude::*;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tdl::graph::{CONTROLS, Driver, Graph, border};
-use tdl::import::{Imported, import, reexport};
+use tdl::import::{Imported, import};
 use tdl::lower::Level;
 use tdl::optimizer::{OptLevel, Options};
 use tdl::plan::{Operation, Request, build};
@@ -46,7 +46,7 @@ fn round(text: &str) -> (Imported, Snapshot) {
 #[track_caller]
 fn again(live: &Snapshot) -> Imported {
     let i = ok(import(live, "imported", "main", target()));
-    assert_eq!(&ok(reexport(&i.overlay)), live);
+    assert_eq!(&ok(restored(&i.overlay)), live);
     for level in [OptLevel::O0, OptLevel::O1] {
         let g = at(&i.source, level);
         let d = difference(&g, live);
@@ -202,7 +202,6 @@ fn a_clone_without_the_controls_of_its_master_does_not_get_them_by_an_import() {
   (let [a (component [gain (slider 1.0 0.0 2.0)] (td/constantCHOP :id "c" :const0value gain)) b (td/baseCOMP :id "b" :clone (ref a))] (outputs :a a :b b)))"#;
     let (i, mut live) = round(text);
     assert!(i.source.contains(":clone (ref a)"), "{}", i.source);
-    // As a network looks that an earlier version sent.
     live.objects.iter_mut().find(|o| o.name == "b").unwrap().params.remove(CONTROLS);
     let i = again(&live);
     assert!(i.source.contains(":clone (keep-observed)"), "{}", i.source);
@@ -529,19 +528,19 @@ fn every_operator_in_a_component_knows_its_source() {
 fn a_document_holds_components_and_gives_them_back() {
     let g = at(&program(BOX), OptLevel::O0);
     let s = ok(tdxn::snapshot_of(&g));
-    let d = ok(tdxn::export(&s, "test", Some(target())));
+    let d = ok(tdxn::export(&s, "test", target()));
     ok(tdxn::check(&d, target()));
     let top: Vec<&str> = d["operators"].as_array().unwrap().iter().map(|o| o["name"].as_str().unwrap()).collect();
     assert_eq!(top, ["box", "a", "b", "out"]);
     let back = ok(tdxn::read(&ok(tdxn::parse(&tdxn::yaml(&d))), "main", target()));
     assert_eq!(difference(&g, &back), []);
-    assert_eq!(ok(tdxn::export(&back, "test", Some(target()))), d);
+    assert_eq!(ok(tdxn::export(&back, "test", target())), d);
     let i = again(&back);
     assert!(i.source.contains("(component :id \"box\"") && i.source.contains("(component :id \"inner\""), "{}", i.source);
     // References go from where they stand.
     let scene = r#"(let [cam (td/cameraCOMP :id "cam") box (component (let [geo (component :class geometryCOMP (td/sphereSOP :id "s")) r (td/renderTOP :id "r" :geometry (ref geo) :camera (ref cam))] {:r r}))] (outputs :r (get box :r)))"#;
     let g = at(&program(scene), OptLevel::O0);
-    let d = ok(tdxn::export(&ok(tdxn::snapshot_of(&g)), "test", Some(target())));
+    let d = ok(tdxn::export(&ok(tdxn::snapshot_of(&g)), "test", target()));
     let r =
         d.pointer("/operators").unwrap().as_array().unwrap().iter().find(|o| o["name"] == "box").unwrap()["children"].as_array().unwrap();
     let r = &r.iter().find(|o| o["name"] == "r").unwrap()["parameters"];
@@ -553,8 +552,7 @@ fn a_document_holds_components_and_gives_them_back() {
 
 #[test]
 fn a_document_says_what_it_cannot_hold() {
-    let refused =
-        |body: &str| *tdxn::export(&ok(tdxn::snapshot_of(&at(&program(body), OptLevel::O0))), "test", Some(target())).unwrap_err();
+    let refused = |body: &str| *tdxn::export(&ok(tdxn::snapshot_of(&at(&program(body), OptLevel::O0))), "test", target()).unwrap_err();
     let one = |options: &str| format!("(let [box (component {options} {{:k (td/constantCHOP :id \"k\")}})] (outputs :k (get box :k)))");
     for (options, text) in
         [("[a (toggle true)]", "controls"), (":flags {:viewer true}", ":flags"), (":class geometryCOMP :initial :empty", ":initial")]
@@ -562,12 +560,10 @@ fn a_document_says_what_it_cannot_hold() {
         let d = refused(&one(options));
         assert!(d.code == "E460" && d.message.contains(text), "{options}: {d:?}");
     }
-    // The older call knows no catalog and cannot tell a path from a text.
     let s = ok(tdxn::snapshot_of(&at(&program(&one("")), OptLevel::O0)));
-    assert_eq!(code(tdxn::document(&s, "test")), "E460");
     let mut lost = s;
     lost.objects.retain(|o| o.name != "box");
-    assert_eq!(code(tdxn::export(&lost, "test", Some(target()))), "E460");
+    assert_eq!(code(tdxn::export(&lost, "test", target())), "E460");
 }
 
 // ---------------------------------------------------------------- random programs
@@ -659,7 +655,7 @@ proptest! {
         let w = World::new(&g);
         let i = again(&w.live);
         whole(&i, &w.live);
-        if let Ok(d) = tdxn::export(&w.live, "t", Some(target())) {
+        if let Ok(d) = tdxn::export(&w.live, "t", target()) {
             ok(tdxn::check(&d, target()));
             let back = ok(tdxn::read(&d, "main", target()));
             prop_assert_eq!(difference(&g, &back), vec![]);

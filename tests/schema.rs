@@ -184,7 +184,7 @@ fn fingerprints_survive_reload_and_key_order() {
     };
     let bare = facts(c);
     assert_eq!(c.fingerprint(), tdl::canon::digest(&bare));
-    // Without these texts it is the digest of everything, as before there were any: catalogs of earlier versions keep their fingerprint.
+    // Without these texts it is the digest of everything.
     assert_eq!(ok(parse(&bare)).fingerprint(), c.fingerprint());
     assert_eq!(ok(parse(&v2())).fingerprint(), tdl::canon::digest(&facts(&ok(parse(&v2())))));
     let again = ok(Catalog::parse(c.to_json().as_bytes()));
@@ -494,8 +494,6 @@ fn a_better_text_is_no_other_fact() {
     let mut v = v1();
     let menu = &mut v["classes"]["renderTOP"]["params"]["antialias"]["menu"];
     menu["labels"]["aa1"] = json!("none");
-    // Written by an earlier version. The descriptions stand in a file of their own now.
-    menu["about"] = json!({"aa1": "One sample"});
     let c = ok(parse(&v));
     assert_eq!(c.fingerprint(), target().catalog.fingerprint());
     assert_eq!(diff(&target().catalog, &c)["changes"], json!([]));

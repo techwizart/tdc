@@ -42,7 +42,7 @@ pub(super) fn flow_with_others(g: &Graph, live: &Snapshot, t: &Target) -> Result
     let mut m = Mixed { live, t, ids: live.ids(), objects, graph: g.clone(), doubtful, unknown, by_hand };
     m.values_of_people();
     m.operators_of_people();
-    if m.graph.nodes.len() == g.nodes.len() && m.by_hand.is_empty() && m.doubtful.is_empty() {
+    if m.graph.nodes.len() == g.nodes.len() && m.by_hand.is_empty() && m.doubtful.is_empty() && m.unknown.is_empty() {
         return Ok(vec![]);
     }
     let ours = |id: &str| !id.starts_with(EXTERNAL);

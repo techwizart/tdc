@@ -42,7 +42,7 @@ impl OptLevel {
 }
 
 /// Version of the rules. Raise it whenever a rule changes the graph of some program.
-pub const RULES: u32 = 2;
+const RULES: u32 = 2;
 
 /// Name of the level and its rules, for graphs, plans and lock files. `None` for the reference build.
 pub fn ruleset(level: OptLevel) -> Option<String> {

@@ -4,7 +4,7 @@ import posixpath
 import re
 
 from . import reading
-from .rules import SYSTEM
+from .rules import SYSTEM, place
 
 QUOTED = re.compile(r"""['"]([^'"]{1,300})['"]""")
 # DATs whose text may be code.
@@ -95,19 +95,18 @@ def controls_read(texts, code):
 
 def mentions(o, root, names, last, constants, texts, code):
     """Which of these operators the parameters and the code of `o` name. `last` are the names by their last part."""
-    base = o.parent().path if o.parent() is not None else "/"
     hits = set()
     for t in constants:
-        hits |= resolve(t, base, root, names)
+        hits |= _named(t, o.path, root, names)
     for text in texts:
         for t in QUOTED.findall(text):
-            hits |= resolve(t, base, root, names)
+            hits |= _named(t, o.path, root, names)
             if "parent" in text:
                 hits |= last.get(posixpath.basename(t), set())
     quoted = QUOTED.findall(code)
     if root.path in code or root.name in quoted:
         return hits | set(names)
-    return hits.union(*(resolve(t, base, root, names) for t in quoted))
+    return hits.union(*(_named(t, o.path, root, names) for t in quoted))
 
 
 def _operators_in(p):
@@ -120,9 +119,10 @@ def _operators_in(p):
     return [x.path if hasattr(x, "path") else str(x) for x in named if not str(x).startswith("^")]
 
 
-def resolve(text, base, root, names):
-    path = posixpath.normpath(text if text.startswith("/") else base + "/" + text)
-    if not path.startswith(root.path + "/"):
+def _named(text, at, root, names):
+    """The operators of `names` that a word in the operator with the path `at` means, or may mean if it is a pattern."""
+    path = posixpath.normpath(text) if text.startswith("/") else place(at, text)
+    if path is None or not path.startswith(root.path + "/"):
         return set()
     rest = path[len(root.path) + 1:]
     first = rest.split("/")[0]
@@ -138,13 +138,12 @@ def referring(host, o):
     """Operator parameters anywhere in the project that name this operator, with their text."""
     found, constant = [], host.modes().CONSTANT
     for x in everywhere(host, [o.path]):
-        up = x.parent().path
         for p in x.pars("*"):
             if not p.isOP or p.mode != constant or p.isDefault:
                 continue
             v = p.val
             if hasattr(v, "path"):
                 v = v.path
-            if isinstance(v, str) and any(posixpath.normpath(posixpath.join(up, w)) == o.path for w in v.split()):
+            if isinstance(v, str) and any(place(x.path, w) == o.path for w in v.split()):
                 found.append((p, v))
     return found

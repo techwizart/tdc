@@ -16,14 +16,13 @@ def create(host, scope, kind, name, logical, position, empty=False, file=None):
     o = _make(host, scope, kind, name, file)
     o.nodeX, o.nodeY = position
     if empty:
-        clear(o, list(o.children))
+        clear(o, reading.everything(o))
     if file:
         more = {"tox": toxfile.origin(o, file, kind, toxfile.start_values(host, o), [p.name for p in o.customPars])}
     else:
-        more = {"kids": shapes.inside(o)} if o.isCOMP else {}
-    if o.isCOMP and logical.endswith(INSIDE) and o.children:
-        more["made"] = {c.name: reading.state(host, c) for c in o.children}
-        more["who"] = {c.name: [host.handle(c), reading.tree_digest(host, c)] for c in o.children}
+        # What TouchDesigner puts into a new component, so that work of a person is told apart from it.
+        inside = reading.everything(o)
+        more = {"made": {c.name: reading.state(host, c) for c in inside}, "who": {c.name: [host.handle(c), reading.tree_digest(host, c)] for c in inside}} if inside else {}
     host.mark(o, scope, dict(more, id=logical))
     if empty:
         host.assign(o, INITIAL, True)
@@ -63,9 +62,9 @@ def empty_out(host, o):
     bad = sorted(n for n, how in found.items() if how != "untouched")
     if bad:
         raise HostError("%s may be the work of a person and is not removed" % bad[0])
-    clear(o, [c for c in o.children if c.name in found])
+    clear(o, [c for c in reading.everything(o) if c.name in found])
     r = host.record(o)
-    r.update(made={}, who={}, kids=shapes.inside(o))
+    r.update(made={}, who={})
     o.store(KEY, r)
     host.assign(o, INITIAL, True)
 

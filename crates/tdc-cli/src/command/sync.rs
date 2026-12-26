@@ -30,11 +30,8 @@ pub(super) enum SyncCmd {
         #[arg(long)]
         confirm_session: String,
         /// Accept that this operator was replaced within the session. Repeat for each one
-        #[arg(long, conflicts_with = "existing")]
-        replaced: Vec<String>,
-        /// First base for operators that were marked on the host. The program must already describe them exactly
         #[arg(long)]
-        existing: bool,
+        replaced: Vec<String>,
     },
 }
 
@@ -51,9 +48,6 @@ pub(super) fn sync(c: &Common, cmd: SyncCmd) -> Res<Output> {
     let file = if let SyncCmd::Pull(a) = &cmd { a.file.clone() } else { None };
     let x = Ctx::new(c, file.as_deref())?;
     let mut s = x.p.store()?;
-    if let SyncCmd::Adopt { confirm_session, existing: true, .. } = &cmd {
-        return adopt_existing(&x, &mut s, confirm_session);
-    }
     let base: Base = s.base.clone().ok_or_else(|| Diagnostic::error("E801", "there is no confirmed base; apply a plan first"))?;
     match cmd {
         SyncCmd::Pull(a) => pull(&x, &mut s, &base, &a),
@@ -61,7 +55,7 @@ pub(super) fn sync(c: &Common, cmd: SyncCmd) -> Res<Output> {
         SyncCmd::Pin { id, field } => pin(&x, &mut s, base, &id, &field),
         SyncCmd::Release { id, field } => release(&x, &mut s, base, &id, &field),
         SyncCmd::WriteBack { id, field } => write_back(&x, &mut s, base, &id, &field),
-        SyncCmd::Adopt { confirm_session, replaced, .. } => adopt(&x, &mut s, &base, &confirm_session, replaced),
+        SyncCmd::Adopt { confirm_session, replaced } => adopt(&x, &mut s, &base, &confirm_session, replaced),
     }
 }
 
@@ -198,42 +192,8 @@ fn adopt(x: &Ctx, s: &mut Store, base: &Base, session: &str, replaced: Vec<Strin
         return err("E712", format!("the host session is {}, not {session}", live.session));
     }
     tdl::plan::compatible_host(&live.build, live.platform.as_deref(), &x.p.target)?;
-    s.save_base(base.rebind_accepting(&live, &replaced.into_iter().collect())?)?;
+    s.save_base(base.rebind(&live, &replaced.into_iter().collect())?)?;
     Ok(Output::Json(json!({"ok": true, "session": live.session, "note": "values changed in the meantime still show up as manual edits"})))
-}
-
-/// First base for a network that a person marked on the host. Nothing is written there, so the program has to
-/// describe every marked operator exactly as it is.
-fn adopt_existing(x: &Ctx, s: &mut Store, session: &str) -> Res<Output> {
-    if s.base.is_some() {
-        return err("E801", "there is a confirmed base already; `tdl sync adopt` without --existing carries it over");
-    }
-    settled(s)?;
-    let n = x.native_for_network(None, &x.decisions(&[])?)?;
-    let live = x.live(None)?;
-    if live.session != session {
-        return err("E712", format!("the host session is {}, not {session}", live.session));
-    }
-    if live.synthetic_identity || !live.complete {
-        return err("E702", "adoption needs a complete snapshot with real identities");
-    }
-    let initial = x.p.overrides(None)?;
-    let author = tdl::sync::steady(&n.graph, None, &live);
-    let mut graph = initial.apply_in(&author, &live, &x.p.target);
-    graph.nodes.iter_mut().for_each(|n| n.params.retain(|k, _| !x.p.target.is_personal(k)));
-    let extra: Vec<&String> =
-        live.objects.iter().filter_map(|o| o.logical_id.as_ref()).filter(|i| live.by_id(i).is_some() && graph.node(i).is_none()).collect();
-    if !extra.is_empty() {
-        return err("E731", format!("marked on the host, but not part of the program: {extra:?}"));
-    }
-    let none = BTreeSet::new();
-    let p = tdl::plan::build(&Request { graph: &graph, live: &live, target: &x.p.target, deletes: &none, approvals: &none })?;
-    if !p.operations.is_empty() {
-        let note = "the program does not describe the network yet; edit it until this list is empty, nothing was adopted";
-        return Ok(Output::Failed(json!({"ok": false, "differences": p.operations, "note": note}), 3));
-    }
-    save(x, s, Base::confirm(&author, &initial, &live, &x.p.target))?;
-    Ok(Output::Json(json!({"ok": true, "session": live.session, "adopted": graph.nodes.iter().map(|n| &n.id).collect::<Vec<_>>()})))
 }
 
 /// Module sources with one file replaced.

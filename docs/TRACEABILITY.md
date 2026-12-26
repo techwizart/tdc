@@ -29,7 +29,7 @@ those of `crates/tdc-schema/tests/` with `cargo test -p tdc-schema --test file n
 | Plugins follow the same rule; the bridge makes nothing without `create:CLASS`, and nothing before build and platform agree | `command/learn/plugins.rs` `learn`, `runtime.py` `_classes` | T `test_learn.py` `test_a_class_that_the_catalog_lacks_is_not_made_on_another_build`, `test_without_names_only_plugins_of_the_project_are_made`, `test_the_bridge_makes_nothing_without_a_yes`, `test_plugins_are_learned_from_an_older_bridge_too` | live run |
 | No other command about declarations or programs asks TouchDesigner | `command/enrich.rs` | T `test_learn.py` `test_only_learning_asks_touchdesigner` | |
 | Only `generate` starts an interpreter, with the scripts of `tdl` alone | `tdc-cli/src/extract.rs` | T `foreign::no_code_path_can_execute_foreign_code`, `foreign::only_generate_starts_an_interpreter` | |
-| The lock file pins every fact that decides what is accepted; older ones stay valid | `tdc-cli/src/project/lock.rs`, `resolve.rs` `facts` | T `cli::the_lock_pins_every_fact_that_decides_what_is_accepted`, `cli::corrections_reach_every_command_and_keep_old_locks` | |
+| The lock file pins every fact that decides what is accepted; one that lacks a part is refused | `tdc-cli/src/project/lock.rs`, `resolve.rs` `facts` | T `cli::the_lock_pins_every_fact_that_decides_what_is_accepted`, `cli::corrections_reach_every_command` | |
 | Second catalog as data; diff of classes, menus, fields, units, defaults | `schema::diff` | T `schema::synthetic_v2_loads_as_data_and_the_diff_names_each_change` (synthetic) | |
 | Target mismatch blocks | `crates/tdc-sync/src/plan/build.rs`, `crates/tdc-cli/src/project/lock.rs` | T `schema::a_graph_for_another_target_cannot_be_planned`, `cli::a_changed_catalog_is_caught_by_the_lock` | |
 | Stable fingerprints, malformed input | `crates/tdc-schema/src/schema.rs`, `crates/tdc-schema/src/schema/adapters.rs`, `crates/tdc-schema/src/canon.rs` | T `schema::fingerprints_survive_reload_and_key_order`, `schema::a_better_text_is_no_other_fact`, `schema::malformed_catalogs_and_adapters_are_rejected` | |
@@ -198,7 +198,7 @@ The Python tests are in `tests/bridge` and run with `scripts/bridge-test.sh`. Al
 | Optimizer and merge start from the same state: confirmed, lost, rebuilt in part, or a document | `command/plan.rs` `plan_in`, `Start`; `sync.rs` `optimizer_options`; `client/store.rs` `resumed` | **T** `cli::a_lost_network_is_planned_like_a_new_one`, `cli::a_document_is_compared_with_the_program_alone`, `cli::a_lost_network_that_was_rebuilt_in_part_goes_on`, `cli::an_edit_between_a_stop_and_the_next_plan_stays`, `cli::receipts_of_an_earlier_session_prove_nothing`, `cli::a_lost_network_is_not_recorded_as_deleted_by_hand` | |
 | A build removes a report of an earlier build, and nothing else | `command/compile.rs` `remove_report`, `report.rs` `is_report` | **T** `cli::a_build_removes_only_its_own_report`, `cli::a_report_that_nobody_can_read_stops_the_build_before_it_writes` | |
 | Artifacts name files of the project from the project on and with `/`, on every system | `project.rs` `inside`, `command/compile.rs` | **T** `a_file_has_the_same_name_from_every_system` in `crates/tdc-cli`; `cli::what_stops_a_network_is_named_the_same_in_every_directory` | no build ran on Windows |
-| Settings of the host are no edits | `sync.rs`, `sync/base.rs` | **T** `sharing::settings_of_the_host_are_no_manual_edits`; found live | networks from earlier versions |
+| Settings of the host are no edits | `sync.rs`, `sync/base.rs` | **T** `sharing::settings_of_the_host_are_no_manual_edits`; found live | none |
 | Same network behavior through edits and migrations | all | **O** `sharing::edits_and_migrations_keep_the_meaning_of_the_network`, `sharing::extended_histories` | modeled operators only |
 
 ## Offline cook model (stage C0 to C3)
@@ -252,7 +252,7 @@ The Python tests are in `tests/bridge` and run with `scripts/bridge-test.sh`. Al
 | A reference may take several families, or less than declared; the declaration is kept | `schemas/contracts.json`, `resolve.rs` | **T** `resolve::instances_take_data_from_every_family_that_has_it`, `resolve::a_reference_may_be_narrower_than_its_declaration`, `corrections::only_a_correction_changes_what_a_reference_takes` | the corrections come from the help, not from a running TouchDesigner |
 | Every correction names real parameters and classes | `schemas/contracts.json` | **T** `corrections::every_correction_names_real_things`; a property test in the same file compares 4000 pairs of parameter and operator | none |
 | Report of all discrepancies | `resolve/findings.rs` `conflicts` | **T** `corrections::the_report_accounts_for_every_discrepancy` | menus whose items the help mixes up |
-| Corrections belong to builds and leave locks valid | `resolve.rs`, `resolve/contracts.rs`, `project/declarations.rs` `with_facts` | **T** `corrections::corrections_belong_to_builds_and_leave_the_fingerprint_alone`, `cli::corrections_reach_every_command_and_keep_old_locks` | none |
+| Corrections belong to builds | `resolve.rs`, `resolve/contracts.rs`, `project/declarations.rs` `with_facts` | **T** `corrections::corrections_belong_to_builds_and_leave_the_fingerprint_alone`, `cli::corrections_reach_every_command` | none |
 | The same contracts in import and editor | `import/settle.rs`, `lsp/suggest.rs` | **T** `resolve::an_imported_network_keeps_its_instance_sources`, `lsp::references_and_reserved_names_are_suggested` | none |
 | Parameters with reserved names | `native.rs` `reserved` | **T** `resolve::reserved_names_say_how_to_reach_the_parameter` | none |
 
@@ -334,7 +334,7 @@ The format of a `.tox` is not public, so the tests use a stand-in that only `tes
 | Several components from one file | `writing.py` `create` | `test_tox.py` | a live run |
 | Another version keeps values, wires, names; losses are asked for; a failure leaves the old one | `upgrade.py` `replace`, `upgrade_needs`, `plan/replace.rs` `replace` | **T** `tox::loading_and_replacing_ask_first`, `bridge::the_table_of_new_versions_agrees_with_the_python_host`; `test_tox.py` | a live run; expressions elsewhere that name the component |
 | Import and TDXN | `import/read.rs`, `tdxn.rs` | **T** `tox::an_import_and_a_document_treat_it_as_one_operator` | TDXN has no form for it (E460) |
-| Lists of earlier versions still load | `custom.rs` | **T** `tox::lists_from_other_versions_and_builds` | none |
+| A list in another format is refused with the repair | `custom.rs` | **T** `tox::lists_from_other_versions_and_builds` | none |
 
 ## Round trip (stage E7)
 
@@ -437,5 +437,9 @@ The host is the model of `tests/common`, the simulated host or the stand-in of `
 | Particles, bones, panels and components that read each other need nothing opaque | as above, `contracts.json` | live: no loop is reported, with bones driven by `export` | none |
 | Both sides read a path alike, also in TDXN and after a new name | `names.rs` `walk`, `rules.py` `_walk`, `tdxn/read.rs` | **T** `bridge::the_table_of_paths_agrees_with_the_python_host`, `tdxn::dots_in_a_component_name_the_component_around`; `test_host.py` `test_the_table_of_paths` | none |
 | The bridge takes every list of controls that compiles | `controls.rs` `problem`, `rules.py` `controls` | **T** `bridge::the_table_of_controls_agrees_with_the_python_host`, `interfaces::what_the_bridge_would_not_take_is_said_at_the_control`; `test_host.py` `test_the_table_of_controls` | none |
-| What a person has in a clone does not go with it | `reading.py` `_copies` | `test_interfaces.py` `test_what_a_person_has_in_a_clone_keeps_it` | a live run |
+| What a person has in a clone does not go with it | `reading.py` `_copies` | `test_interfaces.py` `test_what_a_person_has_in_a_clone_keeps_it`, `test_equal_shape_does_not_make_the_work_of_a_person_a_copy` | a live run |
+| Equal names and types never make the work of a person removable, at any depth and also as a utility node | `reading.py` `_all_known`, `_copies` | `test_ownership.py` `test_a_component_goes_only_with_what_touchdesigner_put_there` | a live run; after a restart an equal operator in the place of one counts as the first one |
+| A use is found by the path rule of TouchDesigner, also with dots alone | `uses.py` `_named`, `rules.py` `place` | `test_host.py` `test_a_use_is_found_by_the_same_paths` | paths that a script puts together |
+| An unknown read is said also when it is the only finding | `sync/others.rs` | **T** `mixed::an_unknown_read_is_said_also_when_it_is_the_only_finding` | none |
+| Another protocol or another format of the confirmed state is refused with the way out | `client.rs` `greet`, `sync/base.rs` `parse` | `test_cli.py` Versions, `test_existing_operators_are_taken_over_explicitly` | none |
 | Facts that the bridge repeats are those of the contracts | `rules.py` | `test_host.py` `test_constants_are_those_of_the_contracts` | none |

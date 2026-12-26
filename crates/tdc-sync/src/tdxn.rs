@@ -76,17 +76,11 @@ fn shorthand(o: &Object, k: &str, v: &Value) -> Res<Value> {
     }
 }
 
-/// The TDXN document as JSON. Opaque data that came from TDXN is written back unchanged. For networks without components: only a catalog
-/// tells which texts in a component are paths, see `export`.
-pub fn document(s: &Snapshot, generator: &str) -> Res<Value> {
-    export(s, generator, None)
-}
-
-/// Like `document`. With a catalog, components are written with their networks.
-pub fn export(s: &Snapshot, generator: &str, t: Option<&Target>) -> Res<Value> {
-    let inside = |o: &&Object| o.name.contains('/') && (t.is_none() || s.object(folder_of(&o.name)).is_none());
+/// The TDXN document as JSON, components with their networks. Opaque data that came from TDXN is written back unchanged.
+pub fn export(s: &Snapshot, generator: &str, t: &Target) -> Res<Value> {
+    let inside = |o: &&Object| o.name.contains('/') && s.object(folder_of(&o.name)).is_none();
     if let Some(o) = s.objects.iter().find(inside) {
-        return Err(Diagnostic::error("E460", format!("{} is inside a component, which this TDXN export does not cover", o.name)));
+        return Err(Diagnostic::error("E460", format!("{} is inside a component that the snapshot does not hold", o.name)));
     }
     let find = |is: fn(&Object) -> bool| s.objects.iter().find(|o| is(o));
     let refused = [
@@ -113,12 +107,12 @@ pub fn export(s: &Snapshot, generator: &str, t: Option<&Target>) -> Res<Value> {
 }
 
 /// Operators of one network.
-fn network(s: &Snapshot, home: &str, t: Option<&Target>) -> Res<Vec<Value>> {
+fn network(s: &Snapshot, home: &str, t: &Target) -> Res<Vec<Value>> {
     s.objects.iter().filter(|o| folder_of(&o.name) == home).map(|o| operator(s, o, home, t)).collect()
 }
 
 /// One operator of the network `home`, with its own network. In a component a name goes from where it stands.
-fn operator(s: &Snapshot, o: &Object, home: &str, t: Option<&Target>) -> Res<Value> {
+fn operator(s: &Snapshot, o: &Object, home: &str, t: &Target) -> Res<Value> {
     let from = |x: &str| if home.is_empty() { x.to_string() } else { relative(&o.name, x) };
     let mut m = o.opaque["tdxn"].as_object().cloned().unwrap_or_default();
     m.insert("name".into(), json!(o.name.rsplit('/').next()));
@@ -131,7 +125,7 @@ fn operator(s: &Snapshot, o: &Object, home: &str, t: Option<&Target>) -> Res<Val
     }
     let mut params = Map::new();
     for (k, v) in o.params.iter().filter(|p| p.0 != UNDER) {
-        let path = t.filter(|_| !home.is_empty() && v["mode"] == "constant").map(|t| t.kind(&o.class, k));
+        let path = (!home.is_empty() && v["mode"] == "constant").then(|| t.kind(&o.class, k));
         let v = match (path, v["value"].as_str()) {
             (Some(ParKind::Ref(_)), Some(x)) => {
                 HostDriver::Constant { value: json!(outward(&s.root, &format!("{}/{}", s.root, o.name), x)) }.json()
@@ -152,7 +146,7 @@ fn operator(s: &Snapshot, o: &Object, home: &str, t: Option<&Target>) -> Res<Val
         m.insert("inputs".into(), o.wires().map(wire).collect());
     }
     if let Some(c) = &o.content {
-        let table = t.and_then(|t| t.text(&o.class)).is_some_and(|k| k.table);
+        let table = t.text(&o.class).is_some_and(|k| k.table);
         let rows = || c.split('\n').map(|r| r.split('\t').collect::<Vec<_>>()).collect::<Vec<_>>();
         m.insert(
             "dat_content".into(),

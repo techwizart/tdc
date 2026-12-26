@@ -176,6 +176,12 @@ def _walk(at, word):
     return "/".join(parts)
 
 
+def place(at, word):
+    """The path to which a word leads from the operator with the path `at`, or None if it leads out of the project."""
+    path = word[1:] if word.startswith("/") else _walk(at.strip("/"), word)
+    return None if path is None else "/" + path.rstrip("/")
+
+
 def resolve(at, text):
     """The operator that `op('text')` in the operator named `at` means, as a name from the root. Inverse of `relative`."""
     name = _walk(at, text)
@@ -203,9 +209,8 @@ def inward(root, at, text):
         return text
     out = []
     for w in words:
-        path = _walk(at.strip("/"), w) if not w.startswith("/") else w[1:]
-        inside = path is not None and ("/" + path).startswith(root + "/")
-        out.append(("/" + path)[len(root) + 1:] if inside else w)
+        path = place(at, w)
+        out.append(path[len(root) + 1:] if path is not None and path.startswith(root + "/") else w)
     return " ".join(out)
 
 

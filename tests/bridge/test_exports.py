@@ -61,8 +61,6 @@ class Exports(Rig):
             self.fails(5, "reads back as", "send")
         finally:
             fake_td.OP._export = real
-        with self.bridge_without("exports"):
-            self.fails(4, "needs version 2.18", "send")
 
     def test_an_operator_that_exports_by_name(self):
         """Many channels at once, as the help describes it: the program names them, and says at the targets that something else moves them."""

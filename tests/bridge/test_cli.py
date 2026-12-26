@@ -88,7 +88,7 @@ class Everyday(Rig):
         with open(self.change, encoding="utf-8") as f:
             c = json.load(f)
         a = {k: c["plan"][k] for k in ("session", "project", "root", "target", "base_revision")}
-        a.update(protocol="tdl.host/1", request_id="one", plan_hash=c["plan_hash"], plan=c["plan"])
+        a.update(protocol="tdl.host/2", request_id="one", plan_hash=c["plan_hash"], plan=c["plan"])
         self.assertEqual(self.runtime.applier.run(a), call)
         a["plan_hash"] = "0" * 64
         self.assertEqual(self.runtime.applier.run(a)["code"], "E711")
@@ -346,6 +346,18 @@ class Open(Rig):
         self.assertEqual((self.op(), self.writes()), (None, 0))
 
 
+class Versions(Rig):
+    def test_a_bridge_of_another_protocol_is_refused_with_the_way_out(self):
+        calls = self.runtime.listener._server.service.calls
+        real = calls["tdl_hello"]
+        self.addCleanup(calls.__setitem__, "tdl_hello", real)
+        calls["tdl_hello"] = lambda a: real(dict(a, protocol="tdl.host/1"))
+        self.fails(4, "install.install()", "plan")
+        calls["tdl_hello"] = lambda a: dict(real(a), protocol="tdl.host/1")
+        self.fails(4, "install.install()", "plan")
+        self.assertIsNone(self.op())
+
+
 class Adoption(Rig):
     def test_existing_operators_are_taken_over_explicitly(self):
         a, b = self.sandbox().create("constantCHOP", "source1"), self.op().create("mathCHOP", "scale1")
@@ -353,19 +365,26 @@ class Adoption(Rig):
         a.par.const0value.val, b.par.gain.val = 0.25, 2.0
         b.inputConnectors[0].connect(a.outputConnectors[0])
         self.fails(3, "E731", "plan")
-        p = quiet(install.adopt_preview)
-        self.assertEqual([(o["name"], o["id"], o["adoptable"]) for o in p["operators"]], [(n, "main/" + n, True) for n in ("mine", "scale1", "source1")])
-        self.assertEqual(a.storage, {})
-        quiet(install.adopt, ["source1", "scale1"])
-        s = self.runtime.host.session
         self.source('  (let [src (td/constantCHOP :id "source1" :const0value 0.25) scaled (td/mathCHOP :id "scale1" :inputs [src] :gain 9.0)] (outputs :v scaled))')
-        self.fails(3, "differences", "sync", "adopt", "--existing", "--confirm-session", s)
         self.edit_file("src/main.tdl", ":gain 9.0", ":gain 2.0")
-        self.ok("sync", "adopt", "--existing", "--confirm-session", s)
+        self.assertEqual(a.storage, {})
+        self.ok("send", "--adopt", "source1", "--adopt", "scale1", "--approve", "adopt:main/source1", "--approve", "adopt:main/scale1")
         self.settled()
         self.edit_file("src/main.tdl", ":gain 2.0", ":gain 5.0")
         self.sync()
         self.assertEqual(b.par.gain.val, 5.0)
+        # State that another version confirmed is refused, and the network taken over again as it stands.
+        path = os.path.join(self.dir, ".tdl/sessions/stage/base.json")
+        with open(path, encoding="utf-8") as f:
+            old = f.read()
+        self.assertIn('"tdl.base/2"', old)
+        self.write_file(".tdl/sessions/stage/base.json", old.replace("tdl.base/2", "tdl.base/1"))
+        self.fails(2, "tdl send --adopt '*'", "plan")
+        os.remove(path)
+        b.par.gain.val = 6.0
+        self.edit_file("src/main.tdl", ":gain 5.0", ":gain 6.0")
+        self.ok("send", "--adopt", "*", *[x for t in self.ok("plan", "--adopt", "*")["approvals_missing"] for x in ("--approve", t)])
+        self.settled()
         quiet(install.unadopt, ["source1", "scale1"])
         self.assertEqual((a.storage, a.tags, a.valid), ({}, set(), True))
 

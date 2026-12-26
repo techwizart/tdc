@@ -122,7 +122,7 @@ pub(crate) fn reached(out: &[Vec<usize>], a: usize) -> Vec<bool> {
 }
 
 /// Shortest instantaneous cycle through one of `starts`, for the diagnostic.
-pub fn find_cycle(n: usize, deps: &[Dep], starts: impl Iterator<Item = usize>) -> Option<Vec<usize>> {
+fn find_cycle(n: usize, deps: &[Dep], starts: impl Iterator<Item = usize>) -> Option<Vec<usize>> {
     let out = readers(n, deps);
     // The first of several that are equally short.
     starts.filter_map(|start| cycle_from(&out, start)).min_by_key(Vec::len)

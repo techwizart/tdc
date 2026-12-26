@@ -171,7 +171,7 @@ fn print(s: &Syn, out: &mut String) {
 }
 
 /// Reader nesting limit: the tree is processed recursively.
-pub const MAX_DEPTH: usize = 200;
+const MAX_DEPTH: usize = 200;
 
 fn lex(file: &str, text: &str) -> Res<Vec<Token>> {
     let b = text.as_bytes();
@@ -360,16 +360,6 @@ impl Cst {
             forms.push(r.form(0)?);
         }
         Ok(Cst { file: file.into(), text: text.into(), forms, tokens })
-    }
-
-    pub fn from_bytes(file: &str, bytes: &[u8]) -> Res<Cst> {
-        match std::str::from_utf8(bytes) {
-            Ok(t) => Self::parse(file, t),
-            Err(e) => {
-                let at = e.valid_up_to();
-                err::<Cst>("E101", "source is not valid UTF-8").map_err(|d| d.at(&Span::new(file, at, at + 1)))
-            }
-        }
     }
 
     pub fn print(&self) -> String {

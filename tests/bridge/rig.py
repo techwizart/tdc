@@ -232,22 +232,5 @@ class Rig(unittest.TestCase):
         self.addCleanup(service.calls.__setitem__, "tdl_apply", real)
         return calls, lambda: service.calls.__setitem__("tdl_apply", real)
 
-    @contextlib.contextmanager
-    def bridge_without(self, capability):
-        """The bridge says hello as an earlier version did, which had no such capability."""
-        calls = self.runtime.listener._server.service.calls
-        real = calls["tdl_hello"]
-
-        def earlier(a):
-            v = real(a)
-            v["capabilities"].pop(capability)
-            return v
-
-        calls["tdl_hello"] = earlier
-        try:
-            yield
-        finally:
-            calls["tdl_hello"] = real
-
 
 __all__ = ["ADDRESS", "PROJECT", "ROOT", "TDL", "Rig", "SANDBOX", "approving", "fake_td", "free_port", "install", "manage", "quiet", "td"]

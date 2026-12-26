@@ -26,8 +26,6 @@ pub fn merge(base: &Base, author: &Graph, live: &Snapshot, decisions: &Decisions
     for n in open.nodes.iter_mut().filter(|n| owned.contains_key(n.id.as_str())) {
         n.params.retain(|k, _| !t.is_personal(k));
     }
-    let modern = base.modern(t);
-    let base = modern.as_ref().unwrap_or(base);
     let names = Names::new(base, &open, &owned);
     let sides = Sides { base, author: &open, live, t, ids: live.ids(), owned, old: base.author.all_fields(), names };
     let mut m = Merge::new(&sides, decisions);
@@ -66,8 +64,7 @@ struct Present<'a> {
 impl Present<'_> {
     fn in_base(&self, k: &str) -> Option<Value> {
         let defaults = self.confirmed.get("defaults_observed") == Some(&json!(true));
-        // A base from before the switches says nothing about them, so what stands there now counts as unchanged.
-        let was_set = || switch(&self.known.flags, &self.known.looks, k).or_else(|| switch(&self.object.flags, &self.object.looks, k));
+        let was_set = || switch(&self.known.flags, &self.known.looks, k);
         self.confirmed.get(k).cloned().or_else(was_set).or_else(|| (k.starts_with("par.") && defaults).then(default_value))
     }
 
@@ -425,7 +422,7 @@ fn differ(confirmed: &Fields, have: &Fields) -> bool {
     // A host does not report trailing empty slots, so an absent slot equals an empty one.
     // Canonical text makes 2 and 2.0 equal, as everywhere else.
     let at = |f: &Fields, k: &str| f.get(k).filter(|v| !(k.starts_with("in.") && v.is_null())).map(canonical);
-    // An older bridge told the content of few operators, so nobody knows what stood there.
+    // The host does not tell the content of a table that is too large, so nobody knows what stood there.
     let told = |k: &str| k != "defaults_observed" && (k != "content" || confirmed.contains_key(k));
     confirmed.keys().chain(have.keys()).any(|k| told(k) && at(confirmed, k) != at(have, k))
 }

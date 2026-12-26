@@ -191,7 +191,7 @@ fn native_constructors_cannot_smuggle_code() {
     for s in ["=me.time.frame", "~op('x').par.y", "a = b"] {
         let g = ok(at(&main_patch("", &format!("(td/textTOP :id \"s\" :text {s:?})")), NATIVE));
         assert_eq!(driver(&g, "main/s", "text"), &Driver::Constant { value: json!(s) });
-        let doc = tdl::tdxn::snapshot_of(&g).and_then(|s| tdl::tdxn::export(&s, "t", Some(target())));
+        let doc = tdl::tdxn::snapshot_of(&g).and_then(|s| tdl::tdxn::export(&s, "t", target()));
         assert_eq!(doc.err().map(|d| d.code), (!s.starts_with('a')).then(|| "E610".to_string()), "{s}");
     }
     // What holds the code has to be a listed file and nothing else, and the program has to own it.
@@ -539,9 +539,6 @@ fn python_lives_in_ordinary_operators() {
     for id in ["main/script", "main/watch"] {
         assert!(facts.iter().any(|u| u.starts_with(&format!("{id}: "))), "{id} {facts:?}");
     }
-    // The declaration that did the same before says what to write.
-    let d = compile("(module t) (extern f :kind :glsl-pixel) (defpatch main [] (outputs))").err().unwrap();
-    assert!(d.code == "E103" && d.fixes[0].message.contains(":content (asset"), "{d:?}");
 }
 
 #[test]

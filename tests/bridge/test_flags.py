@@ -272,34 +272,6 @@ class Components(Scenes):
         self.settled()
         self.assertEqual((self.op("ball/shape").render, self.op("ball/torus1")), (True, None))
 
-    def test_an_earlier_bridge_is_named(self):
-        self.drawn()
-        with self.bridge_without("flags"):
-            self.fails(4, "version 2.9", "plan")
-            self.source('(let [k (td/constantCHOP :id "k")] (outputs :v k))')
-            self.plan()
-
-    def test_a_base_from_before_the_flags_is_accepted(self):
-        self.source('(let [k (td/constantCHOP :id "k")] (outputs :v k))')
-        self.sync()
-        self.op("k").viewer = True
-        path = next(os.path.join(d, f) for d, _, fs in os.walk(os.path.join(self.dir, ".tdl")) for f in fs if f == "base.json")
-        with open(path, encoding="utf-8") as f:
-            v = json.load(f)
-        text = json.dumps(v)
-        self.assertIn('"flags"', text)
-
-        def without(x):
-            if isinstance(x, dict):
-                return {k: without(y) for k, y in x.items() if k != "flags"}
-            return [without(y) for y in x] if isinstance(x, list) else x
-
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(without(v), f)
-        self.settled()
-        # Nobody knows who switched it, so the program may; the plan shows both values.
-        self.source('(let [k (td/constantCHOP :id "k" :flags {:viewer false})] (outputs :v k))')
-        self.assertEqual([(o["field"], o["before"], o["after"]) for o in self.sync()], [("@flag.viewer", True, False)])
 
 
 if __name__ == "__main__":

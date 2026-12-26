@@ -15,7 +15,7 @@ import unittest
 from unittest import mock
 
 from rig import ADDRESS, PROJECT, ROOT, SANDBOX, Rig, fake_td, free_port, install, manage, quiet, td  # isort: skip
-from bridge import apply, canon, dispatcher, feasible, form, introspect, journal, reading, rules, settings
+from bridge import apply, canon, dispatcher, feasible, form, introspect, journal, reading, rules, settings, uses
 
 FIXTURES = os.path.join(ROOT, "tests", "fixtures", "bridge")
 
@@ -33,17 +33,17 @@ class Canonical(unittest.TestCase):
     def test_the_table_of_ownership(self):
         with open(os.path.join(ROOT, "tests", "fixtures", "bridge", "ownership.json"), encoding="utf-8") as f:
             for facts, what, asks in json.load(f):
-                self.assertEqual(introspect.fate(facts), (what, asks), facts)
+                self.assertEqual(rules.fate(facts), (what, asks), facts)
 
     def test_the_table_of_gifts(self):
         with open(os.path.join(ROOT, "tests", "fixtures", "bridge", "gifts.json"), encoding="utf-8") as f:
             for facts, what, asks in json.load(f):
-                self.assertEqual(introspect.gift(facts), (what, asks), facts)
+                self.assertEqual(rules.gift(facts), (what, asks), facts)
 
     def test_the_table_of_new_versions(self):
         with open(os.path.join(ROOT, "tests", "fixtures", "bridge", "carries.json"), encoding="utf-8") as f:
             for have, to, how in json.load(f):
-                self.assertEqual(introspect.carries(have, to), how, (have, to))
+                self.assertEqual(rules.carries(have, to), how, (have, to))
 
     def test_the_table_of_binds(self):
         with open(os.path.join(ROOT, "tests", "fixtures", "bridge", "binds.json"), encoding="utf-8") as f:
@@ -64,6 +64,18 @@ class Canonical(unittest.TestCase):
         for name, f in (("inward", rules.inward), ("outward", rules.outward)):
             for at, x, want in rows[name]:
                 self.assertEqual(f("/project1/x", at, x), want, (name, at, x))
+
+    def test_a_use_is_found_by_the_same_paths(self):
+        """A word names what TouchDesigner finds there. Patterns and unknown names below a known one count as uses, too."""
+        root = types.SimpleNamespace(path="/project1/x", name="x")
+        names = ["a", "box", "box/in", "box/b1"]
+        for at, text, want in (
+            ("/project1/x/box/in", "..", ["box"]), ("/project1/x/box/in", ".", ["box/in"]), ("/project1/x/box/in", "../..", []), ("/project1/x/box/in", "../a", ["a"]),
+            ("/project1/x/box/in", "b1", ["box/b1"]), ("/project1/x/a", "..", []), ("/project1/x/a", "box/new", ["box"]), ("/project1/x/a", "./box", []),
+            ("/project1/mine", "x/a", ["a"]), ("/project1/mine", "..", []), ("/project1/mine", "../project1/x/a", ["a"]), ("/project1/mine", "../../..", []),
+            ("/project1/mine", "/project1/x/box/../a", ["a"]), ("/project1/mine", "x/a*", ["a"]), ("/project1/mine", "x/[z]*", names), ("/project1/mine", "a", []),
+        ):  # fmt: skip
+            self.assertEqual(uses._named(text, at, root, names), set(want), (at, text))
 
     def test_the_table_of_controls(self):
         v, plain = self.fixture("controls"), {"kind": "toggle", "label": "x", "default": True}
@@ -164,13 +176,13 @@ class Settings(unittest.TestCase):
 
     def test_what_cannot_be_written(self):
         for d in ({"mode": "expression", "expr": "absTime.seconds"}, {"mode": "bind", "expr": "me.par.x"}, {"mode": "constant", "value": 1}, {"mode": "default"}):
-            apply.writable("gain", "Float", d)
+            form.writable("gain", "Float", d)
         for code, style, d in (
             ("E610", "Pulse", {"mode": "constant", "value": 1}), ("E702", "Float", {"mode": "export", "source": "a", "channel": 0}),
             ("E210", "Float", {"mode": "expression", "expr": "1 +"}), ("E702", "Float", {"mode": "opaque"}),
         ):  # fmt: skip
             with self.assertRaises(apply.Denied) as e:
-                apply.writable("gain", style, d)
+                form.writable("gain", style, d)
             self.assertEqual(e.exception.code, code)
 
 
@@ -331,7 +343,7 @@ class Http(Rig):
         return int(out[9:12])
 
     def call(self, name="tdl_hello", arguments=None):
-        a = {"protocol": "tdl.host/1"} if arguments is None else arguments
+        a = {"protocol": "tdl.host/2"} if arguments is None else arguments
         return json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": a}}).encode()
 
     def test_requests_that_are_refused_before_any_work(self):
@@ -364,7 +376,7 @@ class Http(Rig):
         self.assertEqual(reply(dict(base, id=True, method="ping"))["error"]["code"], -32600)
         for name in ("tdl_exec", "eval", None):
             self.assertEqual(reply(dict(base, method="tools/call", params={"name": name, "arguments": {}}))["error"]["code"], -32602)
-        for a in ({}, {"protocol": 1}, {"protocol": "tdl.host/1", "x": 1}, []):
+        for a in ({}, {"protocol": 1}, {"protocol": "tdl.host/2", "x": 1}, []):
             self.assertTrue(reply(dict(base, method="tools/call", params={"name": "tdl_hello", "arguments": a}))["result"]["isError"])
         names = {t["name"] for t in reply(dict(base, method="tools/list"))["result"]["tools"]}
         self.assertEqual(names, {"tdl_hello", "tdl_snapshot", "tdl_apply", "tdl_pulse", "tdl_status", "tdl_observe", "tdl_layout", "tdl_classes", "tdl_ownership", "tdl_asset", "tdl_component"})

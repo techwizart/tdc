@@ -808,6 +808,47 @@ class Finder:
         return td.root if path == "/" else td.root.op(path)
 
 
+def copy(o, up):
+    """An equal operator with new numbers, with everything in it."""
+    n = OP(o.OPType, o._name, up)
+    for x in o.customPages:
+        n.appendCustomPage(x.name)
+    for p in o.customPars:
+        page = next(x for x in n.customPages if x.name == p.page.name)
+        q = Par.__new__(Par)
+        q.__dict__.update(p.__dict__, owner=n, page=page, _page=page, exportOP=None, exportSource=None)
+        n._pars[p.name] = q
+        n.customPars.append(q)
+    for s in vars(o.seq):
+        getattr(n.seq, s).numBlocks = getattr(o.seq, s).numBlocks
+    for k, p in o._pars.items():
+        n._pars[k].__dict__.update({f: p.__dict__[f] for f in ("_val", "_expr", "_bind", "_mode")})
+    n.storage = json.loads(json.dumps({k: v for k, v in o.storage.items() if k != "__module"}))
+    n._tags, n._text, n.nodeX, n.nodeY, n.comment = set(o._tags), o._text, o.nodeX, o.nodeY, o.comment
+    n._flags, n._kept = dict(o._flags), o._kept
+    n._kids = [copy(x, n) for x in o._kids]
+
+    def moved(w):
+        if w is None:
+            return None
+        to = n._kids[o._kids.index(w[0])]
+        return (to, w[1] if isinstance(w[1], int) else to._kids[w[0]._kids.index(w[1])])
+
+    for x, y in zip(o._kids, n._kids):
+        y._wires = [moved(w) for w in x._wires]
+        y._above = n._kids[o._kids.index(x._above)] if x._above else None
+        for a, b in zip(x._kids, y._kids):
+            b._outer = moved(a._outer)
+    return n
+
+
+def fill(clone, master):
+    """What TouchDesigner does with a clone: copies of everything in its master, with their tags and storage."""
+    clone._kids = copy(master, clone._parent)._kids
+    for o in clone._kids:
+        o._parent = clone
+
+
 class TD(types.ModuleType):
     """The module object. `frame()` stands for one frame of the application."""
 
@@ -854,38 +895,6 @@ class TD(types.ModuleType):
     def reopen(self, onstart=True):
         """Saves and opens the project: equal content, new objects, new numbers, nothing left running."""
         old = self.root
-
-        def copy(o, up):
-            n = OP(o.OPType, o._name, up)
-            for x in o.customPages:
-                n.appendCustomPage(x.name)
-            for p in o.customPars:
-                page = next(x for x in n.customPages if x.name == p.page.name)
-                q = Par.__new__(Par)
-                q.__dict__.update(p.__dict__, owner=n, page=page, _page=page, exportOP=None, exportSource=None)
-                n._pars[p.name] = q
-                n.customPars.append(q)
-            for s in vars(o.seq):
-                getattr(n.seq, s).numBlocks = getattr(o.seq, s).numBlocks
-            for k, p in o._pars.items():
-                n._pars[k].__dict__.update({f: p.__dict__[f] for f in ("_val", "_expr", "_bind", "_mode")})
-            n.storage = json.loads(json.dumps({k: v for k, v in o.storage.items() if k != "__module"}))
-            n._tags, n._text, n.nodeX, n.nodeY, n.comment = set(o._tags), o._text, o.nodeX, o.nodeY, o.comment
-            n._flags, n._kept = dict(o._flags), o._kept
-            n._kids = [copy(x, n) for x in o._kids]
-
-            def moved(w):
-                if w is None:
-                    return None
-                to = n._kids[o._kids.index(w[0])]
-                return (to, w[1] if isinstance(w[1], int) else to._kids[w[0]._kids.index(w[1])])
-
-            for x, y in zip(o._kids, n._kids):
-                y._wires = [moved(w) for w in x._wires]
-                y._above = n._kids[o._kids.index(x._above)] if x._above else None
-                for a, b in zip(x._kids, y._kids):
-                    b._outer = moved(a._outer)
-            return n
 
         for o in list(self.everything()):
             o._valid = False

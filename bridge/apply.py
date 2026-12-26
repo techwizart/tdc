@@ -1,11 +1,10 @@
 """One request to apply a plan, on the main thread: answer a repeated one from the journal, check everything, write, record the receipt."""
 import re
 
-from . import canon, form, snapshot
+from . import PROTOCOL, canon, form, snapshot
 from .execute import Execution
 from .feasible import prepare
 from .form import Denied, check_shape
-from .form import writable  # noqa: F401 - used from here by the tests
 from .settings import Scope, SettingsError, valid_path
 
 
@@ -145,7 +144,7 @@ class Applier:
     def _envelope(self, a, plan):
         """The request and the plan mean the same, and this host. Returns the managed component."""
         check_shape(plan, form.PLAN_KEYS, "the plan", ("opened",))
-        if plan["format"] != form.PLAN or a["protocol"] != "tdl.host/1":
+        if plan["format"] != form.PLAN or a["protocol"] != PROTOCOL:
             raise Denied("E701", "unsupported plan format or protocol")
         if canon.digest(plan) != a["plan_hash"]:
             raise Denied("E710", "the plan does not match its hash")
@@ -183,7 +182,7 @@ class Applier:
         view = snapshot.build(self.host, scope, self.settings.limits)
         if plan["root_object"] != view.snapshot["root_object"]:
             raise Denied("E712", "the managed component is another object now")
-        current = view.is_at(plan["base_revision"])
+        current = plan["base_revision"] == view.revision
         taken = [o for o in plan["operations"] if o["kind"] == "AdoptNode"]
         may_adopt(self.host, scope, view, taken, set(plan["approvals"]))
         view.claim(scope, taken)

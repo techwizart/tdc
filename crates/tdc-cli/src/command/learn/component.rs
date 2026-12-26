@@ -4,7 +4,7 @@ use crate::command::context::Ctx;
 use crate::command::output::pretty;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use tdl::custom::{Custom, FORMAT2, Told, Tox, class_name};
+use tdl::custom::{Custom, Told, Tox, class_name};
 use tdl::diag::{Diagnostic, Res, err};
 use tdl::files::write_atomic;
 use tdl::lower::{Assets, Dir, Level};
@@ -35,7 +35,6 @@ pub(super) fn learn(x: &Ctx, file: &str, name: Option<String>, approve: &[String
         all.build = build;
     }
     // Only a file that a project can open is written.
-    all.format = FORMAT2.into();
     tdl::custom::check(&all, &x.p.target)?;
     write_atomic(&place, pretty(&all).as_bytes())?;
     let now = &one.interface.params;

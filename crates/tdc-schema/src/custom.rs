@@ -6,9 +6,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use tdc_syntax::diag::{Diagnostic, Res};
 
-pub const FORMAT: &str = "tdl.custom/1";
-/// The same with components from files. Written only when there are some, so that earlier versions still read all other lists.
-pub const FORMAT2: &str = "tdl.custom/2";
+pub const FORMAT: &str = "tdl.custom/2";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -153,8 +151,9 @@ impl Custom {
     pub fn parse(text: &str) -> Res<Custom> {
         let c: Custom =
             serde_json::from_str(text).map_err(|e| Diagnostic::error("E401", format!("invalid list of custom operators: {e}")))?;
-        if c.format != FORMAT && c.format != FORMAT2 {
-            return Err(Diagnostic::error("E401", format!("unsupported format `{}` of custom operators", c.format)));
+        if c.format != FORMAT {
+            let m = format!("the list of custom operators has the format `{}`, this version reads `{FORMAT}`", c.format);
+            return Err(Diagnostic::error("E401", m).fix("delete the list and run `tdl schema learn` again", None));
         }
         Ok(c)
     }

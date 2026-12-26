@@ -89,7 +89,7 @@ fn artifact(x: &Ctx, name: &str, text: &str, emit: Emit) -> Res<String> {
                 let fix = "name the component above it with `:under (ref ...)`, or send the program through the bridge";
                 return Err(tdl::diag::Diagnostic::error("E460", m).path(&n.id).fix(fix, None));
             }
-            let doc = tdl::tdxn::export(&tdl::tdxn::snapshot_of(&g)?, GENERATOR, Some(&x.p.target))?;
+            let doc = tdl::tdxn::export(&tdl::tdxn::snapshot_of(&g)?, GENERATOR, &x.p.target)?;
             tdl::tdxn::check(&doc, &x.p.target)?;
             if emit == Emit::Tdxn { tdl::tdxn::yaml(&doc) } else { pretty(&doc) }
         }

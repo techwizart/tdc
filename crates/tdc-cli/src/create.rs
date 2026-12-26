@@ -40,16 +40,6 @@ fn chosen(schemas: Option<&Path>, key: &str) -> Res<Vec<Declaration>> {
     Ok(all)
 }
 
-/// Catalog and adapters in the folder `local`, which earlier versions made. The newest one, by number.
-fn local(schemas: Option<&Path>) -> Option<Vec<Declaration>> {
-    let dir = registry(schemas, Path::new(".")).ok()?.dir.parent()?.join("local");
-    let key = |p: &Path| Some(p.file_name()?.to_str()?.strip_prefix("catalog-")?.strip_suffix(".json")?.to_string());
-    let number = |k: &str| k.split(|c: char| !c.is_ascii_digit()).filter_map(|x| x.parse::<u64>().ok()).collect::<Vec<_>>();
-    let all = std::fs::read_dir(&dir).ok()?.filter_map(|e| key(&e.ok()?.path()));
-    let k = all.filter(|k| dir.join(format!("adapters-{k}.json")).is_file()).max_by_key(|k| number(k))?;
-    Some(["catalog", "adapters"].map(|what| (Some(what), dir.join(format!("{what}-{k}.json")), format!("{what}-{k}.json"))).into())
-}
-
 /// Makes the project, with an own copy of the declarations if a catalog is chosen. In a directory that is a project already only the skill is
 /// brought up to date.
 pub fn create(dir: &Path, url: Option<&str>, schemas: Option<&Path>, catalog: Option<&str>) -> Res<Value> {
@@ -86,7 +76,7 @@ pub fn create(dir: &Path, url: Option<&str>, schemas: Option<&Path>, catalog: Op
         let mut lines = String::new();
         let own = match catalog {
             Some(key) => chosen(schemas, key)?,
-            None => local(schemas).unwrap_or_default(),
+            None => vec![],
         };
         for (line, from, name) in own {
             let text = std::fs::read(&from).map_err(|e| Diagnostic::error("E801", format!("cannot read {}: {e}", from.display())))?;

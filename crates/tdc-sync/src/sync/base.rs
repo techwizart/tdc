@@ -5,11 +5,14 @@ use crate::plan::{default_value, observed};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use tdc_backend::snapshot::{Object, Snapshot, bound, local, opaque_bind};
-use tdc_ir::graph::{EXTERNAL, FLAG, Fields, Graph, LogicalDriver, Node};
+use tdc_backend::snapshot::{Object, Snapshot};
+use tdc_ir::graph::{FLAG, Fields, Graph, Node};
 use tdc_schema::canon::canonical;
 use tdc_schema::schema::Target;
 use tdc_syntax::diag::{Diagnostic, Res};
+
+const FORMAT: &str = "tdl.base/2";
+const REPAIR: &str = "delete this file. `tdl plan --adopt '*'` then lists where the network differs from the program, also what people changed by hand; bring what should stay into the program, then `tdl send --adopt '*'` with the approvals that it names";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Known {
@@ -44,51 +47,14 @@ pub struct Base {
 }
 
 impl Base {
-    /// Earlier versions kept a list or a pattern as one reference to an operator with that strange name, and a bind to an operator outside as
-    /// something that nobody understands. Read again today, the same text has another form, which must not look like an edit.
-    pub(super) fn modern(&self, t: &Target) -> Option<Base> {
-        let ids: BTreeMap<&str, &str> = self.objects.iter().map(|(id, k)| (k.name.as_str(), id.as_str())).collect();
-        let seen = self.confirmed.iter().flat_map(|(id, f)| f.iter().map(move |(k, v)| (id, k, v)));
-        let confirmed: Vec<_> = seen.filter_map(|(id, k, v)| Some((id, k, self.modern_value(&ids, id, k, v, t)?))).collect();
-        let manual = self.overrides.fields.iter().flat_map(|(id, f)| f.iter().map(move |(k, o)| (id, k, o)));
-        let overrides: Vec<_> =
-            manual.filter_map(|(id, k, o)| Some((id, k, self.modern_value(&ids, id, k, &o.value, t)?, o.pin))).collect();
-        if confirmed.is_empty() && overrides.is_empty() {
-            return None;
+    /// From the text of the file that keeps it.
+    pub fn parse(text: &str) -> Res<Base> {
+        let bad = |m: String| Diagnostic::error("E801", m).fix(REPAIR, None);
+        let v: Value = serde_json::from_str(text).map_err(|e| bad(format!("the confirmed state is damaged: {e}")))?;
+        if v["format"] != FORMAT {
+            return Err(bad(format!("the confirmed state has the format {}, this version reads \"{FORMAT}\"", v["format"])));
         }
-        let mut b = self.clone();
-        for (id, k, v) in confirmed {
-            b.confirmed.entry(id.clone()).or_default().insert(k.clone(), v);
-        }
-        for (id, k, v, pin) in overrides {
-            b.overrides.set(id, k, v, pin);
-        }
-        Some(b)
-    }
-
-    /// The present form of such a value, if it is one. `ids` are the operators by name.
-    fn modern_value(&self, ids: &BTreeMap<&str, &str>, id: &str, key: &str, v: &Value, t: &Target) -> Option<Value> {
-        let v = LogicalDriver::read(v)?;
-        if let Some(expr) = opaque_bind(&v) {
-            let known = |n: &str| ids.get(local(n, &self.root)).map(|i| i.to_string());
-            let (target, param) = bound(&self.objects.get(id)?.name, &expr, &known)?;
-            return Some(LogicalDriver::Bind { target, param }.json());
-        }
-        let LogicalDriver::Reference { target } = &v else { return None };
-        let text = target.strip_prefix(EXTERNAL)?;
-        let class = &self.objects.get(id)?.class;
-        if !t.several(class, key.strip_prefix("par.")?) {
-            return None;
-        }
-        if tdc_schema::resolve::is_pattern(text) {
-            return Some(LogicalDriver::Constant { value: json!(text) }.json());
-        }
-        let one = |w: &str| {
-            let w = local(w, &self.root);
-            ids.get(w).map_or_else(|| format!("{EXTERNAL}{w}"), |i| i.to_string())
-        };
-        let all: Vec<String> = text.split_whitespace().map(one).collect();
-        (all.len() > 1).then(|| LogicalDriver::References { targets: all }.json())
+        serde_json::from_value(v).map_err(|e| bad(format!("the confirmed state is damaged: {e}")))
     }
 
     pub fn confirm(author: &Graph, overrides: &Overrides, live: &Snapshot, t: &Target) -> Base {
@@ -99,7 +65,7 @@ impl Base {
         let known: BTreeSet<&str> = program.nodes.iter().map(|n| n.id.as_str()).collect();
         let managed: Vec<&Object> = live.objects.iter().filter(|o| known.contains(ids[&o.name].as_str())).collect();
         Base {
-            format: "tdl.base/1".into(),
+            format: FORMAT.into(),
             root: live.root.clone(),
             project: live.project.clone(),
             session: live.session.clone(),
@@ -218,14 +184,9 @@ impl Base {
 
     /// Moves the base to a new host session. Handles never survive a session, so the caller must have
     /// asked a person. Logical ids, owner tags and classes must all still agree. Confirmed values stay,
-    /// so edits made in between remain visible.
-    pub fn rebind(&self, live: &Snapshot) -> Res<Base> {
-        self.rebind_accepting(live, &BTreeSet::new())
-    }
-
-    /// Like `rebind`. Within one session a new handle means that the operator was replaced, so each
-    /// replacement has to be named.
-    pub fn rebind_accepting(&self, live: &Snapshot, replaced: &BTreeSet<String>) -> Res<Base> {
+    /// so edits made in between remain visible. Within one session a new handle means that the operator
+    /// was replaced, so each replacement has to be named.
+    pub fn rebind(&self, live: &Snapshot, replaced: &BTreeSet<String>) -> Res<Base> {
         live.validate()?;
         if live.synthetic_identity || !live.complete || live.root != self.root || live.project != self.project {
             return Err(Diagnostic::error("E712", "only a complete snapshot of the same project and root can carry a base over"));

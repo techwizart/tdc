@@ -5,7 +5,7 @@ use proptest::prelude::*;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tdl::graph::Graph;
-use tdl::import::{Imported, import, reexport};
+use tdl::import::{Imported, import};
 use tdl::plan::{Request, build};
 use tdl::schema::ParKind;
 use tdl::snapshot::{Object, Snapshot, owner_tag};
@@ -17,7 +17,7 @@ fn fixture(name: &str) -> Value {
 
 fn stage(gain: &str) -> Value {
     let g = graph(&read("examples/stage.tdl").replace(":gain 2.0", &format!(":gain {gain}")));
-    ok(tdxn::document(&ok(tdxn::snapshot_of(&g)), "tdl-spec/0.2"))
+    ok(tdxn::export(&ok(tdxn::snapshot_of(&g)), "tdl-spec/0.2", target()))
 }
 
 fn doc(operators: Value) -> Value {
@@ -96,16 +96,16 @@ fn constant_strings_never_become_code() {
             format!("(module t)\n(defpatch main [] (outputs :v (td/constantCHOP :id \"a\" :const0name {})))", tdl::syntax::quote(text));
         // A program may say such a text, and the bridge takes it as one. Only a document cannot hold it.
         let g = ok(native_with(&src, tdl::lower::Level::Native, &[], BTreeMap::new())).graph;
-        assert_eq!(code(tdxn::snapshot_of(&g).and_then(|s| tdxn::document(&s, "t"))), "E610", "{text}");
+        assert_eq!(code(tdxn::snapshot_of(&g).and_then(|s| tdxn::export(&s, "t", target()))), "E610", "{text}");
         let mut s = host(vec![object("a", "constantCHOP")]);
         s.objects[0].params.insert("const0name".into(), json!({"mode": "constant", "value": text}));
-        assert_eq!(code(tdxn::document(&s, "t")), "E610", "{text}");
+        assert_eq!(code(tdxn::export(&s, "t", target())), "E610", "{text}");
     }
     let mut s = host(vec![object("a", "constantCHOP")]);
     s.objects[0].params.insert("const0name".into(), json!({"mode": "constant", "value": " =1"}));
-    assert_eq!(ok(tdxn::document(&s, "t"))["operators"][0]["parameters"]["const0name"], " =1");
+    assert_eq!(ok(tdxn::export(&s, "t", target()))["operators"][0]["parameters"]["const0name"], " =1");
     s.objects[0].params.insert("const0name".into(), json!({"mode": "export", "source": "b", "channel": 0}));
-    assert_eq!(code(tdxn::document(&s, "t")), "E460");
+    assert_eq!(code(tdxn::export(&s, "t", target())), "E460");
 }
 
 #[test]
@@ -291,7 +291,7 @@ fn dots_in_a_component_name_the_component_around() {
         let d = doc(json!([{"name": "leg", "type": "baseCOMP", "children": [{"name": "knee", "type": "baseCOMP", "children": m}]}]));
         let s = parsed(&d);
         let name = s.object("leg/knee/m").unwrap().params["op"]["value"].as_str().unwrap().to_string();
-        let again = ok(tdxn::export(&s, "t", Some(target())));
+        let again = ok(tdxn::export(&s, "t", target()));
         (name, again["operators"][0]["children"][0]["children"][0]["parameters"]["op"].as_str().unwrap().to_string())
     };
     let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
@@ -308,7 +308,7 @@ fn dots_in_a_component_name_the_component_around() {
 #[test]
 fn documents_survive_reading_and_the_second_round_is_a_fixed_point() {
     for d in [rich(), fixture("stage.json"), doc(json!([])), with(rich(), "format", json!("tdn"))] {
-        let document = |s: &Snapshot| ok(tdxn::export(s, "round", Some(target())));
+        let document = |s: &Snapshot| ok(tdxn::export(s, "round", target()));
         let one = document(&parsed(&d));
         assert_eq!(meaning(&one), meaning(&d));
         let two = document(&parsed(&one));
@@ -374,9 +374,9 @@ fn malformed_input_is_an_error_and_never_a_panic() {
             *d.pointer_mut(p).unwrap() = bad;
             let _ = tdxn::check(&d, target());
             if let Ok(s) = tdxn::read(&d, "main", target()) {
-                let _ = tdxn::export(&s, "t", Some(target()));
+                let _ = tdxn::export(&s, "t", target());
                 let i = ok(import(&s, "m", "main", target()));
-                assert_eq!(ok(reexport(&i.overlay)), s, "{p}");
+                assert_eq!(ok(restored(&i.overlay)), s, "{p}");
             }
         }
     }
@@ -420,10 +420,10 @@ fn host(objects: Vec<Object>) -> Snapshot {
 fn accept(s: &Snapshot) -> (Imported, Graph) {
     let i = ok(import(s, "imported", "main", target()));
     assert_eq!(i, ok(import(s, "imported", "main", target())), "import is deterministic");
-    let back = ok(reexport(&i.overlay));
+    let back = ok(restored(&i.overlay));
     assert_eq!(&back, s);
     let text = serde_json::to_string(&i.overlay).unwrap();
-    assert_eq!(&ok(reexport(&serde_json::from_str(&text).unwrap())), s);
+    assert_eq!(&ok(restored(&serde_json::from_str(&text).unwrap())), s);
     let g = ok(native_with(&i.source, tdl::lower::Level::Native, &[], BTreeMap::new()).map_err(|mut d| {
         d.message += &format!("\n{}", i.source);
         d
@@ -803,9 +803,6 @@ fn invalid_requests_are_errors() {
         assert_eq!(code(import(&s, m, p, target())), "E103", "{m:?} {p:?}");
     }
     assert_eq!(code(import(&host(vec![object("a", "nullTOP"), object("a", "nullTOP")]), "m", "main", target())), "E701");
-    for bad in [json!(null), json!({}), json!({"format": "tdl.import/1"}), json!({"format": "tdl.import/1", "snapshot": {"format": "x"}})] {
-        assert_eq!(code(reexport(&bad)), "E701");
-    }
     assert!(accept(&s).0.report.iter().any(|l| l.contains("the program is empty")));
 }
 
@@ -927,10 +924,10 @@ proptest! {
         let s = host(objects);
         accept(&s);
         // The same network as a document, when TDXN can state it.
-        if let Ok(d) = tdxn::export(&s, "t", Some(target())) {
+        if let Ok(d) = tdxn::export(&s, "t", target()) {
             prop_assert_eq!(&ok(tdxn::parse(&tdxn::yaml(&d))), &d);
             let r = parsed(&d);
-            prop_assert_eq!(meaning(&ok(tdxn::export(&r, "t", Some(target())))), meaning(&d));
+            prop_assert_eq!(meaning(&ok(tdxn::export(&r, "t", target()))), meaning(&d));
             accept(&r);
         }
     }

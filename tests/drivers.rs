@@ -287,7 +287,7 @@ fn a_document_holds_tables_and_the_component_above() {
                              :low (let [top (td/nullCOMP :id "top")] (td/geometryCOMP :id "low" :under (ref top)))})]
            (outputs :a cam :b (get box :rows) :c (get box :low)))"#,
     );
-    let doc = ok(tdxn::export(&ok(tdxn::snapshot_of(&g)), "t", Some(target())));
+    let doc = ok(tdxn::export(&ok(tdxn::snapshot_of(&g)), "t", target()));
     ok(tdxn::check(&doc, target()));
     let text = tdxn::yaml(&doc);
     let s = ok(tdxn::read(&ok(tdxn::parse(&text)), "main", target()));

@@ -269,7 +269,7 @@ impl Host {
                 if path != self.state.snapshot.root {
                     return Effect::Done(json!({"error": format!("COMP not found: {path}")}));
                 }
-                let doc = crate::tdxn::export(&self.state.snapshot, "tdl-simulated-host", Some(&self.target));
+                let doc = crate::tdxn::export(&self.state.snapshot, "tdl-simulated-host", &self.target);
                 doc.map_or_else(|e| Effect::Failed(e.to_string()), |d| Effect::Done(json!({"tdn": d})))
             }
             _ => Effect::Failed("the simulation has no unconditional writes".into()),

@@ -39,7 +39,10 @@ impl Store {
     pub fn read_base(dir: &Path) -> Res<Option<Base>> {
         let path = dir.join("base.json");
         match std::fs::read_to_string(&path) {
-            Ok(t) => serde_json::from_str(&t).map(Some).map_err(|e| Diagnostic::error("E801", format!("{}: {e}", path.display()))),
+            Ok(t) => Base::parse(&t).map(Some).map_err(|mut d| {
+                d.message = format!("{}: {}", path.display(), d.message);
+                d
+            }),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => err("E801", format!("{}: {e}", path.display())),
         }

@@ -23,7 +23,8 @@ use tdc_schema::canon::canonical;
 use tdc_schema::schema::Target;
 use tdc_syntax::diag::{Diagnostic, Res, err};
 
-pub const PROTOCOL: &str = "tdl.host/1";
+/// Changes with every change of the messages. A bridge and a client work together only with the same one.
+pub const PROTOCOL: &str = "tdl.host/2";
 
 pub struct Client {
     mcp: Mcp,
@@ -95,9 +96,6 @@ impl Client {
         let mut s = self.snapshot(project, root, t)?;
         if names.is_empty() {
             return Ok(s);
-        }
-        if !self.info.capabilities.adopt {
-            return err("E702", "taking over operators needs version 2.17 of the bridge: run install.install()");
         }
         let mut opened: Vec<String> = vec![];
         loop {
@@ -206,8 +204,7 @@ impl Client {
 
     /// Presses one pulse parameter. Asked once and never repeated; the host refuses to press again for the same `request_id`.
     pub fn pulse(&mut self, project: &str, root: &str, request_id: &str, at: &Object, param: &str) -> Res<Value> {
-        let missing = "this host sends no pulses; the bridge needs version 2.18: run install.install()";
-        let tool = self.offered(&self.profile.tools.pulse, missing)?;
+        let tool = self.offered(&self.profile.tools.pulse, "this host presses no pulses")?;
         let args = json!({"session": self.info.session, "project": project, "root": root, "request_id": request_id, "name": at.name, "handle": at.handle, "param": param});
         answer(self.mcp.call(&tool, args))
     }
@@ -219,8 +216,7 @@ impl Client {
     }
 
     fn describing(&self) -> Res<String> {
-        let missing = "this host cannot describe its operators; the bridge needs version 2.4: run install.install()";
-        self.offered(&self.profile.tools.classes, missing)
+        self.offered(&self.profile.tools.classes, "this host cannot describe its operators")
     }
 
     /// What the host says about some classes, each from throw-away operators. Whoever calls this has a yes for every one of them. With `detail`
@@ -228,38 +224,13 @@ impl Client {
     /// something, so this is asked only once and never repeated.
     pub fn describe(&mut self, names: &[String], detail: bool) -> Res<Value> {
         let tool = self.describing()?;
-        let mut args = json!({"session": self.info.session, "names": names});
-        if detail {
-            self.require_detail()?;
-            args["detail"] = json!(true);
-        }
-        // Bridges before 2.15 do not ask for it.
-        if self.mcp.accepts(&tool, &["session", "names", "approvals"]) {
-            args["approvals"] = names.iter().map(|n| tdc_schema::resolve::Creation::approval(n)).collect();
-        }
-        answer(self.mcp.call(&tool, args))
-    }
-
-    /// Whether this host can tell everything about built-in operators.
-    pub fn require_detail(&self) -> Res<()> {
-        let tool = self.profile.tools.classes.as_ref();
-        if self.info.capabilities.detail && tool.is_some_and(|t| self.mcp.accepts(t, &["session", "names", "detail"])) {
-            return Ok(());
-        }
-        err("E702", "this bridge cannot describe built-in operators; it needs version 2.15: run install.install()")
-    }
-
-    /// Whether this host can handle components from files.
-    pub fn require_tox(&self) -> Res<()> {
-        if self.info.capabilities.tox {
-            return Ok(());
-        }
-        err("E702", "this bridge cannot load .tox files for a program; it needs version 2.12: run install.install()")
+        let approvals: Vec<String> = names.iter().map(|n| tdc_schema::resolve::Creation::approval(n)).collect();
+        answer(self.mcp.call(&tool, json!({"session": self.info.session, "names": names, "detail": detail, "approvals": approvals})))
     }
 
     /// Gives a file to the host, which only keeps it. A request that names its hash can then use it.
     pub fn asset(&mut self, path: &str, data: &[u8]) -> Res<String> {
-        self.require_tox()?;
+        let tool = self.offered(&self.profile.tools.asset, NO_FILES)?;
         // The request is JSON with base64 in it, and some room for the rest.
         let most = self.info.bridge["limits"]["body_bytes"].as_u64().unwrap_or(32 << 20).saturating_sub(64 << 10) / 4 * 3;
         if data.len() as u64 > most {
@@ -269,7 +240,6 @@ impl Client {
                 .fix("keep large images, films and sounds outside of the .tox, or put the component into the project by hand and read it with `external`", None));
         }
         let sha = tdc_schema::canon::sha256_hex(data);
-        let tool = self.profile.tools.asset.clone().unwrap_or_default();
         let v = answer(self.mcp.read(&tool, json!({"session": self.info.session, "sha256": sha, "data": base64(data)})))?;
         if v["sha256"] != json!(sha) {
             return err("E701", format!("the bridge received another file than {path}"));
@@ -279,8 +249,7 @@ impl Client {
 
     /// Interface of a component whose file the host has. Its code may run there, so it is asked only once and never repeated.
     pub fn component(&mut self, path: &str, sha256: &str, approval: &str) -> Res<Value> {
-        self.require_tox()?;
-        let tool = self.profile.tools.component.clone().unwrap_or_default();
+        let tool = self.offered(&self.profile.tools.component, NO_FILES)?;
         answer(self.mcp.call(&tool, json!({"session": self.info.session, "path": path, "sha256": sha256, "approval": approval})))
     }
 
@@ -290,17 +259,15 @@ impl Client {
         if lists.is_empty() || self.profile.tools.ownership.is_none() {
             return Ok(vec![]);
         }
-        let missing =
-            "this bridge cannot tell who made a custom parameter, so controls could be lost; it needs version 2.8: run install.install()";
-        let tool = self.offered(&self.profile.tools.ownership, missing)?;
+        let tool =
+            self.offered(&self.profile.tools.ownership, "this host cannot tell who made a custom parameter, so controls could be lost")?;
         let args = json!({"session": self.info.session, "project": project, "root": root, "controls": lists});
         plan::control_approvals(&answer(self.mcp.read(&tool, args))?["components"], &p.taken_controls())
     }
 
     /// Positions per operator name and the complete set of notes. Changes nothing that is calculated, so it may be repeated.
     pub fn layout(&mut self, project: &str, root: &str, positions: Value, notes: Value) -> Res<Value> {
-        let missing = "this host has no layout tool; the bridge needs version 2.3: run install.install()";
-        let tool = self.offered(&self.profile.tools.layout, missing)?;
+        let tool = self.offered(&self.profile.tools.layout, "this host has no layout tool")?;
         let args = json!({"session": self.info.session, "project": project, "root": root, "positions": positions, "notes": notes});
         answer(self.mcp.read(&tool, args))
     }
@@ -340,9 +307,14 @@ fn greet(mcp: &mut Mcp, profile: &Profile, info: &mut Info) -> Res<()> {
     if !offered(mcp, &tools.hello, &["protocol"]) {
         return err("E702", format!("the server has no usable greeting tool for profile {}", profile.name));
     }
-    let h = answer(mcp.read(tools.hello.as_deref().unwrap_or_default(), json!({"protocol": PROTOCOL})))?;
+    let other = |m: String| Diagnostic::error("E702", m).fix("run install.install() with the bridge that comes with this tdl", None);
+    let h = match mcp.read(tools.hello.as_deref().unwrap_or_default(), json!({"protocol": PROTOCOL})) {
+        // A bridge of another version says which protocol it speaks. Any other failure says nothing about versions.
+        Ok(Reply::Error(e)) if e.contains("speaks tdl.host/") => return Err(other(format!("{e}; this tdl speaks {PROTOCOL}"))),
+        r => answer(r)?,
+    };
     if h["protocol"] != PROTOCOL {
-        return err("E702", format!("the host speaks protocol {}, expected {PROTOCOL}", h["protocol"]));
+        return Err(other(format!("the host speaks protocol {}, expected {PROTOCOL}", h["protocol"])));
     }
     for (k, to) in [("session", &mut info.session), ("build", &mut info.build)] {
         *to = h[k]
@@ -358,8 +330,6 @@ fn greet(mcp: &mut Mcp, profile: &Profile, info: &mut Info) -> Res<()> {
     // A claim counts only when the tool that would honor it exists with the expected interface.
     info.capabilities.status &= offered(mcp, &tools.status, &["request_id", "session", "plan_hash"]);
     info.capabilities.conditional_write &= offered(mcp, &tools.apply, APPLY_ARGS);
-    info.capabilities.tox &= offered(mcp, &tools.asset, &["session", "sha256", "data"])
-        && offered(mcp, &tools.component, &["session", "path", "sha256", "approval"]);
     Ok(())
 }
 
@@ -375,6 +345,7 @@ fn base64(data: &[u8]) -> String {
     out
 }
 
+const NO_FILES: &str = "this host cannot load .tox files for a program";
 const APPLY_ARGS: &[&str] = &["protocol", "request_id", "session", "project", "root", "target", "base_revision", "plan_hash", "plan"];
 
 /// Tool calls of the Embody profile for a plan. A preview: the calls carry no preconditions, so
@@ -387,7 +358,7 @@ pub fn embody_calls(p: &Plan, live: &Snapshot, generator: &str, t: &Target) -> R
         }
         let mut s = plan::apply_model(live, p, t, &mut 0)?;
         s.synthetic_identity = true;
-        let doc = crate::tdxn::export(&s, generator, Some(t))?;
+        let doc = crate::tdxn::export(&s, generator, t)?;
         return Ok(vec![json!({"name": "import_network", "arguments": {"target_path": p.root, "tdn": doc, "clear_first": false}})]);
     }
     let name: BTreeMap<String, String> = live.objects.iter().filter_map(|o| Some((o.logical_id.clone()?, o.name.clone()))).collect();

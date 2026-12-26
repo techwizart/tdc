@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use tdc_syntax::diag::{Diagnostic, Res, err};
 
 pub const FORMAT: &str = "tdl.cook-scenario/1";
-pub const MAX_FRAMES: u64 = 1_000_000;
+const MAX_FRAMES: u64 = 1_000_000;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]

@@ -153,7 +153,7 @@ class Prepared(Rig):
                     self.prepare_(bad)
                 self.assertEqual(e.exception.code, code, k)
                 bad["approvals_required"] = []
-                a = {"protocol": "tdl.host/1", "request_id": "r%d" % k, "plan_hash": canon.digest(bad), "plan": bad}
+                a = {"protocol": "tdl.host/2", "request_id": "r%d" % k, "plan_hash": canon.digest(bad), "plan": bad}
                 a.update({key: bad[key] for key in ("session", "project", "root", "target", "base_revision")})
                 r = apply.Applier(self.host, self.runtime.settings, self.runtime.journal).run(a)
                 self.assertEqual((r["outcome"], r["code"], r["results"]), ("refused", code, []), k)

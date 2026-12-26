@@ -158,8 +158,7 @@ An expression becomes a `td-expr` only if printing the parsed form gives the sam
 refuses the source because of a typed form, the next attempt writes all of them as text.
 
 `take_back` in `sync/merge.rs` compares the program with the one of the base: a parameter that only the old one sets becomes `Driver::ResetToDefault`. `untouched` is the evidence for it: the old
-program, the confirmed value and the network agree, no override exists, and the host reports defaults. A base in which an earlier version recorded a released value holds a program without the
-parameter, so an update resets nothing of that kind. Parameters of operators that the compiler made, later blocks and `@under` need no such evidence, because the kernel then finds the edit itself.
+program, the confirmed value and the network agree, no override exists, and the host reports defaults. Parameters of operators that the compiler made, later blocks and `@under` need no such evidence, because the kernel then finds the edit itself.
 
 `Graph::edges` names the In and Out operators that the compiler made; an id with `in` or `out` in it proves nothing. `Graph::keep_connectors` gives existing connectors their earlier places, from the program that was confirmed last or else from the network. `sync::steady` applies it
 before every merge and plan, `Merged::author` is the program with these places. Names of operators in a component are compared without the name of the component
@@ -207,9 +206,12 @@ it. The type `Ty::Comp` keeps the component beside the value of its body: forms 
 A component may read its own parameters; `validate` looks for circles parameter by parameter.
 
 When the bridge makes a component of the program, it records a digest of every operator that TouchDesigner put into it: parameters, wires, flags, text and contents.
+This record decides about the removal of the whole component, too: anything else in it, at any depth and also a utility node, keeps it. In a clone it is the master that tells what was copied: an
+operator that is immune, or not equal to that of the master, is the work of a person.
 Snapshots then say of each whether it is untouched. Only untouched ones may go together with their component; the bridge looks again at the moment of the deletion.
 It records as well which operators they are, at every depth. One that a person made in the place of another is theirs, also if it is equal. TouchDesigner numbers
-operators anew when a project is opened, so from then on, and with records of bridges before 2.12.2, the answer is `unknown` and nothing is removed.
+operators anew when a project is opened, so from then on the answer is `unknown`: the first contents alone are not removed any more, the whole component
+only while all in it is exactly as TouchDesigner made it.
 
 Flags are fields of an operator like its parameters, named `@flag.render` and so on, so the merge, plans, receipts and write-back treat them alike. The program names only
 those that it wants. A snapshot lists all flags beside the operator without hashing them; only managed ones are also in `params`. So a flag that no program names never makes a
@@ -236,7 +238,7 @@ not shared. A plan makes components first and removes them last. The bridge sets
 before wires, and connects components at the very end, because a change of the connect order moves connectors.
 
 `flow.rs` decides what depends on what within one frame, once for the program (`validate.rs`), the finished network (`graph/check.rs`) and an import (`import/settle.rs`). Operators and driven parameters are places, and the
-unchanged kernel ranks them. `Driver::Expression` keeps in `values` of which operators it reads only parameters; a missing entry means the whole operator, so an older graph is judged more strictly, never less. `validate::dependencies` stays the coarse view per
+unchanged kernel ranks them. `Driver::Expression` keeps in `values` of which operators it reads only parameters; a missing entry means the whole operator. `validate::dependencies` stays the coarse view per
 operator: the optimizer, the order of effects and demand use it, and a loop that only this view has is reported as unconfirmed. The cook model has no places for parameters; it reports such operators as a cycle about which nothing is certain. The bridge sees
 only wires, and its `DELAYS` are the `wires` rows of the contracts. At the border of a component only data is led through; a parameter is read where it is, because an In operator does not have it.
 
@@ -284,8 +286,8 @@ queue; the main thread takes it from there, once per frame and from a wall-clock
   two implementations of one text form and share the vectors in `tests/fixtures/bridge/canonical.json`.
 - **Checked, then written.** `feasible.prepare` refuses a plan or returns a `PreparedPlan`, which nobody can change and which shares nothing with the
   request or the checks. `execute.py` writes, reads back and answers from it alone.
-- **Contents.** `tdl.projection/2` leaves contents out of the revision, because scripts fill tables all the time. In exchange the bridge compares each content that a plan promises (`result`), replaces (`before`)
-  or takes along (`preconditions.content`, made by `guard_contents`). It accepts the revision of `tdl.projection/1` too, so an older client keeps its stricter comparison.
+- **Contents.** The revision leaves contents out, because scripts fill tables all the time. In exchange the bridge compares each content that a plan promises (`result`), replaces (`before`)
+  or takes along (`preconditions.content`, made by `guard_contents`).
 - **Binds.** A bind has one meaning and several spellings. `snapshot::bind` and `form.bound` read them to the same pair of operator and parameter; `tests/fixtures/bridge/binds.json` holds cases for both.
 - **Rules on both sides.** The bridge decides again before it writes, with rules of its own in Python, so a wrong plan does no harm. Where both have to come to the same result, a table in `tests/fixtures/bridge`
   is read by `tests/bridge.rs` and `tests/bridge/test_host.py`:

@@ -81,8 +81,7 @@ class Interfaces(Rig):
         self.sync()
         on = self.op("b").par.enablecloning
         on.default = on.val = True
-        for c in self.op("a").children:
-            self.op("b").create(c.OPType, c.name)
+        fake_td.fill(self.op("b"), self.op("a"))
         self.settled()
         self.voices(text % "")
         return self.op("b")
@@ -119,6 +118,27 @@ class Interfaces(Rig):
         self.assertIn("b", str(plan["operations"]))
         self.fails(3, message, "send", "--approve", "delete:main/b")
         self.assertIsNotNone(self.op("b/late"))
+
+    def test_equal_shape_does_not_make_the_work_of_a_person_a_copy(self):
+        """An operator of the same name and type, at any depth: immune, changed, or a utility node. What went into a clone by copying may go."""
+        clone, message = self.filled_clone(), "contains operators that the program did not make"
+        master = self.op("a")
+        inner = [c.create("baseCOMP", "inner") for c in (master, clone)]
+        deep = [c.create("constantCHOP", "deep") for c in inner]
+        self.ok("plan")
+        for o, name, value in ((deep[1], "cloneImmune", True), (inner[1], "cloneImmune", True), (deep[1], "comment", "mine"), (deep[1].par.const0value, "val", 7.0)):
+            old = getattr(o, name)
+            setattr(o, name, value)
+            self.fails(3, message, "plan")
+            setattr(o, name, old)
+        self.ok("plan")
+        for home in (clone, inner[1]):
+            note = home.create("annotateCOMP", "note")
+            note.utility = True
+            self.fails(3, message, "plan")
+            note.destroy()
+        self.approve_all()
+        self.assertIsNone(self.op("b"))
 
     def test_a_component_with_a_class_loses_all_its_controls(self):
         text = '(let [p (component :class containerCOMP %s (td/constantCHOP :id "c"))] (outputs :p p))'

@@ -187,6 +187,21 @@ fn code_that_may_reach_anything_is_named() {
     assert!(loops(&w.merge(&g, &Default::default())).is_empty());
 }
 
+/// Nothing else in the network gives a reason to look: the only thing to say is what nobody knows.
+#[test]
+fn an_unknown_read_is_said_also_when_it_is_the_only_finding() {
+    let body = r#"(let [a (td/constantCHOP :id "a" :const0value (keep-observed))] (outputs :a a))"#;
+    let (mut w, g) = network(body, vec![]);
+    w.object("main/a").params.insert("const0value".into(), json!({"mode": "future", "of": "a later build"}));
+    let m = w.merge(&g, &Default::default());
+    assert!(m.conflicts.is_empty(), "{:?}", m.conflicts);
+    assert!(
+        m.notes.iter().any(|n| n.contains("nobody can tell everything that is read by") && n.contains("a.const0value")),
+        "{:?}",
+        m.notes
+    );
+}
+
 #[test]
 fn values_of_people_on_our_operators_count() {
     let body = r#"(let [a (td/mathCHOP :id "a" :inputs [(td/constantCHOP :id "s")] :gain 2.0) out (td/nullCHOP :id "out" :inputs [a])] (outputs :out out))"#;

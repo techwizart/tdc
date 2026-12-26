@@ -258,7 +258,7 @@ fn values_that_the_program_never_set_stay() {
     }
     let mut w = World::new(&one("constantCHOP", ":const1value 2.0"));
     assert!(ok(w.sync(&one("constantCHOP", ":const1value (keep-observed)"), &Decisions::new())).operations.is_empty());
-    // An older version let go of the value and recorded that. Its base no longer says that the program had set it.
+    // The base does not say that the program had set the value.
     let mut w = World::new(&one("mathCHOP", ":gain 2.0"));
     let without = one("mathCHOP", "");
     w.base = tdl::sync::Base::confirm(&without, &Default::default(), &w.live, target());

@@ -717,7 +717,7 @@ fn the_other_formats_say_what_they_cannot_hold() {
     let g = build(t);
     let mut w = World::new(&g);
     ok(w.sync(&g, &Decisions::new()));
-    let d = tdl::tdxn::document(&w.live, "test").unwrap_err();
+    let d = tdl::tdxn::export(&w.live, "test", target()).unwrap_err();
     assert!(d.code == "E460" && d.message.contains(":flags"), "{d:?}");
 }
 

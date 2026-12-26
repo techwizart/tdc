@@ -4,7 +4,7 @@ import json
 import math
 
 from . import canon, shapes
-from .rules import CONTROLS, EMPTY, FLAG, INITIAL, INSIDE, LOOKS, ROOT, SWITCHES, TOX, UNDER, HostError, inward, within
+from .rules import CONTROLS, EMPTY, FLAG, INITIAL, INSIDE, KEY, LOOKS, ROOT, SWITCHES, TOX, UNDER, HostError, inward, within
 
 # Which parameter page a person looks at. That is no edit.
 VIEW = "pageindex"
@@ -125,8 +125,9 @@ def everything(o):
     return [x for x in o.ops("*", includeUtility=True) if x.parent().path == o.path] if o.isCOMP else []
 
 
-def state(host, o):
-    """Digest of an operator with everything a person can change about it, except its place and its look in the network editor."""
+def state(host, o, marks=True):
+    """Digest of an operator with everything a person can change about it, except its place and its look in the network editor. Without `marks`
+    what the bridge itself notes on an operator does not count."""
     up, mode = o.parent(), host.modes()
     params = {}
     for p in o.pars("*"):
@@ -134,18 +135,18 @@ def state(host, o):
             params[p.name] = driver(host, up, p)
     return canon.digest([
         o.OPType, params, controls_now(o, [p.name for p in o.customPars]), inputs(up, o), [bool(flag(o, f)) for f in FLAGS],
-        sorted(str(t) for t in o.tags), {str(k): repr(v) for k, v in o.storage.items()}, str(host.td.passive(o).text) if o.isDAT else None,
-        str(o.comment or ""), {c.name: state(host, c) for c in everything(o)},
-    ] + [local(up, x) for x in above(o)])  # fmt: skip
+        sorted(str(t) for t in o.tags if marks or not t.startswith("tdl:")), {str(k): repr(v) for k, v in o.storage.items() if marks or k != KEY},
+        str(host.td.passive(o).text) if o.isDAT else None, str(o.comment or ""), {c.name: state(host, c, marks) for c in everything(o)},
+    ] + [local(up, x) for x in above(o)] + ["immune"] * bool(o.cloneImmune))  # fmt: skip
 
 
 def factory(host, o):
-    """What is left in a component of the program of the operators that TouchDesigner put there: {name: `untouched`, `changed` or `unknown`}.
+    """What is left in a component of the program of what TouchDesigner put there, utility nodes too: {name: `untouched`, `changed` or `unknown`}.
     An operator that a person made in the place of one is theirs and is left out, also if it is equal. Numbers of operators hold for one
     session, so after the project was opened again nobody can tell them apart."""
     r, out = host.record(o) or {}, {}
     made, who = r.get("made") or {}, r.get("who") or {}
-    for c in o.children:
+    for c in everything(o):
         if c.name not in made or host.record(c) is not None:
             continue
         handle, inside = who.get(c.name) or ("", "")
@@ -218,8 +219,8 @@ def _opaque_component(host, o, r, listed):
     x, file = {}, r.get("tox")
     # What is inside a component from a file belongs to the file, whatever happened there.
     if not file:
-        if o.children and not listed and not (r and _copied(host, o)) and shapes.inside(o) != _known_inside(host, o, r):
-            x["children"] = o.numChildrenRecursive
+        if not listed and not _all_known(host, o, r):
+            x["children"] = len(everything(o))
         if o.isPrivate:
             x["private"] = True
     made = file["names"] if file else ours(o, r.get("controls") or {})
@@ -237,6 +238,16 @@ def _opaque_component(host, o, r, listed):
     return x
 
 
+def _all_known(host, o, r):
+    """Whether nothing in a component can be the work of a person: it is empty, or TouchDesigner put everything there and nobody changed it. Names and
+    types alone prove nothing, because a person can make an equal operator in the place of one."""
+    inside = everything(o)
+    if not inside or not r:
+        return not inside
+    found = factory(host, o)
+    return all(found.get(c.name) in ("untouched", "unknown") for c in inside) or _copied(host, o)
+
+
 def _copied(host, o):
     """Whether TouchDesigner filled this component from another one, with nothing else in it. Nothing is evaluated here, so only a plain name counts."""
     p, on = o.par["clone"], o.par["enablecloning"]
@@ -244,22 +255,19 @@ def _copied(host, o):
     if p is None or p.mode != constant or not str(p.val or "").strip() or on is not None and (on.mode != constant or not on.val):
         return False
     master = o.parent().op(str(p.val))
-    return master is not None and master.id != o.id and _copies(o, master)
+    return master is not None and master.id != o.id and _copies(host, o, master)
 
 
-def _copies(o, master):
-    """Whether everything in a component is a copy of what its master holds. The help on clones: an immune node is "untouchable and unique" and may
-    "exist in a clone that does not exist in the clone master". Such a one is the work of a person, and so is one that was added since."""
-    theirs = {c.name: c for c in everything(master)}
-    same = lambda c, m: m is not None and m.OPType == c.OPType and not c.cloneImmune and _copies(c, m)  # noqa: E731
-    return all(same(c, theirs.get(c.name)) for c in everything(o))
+def _copies(host, o, master):
+    """Whether everything in a component is an unchanged copy of what its master holds. The help on clones: an immune node is "untouchable and unique"
+    and may "exist in a clone that does not exist in the clone master". Such a one is the work of a person at every depth, and so is one that was
+    added or changed since."""
+    theirs = {c.name: state(host, c, marks=False) for c in everything(master)}
+    return all(not _immune(c) and theirs.get(c.name) == state(host, c, marks=False) for c in everything(o))
 
 
-def _known_inside(host, o, r):
-    """What a component of the program contained when it was made, or None if nobody knows."""
-    if not r or r.get("adopted"):
-        return None
-    return r.get("kids") or shapes.probe(host, o.OPType)["inside"]
+def _immune(o):
+    return bool(o.cloneImmune) or any(map(_immune, everything(o)))
 
 
 def _controls_field(o, own):

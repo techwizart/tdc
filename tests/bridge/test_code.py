@@ -90,8 +90,6 @@ class Code(Rig):
         self.assertIn(':comment "main level"', self.live())
         self.source(body % ' :flags {:comment "main level" :color "green"}')
         self.fails(1, "#33aa66", "send")
-        with self.bridge_without("looks"):
-            self.fails(4, "needs version 2.19", "plan")
 
     def test_an_annotation_has_its_texts(self):
         body = '(let [a (td/constantCHOP :id "a") n (td/annotateCOMP :id "n" :Titletext "Sound" :Bodytext "%s")] (outputs :v a))'

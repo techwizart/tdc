@@ -1,4 +1,4 @@
-# Lets `tdl` run on the bundled examples and libraries from the repository root. A project of your own: scripts/new-project.sh
+# Lets `tdl` run on the bundled examples and libraries from the repository root. A project of your own: `tdl new DIR URL`
 [project]
 id = "5d9b7a0e-7f0e-4b58-8a77-0c7f3b3f2a01"
 main = "examples/stage.tdl"

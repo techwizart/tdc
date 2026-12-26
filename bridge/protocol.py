@@ -9,7 +9,7 @@ TEXT, OBJECT = {"type": "string"}, {"type": "object"}
 TOOLS = {
     "tdl_hello": ("Protocol, session, build, capabilities and present permissions. Reads only.", {"protocol": TEXT}, ["protocol"]),
     "tdl_snapshot": (
-        "The managed root as tdl.snapshot/1. Evaluates and cooks nothing.",
+        "The managed root as tdl.snapshot/2. Evaluates and cooks nothing.",
         {"session": TEXT, "project": TEXT, "root": TEXT, "opened": {"type": "array", "items": TEXT, "maxItems": 1000}},
         ["session", "project", "root"],
     ),
@@ -164,7 +164,7 @@ class Service:
 
 def hello(a):
     if a["protocol"] != PROTOCOL:
-        raise ToolError("this bridge speaks %s" % PROTOCOL)
+        raise ToolError("this bridge has version %s and speaks %s" % (VERSION, PROTOCOL))
 
 
 def session_name(text):
