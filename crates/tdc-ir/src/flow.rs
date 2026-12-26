@@ -5,7 +5,6 @@
 //! long as no value goes in a circle. The program and the finished network are both judged here.
 use crate::graph::UNDER;
 use crate::kernel::rank::{Dep, accept_temporal};
-use crate::validate::find_cycle;
 use std::collections::BTreeMap;
 use tdc_schema::resolve::Reads;
 use tdc_schema::schema::Target;
@@ -101,6 +100,73 @@ impl<'a> Flow<'a> {
     }
 }
 
+/// What reads each value within one frame, in the order of `deps`.
+pub(crate) fn readers(n: usize, deps: &[Dep]) -> Vec<Vec<usize>> {
+    let mut out: Vec<Vec<usize>> = vec![vec![]; n];
+    for d in deps.iter().filter(|d| !d.delayed && d.from < n && d.to < n) {
+        out[d.from].push(d.to);
+    }
+    out
+}
+
+/// Everything that something leads to from `a`, and `a` itself. `out` lists what reads each value.
+pub(crate) fn reached(out: &[Vec<usize>], a: usize) -> Vec<bool> {
+    let mut seen = vec![false; out.len()];
+    let mut stack = vec![a];
+    while let Some(x) = stack.pop() {
+        if !std::mem::replace(&mut seen[x], true) {
+            stack.extend(&out[x]);
+        }
+    }
+    seen
+}
+
+/// Shortest instantaneous cycle through one of `starts`, for the diagnostic.
+pub fn find_cycle(n: usize, deps: &[Dep], starts: impl Iterator<Item = usize>) -> Option<Vec<usize>> {
+    let out = readers(n, deps);
+    // The first of several that are equally short.
+    starts.filter_map(|start| cycle_from(&out, start)).min_by_key(Vec::len)
+}
+
+/// Shortest way from a value back to itself. `out` lists what reads each value.
+fn cycle_from(out: &[Vec<usize>], start: usize) -> Option<Vec<usize>> {
+    let mut prev = vec![usize::MAX; out.len()];
+    let mut queue = std::collections::VecDeque::from([start]);
+    while let Some(a) = queue.pop_front() {
+        for &b in &out[a] {
+            if b == start {
+                let back = std::iter::successors(Some(a), |x| (*x != start).then(|| prev[*x]));
+                let mut path: Vec<usize> = std::iter::once(start).chain(back).collect();
+                path.reverse();
+                return Some(path);
+            }
+            if prev[b] == usize::MAX {
+                prev[b] = a;
+                queue.push_back(b);
+            }
+        }
+    }
+    None
+}
+
+/// Groups of values that need each other within one frame, each in ascending order, the group with the smallest number first.
+pub(crate) fn entangled(n: usize, deps: &[Dep]) -> Vec<Vec<usize>> {
+    if accept_temporal(n, deps).is_some() {
+        return vec![];
+    }
+    let back: Vec<Dep> = deps.iter().map(|d| Dep { from: d.to, to: d.from, delayed: d.delayed }).collect();
+    let (out, back) = (readers(n, deps), readers(n, &back));
+    let mut groups: Vec<Vec<usize>> = vec![];
+    for i in 0..n {
+        if !groups.iter().any(|g| g.contains(&i)) {
+            let (to, from) = (reached(&out, i), reached(&back, i));
+            groups.push((i..n).filter(|j| to[*j] && from[*j]).collect());
+        }
+    }
+    groups.retain(|g| g.len() > 1);
+    groups
+}
+
 /// The places behind an operator that `u` names, where it does not read all of it.
 fn partly(all: &[Uses], index: &BTreeMap<Place, usize>, u: &Uses, it: usize, r: &Reads) -> Vec<usize> {
     let above = |i: usize| all[i].named(UNDER);
@@ -121,4 +187,23 @@ fn partly(all: &[Uses], index: &BTreeMap<Place, usize>, u: &Uses, it: usize, r: 
         out.extend(all[i].data.iter().filter_map(|n| if let Need::Data { from, late: false } = n { Some(*from) } else { None }));
     }
     out
+}
+
+#[cfg(test)]
+#[test]
+fn the_same_cycle_is_reported_every_time() {
+    let dep = |(from, to, delayed)| Dep { from, to, delayed };
+    // Two of the same length, a longer one, and one that a delay opens.
+    let deps: Vec<Dep> =
+        [(4, 3, false), (3, 4, false), (2, 1, false), (1, 2, false), (2, 3, false), (3, 1, false), (0, 1, false), (1, 0, true)]
+            .map(dep)
+            .to_vec();
+    assert_eq!(find_cycle(5, &deps, 0..5), Some(vec![1, 2, 1]));
+    assert_eq!(find_cycle(5, &deps, [3, 1].into_iter()), Some(vec![3, 4, 3]));
+    assert_eq!(find_cycle(5, &deps, 0..1), None);
+    assert_eq!(entangled(5, &deps), [vec![1, 2, 3, 4]]);
+    assert_eq!(entangled(5, &deps[6..]), Vec::<Vec<usize>>::new());
+    // One value that needs itself is a cycle and no group.
+    let own = [dep((0, 0, false))];
+    assert_eq!((find_cycle(1, &own, 0..1), entangled(1, &own)), (Some(vec![0, 0]), vec![]));
 }

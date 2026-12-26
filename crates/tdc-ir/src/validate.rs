@@ -1,14 +1,16 @@
-//! Whole-program checks on the logical IR: instantaneous acyclicity and effect ordering.
+//! Whole-program checks on the logical IR: instantaneous acyclicity and effect ordering. `flow.rs` finds what depends on what; here are the rules
+//! and the messages.
 mod provides;
 mod settings;
 
 pub use settings::settings;
 
 use crate::contracts::uses;
-use crate::flow::{Flow, Need, Place, Uses};
+pub use crate::flow::find_cycle;
+use crate::flow::{Flow, Need, Place, Uses, entangled, reached, readers};
 use crate::graph::is_component;
 use crate::ir::*;
-use crate::kernel::rank::{Dep, accept_temporal};
+use crate::kernel::rank::Dep;
 use std::collections::BTreeSet;
 use tdc_schema::resolve::{Fit, Wires};
 use tdc_schema::schema::{Contract, Target};
@@ -134,29 +136,6 @@ fn everything<'a>(p: &'a Program, t: &Target, deps: &[Dep]) -> Vec<Uses<'a>> {
     all
 }
 
-/// Operators that need each other, although no value depends on itself. TouchDesigner says only that a change of data or of a parameter makes the
-/// readers cook, not that it always tells the two apart, so this stays open.
-fn entangled(p: &Program, deps: &[Dep]) -> Vec<Vec<VId>> {
-    let n = p.bindings.len();
-    if accept_temporal(n, deps).is_some() {
-        return vec![];
-    }
-    let (mut out, mut back) = (vec![vec![]; n], vec![vec![]; n]);
-    for d in deps.iter().filter(|d| !d.delayed && d.from != d.to) {
-        out[d.from].push(d.to);
-        back[d.to].push(d.from);
-    }
-    let mut groups: Vec<Vec<VId>> = vec![];
-    for i in 0..n {
-        if !groups.iter().any(|g| g.contains(&i)) {
-            let (to, from) = (all_from(&out, i), all_from(&back, i));
-            groups.push((i..n).filter(|j| to[*j] && from[*j]).collect());
-        }
-    }
-    groups.retain(|g| g.len() > 1);
-    groups
-}
-
 /// Warnings about operators that need each other without a circle of values.
 pub fn unconfirmed_loops(p: &Program, t: &Target) -> Vec<Diagnostic> {
     let one = |g: Vec<VId>| {
@@ -168,9 +147,10 @@ pub fn unconfirmed_loops(p: &Program, t: &Target) -> Vec<Diagnostic> {
             None => d,
         }
     };
-    entangled(p, &dependencies(p, t)).into_iter().map(one).collect()
+    entangled(p.bindings.len(), &dependencies(p, t)).into_iter().map(one).collect()
 }
 
+/// TouchDesigner says only that a change of data or of a parameter makes the readers cook, not that it always tells the two apart, so this stays open.
 fn loop_text(p: &Program, g: &[VId]) -> String {
     // Reads and calculations between them have no meaning for a reader.
     let operator = |i: &&VId| matches!(p.bindings[**i].rhs, Rhs::Native(_));
@@ -221,44 +201,13 @@ pub fn dependencies(p: &Program, t: &Target) -> Vec<Dep> {
     d
 }
 
-/// Shortest instantaneous cycle through one of `starts`, for the diagnostic.
-pub fn find_cycle(n: usize, deps: &[Dep], starts: impl Iterator<Item = usize>) -> Option<Vec<usize>> {
-    let mut out: Vec<Vec<usize>> = vec![vec![]; n];
-    for d in deps.iter().filter(|d| !d.delayed && d.from < n && d.to < n) {
-        out[d.from].push(d.to);
-    }
-    // The first of several that are equally short.
-    starts.filter_map(|start| cycle_from(&out, start)).min_by_key(Vec::len)
-}
-
-/// Shortest way from a value back to itself. `out` lists what reads each value.
-fn cycle_from(out: &[Vec<usize>], start: usize) -> Option<Vec<usize>> {
-    let mut prev = vec![usize::MAX; out.len()];
-    let mut queue = std::collections::VecDeque::from([start]);
-    while let Some(a) = queue.pop_front() {
-        for &b in &out[a] {
-            if b == start {
-                let back = std::iter::successors(Some(a), |x| (*x != start).then(|| prev[*x]));
-                let mut path: Vec<usize> = std::iter::once(start).chain(back).collect();
-                path.reverse();
-                return Some(path);
-            }
-            if prev[b] == usize::MAX {
-                prev[b] = a;
-                queue.push_back(b);
-            }
-        }
-    }
-    None
-}
-
 pub fn validate(p: &Program, t: &Target, strict: bool) -> Res<Certificate> {
     let deps = dependencies(p, t);
     let flow = Flow::of(&everything(p, t, &deps), t);
     let Some(ranks) = flow.ranks() else { return Err(cycle_error(p, &flow)) };
     effects(p, &deps)?;
     let mut unresolved = BTreeSet::from_iter(t.gaps());
-    unresolved.extend(entangled(p, &deps).iter().map(|g| loop_text(p, g)));
+    unresolved.extend(entangled(p.bindings.len(), &deps).iter().map(|g| loop_text(p, g)));
     for b in &p.bindings {
         unknown_facts(p, t, b, &mut unresolved);
         if let Some(d) = host_ports(t, b).filter(Diagnostic::is_error) {
@@ -463,13 +412,13 @@ fn effects(p: &Program, deps: &[Dep]) -> Res<()> {
     if writers.len() < 2 {
         return Ok(());
     }
-    let mut out: Vec<Vec<usize>> = vec![vec![]; p.bindings.len()];
-    deps.iter().filter(|d| !d.delayed).for_each(|d| out[d.from].push(d.to));
+    let out = readers(p.bindings.len(), deps);
+    let leads: Vec<Vec<bool>> = writers.iter().map(|w| reached(&out, w.0.id)).collect();
     for (i, (a, ra, ka)) in writers.iter().enumerate() {
-        for (b, rb, kb) in &writers[..i] {
+        for (j, (b, rb, kb)) in writers[..i].iter().enumerate() {
             let same = if ra.is_some() && rb.is_some() { ra == rb } else { ka == kb };
             // In both directions is no order either.
-            if same && all_from(&out, a.id)[b.id] == all_from(&out, b.id)[a.id] {
+            if same && leads[i][b.id] == leads[j][a.id] {
                 return Err(Diagnostic::error(
                     "E452",
                     format!("`{}` and `{}` may both write {} without a defined order", b.path, a.path, ra.or(*rb).unwrap_or(ka)),
@@ -482,16 +431,4 @@ fn effects(p: &Program, deps: &[Dep]) -> Res<()> {
         }
     }
     Ok(())
-}
-
-/// Everything that something leads to from `a`, and `a` itself. `out` lists what reads each value.
-fn all_from(out: &[Vec<usize>], a: usize) -> Vec<bool> {
-    let mut seen = vec![false; out.len()];
-    let mut stack = vec![a];
-    while let Some(x) = stack.pop() {
-        if !std::mem::replace(&mut seen[x], true) {
-            stack.extend(&out[x]);
-        }
-    }
-    seen
 }

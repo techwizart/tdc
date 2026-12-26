@@ -9,7 +9,7 @@ only in `tdc-sync` and `tdc-cli`, clocks also in the report of the optimizer. In
 | `tdc-syntax` | `syntax` lossless tree and spans, `expand` modules and hygienic macros, `diag` diagnostics |
 | `tdc-schema` | `schema` catalogs and adapter contracts, `canon` canonical JSON and hashes |
 | `tdc-types` | `types` typed program, `scalar` arithmetic |
-| `tdc-ir` | `ir` A-normal form, `graph` native graph and origins, `validate` cycles and effects, `contracts` printed expressions, `kernel` verified decisions |
+| `tdc-ir` | `ir` A-normal form, `graph` native graph and origins, `flow` dependencies and cycles, `validate` language rules and effects, `contracts` printed expressions, `kernel` verified decisions |
 | `tdc-backend` | `lower` native lowering and policy, `snapshot` observed network |
 | `tdc-optimizer` | passes of level O1 and their report ([OPTIMIZER.md](OPTIMIZER.md)) |
 | `tdc-simulator` | `sim` CPU reference model of programs, `native` of graphs |
