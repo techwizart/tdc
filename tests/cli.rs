@@ -862,3 +862,16 @@ fn a_report_that_nobody_can_read_stops_the_build_before_it_writes() {
     assert_eq!((r.code, &r.json()["diagnostics"][0]["code"]), (2, &json!("E801")), "{}", r.out);
     assert!(!dir.join("mine/native.json").exists());
 }
+
+#[test]
+fn what_stops_a_network_is_named_the_same_in_every_directory() {
+    // `lag1` depends on a unit that the program does not set, so the graph has a blocker with a place in the source.
+    let body = "(let [c (td/constantCHOP :id \"c\") l (td/lagCHOP :id \"l\" :inputs [c] :lag1 (td-expr F32 :reads {:c (ref c)} :body (channel :c 0)))] (outputs :l l))";
+    let (one, two) = (optimized(body), optimized(body));
+    let (a, b) = (built(one.path()), built(two.path()));
+    let native: Value = serde_json::from_slice(&a.2["native.json"]).unwrap();
+    assert_eq!(native["blockers"][0]["primary"]["file"], "src/main.tdl", "{}", native["blockers"]);
+    assert_eq!(a.2, b.2);
+    let emitted = |d: &tempfile::TempDir| tdl(d.path(), &["build", "--emit", "native"]).out;
+    assert_eq!(emitted(&one), emitted(&two));
+}

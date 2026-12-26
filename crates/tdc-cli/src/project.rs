@@ -119,9 +119,13 @@ impl Project {
         Ok((p.display().to_string(), text))
     }
 
-    /// Name of a source file in what a build writes: from the project on, like the names of modules, so that it is the same on every computer.
+    /// Name of a source file in what a build writes: from the project on and with `/`, so that it is the same on every computer. Everything that
+    /// opens a file keeps the name that the system uses.
     pub fn inside(&self, file: &str) -> String {
-        Path::new(file).strip_prefix(&self.dir).map_or_else(|_| file.into(), |p| p.display().to_string())
+        let p = Path::new(file);
+        let p = p.strip_prefix(&self.dir).unwrap_or(p);
+        // One from elsewhere has no name that another computer would know.
+        if p.is_absolute() { file.into() } else { slashes(&p.display().to_string(), std::path::MAIN_SEPARATOR) }
     }
 
     pub fn budget(&self) -> Budget {
@@ -249,6 +253,11 @@ impl Project {
     }
 }
 
+/// A relative path with `/`, from one of a system with this `separator`. Where that is `/` itself, a backslash is part of a name.
+fn slashes(path: &str, separator: char) -> String {
+    path.replace(separator, "/")
+}
+
 /// Random enough to tell requests apart. Carries no meaning.
 pub fn request_id() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -256,4 +265,19 @@ pub fn request_id() -> String {
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let seed = format!("{t}/{}/{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed));
     format!("req-{}", &crate::canon::sha256_hex(seed.as_bytes())[..20])
+}
+
+#[cfg(test)]
+#[test]
+fn a_file_has_the_same_name_from_every_system() {
+    for (windows, linux) in [
+        ("src\\main.tdl", "src/main.tdl"),
+        // The directory comes from tdl.toml, the rest from the name of the module.
+        ("src/lib\\a\\b.tdl", "src/lib/a/b.tdl"),
+        ("stdlib/tdl\\forms.tdl", "stdlib/tdl/forms.tdl"),
+        ("main.tdl", "main.tdl"),
+    ] {
+        assert_eq!((slashes(windows, '\\'), slashes(linux, '/')), (linux.to_string(), linux.to_string()));
+    }
+    assert_eq!(slashes("odd\\name.tdl", '/'), "odd\\name.tdl");
 }

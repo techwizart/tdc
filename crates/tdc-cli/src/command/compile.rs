@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use tdl::diag::{CODES, Diagnostic, Res, Span, err};
 use tdl::files::write_atomic;
-use tdl::graph::{Origin, OriginMap};
+use tdl::graph::{Graph, Origin, OriginMap};
 use tdl::optimizer::{Report, is_report};
 use tdl::project::{GENERATOR, Options, Project, read_file};
 use tdl::readiness::Readiness;
@@ -70,7 +70,7 @@ fn artifact(x: &Ctx, name: &str, text: &str, emit: Emit) -> Res<String> {
     Ok(match emit {
         Emit::Logical => pretty(&logical()?.program.canonical()),
         Emit::Anf => logical()?.program.listing() + "\n",
-        Emit::Native => pretty(&json!(native()?.graph)),
+        Emit::Native => pretty(&json!(portable_graph(x, native()?.graph))),
         Emit::Shape => pretty(&tdl::verify::shape(&native()?.graph)),
         Emit::Origins => pretty(&json!(portable(x, native()?.origins))),
         Emit::Optimization => {
@@ -94,6 +94,15 @@ fn portable(x: &Ctx, mut m: OriginMap) -> OriginMap {
     spans.for_each(|s| s.file = x.p.inside(&s.file));
     m.files = m.files.into_iter().map(|(f, h)| (x.p.inside(&f), h)).collect();
     m
+}
+
+/// The same for a graph. Only what blocks it names files.
+fn portable_graph(x: &Ctx, mut g: Graph) -> Graph {
+    for d in &mut g.blockers {
+        let labels = d.secondary.iter_mut().map(|l| &mut l.span);
+        d.primary.iter_mut().chain(labels).chain(&mut d.macro_stack).for_each(|s| s.file = x.p.inside(&s.file));
+    }
+    g
 }
 
 /// The same for the report of the optimizer.
@@ -125,7 +134,7 @@ fn build_all(x: &Ctx, name: &str, text: &str, out: Option<PathBuf>) -> Res<Outpu
     let total = start.elapsed();
     let dir = out.unwrap_or_else(|| x.p.dir.join(".tdl/build").join(&x.p.name));
     let mut files = vec![
-        ("native.json", json!(n.graph)),
+        ("native.json", json!(portable_graph(x, n.graph.clone()))),
         ("origins.json", json!(portable(x, std::mem::take(&mut n.origins)))),
         ("logical.json", n.logical.program.canonical()),
     ];
