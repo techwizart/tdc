@@ -4,7 +4,8 @@ use super::{Choice, Conflict, Decisions, Overrides, address};
 use crate::plan::{default_value, observed};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-use tdc_ir::graph::{Graph, Place};
+use tdc_backend::snapshot::opaque_bind;
+use tdc_ir::graph::{Graph, LogicalDriver, Place};
 use tdc_ir::kernel::merge::{FieldFacts, Resolution, resolve_field};
 use tdc_ir::kernel::share::ambiguous_edit;
 use tdc_schema::canon::Interner;
@@ -164,7 +165,7 @@ impl<'a> Merge<'a> {
             has_override: previous.is_some(),
             pinned,
             // An opaque bind is only not understood. Its text is known, so it can be written again.
-            writable: key != "class" && ![base, live].iter().flatten().any(|v| v["mode"] == "opaque" && v["raw"]["mode"] != "bind"),
+            writable: key != "class" && ![base, live].into_iter().flatten().any(unreadable),
         };
         let l = live.unwrap_or(&null).clone();
         let mut keep = |value: Value, pin: bool| {
@@ -198,4 +199,9 @@ impl<'a> Merge<'a> {
             }
         }
     }
+}
+
+/// Whether a value is in a form of the host that nobody here can write again.
+fn unreadable(v: &Value) -> bool {
+    LogicalDriver::read(v).is_some_and(|l| matches!(l, LogicalDriver::Opaque { .. }) && opaque_bind(&l).is_none())
 }

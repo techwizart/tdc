@@ -2,7 +2,7 @@
 use super::{MAX_SLOTS, SYNTHETIC, check_schema, each, paths, whole};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
-use tdc_backend::snapshot::{Object, Snapshot};
+use tdc_backend::snapshot::{HostDriver, Object, Snapshot};
 use tdc_ir::graph::{UNDER, resolve, valid_name};
 use tdc_schema::schema::{ParKind, Target};
 use tdc_syntax::diag::{Diagnostic, Res};
@@ -74,9 +74,9 @@ fn object(op: &Value, defaults: &Value, (home, patch): (&str, &str), t: &Target)
             Value::String(x)
                 if !home.is_empty() && !x.starts_with(['=', '~']) && matches!(t.kind(class, k), ParKind::Ref(_)) && paths(x) =>
             {
-                json!({"mode": "constant", "value": each(x, &full)})
+                HostDriver::Constant { value: json!(each(x, &full)) }.json()
             }
-            v => driver(v, || t.kind(class, k)),
+            v => driver(v, || t.kind(class, k)).json(),
         };
         o.params.insert(k.clone(), d);
     }
@@ -87,7 +87,7 @@ fn object(op: &Value, defaults: &Value, (home, patch): (&str, &str), t: &Target)
     let above = inputs(name, merged.get("comp_inputs"), &full)?;
     let above = if let [w] = &above[..] { w["src"].as_str().filter(|_| w["out"] == 0) } else { None };
     if let Some(name) = above {
-        o.params.insert(UNDER.into(), json!({"mode": "constant", "value": name}));
+        o.params.insert(UNDER.into(), HostDriver::Constant { value: json!(name) }.json());
     }
     let known =
         |k: &str| KNOWN.contains(&k) || o.content.is_some() && k.starts_with("dat_content") || above.is_some() && k == "comp_inputs";
@@ -117,16 +117,17 @@ fn with_defaults(op: &Value, defaults: &Value) -> Map<String, Value> {
 }
 
 /// Inverse of `shorthand`.
-fn driver(v: &Value, kind: impl Fn() -> ParKind) -> Value {
-    let mode = |m: &str, e: &str| json!({"mode": m, "expr": e});
+fn driver(v: &Value, kind: impl Fn() -> ParKind) -> HostDriver {
+    let expression = |e: &str| HostDriver::Expression { expr: e.into() };
+    let bind = |e: &str| HostDriver::Bind { expr: e.into() };
     match v {
-        Value::String(x) if x.starts_with('=') => mode("expression", &x[1..]),
-        Value::String(x) if x.starts_with('~') => mode("bind", &x[1..]),
-        Value::Object(x) if x.contains_key("expr") => mode("expression", x["expr"].as_str().unwrap_or_default()),
-        Value::Object(x) => mode("bind", x["bind"].as_str().unwrap_or_default()),
+        Value::String(x) if x.starts_with('=') => expression(&x[1..]),
+        Value::String(x) if x.starts_with('~') => bind(&x[1..]),
+        Value::Object(x) if x.contains_key("expr") => expression(x["expr"].as_str().unwrap_or_default()),
+        Value::Object(x) => bind(x["bind"].as_str().unwrap_or_default()),
         // YAML writers may drop the fraction, so a number takes the kind of its parameter.
-        Value::Number(n) if kind() == ParKind::Float => json!({"mode": "constant", "value": n.as_f64()}),
-        x => json!({"mode": "constant", "value": x}),
+        Value::Number(n) if kind() == ParKind::Float => HostDriver::Constant { value: json!(n.as_f64()) },
+        x => HostDriver::Constant { value: x.clone() },
     }
 }
 

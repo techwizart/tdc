@@ -123,9 +123,8 @@ pub(super) fn choice(c: &str) -> Res<Choice> {
     serde_json::from_value(json!(c)).map_err(|_| Diagnostic::error("E801", format!("unknown choice {c:?}; use source, live or pin")))
 }
 
-pub(super) fn conflicts(m: Option<&tdl::sync::Merged>) -> Vec<Value> {
-    m.into_iter()
-        .flat_map(|m| &m.conflicts)
+pub(super) fn conflicts(all: &[tdl::sync::Conflict]) -> Vec<Value> {
+    all.iter()
         .map(|c| {
             let mut v = serde_json::to_value(c).expect("serializable");
             v["address"] = json!(c.address());

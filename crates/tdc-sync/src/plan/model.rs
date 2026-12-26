@@ -3,7 +3,7 @@ use super::{Operation, Plan, join, observed};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use tdc_backend::snapshot::{Object, Snapshot, owner_tag, physical_at};
-use tdc_ir::graph::{EXTERNAL, relative};
+use tdc_ir::graph::{EXTERNAL, Wire, relative};
 use tdc_schema::canon::canonical;
 use tdc_schema::schema::Target;
 use tdc_syntax::diag::{Diagnostic, Res};
@@ -25,7 +25,7 @@ pub fn names_after(s: &Snapshot, ops: &[Operation]) -> BTreeMap<String, String> 
 /// Modeled effect of one operation. This is a model of a host, not evidence about TouchDesigner.
 pub fn apply_one(s: &mut Snapshot, op: &Operation, names: &BTreeMap<String, String>, handle: &str, t: &Target) -> Res<()> {
     let name = |id: &str| id.strip_prefix(EXTERNAL).map_or_else(|| names.get(id).cloned().unwrap_or_else(|| id.into()), str::to_string);
-    let wire = |v: &Value| v["src"].as_str().map_or(Value::Null, |x| json!({"src": name(x), "out": v["out"].as_u64().unwrap_or(0)}));
+    let wire = |v: &Value| json!(Wire::read(v).map(|w| Wire { src: name(&w.src), ..w }));
     if let Operation::CreateNode { id, name: n, expected_type, position, inputs, params, content } = op {
         if s.object(n).is_some() {
             return Err(Diagnostic::error("E731", format!("operator {n} already exists")));

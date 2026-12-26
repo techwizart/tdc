@@ -8,8 +8,8 @@ pub use strict::{check, validate};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
-use tdc_backend::snapshot::{Object, Snapshot, physical_at};
-use tdc_ir::graph::{CONTROLS, Driver, Graph, ROOT_NAME, TOX, UNDER, folder_of, is_state, relative};
+use tdc_backend::snapshot::{HostDriver, Object, Snapshot, physical_at};
+use tdc_ir::graph::{CONTROLS, Driver, Graph, ROOT_NAME, TOX, UNDER, Wire, folder_of, is_state, relative};
 use tdc_schema::schema::{ParKind, Target};
 use tdc_syntax::diag::{Diagnostic, Res};
 
@@ -33,7 +33,7 @@ pub fn snapshot_of(g: &Graph) -> Res<Snapshot> {
     let mut s = Snapshot::empty(&g.root, SYNTHETIC, SYNTHETIC, &g.build);
     s.synthetic_identity = true;
     for n in &g.nodes {
-        let wire = |w: &Option<tdc_ir::graph::Wire>| w.as_ref().map_or(Value::Null, |w| json!({"src": name(&w.src), "out": w.out}));
+        let wire = |w: &Option<Wire>| json!(w.as_ref().map(|w| Wire { src: name(&w.src), out: w.out }));
         let params: BTreeMap<String, Value> = n
             .params
             .iter()
@@ -61,18 +61,18 @@ fn number(x: f64) -> Value {
 fn shorthand(o: &Object, k: &str, v: &Value) -> Res<Value> {
     let deny =
         |code: &str, m: &str| Err(Diagnostic::error(code, format!("{}.{k}: {m}", o.name)).path(o.logical_id.as_deref().unwrap_or(&o.name)));
-    match v["mode"].as_str() {
-        Some("constant") => match &v["value"] {
+    match HostDriver::read(v) {
+        Some(HostDriver::Constant { value }) => match value {
             Value::String(s) if s.starts_with(['=', '~']) => deny("E610", "a constant string with this prefix would become code in TDXN"),
-            x @ (Value::String(_) | Value::Number(_) | Value::Bool(_)) => Ok(x.clone()),
+            x @ (Value::String(_) | Value::Number(_) | Value::Bool(_)) => Ok(x),
             _ => deny("E460", "TDXN cannot represent this value"),
         },
-        Some("expression") => Ok(json!(format!("={}", v["expr"].as_str().unwrap_or_default()))),
-        Some("bind") => Ok(json!(format!("~{}", v["expr"].as_str().unwrap_or_default()))),
-        Some("export") => {
+        Some(HostDriver::Expression { expr }) => Ok(json!(format!("={expr}"))),
+        Some(HostDriver::Bind { expr }) => Ok(json!(format!("~{expr}"))),
+        Some(HostDriver::Export { .. }) => {
             deny("E460", "TDXN has no form for a CHOP export; use the `references` policy or apply the plan through a host adapter")
         }
-        _ => deny("E460", "TDXN cannot represent this driver"),
+        None => deny("E460", "TDXN cannot represent this driver"),
     }
 }
 
@@ -144,7 +144,7 @@ fn operator(s: &Snapshot, o: &Object, home: &str, t: Option<&Target>) -> Res<Val
     for (k, v) in o.params.iter().filter(|p| p.0 != UNDER) {
         let path = t.filter(|_| !home.is_empty() && v["mode"] == "constant").map(|t| t.kind(&o.class, k));
         let v = match (path, v["value"].as_str()) {
-            (Some(ParKind::Ref(_)), Some(x)) if paths(x) => json!({"mode": "constant", "value": each(x, &from)}),
+            (Some(ParKind::Ref(_)), Some(x)) if paths(x) => HostDriver::Constant { value: json!(each(x, &from)) }.json(),
             _ => v.clone(),
         };
         params.insert(k.clone(), shorthand(o, k, &v)?);
@@ -153,12 +153,12 @@ fn operator(s: &Snapshot, o: &Object, home: &str, t: Option<&Target>) -> Res<Val
         m.insert("parameters".into(), Value::Object(params));
     }
     if !o.inputs.is_empty() {
-        let wire = |w: &Value| match (w["src"].as_str().map(from), w["out"].as_u64()) {
-            (None, _) => Value::Null,
-            (Some(src), Some(out)) if out > 0 => json!({"source": src, "out": out}),
-            (Some(src), _) => json!(src),
+        let wire = |w: Option<Wire>| match w {
+            None => Value::Null,
+            Some(w) if w.out > 0 => json!({"source": from(&w.src), "out": w.out}),
+            Some(w) => json!(from(&w.src)),
         };
-        m.insert("inputs".into(), o.inputs.iter().map(wire).collect());
+        m.insert("inputs".into(), o.wires().map(wire).collect());
     }
     if let Some(c) = &o.content {
         let table = t.and_then(|t| t.text(&o.class)).is_some_and(|k| k.table);

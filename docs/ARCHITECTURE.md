@@ -51,10 +51,12 @@ Paths leave out `crates/` and `src/`. Where a module has a directory of the same
 | Declarations of a new build; what they change | `tools/schema/extract/`, `tdc-schema/schema/import.rs`, `tdc-cli/command/generate.rs`; `schema/diff.rs`, `tdc-cli/command/upgrade.rs`, `schema/coverage.rs` |
 | What a running TouchDesigner adds to a catalog | `tdc-schema/learned.rs`, which operators may be made for it `resolve/creation.rs`; `tdc-cli/command/enrich.rs`; `detail` in `bridge/shapes.py` |
 | Checks of a program; of a graph | `tdc-ir/validate.rs`, `validate/`; `graph/check.rs` |
+| What the value of a driver means, with ids; in the form of the host, with names; an input slot | `LogicalDriver` in `tdc-ir/graph/logical.rs`; `HostDriver` in `tdc-backend/snapshot.rs`; `Wire::read`. Fields and snapshots keep the JSON, because it is hashed and may hold more than this version knows |
 | TDXN: writing; reading; strict checks | `tdc-sync/tdxn.rs`; `tdxn/read.rs`; `tdxn/strict.rs` |
 | Merge with manual edits | `tdc-sync/sync/merge.rs`, one field in `sync/fields.rs`, the confirmed state in `sync/base.rs` |
 | Steps of a plan; approvals; deletions; lost state | `tdc-sync/plan/build.rs`; `plan/approvals.rs`; `plan/removal.rs`; `plan/state.rs` |
 | Requests, recovery; transport | `tdc-sync/client/request.rs`, `client/authorize.rs`; `mcp.rs`, `mcp/http.rs` |
+| What a receipt says about new objects | `tdc-sync/client/receipt.rs` |
 | Import: from the network; expressions; to source text; the trial | `tdc-sync/import/read.rs`; `import/expression.rs`; `import/print.rs`; `import/rehearse.rs` |
 | A command; its options | the module of its subject in `tdc-cli/command/`; there or in `command/args.rs` |
 | Editor | `tdc-cli/lsp/requests.rs`, `lsp/suggest.rs` |

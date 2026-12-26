@@ -1,14 +1,13 @@
 //! Reads an expression that the compiler could have printed back into a `td-expr`, so that it follows its operators. Every other expression stays
 //! a text.
 use super::{Importer, KEEP, Par, leaf, plain_path};
-use serde_json::Value;
 use std::collections::BTreeMap;
 use tdc_backend::lower::{Level, one_expression};
-use tdc_backend::snapshot::{Object, local};
+use tdc_backend::snapshot::{HostDriver, Object, local};
 use tdc_compiler::controls::Named;
 use tdc_compiler::foreign::PROPERTIES;
 use tdc_ir::contracts::render;
-use tdc_ir::graph::{CONTROLS, EXTERNAL, ROOT_NAME, called, relative};
+use tdc_ir::graph::{CONTROLS, EXTERNAL, LogicalDriver, ROOT_NAME, called, relative};
 use tdc_schema::schema::ParKind;
 use tdc_syntax::syntax::quote;
 use tdc_types::types::PyAst;
@@ -165,32 +164,45 @@ fn alone(control: &str, kind: &ParKind) -> bool {
 
 impl<'a> Importer<'a> {
     /// The driver of a parameter that is an expression or a bind, or why it has to stay as it is.
-    pub(super) fn live(&self, o: &Object, k: &str, v: &Value) -> Result<Par, &'static str> {
-        let bind = v["mode"] != "expression";
+    pub(super) fn live(&self, o: &Object, k: &str, v: &LogicalDriver) -> Result<Par, &'static str> {
+        let bind = !matches!(v, LogicalDriver::Expression { .. });
         let why = if bind { "a bind is host code" } else { "an expression is host code" };
         if self.level < Level::References {
             return Err(why);
         }
         let plain = !self.learned.untyped.contains(&(o.name.clone(), k.to_string()));
-        let typed = plain.then(|| if v["mode"] == "bind" { self.bound(o, v) } else { self.typed(o, k, v["expr"].as_str()?) }).flatten();
+        let typed = match v {
+            LogicalDriver::Bind { target, param } if plain => self.bound(o, target, param),
+            LogicalDriver::Expression { expr } if plain => self.typed(o, k, expr),
+            _ => None,
+        };
         typed.map_or_else(|| self.untouched(v).ok_or(why), Ok)
     }
 
     /// The text of TouchDesigner itself, which only the policy without limits takes.
-    pub(super) fn untouched(&self, v: &Value) -> Option<Par> {
-        let raw = if v["mode"] == "opaque" { &v["raw"] } else { v };
-        let how = raw["mode"].as_str().filter(|m| *m == "expression" || *m == "bind" && v["mode"] == "opaque")?;
-        let text = raw["expr"].as_str().filter(|x| self.level == Level::Open && one_expression(x))?;
-        Some(Par::Opaque(format!("(opaque :{how} {})", quote(text))))
+    pub(super) fn untouched(&self, v: &LogicalDriver) -> Option<Par> {
+        let raw = match v {
+            LogicalDriver::Expression { expr } => Some(HostDriver::Expression { expr: expr.clone() }),
+            LogicalDriver::Opaque { raw } => HostDriver::read(raw),
+            _ => None,
+        };
+        let (how, text) = match raw? {
+            HostDriver::Expression { expr } => ("expression", expr),
+            HostDriver::Bind { expr } => ("bind", expr),
+            _ => return None,
+        };
+        (self.level == Level::Open && one_expression(&text)).then(|| Par::Opaque(format!("(opaque :{how} {})", quote(&text))))
     }
 
-    fn bound(&self, o: &Object, v: &Value) -> Option<Par> {
-        let (id, param) = (v["target"].as_str()?, v["param"].as_str()?);
+    fn bound(&self, o: &Object, id: &str, param: &str) -> Option<Par> {
         let name = self.outer_name(id);
         if self.control(o, name, param).is_some() {
             return Some(Par::Control { of: name.into(), param: param.into(), bind: true, ty: None });
         }
-        (name != ROOT_NAME).then(|| Par::Bind { id: id.into(), param: param.into(), raw: v.clone() })
+        (name != ROOT_NAME).then(|| {
+            let raw = LogicalDriver::Bind { target: id.into(), param: param.into() };
+            Par::Bind { id: id.into(), param: param.into(), raw }
+        })
     }
 
     /// The control that `param` of the operator `name` is, where a parameter of `o` can name it.
@@ -258,7 +270,7 @@ impl<'a> Importer<'a> {
         let (keys, ids): (Vec<String>, Vec<String>) = others.into_iter().unzip();
         let Par::Ref { ids, seen } = self.reference(ids) else { return None };
         let names = places.into_iter().map(|(r, name, _)| (r.key, name)).collect();
-        Some(Par::Expression { ty, body, keys, names, ids, seen, raw: serde_json::json!({"mode": "expression", "expr": text}) })
+        Some(Par::Expression { ty, body, keys, names, ids, seen, raw: LogicalDriver::Expression { expr: text.into() } })
     }
 
     /// Whether the body needs the operator itself, and not only its controls. Nothing if it reads a menu that is no control.

@@ -5,8 +5,8 @@ use crate::plan::{default_value, observed};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use tdc_backend::snapshot::{Object, Snapshot};
-use tdc_ir::graph::{EXTERNAL, FLAG, Fields, Graph, Node};
+use tdc_backend::snapshot::{Object, Snapshot, bound, local, opaque_bind};
+use tdc_ir::graph::{EXTERNAL, FLAG, Fields, Graph, LogicalDriver, Node};
 use tdc_schema::canon::canonical;
 use tdc_schema::schema::Target;
 use tdc_syntax::diag::{Diagnostic, Res};
@@ -66,26 +66,27 @@ impl Base {
 
     /// The present form of such a value, if it is one. `ids` are the operators by name.
     fn modern_value(&self, ids: &BTreeMap<&str, &str>, id: &str, key: &str, v: &Value, t: &Target) -> Option<Value> {
-        if v["mode"] == "opaque" && v["raw"]["mode"] == "bind" {
-            let local = |n: &str| tdc_backend::snapshot::local(n, &self.root).to_string();
-            let now =
-                tdc_backend::snapshot::bind(&self.objects.get(id)?.name, &v["raw"], &|n| ids.get(local(n).as_str()).map(|i| i.to_string()));
-            return (now != *v).then_some(now);
+        let v = LogicalDriver::read(v)?;
+        if let Some(expr) = opaque_bind(&v) {
+            let known = |n: &str| ids.get(local(n, &self.root)).map(|i| i.to_string());
+            let (target, param) = bound(&self.objects.get(id)?.name, &expr, &known)?;
+            return Some(LogicalDriver::Bind { target, param }.json());
         }
-        let text = v["target"].as_str().filter(|_| v["mode"] == "reference")?.strip_prefix(EXTERNAL)?;
+        let LogicalDriver::Reference { target } = &v else { return None };
+        let text = target.strip_prefix(EXTERNAL)?;
         let class = &self.objects.get(id)?.class;
         if !t.several(class, key.strip_prefix("par.")?) {
             return None;
         }
         if tdc_schema::resolve::is_pattern(text) {
-            return Some(json!({"mode": "constant", "value": text}));
+            return Some(LogicalDriver::Constant { value: json!(text) }.json());
         }
         let one = |w: &str| {
-            let w = w.strip_prefix(&self.root).and_then(|r| r.strip_prefix('/')).unwrap_or(w);
+            let w = local(w, &self.root);
             ids.get(w).map_or_else(|| format!("{EXTERNAL}{w}"), |i| i.to_string())
         };
         let all: Vec<String> = text.split_whitespace().map(one).collect();
-        (all.len() > 1).then(|| json!({"mode": "references", "targets": all}))
+        (all.len() > 1).then(|| LogicalDriver::References { targets: all }.json())
     }
 
     pub fn confirm(author: &Graph, overrides: &Overrides, live: &Snapshot, t: &Target) -> Base {

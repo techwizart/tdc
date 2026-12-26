@@ -161,10 +161,10 @@ impl<'a> Lower<'a> {
         if !bind {
             return Ok(Driver::Expression { expr: text.into(), reads: vec![], source: "opaque".into() });
         }
-        let raw = json!({"mode": "bind", "expr": text});
+        let raw = crate::snapshot::HostDriver::Bind { expr: text.into() }.json();
         let whole = self.p.bindings.iter().any(|b| is_root(&b.path));
         let known = |n: &str| (whole && n == ROOT_NAME).then(String::new);
-        if let Some(p) = crate::snapshot::bind(&self.g.nodes[n].name, &raw, &known)["param"].as_str() {
+        if let Some((_, p)) = crate::snapshot::bound(&self.g.nodes[n].name, text, &known) {
             let fix = format!("write `(bind (param (ref operator) :{p}))`, with `(external ...)` for an operator outside of the program");
             return Err(bad("E210", format!("the bind of `{k}` names one parameter, so it needs no opaque value")).fix(fix, None));
         }

@@ -6,7 +6,7 @@ mod import;
 mod texts;
 
 pub use adapters::{ADAPTER_FORMAT, Adapters, Capability, Contract, UniformBinding};
-pub use diff::diff;
+pub use diff::{Change, Differences, Side, TypeChange, What, diff};
 pub use import::{BORROWED, NEIGHBOURS, QUOTES, REPEATED};
 pub use texts::{TEXTS_ENDING, TEXTS_FORMAT, Texts, Told, shorten};
 

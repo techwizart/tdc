@@ -5,7 +5,7 @@ use super::output::{Output, pretty};
 use clap::Args;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-use tdl::client::{Info, Store, embody_calls, plan_change, ruleset};
+use tdl::client::{Change, Info, Store, embody_calls, plan_change, ruleset};
 use tdl::compiler::Native;
 use tdl::diag::{Res, err};
 use tdl::graph::{Graph, Node, TOX, UNDER, container, is_state};
@@ -14,7 +14,7 @@ use tdl::project::GENERATOR;
 use tdl::readiness::Readiness;
 use tdl::schema::Target;
 use tdl::snapshot::Snapshot;
-use tdl::sync::{Base, Decisions, Overrides};
+use tdl::sync::{Base, Conflict, Decisions, Overrides};
 
 #[derive(Args, Default)]
 pub(super) struct PlanArgs {
@@ -36,11 +36,30 @@ pub(super) struct PlanArgs {
 }
 
 pub(super) fn plan(c: &Common, a: PlanArgs) -> Res<Output> {
-    plan_in(&Ctx::new(c, a.file.as_deref())?, a)
+    Ok(plan_in(&Ctx::new(c, a.file.as_deref())?, a)?.output())
+}
+
+/// What planning leads to. `Output` is how a command prints it.
+pub(super) enum Planned {
+    /// Nothing can be planned before somebody decides these.
+    Conflicts(Vec<Conflict>),
+    Ready {
+        change: Box<Change>,
+        report: Value,
+    },
+}
+
+impl Planned {
+    pub(super) fn output(self) -> Output {
+        match self {
+            Planned::Conflicts(all) => Output::Failed(json!({"ok": false, "conflicts": conflicts(&all)}), 3),
+            Planned::Ready { report, .. } => Output::Json(report),
+        }
+    }
 }
 
 /// Plans in a project that is open already. `x` belongs to the file of `a`.
-pub(super) fn plan_in(x: &Ctx, a: PlanArgs) -> Res<Output> {
+pub(super) fn plan_in(x: &Ctx, a: PlanArgs) -> Res<Planned> {
     let decisions = x.decisions(&a.decide)?;
     let n = placed(x, a.file.as_deref(), &decisions)?;
     let (live, host) = x.observe(a.against.as_deref(), Some(&n.graph))?;
@@ -51,7 +70,7 @@ pub(super) fn plan_in(x: &Ctx, a: PlanArgs) -> Res<Output> {
     let approved = a.approve.into_iter().collect();
     let p = plan_change(&n.graph, start.base.as_ref(), &live, &start.overrides, &decisions, &approved, &x.p.listed(), &x.p.target)?;
     let Some(mut ch) = p.change else {
-        return Ok(Output::Failed(json!({"ok": false, "conflicts": conflicts(p.merged.as_ref())}), 3));
+        return Ok(Planned::Conflicts(p.merged.map_or(vec![], |m| m.conflicts)));
     };
     if let Some(h) = &host {
         // The finished plan and not the program: a list may also come from a person, as an override.
@@ -78,7 +97,7 @@ pub(super) fn plan_in(x: &Ctx, a: PlanArgs) -> Res<Output> {
     let r = Readiness::of(&n, &x.p.target).for_plan(&ch.plan, &live, host.as_ref(), x.p.info().mutations, start.unfinished);
     v["readiness"] = json!(r);
     v["unresolved"] = json!(r.unresolved);
-    Ok(Output::Json(v))
+    Ok(Planned::Ready { change: Box::new(ch), report: v })
 }
 
 /// The compiled program. New operators get their place in the sorted network at once.

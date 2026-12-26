@@ -1,11 +1,9 @@
 //! Local state of one target on disk.
 use super::Change;
+use super::receipt::Written;
 use crate::journal::{Journal, write_atomic};
-use crate::plan::{Operation, Plan};
 use crate::sync::Base;
 use serde::Deserialize;
-use serde_json::{Value, json};
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use tdc_backend::snapshot::Snapshot;
 use tdc_ir::kernel::journal::Phase;
@@ -45,7 +43,7 @@ impl Store {
                 continue;
             }
             let Ok(c) = Change::deserialize(&item.pending) else { continue };
-            let made = made(&c.plan, &item.receipt);
+            let made = Written::read(&item.receipt).created(&c.plan);
             let from = b.as_ref().or(self.base.as_ref());
             b = Base::resume(from, (&c.author, &c.overrides), &c.plan.result, &made, live, t).or(b);
         }
@@ -57,24 +55,4 @@ impl Store {
         self.base = Some(b);
         Ok(())
     }
-}
-
-/// Handles of the operators that the host made for a plan, by logical id.
-fn made(p: &Plan, receipt: &Value) -> BTreeMap<String, String> {
-    let mut made = BTreeMap::new();
-    for r in [receipt, &receipt["receipt"]] {
-        for x in r["created"].as_array().into_iter().flatten() {
-            let is = |o: &&Operation| matches!(o, Operation::CreateNode { name, .. } if x["name"] == json!(name));
-            if let (Some(o), Some(h)) = (p.operations.iter().find(is), x["handle"].as_str()) {
-                made.insert(o.id().into(), h.into());
-            }
-        }
-        for x in r["results"].as_array().into_iter().flatten() {
-            let o = x["index"].as_u64().and_then(|i| p.operations.get(i as usize));
-            if let (Some(o @ Operation::CreateNode { .. }), Some(h)) = (o, x["handle"].as_str()) {
-                made.insert(o.id().into(), h.into());
-            }
-        }
-    }
-    made
 }

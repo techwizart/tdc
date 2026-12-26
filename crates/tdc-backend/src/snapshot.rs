@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use tdc_ir::graph::{EXTERNAL, Fields, UNDER, called, valid_path};
+use tdc_ir::graph::{EXTERNAL, Fields, LogicalDriver, UNDER, Wire, called, valid_path};
 use tdc_schema::canon;
 use tdc_schema::schema::{ParKind, Target};
 use tdc_syntax::diag::{Diagnostic, Res, err};
@@ -65,6 +65,11 @@ pub struct Object {
 const CELLS: &str = "cells";
 
 impl Object {
+    /// The input slots in order, with operators by name.
+    pub fn wires(&self) -> impl Iterator<Item = Option<Wire>> {
+        self.inputs.iter().map(Wire::read)
+    }
+
     /// Why nobody can say what the operator holds, if it holds something that the host did not tell.
     pub fn unread(&self) -> Option<&str> {
         self.opaque[CELLS].as_str().filter(|_| self.content.is_none())
@@ -216,16 +221,15 @@ impl Snapshot {
         f.insert("class".into(), json!(o.class));
         f.insert("name".into(), json!(o.name));
         let id = |n: &str| ids.get(local(n, &self.root)).cloned().unwrap_or_else(|| format!("{EXTERNAL}{n}"));
-        for (i, w) in o.inputs.iter().enumerate() {
-            let v = w["src"].as_str().map_or(Value::Null, |s| json!({"src": id(s), "out": w["out"].as_u64().unwrap_or(0)}));
-            f.insert(format!("in.{i}"), v);
+        for (i, w) in o.wires().enumerate() {
+            f.insert(format!("in.{i}"), json!(w.map(|w| Wire { src: id(&w.src), ..w })));
         }
         for (k, v) in &o.params {
             let kind = match k.as_str() {
                 UNDER => Some(ParKind::Ref(vec!["COMP".into()])),
                 _ => t.catalog.classes.get(&o.class).filter(|c| c.params.contains_key(k)).map(|_| t.kind(&o.class, k)),
             };
-            f.insert(format!("par.{k}"), self.driver(&o.name, v, kind, ids, t.several(&o.class, k)));
+            f.insert(format!("par.{k}"), self.driver(&o.name, v, kind, ids, t.several(&o.class, k)).json());
         }
         if let Some(c) = &o.content {
             f.insert("content".into(), json!(c));
@@ -234,28 +238,28 @@ impl Snapshot {
     }
 
     /// `several` says that a reference may hold more than one operator, or a pattern, which stays a text.
-    fn driver(&self, at: &str, v: &Value, kind: Option<ParKind>, ids: &Ids, several: bool) -> Value {
+    fn driver(&self, at: &str, v: &Value, kind: Option<ParKind>, ids: &Ids, several: bool) -> LogicalDriver {
         let known = |n: &str| ids.get(local(n, &self.root)).cloned();
         let id = |n: &str| known(n).unwrap_or_else(|| format!("{EXTERNAL}{n}"));
-        match v["mode"].as_str() {
-            Some("constant") => match (kind, &v["value"]) {
-                (Some(ParKind::Ref(_)), Value::String(s)) if several && tdc_schema::resolve::is_pattern(s) => {
-                    json!({"mode": "constant", "value": s})
+        let raw = || LogicalDriver::Opaque { raw: v.clone() };
+        match HostDriver::read(v) {
+            Some(HostDriver::Constant { value }) => match (kind, value) {
+                (Some(ParKind::Ref(_)), Value::String(s)) if several && tdc_schema::resolve::is_pattern(&s) => {
+                    LogicalDriver::Constant { value: json!(s) }
                 }
                 (Some(ParKind::Ref(_)), Value::String(s)) if several && s.split_whitespace().count() > 1 => {
-                    json!({"mode": "references", "targets": s.split_whitespace().map(id).collect::<Vec<_>>()})
+                    LogicalDriver::References { targets: s.split_whitespace().map(id).collect() }
                 }
-                (Some(ParKind::Ref(_)), Value::String(s)) if !s.is_empty() => json!({"mode": "reference", "target": id(s)}),
-                (Some(ParKind::Bool), x @ Value::Number(_)) => json!({"mode": "constant", "value": tdc_schema::resolve::switch(x)}),
-                (_, x) => json!({"mode": "constant", "value": x}),
+                (Some(ParKind::Ref(_)), Value::String(s)) if !s.is_empty() => LogicalDriver::Reference { target: id(&s) },
+                (Some(ParKind::Bool), x @ Value::Number(_)) => LogicalDriver::Constant { value: json!(tdc_schema::resolve::switch(&x)) },
+                (_, value) => LogicalDriver::Constant { value },
             },
-            Some("expression") => json!({"mode": "expression", "expr": v["expr"]}),
-            Some("bind") => bind(at, v, &known),
-            Some("export") => match v["source"].as_str() {
-                Some(s) => json!({"mode": "export", "source": id(s), "channel": v["channel"].as_u64().unwrap_or(0)}),
-                None => json!({"mode": "opaque", "raw": v}),
-            },
-            _ => json!({"mode": "opaque", "raw": v}),
+            Some(HostDriver::Expression { expr }) => LogicalDriver::Expression { expr },
+            Some(HostDriver::Bind { expr }) => {
+                bound(at, &expr, &known).map_or_else(raw, |(target, param)| LogicalDriver::Bind { target, param })
+            }
+            Some(HostDriver::Export { source, channel }) => LogicalDriver::Export { source: id(&source), channel: channel.unwrap_or(0) },
+            None => raw(),
         }
     }
 
@@ -276,19 +280,61 @@ impl Snapshot {
     }
 }
 
-/// Logical form of a bind of the operator named `at`, however it is written; `bound` in `bridge/form.py` is the same. `known` gives the id of an operator by its name. One that names no single parameter of an
-/// operator stays as the host wrote it.
+/// The driver of a parameter in the form of the host: operators stand here by name, code as TouchDesigner has it. `LogicalDriver` is the form with
+/// ids. Snapshots keep the JSON itself, because the host hashes it and may say more than this version knows.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum HostDriver {
+    Constant {
+        value: Value,
+    },
+    Expression {
+        expr: String,
+    },
+    Bind {
+        expr: String,
+    },
+    Export {
+        source: String,
+        /// Absent where the host does not know which one.
+        #[serde(default)]
+        channel: Option<u64>,
+    },
+}
+
+impl HostDriver {
+    /// `None` for a form that this version does not know.
+    pub fn read(v: &Value) -> Option<HostDriver> {
+        HostDriver::deserialize(v).ok()
+    }
+
+    pub fn json(&self) -> Value {
+        serde_json::to_value(self).expect("serializable")
+    }
+}
+
+/// Id of the operator and name of the parameter that a bind of the operator named `at` means, however it is written; `bound` in
+/// `bridge/form.py` is the same. `known` gives the id of an operator by its name. `None` if it names no single parameter of an operator.
+pub fn bound(at: &str, expr: &str, known: &dyn Fn(&str) -> Option<String>) -> Option<(String, String)> {
+    let (op, param) = expr.split_once(".par.")?;
+    let name = called(at, op)?;
+    let outside = || valid_path(name.strip_prefix('/').unwrap_or(&name)).then(|| format!("{EXTERNAL}{name}"));
+    let plain = !param.is_empty() && param.chars().all(|c| c.is_ascii_alphanumeric());
+    plain.then_some((known(&name).or_else(outside)?, param.to_string()))
+}
+
+/// Logical form of a bind, see `bound`. One that names no single parameter stays as the host wrote it.
 pub fn bind(at: &str, v: &Value, known: &dyn Fn(&str) -> Option<String>) -> Value {
-    let one = || {
-        let (op, param) = v["expr"].as_str()?.split_once(".par.")?;
-        let name = called(at, op)?;
-        let outside = || valid_path(name.strip_prefix('/').unwrap_or(&name)).then(|| format!("{EXTERNAL}{name}"));
-        let plain = !param.is_empty() && param.chars().all(|c| c.is_ascii_alphanumeric());
-        plain.then_some((known(&name).or_else(outside)?, param))
-    };
-    match one() {
-        Some((id, p)) => json!({"mode": "bind", "target": id, "param": p}),
-        None => json!({"mode": "opaque", "raw": v}),
+    let one = v["expr"].as_str().and_then(|e| bound(at, e, known));
+    one.map_or_else(|| LogicalDriver::Opaque { raw: v.clone() }, |(target, param)| LogicalDriver::Bind { target, param }).json()
+}
+
+/// Text of a bind that a logical value keeps in the form of the host.
+pub fn opaque_bind(v: &LogicalDriver) -> Option<String> {
+    let LogicalDriver::Opaque { raw } = v else { return None };
+    match HostDriver::read(raw)? {
+        HostDriver::Bind { expr } => Some(expr),
+        _ => None,
     }
 }
 
@@ -304,18 +350,51 @@ pub fn physical(v: &Value, name: &dyn Fn(&str) -> String) -> Value {
 
 /// Host form of a logical driver value of the operator named `at`. Values name operators from the root, code from `at`.
 pub fn physical_at(at: &str, v: &Value, name: &dyn Fn(&str) -> String) -> Value {
-    let text = |k: &str| name(v[k].as_str().unwrap_or_default());
-    match v["mode"].as_str() {
-        Some("reference") => json!({"mode": "constant", "value": text("target")}),
-        Some("references") => {
-            let all = v["targets"].as_array().into_iter().flatten().map(|t| name(t.as_str().unwrap_or_default()));
-            json!({"mode": "constant", "value": all.collect::<Vec<_>>().join(" ")})
+    let d = match LogicalDriver::read(v) {
+        Some(LogicalDriver::Reference { target }) => HostDriver::Constant { value: json!(name(&target)) },
+        Some(LogicalDriver::References { targets }) => {
+            HostDriver::Constant { value: json!(targets.iter().map(|t| name(t)).collect::<Vec<_>>().join(" ")) }
         }
-        Some("bind") => {
-            json!({"mode": "bind", "expr": format!("{}.par.{}", tdc_ir::graph::call(at, &text("target")), v["param"].as_str().unwrap_or_default())})
+        Some(LogicalDriver::Bind { target, param }) => {
+            HostDriver::Bind { expr: format!("{}.par.{param}", tdc_ir::graph::call(at, &name(&target))) }
         }
-        Some("export") => json!({"mode": "export", "source": text("source"), "channel": v["channel"]}),
-        Some("opaque") => v["raw"].clone(),
-        _ => v.clone(),
+        Some(LogicalDriver::Export { source, channel }) => HostDriver::Export { source: name(&source), channel: Some(channel) },
+        Some(LogicalDriver::Opaque { raw }) => return raw,
+        // The same in both forms, or not known here.
+        Some(LogicalDriver::Constant { .. } | LogicalDriver::Expression { .. } | LogicalDriver::Default) | None => return v.clone(),
+    };
+    d.json()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_driver_that_nobody_here_knows_goes_through_unchanged() {
+        let s = Snapshot::empty("/project1/x", "p", "s", "1");
+        for raw in [
+            json!({"mode": "foreign_export", "by": "/project1/a"}),
+            json!({"mode": "unknown", "text": "ParMode.LATER", "more": [1, null]}),
+            json!({"mode": "bind", "expr": "op('a').par.x + 1"}),
+        ] {
+            let l = s.driver("n", &raw, None, &Ids::new(), false);
+            assert_eq!(l, LogicalDriver::Opaque { raw: raw.clone() });
+            assert_eq!(physical_at("n", &l.json(), &|n| n.to_string()), raw);
+        }
+    }
+
+    #[test]
+    fn a_bind_has_another_form_on_each_side() {
+        let s = Snapshot::empty("/project1/x", "p", "s", "1");
+        let ids = Ids::from([("a".to_string(), "main/a".to_string())]);
+        let host = json!({"mode": "bind", "expr": "op('a').par.gain"});
+        let l = s.driver("n", &host, None, &ids, false);
+        assert_eq!(l.json(), json!({"mode": "bind", "target": "main/a", "param": "gain"}));
+        assert_eq!(physical_at("n", &l.json(), &|_| "a".into()), host);
+        assert!(HostDriver::read(&l.json()).is_none() && LogicalDriver::read(&host).is_none());
+        // A host may not know the channel of an export.
+        let export = json!({"mode": "export", "source": "a", "channel": null});
+        assert_eq!(s.driver("n", &export, None, &ids, false), LogicalDriver::Export { source: "main/a".into(), channel: 0 });
     }
 }

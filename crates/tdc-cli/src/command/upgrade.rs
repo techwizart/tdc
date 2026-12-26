@@ -9,7 +9,7 @@ use tdl::diag::{Diagnostic, Res};
 use tdl::graph::Driver;
 use tdl::project::{Options, Project, registry};
 use tdl::registry::is_path;
-use tdl::schema::{Catalog, Target};
+use tdl::schema::{Catalog, Differences, Target, What};
 
 /// Compares `one` with `two`, or the declarations in use with `one`.
 pub(super) fn diff(c: &Common, one: &Path, two: Option<&Path>, brief: bool) -> Res<Value> {
@@ -36,12 +36,7 @@ pub(super) fn diff(c: &Common, one: &Path, two: Option<&Path>, brief: bool) -> R
         None => project(None)?.target.into_parts().0,
     };
     let b = load(to)?;
-    let mut d = tdl::schema::diff(&a, &b);
-    let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
-    for x in d["changes"].as_array().into_iter().flatten() {
-        *kinds.entry(x["change"].as_str().unwrap_or_default().into()).or_default() += 1;
-    }
-    d["counts"] = json!({"added_classes": length(&d["added_classes"]), "removed_classes": length(&d["removed_classes"]), "changes": kinds});
+    let d = Differences::between(&a, &b);
     let mut out = json!({"ok": true});
     if let Ok(p) = project(old)
         && p.dir.join("tdl.toml").is_file()
@@ -57,19 +52,17 @@ pub(super) fn diff(c: &Common, one: &Path, two: Option<&Path>, brief: bool) -> R
         out["program"] = program(&p.target, new.ok().as_ref().map(|q| &q.target), &d, build(&p), after);
         out["program"]["file"] = json!(file);
     }
-    if brief && let Some(m) = d.as_object_mut() {
+    let mut shown = json!(d);
+    shown["counts"] = json!({"added_classes": d.added_classes.len(), "removed_classes": d.removed_classes.len(), "changes": d.counts()});
+    if brief && let Some(m) = shown.as_object_mut() {
         m.remove("changes");
     }
-    out["diff"] = d;
+    out["diff"] = shown;
     Ok(out)
 }
 
-fn length(v: &Value) -> usize {
-    v.as_array().map_or(0, Vec::len)
-}
-
 /// What the compiler says with both, and the changes that concern an operator of the network.
-fn program(a: &Target, b: Option<&Target>, d: &Value, before: Res<Native>, after: Res<Native>) -> Value {
+fn program(a: &Target, b: Option<&Target>, d: &Differences, before: Res<Native>, after: Res<Native>) -> Value {
     let said = |r: &Res<Native>| -> Vec<Diagnostic> {
         match r {
             Ok(n) => n.logical.warnings.iter().chain(&n.graph.blockers).cloned().collect(),
@@ -99,7 +92,7 @@ fn codes(all: &[Diagnostic]) -> BTreeMap<&str, usize> {
 }
 
 /// Changes of classes and parameters that the network has. New parameters and new items touch no program.
-fn touched(a: &Target, b: Option<&Target>, d: &Value, n: &Native) -> Vec<Value> {
+fn touched(a: &Target, b: Option<&Target>, d: &Differences, n: &Native) -> Vec<Value> {
     let mut used: BTreeMap<&str, BTreeMap<String, Vec<&Value>>> = BTreeMap::new();
     for x in &n.graph.nodes {
         let class = used.entry(&x.class).or_default();
@@ -112,31 +105,31 @@ fn touched(a: &Target, b: Option<&Target>, d: &Value, n: &Native) -> Vec<Value> 
             }
         }
     }
-    let gone = d["removed_classes"].as_array().into_iter().flatten().filter(|c| c.as_str().is_some_and(|c| used.contains_key(c)));
+    let gone = d.removed_classes.iter().filter(|c| used.contains_key(c.as_str()));
     let mut out: Vec<Value> = gone.map(|c| json!({"class": c, "change": "removed"})).collect();
-    for x in d["changes"].as_array().into_iter().flatten() {
-        let class = x["class"].as_str().unwrap_or_default();
+    for x in &d.changes {
+        let class = x.class.as_str();
         let Some(params) = used.get(class) else { continue };
-        let Some(p) = x["param"].as_str() else {
-            if x["change"] == "lineage" {
-                out.push(x.clone());
+        let Some(p) = &x.param else {
+            if x.what == What::Lineage {
+                out.push(json!(x));
             }
             continue;
         };
-        let Some(values) = params.get(p).filter(|_| x["change"] != "added") else { continue };
-        if x["change"] != "menu" {
-            let mut row = x.clone();
+        let Some(values) = params.get(p).filter(|_| x.what != What::Added) else { continue };
+        if x.what != What::Menu {
+            let mut row = json!(x);
             // A parameter with the same label is most likely the same one under a new name.
-            if let Some(now) = b.filter(|_| x["change"] == "removed").and_then(|b| b.labelled(class, a.told(class, p).label)) {
+            if let Some(now) = b.filter(|_| x.what == What::Removed).and_then(|b| b.labelled(class, a.told(class, p).label)) {
                 row["perhaps_now"] = json!(now);
             }
             out.push(row);
             continue;
         }
-        let has = |side: &str, v: &Value| x[side]["values"].as_array().is_some_and(|m| m.contains(v));
-        let lost: Vec<&&Value> = values.iter().filter(|v| has("before", v) && !has("after", v)).collect();
+        let has = |side: &Option<Value>, v: &Value| side.as_ref().and_then(|m| m["values"].as_array()).is_some_and(|m| m.contains(v));
+        let lost: Vec<&&Value> = values.iter().filter(|v| has(&x.before, v) && !has(&x.after, v)).collect();
         if !lost.is_empty() {
-            out.push(json!({"class": x["class"], "param": p, "change": "menu", "no_longer_listed": lost}));
+            out.push(json!({"class": class, "param": p, "change": x.what, "no_longer_listed": lost}));
         }
     }
     out

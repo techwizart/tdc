@@ -13,7 +13,7 @@ use tdl::journal::write_atomic;
 use tdl::learned::{Answers, SAYS};
 use tdl::project::Project;
 use tdl::resolve::Creation;
-use tdl::schema::{Catalog, Target};
+use tdl::schema::{Catalog, Change, Differences, Target};
 
 /// Classes in one request. The bridge stops earlier when they take it too long.
 const GROUP: usize = 8;
@@ -230,28 +230,23 @@ fn with(x: &Ctx, new: &Answers) -> Res<Catalog> {
 
 /// What the answers change, short enough to read, and everything that needs a decision.
 fn report(t: &Target, after: &Catalog, new: &Answers, brief: bool, out: &mut Value) {
-    let d = tdl::schema::diff(&t.catalog, after);
-    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let d = Differences::between(&t.catalog, after);
     let short = |v: &Value| match v {
         Value::Object(m) if m.contains_key("values") => json!({"closed": m["closed"], "items": m["values"]}),
         Value::Object(m) if m.contains_key("value") => m["value"].clone(),
         Value::Object(m) => Value::Object(m.iter().filter(|x| *x.0 != "source").map(|(k, v)| (k.clone(), v.clone())).collect()),
         v => v.clone(),
     };
-    let mut rows = vec![];
-    for c in d["changes"].as_array().into_iter().flatten() {
-        let what = c["change"].as_str().unwrap_or_default();
-        *counts.entry(what).or_default() += 1;
-        let of = [&c["param"], &c["group"]].into_iter().find_map(Value::as_str);
-        let name = c["class"].as_str().unwrap_or_default();
-        let mut row = json!({"of": of.map_or(name.to_string(), |p| format!("{name}.{p}")), "change": what});
-        for side in ["before", "after"] {
-            if !c[side].is_null() {
-                row[side] = short(&c[side]);
+    let row = |c: &Change| {
+        let of = c.param.as_ref().or(c.group.as_ref()).map_or(c.class.clone(), |p| format!("{}.{p}", c.class));
+        let mut row = json!({"of": of, "change": c.what});
+        for (side, v) in [("before", &c.before), ("after", &c.after)] {
+            if let Some(v) = v.as_ref().filter(|v| !v.is_null()) {
+                row[side] = short(v);
             }
         }
-        rows.push(row);
-    }
+        row
+    };
     let params =
         || after.classes.iter().filter(|k| new.classes.contains_key(k.0)).flat_map(|(n, k)| k.params.iter().map(move |(p, x)| (n, p, x)));
     let closed = params().filter(|x| x.2.menu.as_ref().is_some_and(|m| m.closed)).count();
@@ -260,14 +255,14 @@ fn report(t: &Target, after: &Catalog, new: &Answers, brief: bool, out: &mut Val
     let mut dynamic: BTreeMap<&str, usize> = BTreeMap::new();
     params().flat_map(|x| &x.2.dynamic).for_each(|f| *dynamic.entry(f).or_default() += 1);
     let reviewed = t.clone().with_catalog(after.clone()).contradictions();
-    out["changes"] = json!(counts);
+    out["changes"] = json!(d.counts());
     out["closed_menus"] = json!(closed);
     out["dynamic"] = json!(dynamic);
     out["conflicts"] = json!(conflicts);
     out["contradicts_reviewed"] =
         reviewed.into_iter().filter(|r| r["class"].as_str().is_some_and(|n| new.classes.contains_key(n))).collect();
     if !brief {
-        out["diff"] = json!(rows);
+        out["diff"] = d.changes.iter().map(row).collect();
     }
 }
 

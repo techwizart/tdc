@@ -3,7 +3,7 @@
 use super::args::Common;
 use super::context::Ctx;
 use super::output::{Output, exit_code, pretty, write_or};
-use super::plan::{PlanArgs, plan_in};
+use super::plan::{PlanArgs, Planned, plan_in};
 use clap::Args;
 use serde_json::json;
 use std::path::PathBuf;
@@ -97,7 +97,7 @@ pub(super) fn observe(c: &Common, a: ObserveArgs) -> Res<Output> {
 
 pub(super) fn verify(c: &Common, outputs: &[String]) -> Res<Output> {
     let x = Ctx::new(c, None)?;
-    let same = matches!(plan_in(&x, PlanArgs::default())?, Output::Json(v) if v["operations"] == json!([]));
+    let same = matches!(plan_in(&x, PlanArgs::default())?, Planned::Ready { change, .. } if change.plan.operations.is_empty());
     let v = tdl::verify::verify(&x.p, &x.native_for_network(None, &x.decisions(&[])?)?, outputs, same)?;
     Ok(if v["ok"] == json!(true) { Output::Json(v) } else { Output::Failed(v, 1) })
 }

@@ -98,7 +98,7 @@ fn pull(x: &Ctx, s: &mut Store, base: &Base, a: &PullArgs) -> Res<Output> {
     let n = x.native_for_network(a.file.as_deref(), &decisions)?;
     let live = x.live(a.against.as_deref(), None)?;
     let m = tdl::sync::merge(base, &n.graph, &live, &decisions, &x.p.target)?;
-    let report = json!({"ok": m.conflicts.is_empty(), "overrides": m.overrides, "conflicts": conflicts(Some(&m)), "deletes": m.deletes, "notes": m.notes, "dry_run": a.dry_run});
+    let report = json!({"ok": m.conflicts.is_empty(), "overrides": m.overrides, "conflicts": conflicts(&m.conflicts), "deletes": m.deletes, "notes": m.notes, "dry_run": a.dry_run});
     if !m.conflicts.is_empty() {
         return Ok(Output::Failed(report, 3));
     }

@@ -2,9 +2,9 @@
 use super::args::Common;
 use super::context::{Ctx, finish};
 use super::output::{Output, exit_code};
-use super::plan::{PlanArgs, plan, plan_in};
+use super::plan::{PlanArgs, Planned, plan_in};
 use clap::Args;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use tdl::client::{Approval, Change, Client, Store};
@@ -13,6 +13,7 @@ use tdl::layout::Layout;
 use tdl::lower::{Assets, Dir};
 use tdl::plan::Plan;
 use tdl::project::{read_file, request_id};
+use tdl::sync::Conflict;
 
 #[derive(Args)]
 pub(super) struct ApplyArgs {
@@ -132,17 +133,21 @@ pub(super) fn send(c: &Common, approve: Vec<String>, dry_run: bool) -> Res<Outpu
     std::fs::create_dir_all(&dir).map_err(|e| Diagnostic::error("E801", format!("cannot write to {}: {e}", dir.display())))?;
     let change = dir.join("send.json");
     let _ = std::fs::remove_file(&change);
-    let p = match plan_in(&x, PlanArgs { out: Some(change.clone()), approve, ..Default::default() })? {
-        Output::Json(v) => v,
-        Output::Failed(mut v, code) => {
-            v["sent"] = json!(false);
-            v["next"] = json!(after_conflicts(c, list(&v["conflicts"]))?);
-            return Ok(Output::Failed(v, code));
+    let (planned, report) = match plan_in(&x, PlanArgs { out: Some(change.clone()), approve, ..Default::default() })? {
+        Planned::Ready { change, report } => (change, report),
+        Planned::Conflicts(all) => {
+            let next = after_conflicts(c, &all)?;
+            let mut o = Planned::Conflicts(all).output();
+            if let Output::Failed(v, _) = &mut o {
+                (v["sent"], v["next"]) = (json!(false), json!(next));
+            }
+            return Ok(o);
         }
-        o => return Ok(o),
     };
-    let mut v = json!({"ok": true, "sent": false, "changes": p["changes"], "notes": p["notes"]});
-    let missing: Vec<&str> = list(&p["approvals_missing"]).iter().filter_map(Value::as_str).collect();
+    let p = &planned.plan;
+    let changes = p.changes();
+    let mut v = json!({"ok": true, "sent": false, "changes": changes, "notes": report["notes"]});
+    let missing = p.missing_approvals();
     if !missing.is_empty() {
         v["ok"] = json!(false);
         v["approvals_missing"] = json!(missing);
@@ -156,15 +161,14 @@ pub(super) fn send(c: &Common, approve: Vec<String>, dry_run: bool) -> Res<Outpu
     if dry_run {
         return Ok(Output::Json(v));
     }
-    let text = |k: &str| p[k].as_str().unwrap_or_default().to_string();
-    let args =
-        ApplyArgs { change, expect_revision: text("base_revision"), expect_plan: Some(text("plan_hash")), request_id: Some(request_id()) };
+    let (expect_revision, expect_plan) = (p.base_revision.clone(), Some(planned.plan_hash.clone()));
+    let args = ApplyArgs { change, expect_revision, expect_plan, request_id: Some(request_id()) };
     match apply(c, args).map_err(|d| if d.code == "E721" { after_partial(c, d) } else { d })? {
         Output::Json(r) => v["outcome"] = r.get("outcome").or(r["receipt"].get("outcome")).cloned().unwrap_or(json!("applied")),
         o => return Ok(o),
     }
-    v["sent"] = json!(!list(&p["operations"]).is_empty());
-    if ["create", "delete", "rename", "wire"].iter().any(|k| p["changes"][*k] != 0)
+    v["sent"] = json!(!p.operations.is_empty());
+    if ["create", "delete", "rename", "wire"].iter().any(|k| changes[k] != 0)
         && let Output::Json(l) = layout(c, false)?
     {
         v["layout"] = json!({"moved": l["moved"], "notes": l["notes"]});
@@ -172,16 +176,12 @@ pub(super) fn send(c: &Common, approve: Vec<String>, dry_run: bool) -> Res<Outpu
     Ok(Output::Json(v))
 }
 
-fn list(v: &Value) -> &[Value] {
-    v.as_array().map_or(&[], Vec::as_slice)
-}
-
 /// What to do when a plan stopped at conflicts.
-fn after_conflicts(c: &Common, conflicts: &[Value]) -> Res<String> {
+fn after_conflicts(c: &Common, conflicts: &[Conflict]) -> Res<String> {
     if let Some(say) = replaced_by_hand(c, conflicts)? {
         return Ok(say);
     }
-    let class: Vec<&str> = conflicts.iter().filter(|c| c["field"] == "class").filter_map(|c| c["id"].as_str()).collect();
+    let class: Vec<&str> = conflicts.iter().filter(|c| c.field.as_deref() == Some("class")).map(|c| c.id.as_str()).collect();
     if class.is_empty() {
         return Ok("both sides changed; decide with `tdl sync resolve ADDRESS source|live`, then send again".into());
     }
@@ -194,8 +194,8 @@ fn after_conflicts(c: &Common, conflicts: &[Value]) -> Res<String> {
 /// Adds what to do to the message about a request that stopped in the middle.
 fn after_partial(c: &Common, d: Box<Diagnostic>) -> Box<Diagnostic> {
     // The next plan knows which operators are new objects now.
-    let say = match plan(c, PlanArgs::default()) {
-        Ok(Output::Failed(v, _)) => replaced_by_hand(c, list(&v["conflicts"])).ok().flatten(),
+    let say = match Ctx::new(c, None).and_then(|x| plan_in(&x, PlanArgs::default())) {
+        Ok(Planned::Conflicts(all)) => replaced_by_hand(c, &all).ok().flatten(),
         _ => None,
     };
     match say {
@@ -205,8 +205,8 @@ fn after_partial(c: &Common, d: Box<Diagnostic>) -> Box<Diagnostic> {
 }
 
 /// What to do about operators that are other objects than the confirmed ones, for example after a request that stopped in the middle.
-fn replaced_by_hand(c: &Common, conflicts: &[Value]) -> Res<Option<String>> {
-    let ids: BTreeSet<&str> = conflicts.iter().filter(|c| c["reason"] == "identity").filter_map(|c| c["id"].as_str()).collect();
+fn replaced_by_hand(c: &Common, conflicts: &[Conflict]) -> Res<Option<String>> {
+    let ids: BTreeSet<&str> = conflicts.iter().filter(|c| c.reason == "identity").map(|c| c.id.as_str()).collect();
     let x = Ctx::new(c, None)?;
     let Some(base) = Store::read_base(&x.p.session_dir())?.filter(|_| !ids.is_empty()) else { return Ok(None) };
     let session = x.live(None, None)?.session;

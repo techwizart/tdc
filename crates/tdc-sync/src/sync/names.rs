@@ -3,7 +3,7 @@ use super::Base;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use tdc_backend::snapshot::Snapshot;
-use tdc_ir::graph::{Graph, container, folder_of, relative, resolve};
+use tdc_ir::graph::{Graph, LogicalDriver, container, folder_of, relative, resolve};
 
 pub(super) fn leaf(name: &str) -> &str {
     name.rsplit('/').next().unwrap_or(name)
@@ -39,6 +39,13 @@ pub(super) struct Names<'a> {
     other: bool,
 }
 
+fn code(v: &Value) -> Option<String> {
+    match LogicalDriver::read(v)? {
+        LogicalDriver::Expression { expr } => Some(expr),
+        _ => None,
+    }
+}
+
 impl<'a> Names<'a> {
     pub(super) fn new(base: &'a Base, author: &'a Graph, live: &'a Snapshot) -> Names<'a> {
         fn called(g: &Graph) -> BTreeMap<&str, &str> {
@@ -61,18 +68,16 @@ impl<'a> Names<'a> {
 
     /// Code of the program with the names that the network had when it was confirmed. `was` are the names in that program.
     pub(super) fn confirmed(&self, id: &str, v: &Value, was: &BTreeMap<&str, &str>) -> Value {
-        let (Some(code), Some(from), Some(to)) =
-            (v["expr"].as_str().filter(|_| self.other && v["mode"] == "expression"), was.get(id), self.base.get(id))
-        else {
+        let own = self.other.then(|| code(v)).flatten();
+        let (Some(code), Some(from), Some(to)) = (own, was.get(id), self.base.get(id)) else {
             return v.clone();
         };
         let at = |x: &str| was.iter().find(|n| *n.1 == x).and_then(|n| self.base.get(n.0)).map(|n| n.to_string());
-        json!({"mode": "expression", "expr": readdress(code, from, to, &at)})
+        LogicalDriver::Expression { expr: readdress(&code, from, to, &at) }.json()
     }
 
     /// Whether `live` is what `base` says after others got new names.
     pub(super) fn follows(&self, id: &str, base: &Value, live: &Value) -> bool {
-        let code = |v: &Value| v["expr"].as_str().filter(|_| v["mode"] == "expression").map(String::from);
         let (Some(b), Some(l), Some(from), Some(to)) = (code(base), code(live), self.base.get(id), self.live.get(id)) else {
             return false;
         };

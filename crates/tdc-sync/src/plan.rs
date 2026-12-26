@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_backend::snapshot::{Object, ROOT_NEW, RootObject, Snapshot};
-use tdc_ir::graph::{CONTROLS, FLAG, Fields, TOX};
+use tdc_ir::graph::{CONTROLS, FLAG, Fields, LogicalDriver, TOX};
 use tdc_schema::canon::{canonical, digest};
 use tdc_schema::custom::Tox;
 use tdc_schema::schema::Target;
@@ -113,32 +113,15 @@ impl Operation {
 
 /// Splits a driver value into its mode and payload.
 pub(crate) fn split(v: Option<&Value>) -> (String, Value) {
-    let Some(v) = v else { return ("unknown".into(), Value::Null) };
-    let mode = v["mode"].as_str().unwrap_or("unknown").to_string();
-    let payload = match mode.as_str() {
-        "constant" => v["value"].clone(),
-        "reference" => v["target"].clone(),
-        "references" => v["targets"].clone(),
-        "expression" => v["expr"].clone(),
-        "bind" => json!({"target": v["target"], "param": v["param"]}),
-        "export" => json!({"source": v["source"], "channel": v["channel"]}),
-        "opaque" => v["raw"].clone(),
-        _ => Value::Null,
+    let (mode, payload) = match v.and_then(LogicalDriver::read) {
+        Some(l) => l.split(),
+        None => (v.and_then(|v| v["mode"].as_str()).unwrap_or("unknown"), Value::Null),
     };
-    (mode, payload)
+    (mode.to_string(), payload)
 }
 
 fn join(mode: &str, p: &Value) -> Value {
-    match mode {
-        "constant" => json!({"mode": mode, "value": p}),
-        "reference" => json!({"mode": mode, "target": p}),
-        "references" => json!({"mode": mode, "targets": p}),
-        "expression" => json!({"mode": mode, "expr": p}),
-        "bind" => json!({"mode": mode, "target": p["target"], "param": p["param"]}),
-        "export" => json!({"mode": mode, "source": p["source"], "channel": p["channel"]}),
-        "opaque" => json!({"mode": mode, "raw": p}),
-        _ => json!({"mode": mode}),
-    }
+    LogicalDriver::join(mode, p).map_or_else(|| json!({"mode": mode}), |l| l.json())
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -187,13 +170,13 @@ pub struct Plan {
 }
 
 pub fn default_value() -> Value {
-    json!({"mode": "default"})
+    LogicalDriver::Default.json()
 }
 
 /// Present value of a switch that the program did not manage so far.
 pub fn switch(flags: &BTreeMap<String, bool>, key: &str) -> Option<Value> {
     let v = flags.get(key.strip_prefix("par.")?.strip_prefix(FLAG)?)?;
-    Some(json!({"mode": "constant", "value": v}))
+    Some(LogicalDriver::Constant { value: json!(v) }.json())
 }
 
 /// Observed value of a field: a listed value, a known default, or unknown.

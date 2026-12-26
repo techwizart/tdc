@@ -3,6 +3,7 @@
 mod authorize;
 mod change;
 mod profile;
+mod receipt;
 mod request;
 mod store;
 

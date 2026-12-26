@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_backend::lower::Level;
 use tdc_backend::snapshot::{Object, Snapshot};
-use tdc_ir::graph::EXTERNAL;
+use tdc_ir::graph::{EXTERNAL, LogicalDriver};
 use tdc_schema::schema::{Class, Contract, Target};
 use tdc_syntax::diag::{Diagnostic, Res};
 use tdc_syntax::expand::{Budget, SPECIAL};
@@ -50,7 +50,7 @@ enum Par {
     Bind {
         id: String,
         param: String,
-        raw: Value,
+        raw: LogicalDriver,
     },
     /// Follows a control of a component around it, or is bound to it. With a type it is written as an expression.
     Control {
@@ -68,7 +68,7 @@ enum Par {
         keys: Vec<String>,
         ids: Vec<String>,
         seen: Vec<String>,
-        raw: Value,
+        raw: LogicalDriver,
     },
     /// Source text for a driver that nothing interprets.
     Opaque(String),

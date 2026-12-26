@@ -3,8 +3,8 @@ use super::{Importer, Input, OPAQUE, Op, PASSES, Par, plain_path};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use tdc_backend::lower::Level;
-use tdc_backend::snapshot::{Ids, Object, local};
-use tdc_ir::graph::{CONTROLS, EMPTY, EXTERNAL, FLAG, Fields, INITIAL, ROOT_NAME, TOX, UNDER, folder_of, valid_path};
+use tdc_backend::snapshot::{Ids, Object, local, opaque_bind};
+use tdc_ir::graph::{CONTROLS, EMPTY, EXTERNAL, FLAG, Fields, INITIAL, LogicalDriver, ROOT_NAME, TOX, UNDER, folder_of, valid_path};
 use tdc_schema::canon::canonical;
 use tdc_schema::schema::{Class, ParKind};
 use tdc_syntax::syntax::quote;
@@ -14,6 +14,8 @@ use tdc_types::scalar::Lit;
 fn opaque_keys(v: &Value) -> impl Iterator<Item = &String> {
     v.as_object().into_iter().flatten().flat_map(|(_, part)| part.as_object().into_iter().flatten()).map(|x| x.0)
 }
+
+const UNREAD: &str = "the driver is not interpreted";
 
 /// Whether a logical id leads to one operator. The name of an external one is whatever stood in the parameter.
 fn names_one(id: &str) -> bool {
@@ -207,10 +209,11 @@ impl<'a> Importer<'a> {
     /// Filled inputs with their real sources, and what is wrong with one of them.
     fn wires(&self, o: &'a Object, ids: &Ids) -> (Vec<Input>, Option<String>) {
         let (mut wires, mut trouble) = (vec![], vec![]);
-        for (slot, w) in o.inputs.iter().enumerate() {
-            let Some(src) = w["src"].as_str() else { continue };
+        for (slot, w) in o.wires().enumerate() {
+            let Some(w) = w else { continue };
+            let src = w.src.as_str();
             let near = local(src, &self.snapshot.root);
-            let Some((name, out)) = self.real(near, w["out"].as_u64().unwrap_or(0)) else {
+            let Some((name, out)) = self.real(near, w.out.into()) else {
                 trouble.push(format!("input {slot} reads a connector of {src} that has nothing behind it"));
                 continue;
             };
@@ -232,7 +235,7 @@ impl<'a> Importer<'a> {
             let v = &fields[&format!("par.{k}")];
             let par = match (self.parameter(o, k, v), kept) {
                 // Only its typed form would come out different.
-                (Ok(_), Some(why)) => self.untouched(v).filter(|_| why == PASSES).ok_or(why),
+                (Ok(_), Some(why)) => LogicalDriver::read(v).and_then(|d| self.untouched(&d)).filter(|_| why == PASSES).ok_or(why),
                 (read, _) => read,
             };
             let par = par.unwrap_or_else(|why| {
@@ -251,36 +254,38 @@ impl<'a> Importer<'a> {
     fn parameter(&self, o: &Object, k: &str, v: &Value) -> Result<Par, &'static str> {
         let class = o.class.as_str();
         let kind = if k == UNDER { ParKind::Ref(vec!["COMP".into()]) } else { self.target.kind(class, k) };
-        let mode = v["mode"].as_str().unwrap_or("opaque");
-        let empty = mode == "default" || mode == "constant" && v["value"].as_str().is_some_and(|x| x.trim().is_empty());
+        let Some(d) = LogicalDriver::read(v) else { return Err(UNREAD) };
+        let empty = match &d {
+            LogicalDriver::Default => true,
+            LogicalDriver::Constant { value } => value.as_str().is_some_and(|x| x.trim().is_empty()),
+            _ => false,
+        };
         // What stands there stays. A program that names such a file needs an approval and a policy that allows it.
         if !empty && self.target.loads(class, k) {
             return Err("TouchDesigner loads the file that it names");
         }
-        if self.level < Level::Open && ["constant", "reference"].contains(&mode) && self.target.adapters.code.carries_code(class, k, &kind)
-        {
+        let plain = matches!(d, LogicalDriver::Constant { .. } | LogicalDriver::Reference { .. });
+        if self.level < Level::Open && plain && self.target.adapters.code.carries_code(class, k, &kind) {
             return Err("the parameter holds or selects code");
         }
-        match (mode, &kind) {
-            ("constant", _) => constant(&kind, &v["value"]),
-            ("reference", ParKind::Ref(_)) => {
-                let id = v["target"].as_str().unwrap_or_default();
-                if !names_one(id) {
+        match (d, &kind) {
+            (LogicalDriver::Constant { value }, _) => constant(&kind, &value),
+            (LogicalDriver::Reference { target }, ParKind::Ref(_)) => {
+                if !names_one(&target) {
                     return Err("the value is a pattern, a list or a relative path, not one operator");
                 }
-                Ok(self.reference(vec![id.into()]))
+                Ok(self.reference(vec![target]))
             }
-            ("references", ParKind::Ref(_)) => {
-                let ids: Vec<String> = v["targets"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(String::from)).collect();
-                if !ids.iter().all(|id| names_one(id)) {
+            (LogicalDriver::References { targets }, ParKind::Ref(_)) => {
+                if !targets.iter().all(|id| names_one(id)) {
                     return Err("the list holds a relative path");
                 }
-                Ok(self.reference(ids))
+                Ok(self.reference(targets))
             }
-            ("expression" | "bind", _) => self.live(o, k, v),
-            ("opaque", _) if v["raw"]["mode"] == "bind" => self.live(o, k, v),
-            ("export", _) => Err("an export belongs to the host"),
-            _ => Err("the driver is not interpreted"),
+            (d @ (LogicalDriver::Expression { .. } | LogicalDriver::Bind { .. }), _) => self.live(o, k, &d),
+            (d, _) if opaque_bind(&d).is_some() => self.live(o, k, &d),
+            (LogicalDriver::Export { .. }, _) => Err("an export belongs to the host"),
+            _ => Err(UNREAD),
         }
     }
 }
