@@ -9,7 +9,7 @@ use serde_json::json;
 use std::path::PathBuf;
 use tdl::client::Store;
 use tdl::diag::{Res, err};
-use tdl::journal::{publish, write_atomic};
+use tdl::files::{publish, write_atomic};
 use tdl::project::read_file;
 
 pub(super) fn snapshot(c: &Common, out: Option<PathBuf>) -> Res<Output> {

@@ -63,26 +63,7 @@ pub fn doctor(p: &Project) -> Doctor {
     let client = match p.connect() {
         Ok(c) => c,
         Err(e) => {
-            let fix = if e.message.contains("401") {
-                "set token_env and the same token on both sides, or remove it on both sides"
-            } else if e.message.contains("authentication is off") {
-                "remove token_env here, or set Token Environment Variable on the bridge component"
-            } else if e.message.contains("421") {
-                "use exactly the address and port that the bridge listens on"
-            } else if e.message.contains("did not take the request") {
-                "TouchDesigner is busy or the callback of the bridge is off: run install.inspect() in the Textport"
-            } else if e.message.contains("cannot connect") {
-                "is TouchDesigner running, is the bridge started, does the firewall rule name this computer, is the address still right?"
-            } else {
-                "see docs/BRIDGE.md, troubleshooting"
-            };
-            let code = if e.code == "E702" {
-                "E702"
-            } else if e.code == "E801" {
-                "E801"
-            } else {
-                "E701"
-            };
+            let (code, fix) = unreachable(&e);
             d.add("connection", false, code, e.message.clone(), fix);
             return d;
         }
@@ -109,11 +90,25 @@ fn inspect(d: &mut Doctor, p: &Project, mut client: Client) {
     let all = c.conditional_write && c.object_identity && c.status;
     let lack = if all { "conditional write, object identity, status".into() } else { format!("missing: {}", info.unsupported.join(", ")) };
     d.add("capabilities", all, "E702", lack, "this host can only be read");
+    let empty = network(d, p, &mut client);
+    local_state(d, p, &info.session, empty);
+    d.add(
+        "writes here",
+        i.mutations,
+        "E703",
+        if i.mutations { "enabled" } else { "disabled" }.into(),
+        "set `mutations = true` for the target in tdl.toml",
+    );
+}
+
+/// Component, completeness and ownership, as the host shows them. Says whether the component is known to be empty.
+fn network(d: &mut Doctor, p: &Project, client: &mut Client) -> bool {
+    let root = &p.info().root;
     let mine = &p.manifest.project.id;
-    let mut empty = false;
-    match client.snapshot(mine, &i.root, &p.target) {
+    match client.snapshot(mine, root, &p.target) {
         Err(e) => {
             d.add("snapshot", false, "E701", e.message.clone(), "read the message; nothing was changed");
+            false
         }
         Ok(s) => {
             let tag = owner_tag(mine);
@@ -121,8 +116,7 @@ fn inspect(d: &mut Doctor, p: &Project, mut client: Client) {
             d.extra.insert("operators", json!({"managed": owned, "other": s.objects.len() - owned}));
             d.extra.insert("revision", json!(s.revision()));
             let missing = s.root_object.as_ref().is_some_and(|r| r.handle == crate::snapshot::ROOT_NEW);
-            d.add("component", true, "", format!("{} {}", i.root, if missing { "will be created" } else { "exists" }), "");
-            empty = s.objects.is_empty();
+            d.add("component", true, "", format!("{} {}", root, if missing { "will be created" } else { "exists" }), "");
             d.add(
                 "snapshot",
                 s.complete,
@@ -135,11 +129,16 @@ fn inspect(d: &mut Doctor, p: &Project, mut client: Client) {
                 "ownership",
                 claimed,
                 "E712",
-                format!("{} {} this project", i.root, if claimed { "belongs to" } else { "does not belong to" }),
+                format!("{} {} this project", root, if claimed { "belongs to" } else { "does not belong to" }),
                 "claim the component on the host",
             );
+            s.objects.is_empty()
         }
     }
+}
+
+/// Requests and the confirmed base that this computer keeps.
+fn local_state(d: &mut Doctor, p: &Project, session: &str, empty: bool) {
     match p.store() {
         Err(e) => {
             d.add("local state", false, "E801", e.message.clone(), "another tdl process may be working in this project");
@@ -148,7 +147,7 @@ fn inspect(d: &mut Doctor, p: &Project, mut client: Client) {
             let open = s.journal.open_requests().len();
             d.add("open requests", open == 0, "E720", format!("{open}"), "run `tdl recover`");
             if let Some(b) = &s.base {
-                let same = b.session == info.session || empty;
+                let same = b.session == session || empty;
                 let text = if empty {
                     "belongs to a network that is gone; the next plan creates it again"
                 } else if same {
@@ -160,13 +159,22 @@ fn inspect(d: &mut Doctor, p: &Project, mut client: Client) {
             }
         }
     }
-    d.add(
-        "writes here",
-        i.mutations,
-        "E703",
-        if i.mutations { "enabled" } else { "disabled" }.into(),
-        "set `mutations = true` for the target in tdl.toml",
-    );
+}
+
+/// Code and advice for a host that could not be reached.
+fn unreachable(e: &Diagnostic) -> (&'static str, &'static str) {
+    const ADVICE: [(&str, &str); 5] = [
+        ("401", "set token_env and the same token on both sides, or remove it on both sides"),
+        ("authentication is off", "remove token_env here, or set Token Environment Variable on the bridge component"),
+        ("421", "use exactly the address and port that the bridge listens on"),
+        ("did not take the request", "TouchDesigner is busy or the callback of the bridge is off: run install.inspect() in the Textport"),
+        (
+            "cannot connect",
+            "is TouchDesigner running, is the bridge started, does the firewall rule name this computer, is the address still right?",
+        ),
+    ];
+    let fix = ADVICE.iter().find(|a| e.message.contains(a.0)).map_or("see docs/BRIDGE.md, troubleshooting", |a| a.1);
+    (["E702", "E801"].into_iter().find(|c| *c == e.code).unwrap_or("E701"), fix)
 }
 
 /// Standard base64, for previews.

@@ -26,12 +26,12 @@ those of `crates/tdc-schema/tests/` with `cargo test -p tdc-schema --test file n
 | They belong to one build, and labels decide nothing | `learned.rs` `extend`, `schema.rs` `fingerprint` | T `learned::labels_decide_nothing_and_the_file_is_always_the_same`; `test_learn.py` `test_the_answers_of_another_build_never_get_in` | |
 | Shipped answers hold nothing about a computer, and a catalog with files of another build says so | `learned.rs` `portable`, `import.rs` `labelled`, `command/generate.rs` `another_platform` | T `learned::shipped_answers_hold_facts_about_operators_and_nothing_about_a_computer`, `learned::a_catalog_whose_files_are_of_another_build_says_so`, `upgrade::files_of_another_platform_are_doubted_if_a_catalog_has_the_same_declarations` | the names of a computer or a person that look like a word |
 | Only harmless operators are made unasked, only in the bridge, and none stays | `resolve/creation.rs`, `shapes.py` `pen`, `clean`, `detail` | T `learned::only_harmless_operators_are_made_unasked`; `test_learn.py` `test_nothing_else_is_touched_and_nothing_stays`, `test_an_operator_that_fails_is_removed_and_reported_once`, `test_a_broken_connection_costs_no_answer`, `test_a_class_that_never_answers_does_not_block_the_others`, `test_a_question_without_an_answer_is_not_repeated` | live run |
-| Plugins follow the same rule; the bridge makes nothing without `create:CLASS`, and nothing before build and platform agree | `command/learn.rs` `learn_classes`, `runtime.py` `_classes` | T `test_learn.py` `test_a_class_that_the_catalog_lacks_is_not_made_on_another_build`, `test_without_names_only_plugins_of_the_project_are_made`, `test_the_bridge_makes_nothing_without_a_yes`, `test_plugins_are_learned_from_an_older_bridge_too` | live run |
+| Plugins follow the same rule; the bridge makes nothing without `create:CLASS`, and nothing before build and platform agree | `command/learn/plugins.rs` `learn`, `runtime.py` `_classes` | T `test_learn.py` `test_a_class_that_the_catalog_lacks_is_not_made_on_another_build`, `test_without_names_only_plugins_of_the_project_are_made`, `test_the_bridge_makes_nothing_without_a_yes`, `test_plugins_are_learned_from_an_older_bridge_too` | live run |
 | No other command about declarations or programs asks TouchDesigner | `command/enrich.rs` | T `test_learn.py` `test_only_learning_asks_touchdesigner` | |
 | Only `generate` starts an interpreter, with the scripts of `tdl` alone | `tdc-cli/src/extract.rs` | T `foreign::no_code_path_can_execute_foreign_code`, `foreign::only_generate_starts_an_interpreter` | |
-| The lock file pins every fact that decides what is accepted; older ones stay valid | `tdc-cli/src/project.rs`, `resolve.rs` `facts` | T `cli::the_lock_pins_every_fact_that_decides_what_is_accepted`, `cli::corrections_reach_every_command_and_keep_old_locks` | |
+| The lock file pins every fact that decides what is accepted; older ones stay valid | `tdc-cli/src/project/lock.rs`, `resolve.rs` `facts` | T `cli::the_lock_pins_every_fact_that_decides_what_is_accepted`, `cli::corrections_reach_every_command_and_keep_old_locks` | |
 | Second catalog as data; diff of classes, menus, fields, units, defaults | `schema::diff` | T `schema::synthetic_v2_loads_as_data_and_the_diff_names_each_change` (synthetic) | |
-| Target mismatch blocks | `crates/tdc-sync/src/plan/build.rs`, `crates/tdc-cli/src/project.rs` | T `schema::a_graph_for_another_target_cannot_be_planned`, `cli::a_changed_catalog_is_caught_by_the_lock` | |
+| Target mismatch blocks | `crates/tdc-sync/src/plan/build.rs`, `crates/tdc-cli/src/project/lock.rs` | T `schema::a_graph_for_another_target_cannot_be_planned`, `cli::a_changed_catalog_is_caught_by_the_lock` | |
 | Stable fingerprints, malformed input | `crates/tdc-schema/src/schema.rs`, `crates/tdc-schema/src/schema/adapters.rs`, `crates/tdc-schema/src/canon.rs` | T `schema::fingerprints_survive_reload_and_key_order`, `schema::a_better_text_is_no_other_fact`, `schema::malformed_catalogs_and_adapters_are_rejected` | |
 
 ## A1 and A2: vertical slice (sections 1.1, 3.1, 7.1)
@@ -60,7 +60,7 @@ Everything in this table is M: it ran against the simulated host over MCP messag
 | Partial batch and read-back mismatch keep the old base | `crates/tdc-sync/src/client/request.rs` | T `protocol::f26_partial_batch_and_read_back_mismatch` | L |
 | Occupied root, incomplete snapshot, missing guarantees | `crates/tdc-sync/src/client/authorize.rs`, `crates/tdc-sync/src/client/change.rs`, `crates/tdc-sync/src/plan/build.rs` | T `protocol::f36_occupied_root_is_not_imported_into`, `protocol::f36_no_request_asks_for_a_destructive_import`, `protocol::partial_snapshots_do_not_allow_writes`, `protocol::f37_no_write_without_host_guarantees` | L |
 | Embody arguments | `client::embody_calls` | T `protocol::single_edit_maps_to_the_reviewed_embody_call` | L: never sent |
-| Mutations off by default | `crates/tdc-cli/src/project.rs` | T `cli::writes_are_disabled_by_default` | |
+| Mutations off by default | `crates/tdc-cli/src/project/manifest.rs` | T `cli::writes_are_disabled_by_default` | |
 | F28 | none | none | L only. `acceptance::scalar_sanity_for_the_stage_example` is arithmetic, not F28 |
 
 ## A4: language and CPU model (sections 3, 4, 7, 11.1)
@@ -127,7 +127,7 @@ Everything in this table is M: it ran against the simulated host over MCP messag
 | Finding | Correction | Regression |
 |---|---|---|
 | 1 Replaced operators during recovery | `crates/tdc-sync/src/plan.rs`, `crates/tdc-sync/src/sync/base.rs` | `review::r01_recovery_does_not_adopt_a_replaced_untouched_operator`, `review::r01_normal_acknowledgement_and_settlement_check_every_operator`, `review::r01_a_replacement_needs_a_named_decision`, `review::r01_lost_ownership_is_not_a_deletion` |
-| 2 Import output | `publish` in `crates/tdc-sync/src/journal.rs` | `review::r02_import_never_overwrites_user_files`, `review::r02_an_interrupted_import_is_completed_and_a_race_is_lost_cleanly`, and the property test `r02_publication_is_all_or_nothing` |
+| 2 Import output | `publish` in `crates/tdc-sync/src/files.rs` | `review::r02_import_never_overwrites_user_files`, `review::r02_an_interrupted_import_is_completed_and_a_race_is_lost_cleanly`, and the property test `r02_publication_is_all_or_nothing` |
 | 3 Target during recovery | `observe` in `crates/tdc-sync/src/client/authorize.rs` | `review::r03_a_pending_request_is_not_confirmed_with_another_catalog`, `review::r03_apply_settle_and_host_platform_are_checked_too` |
 | 4 Embody interface | `schemas/adapters/hosts/embody.json` | `review::r04_embody_is_called_with_its_real_signature`, `review::r04_wrong_networks_errors_and_interfaces_are_refused` |
 | 5 Strict validation | `crates/tdc-sync/src/tdxn/strict.rs` | `review::r05_strict_validation_uses_every_known_contract`, `review::r05_hints_and_gaps_stay_unknown` |
@@ -135,7 +135,7 @@ Everything in this table is M: it ran against the simulated host over MCP messag
 | 7 Readiness | `crates/tdc-cli/src/readiness.rs` | `review::r07_compiling_is_not_readiness`, `review::r07_only_a_full_plan_on_a_host_can_be_safe_and_it_says_modeled` |
 | 8 Cached fingerprint | `crates/tdc-schema/src/schema.rs`, with a compile-fail example | `review::r08_a_rebuilt_target_has_its_own_fingerprint` |
 | 9 Schema changes under one version | `crates/tdc-schema/src/schema/diff.rs` | `review::r09_schema_changes_under_one_version_need_a_review` |
-| 10 Lock file | `crates/tdc-cli/src/project.rs` | `review::r10_the_old_lock_survives_until_the_new_one_is_complete` |
+| 10 Lock file | `crates/tdc-cli/src/project/lock.rs` | `review::r10_the_old_lock_survives_until_the_new_one_is_complete` |
 | 11 Data-driven catalogs | `crates/tdc-schema/src/schema/adapters.rs` | `platforms::production_code_names_no_operator_count_or_platform`, `review::r11_a_new_build_says_what_to_do` |
 | 12 Empty optimizer crate | removed | none |
 | Generated protocol histories | `tests/review.rs` | `review::extended_protocol_histories` |
@@ -165,7 +165,7 @@ The Python tests are in `tests/bridge` and run with `scripts/bridge-test.sh`. Al
 |---|---|---|---|
 | Same canonical text and hashes on both sides | `bridge/canon.py`, `tdc-schema/src/canon.rs` | **T** `bridge::canonical_form_agrees_with_the_python_host`, `test_host.py` Canonical, Golden | none |
 | HTTP checks before any work, bounds, deadlines, no TouchDesigner object in a worker | `server.py`, `protocol.py`, `dispatcher.py` | **T** `test_host.py` Http, Dispatch; the stand-in reports access from other threads | **L** paused timeline, real frame callback |
-| Anonymous by default, optional token, no redirect, private addresses only | `mcp/http.rs`, `project.rs`, `settings.py` | **T** `test_cli.py` Everyday; `test_access.py` Token, Addresses; `test_host.py` Redirect | none |
+| Anonymous by default, optional token, no redirect, private addresses only | `mcp/http.rs`, `project/host.rs`, `settings.py` | **T** `test_cli.py` Everyday; `test_access.py` Token, Addresses; `test_host.py` Redirect | none |
 | Conditional writes, replay, partial result, recovery, replaced operators | `apply.py`, `feasible.py`, `execute.py`, `journal.py`, `client/request.rs` | **T** `test_cli.py` Everyday; `test_recovery.py` Trouble; `test_host.py` Records; `test_prepared.py` Prepared: what was checked is what is written | **L** |
 | Host-side permission | removed at the request of the owner (bridge 2.0) | the network, the optional token and `mutations` limit access; `test_cli.py` Open | none |
 | Install, upgrade, disable, remove, adopt | `install.py`, `manage.py` | **T** `test_host.py` Installer, for a component that an older installer broke `test_a_bridge_broken_by_a_stale_installer_is_repaired`, `test_a_bridge_broken_by_a_stale_installer_can_be_disabled_and_removed`; `test_cli.py` Adoption | **L**; the firewall script was never executed |
@@ -236,7 +236,7 @@ The Python tests are in `tests/bridge` and run with `scripts/bridge-test.sh`. Al
 
 | Requirement | Where | Evidence | Open |
 |---|---|---|---|
-| Plugins are learned from the host and used like built-in operators | `custom.rs`, `project.rs`, `command/learn.rs` `learn`, `shapes.py` `describe` | **T** `lsp::learned_operators_are_suggested`; `test_cli.py` Plugins; live with five Essentia CHOPs on build 2025.33230: a 440 Hz tone was heard as 438.3 Hz | none |
+| Plugins are learned from the host and used like built-in operators | `custom.rs`, `project/declarations.rs`, `command/learn/plugins.rs`, `shapes.py` `describe` | **T** `lsp::learned_operators_are_suggested`; `test_cli.py` Plugins; live with five Essentia CHOPs on build 2025.33230: a 440 Hz tone was heard as 438.3 Hz | none |
 
 ## Contracts of references (stage E1)
 
@@ -245,7 +245,7 @@ The Python tests are in `tests/bridge` and run with `scripts/bridge-test.sh`. Al
 | A reference may take several families, or less than declared; the declaration is kept | `schemas/contracts.json`, `resolve.rs` | **T** `resolve::instances_take_data_from_every_family_that_has_it`, `resolve::a_reference_may_be_narrower_than_its_declaration`, `corrections::only_a_correction_changes_what_a_reference_takes` | the corrections come from the help, not from a running TouchDesigner |
 | Every correction names real parameters and classes | `schemas/contracts.json` | **T** `corrections::every_correction_names_real_things`; a property test in the same file compares 4000 pairs of parameter and operator | none |
 | Report of all discrepancies | `resolve/findings.rs` `conflicts` | **T** `corrections::the_report_accounts_for_every_discrepancy` | menus whose items the help mixes up |
-| Corrections belong to builds and leave locks valid | `resolve.rs`, `resolve/contracts.rs`, `project.rs` `with_facts` | **T** `corrections::corrections_belong_to_builds_and_leave_the_fingerprint_alone`, `cli::corrections_reach_every_command_and_keep_old_locks` | none |
+| Corrections belong to builds and leave locks valid | `resolve.rs`, `resolve/contracts.rs`, `project/declarations.rs` `with_facts` | **T** `corrections::corrections_belong_to_builds_and_leave_the_fingerprint_alone`, `cli::corrections_reach_every_command_and_keep_old_locks` | none |
 | The same contracts in import and editor | `import/settle.rs`, `lsp/suggest.rs` | **T** `resolve::an_imported_network_keeps_its_instance_sources`, `lsp::references_and_reserved_names_are_suggested` | none |
 | Parameters with reserved names | `native.rs` `reserved` | **T** `resolve::reserved_names_say_how_to_reach_the_parameter` | none |
 

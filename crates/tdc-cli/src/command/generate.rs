@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use tdl::diag::{Res, err};
 use tdl::extract::extract;
-use tdl::journal::write_atomic;
+use tdl::files::write_atomic;
 use tdl::project::{PORTS, read_file, registry};
 use tdl::registry::Registry;
 use tdl::schema::{Catalog, TEXTS_ENDING, Target};

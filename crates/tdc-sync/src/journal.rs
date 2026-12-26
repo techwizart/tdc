@@ -1,14 +1,17 @@
 //! Durable request journal. Transitions are decided by the verified kernel; this file adds storage.
 //! Each line carries its own checksum. A torn last line is dropped, any other damage is an error.
+/// They were part of this module once.
+pub use crate::files::{publish, write_atomic};
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use tdc_ir::kernel::authz::Prior;
 use tdc_ir::kernel::journal::{Entry, Event, Phase, start, step};
-use tdc_schema::canon::{digest, sha256_hex};
+use tdc_schema::canon::digest;
 use tdc_syntax::diag::{Diagnostic, Res, err};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -219,112 +222,4 @@ impl Journal {
     pub fn open_requests(&self) -> Vec<Key> {
         self.items.iter().filter(|(_, i)| i.open()).map(|(k, _)| k.clone()).collect()
     }
-}
-
-/// Makes a new name in a directory durable. Only Unix opens a directory like a file; elsewhere the file system does this on its own.
-fn sync_dir(dir: &Path) -> std::io::Result<()> {
-    if cfg!(unix) { File::open(dir)?.sync_all() } else { Ok(()) }
-}
-
-/// Replaces a file so that a crash leaves either the old or the new content.
-pub fn write_atomic(path: &Path, bytes: &[u8]) -> Res<()> {
-    let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let run = || -> std::io::Result<()> {
-        std::fs::create_dir_all(dir)?;
-        let tmp = dir.join(format!(
-            ".{}.{}.{}",
-            path.file_name().unwrap_or_default().to_string_lossy(),
-            std::process::id(),
-            &sha256_hex(bytes)[..8]
-        ));
-        let mut f = File::create(&tmp)?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
-        std::fs::rename(&tmp, path)?;
-        sync_dir(dir)
-    };
-    run().map_err(|e| Diagnostic::error("E801", format!("cannot write {}: {e}", path.display())))
-}
-
-/// Creates several files that belong together. An existing file is never changed unless `replace` is set.
-///
-/// The last file marks a complete set, so list it last. If only some files exist with exactly the wanted
-/// content, an interrupted run is completed. Any failure removes what this call created and restores what it
-/// replaced. A name that appears between the check and the write counts as existing.
-pub fn publish(files: &[(PathBuf, Vec<u8>)], replace: bool) -> Res<()> {
-    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let fail = |p: &Path, e: std::io::Error| Diagnostic::error("E801", format!("cannot write {}: {e}", p.display()));
-    let taken = |p: &Path| {
-        Diagnostic::error("E801", format!("{} already exists and is not overwritten", p.display()))
-            .fix("choose another directory, or pass --replace to overwrite it", None)
-    };
-    let mut old = vec![];
-    for (p, _) in files {
-        old.push(match std::fs::read(p) {
-            Ok(b) => Some(b),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(fail(p, e)),
-        });
-    }
-    if !replace {
-        let complete = old.iter().all(Option::is_some);
-        if let Some(i) = (0..files.len()).find(|i| old[*i].as_ref().is_some_and(|b| complete || *b != files[*i].1)) {
-            return Err(taken(&files[i].0));
-        }
-    }
-    // Everything is written under temporary names first, so a full disk stops before anything is visible.
-    let mut staged: Vec<PathBuf> = vec![];
-    let mut done: Vec<usize> = vec![];
-    let mut run = || -> Res<()> {
-        for (p, bytes) in files {
-            let dir = p.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
-            std::fs::create_dir_all(dir).map_err(|e| fail(p, e))?;
-            let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let tmp = dir.join(format!(".{}.{}.{n}.tmp", p.file_name().unwrap_or_default().to_string_lossy(), std::process::id()));
-            staged.push(tmp.clone());
-            let mut f = File::create(&tmp).map_err(|e| fail(p, e))?;
-            f.write_all(bytes).and_then(|()| f.sync_all()).map_err(|e| fail(p, e))?;
-        }
-        for (i, (p, bytes)) in files.iter().enumerate() {
-            if old[i].as_ref() == Some(bytes) {
-                continue;
-            }
-            if replace && old[i].is_some() {
-                std::fs::rename(&staged[i], p).map_err(|e| fail(p, e))?;
-                done.push(i);
-                continue;
-            }
-            // A hard link appears at once with full content and refuses an existing name.
-            match std::fs::hard_link(&staged[i], p) {
-                Ok(()) => done.push(i),
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(taken(p)),
-                // Some file systems have no hard links. Exclusive creation still never overwrites.
-                Err(_) => {
-                    let mut f = std::fs::OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .open(p)
-                        .map_err(|e| if e.kind() == std::io::ErrorKind::AlreadyExists { taken(p) } else { fail(p, e) })?;
-                    done.push(i);
-                    f.write_all(bytes).and_then(|()| f.sync_all()).map_err(|e| fail(p, e))?;
-                }
-            }
-        }
-        for (p, _) in files {
-            let dir = p.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
-            sync_dir(dir).map_err(|e| fail(p, e))?;
-        }
-        Ok(())
-    };
-    let result = run();
-    if result.is_err() {
-        for i in done.iter().rev() {
-            let _ = match &old[*i] {
-                Some(b) => write_atomic(&files[*i].0, b).ok(),
-                None => std::fs::remove_file(&files[*i].0).ok(),
-            };
-        }
-    }
-    staged.iter().for_each(|t| drop(std::fs::remove_file(t)));
-    result
 }

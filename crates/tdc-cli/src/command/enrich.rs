@@ -1,7 +1,7 @@
 //! `tdl schema learn` for operators that the catalog has: asks the running TouchDesigner for what the declarations leave open. The answers are kept in
 //! `.tdl/learned/`, shown as a difference, and stand beside the catalog only after `--write`.
 use super::context::Ctx;
-use super::learn::{LearnArgs, refuse};
+use super::learn::{LearnArgs, know_approvals, refuse};
 use super::output::did_you_mean;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use tdl::client::Client;
 use tdl::custom::Learned;
 use tdl::diag::{Diagnostic, Res, err};
-use tdl::journal::write_atomic;
+use tdl::files::write_atomic;
 use tdl::learned::{Answers, SAYS};
 use tdl::project::Project;
 use tdl::resolve::Creation;
@@ -44,7 +44,17 @@ impl Answered {
         [&self.accepted, &self.kept].into_iter().flatten().any(|a| a.knows(class))
     }
 
-    fn keep(&self, kept: &Answers) -> Res<()> {
+    /// Puts the answers `new` beside the catalog and takes them out of those that wait in the project, `kept`.
+    fn accept(self, t: &Target, new: &Answers, mut kept: Answers) -> Res<()> {
+        let mut all = self.accepted.unwrap_or_else(|| Answers::new(&t.catalog, new.modeled));
+        all.take(new, |_| true)?;
+        write_atomic(&self.file, all.to_json().as_bytes())?;
+        // What failed is no fact, so it stays in the project.
+        kept.classes.retain(|n, _| !new.classes.contains_key(n));
+        if kept.is_empty() {
+            let _ = std::fs::remove_file(&self.kept_file);
+            return Ok(());
+        }
         write_atomic(&self.kept_file, kept.to_json().as_bytes())
     }
 }
@@ -109,9 +119,7 @@ fn wanted(x: &Ctx, a: &LearnArgs) -> Res<BTreeSet<String>> {
 
 pub(super) fn enrich(x: &Ctx, a: &LearnArgs) -> Res<Value> {
     let t = &x.p.target;
-    if let Some(bad) = a.approve.iter().find(|t| !x.p.target.catalog.classes.keys().any(|n| Creation::approval(n) == **t)) {
-        return err("E801", format!("{bad:?} approves nothing here; it looks like `create:CLASS`"));
-    }
+    know_approvals(&a.approve, t.catalog.classes.keys())?;
     let wanted = wanted(x, a)?;
     let mut was = Answered::open(&x.p)?;
     let named = !a.names.is_empty();
@@ -154,18 +162,8 @@ pub(super) fn enrich(x: &Ctx, a: &LearnArgs) -> Res<Value> {
         ));
         return Ok(out);
     }
-    let mut all = was.accepted.take().unwrap_or_else(|| Answers::new(&t.catalog, new.modeled));
-    all.take(&new, |_| true)?;
-    write_atomic(&was.file, all.to_json().as_bytes())?;
-    // What failed is no fact, so it stays in the project.
-    let mut rest = kept.clone();
-    rest.classes.retain(|n, _| !wanted.contains(n));
-    if rest.is_empty() {
-        let _ = std::fs::remove_file(&was.kept_file);
-    } else {
-        was.keep(&rest)?;
-    }
     out["written"] = json!(was.file);
+    was.accept(t, &new, kept)?;
     out["next"] = json!("`tdl check` shows what the program says now; `tdl lock` pins the new declarations");
     Ok(out)
 }

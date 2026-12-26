@@ -1,7 +1,8 @@
 //! Local state of one target on disk.
 use super::Change;
 use super::receipt::Written;
-use crate::journal::{Journal, write_atomic};
+use crate::files::write_atomic;
+use crate::journal::Journal;
 use crate::sync::Base;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};

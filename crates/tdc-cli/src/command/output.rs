@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::io::Write;
 use std::path::PathBuf;
 use tdl::diag::{Diagnostic, Res};
-use tdl::journal::write_atomic;
+use tdl::files::write_atomic;
 
 /// Exit code for a diagnostic (specification section 13).
 pub(crate) fn exit_code(code: &str) -> u8 {

@@ -1,7 +1,7 @@
 //! Simulated host. It models the guarantees of specification section 12.5 so that the client can be
 //! tested, and proves nothing about TouchDesigner or about any deployed server.
 use crate::client::PROTOCOL;
-use crate::journal::write_atomic;
+use crate::files::write_atomic;
 use crate::mcp::{Lost, Transport};
 use crate::plan::{self, Plan};
 use serde::{Deserialize, Serialize};
@@ -87,6 +87,14 @@ pub struct Host {
     pub state: State,
     path: Option<PathBuf>,
     target: Rc<Target>,
+}
+
+/// Outcome of a tool.
+enum Effect {
+    Done(Value),
+    Failed(String),
+    /// The way back breaks, so the client gets this instead of an outcome.
+    Broken(Answer),
 }
 
 enum Answer {
@@ -235,83 +243,89 @@ impl Host {
                 if !TOOLS.iter().any(|(n, ..)| *n == name) || self.state.disabled_tools.contains(&name) {
                     return fail(-32602, "unknown tool");
                 }
-                let tool = |v: Value| ok(json!({"content": [{"type": "text", "text": v.to_string()}], "structuredContent": v}));
-                match name.as_str() {
-                    "tdl_sim_hello" => {
-                        let has = |c: &str| !self.state.denied_capabilities.iter().any(|d| d == c);
-                        tool(
-                            json!({"protocol": PROTOCOL, "session": self.state.snapshot.session, "build": self.state.snapshot.build, "platform": self.state.snapshot.platform, "modeled": true,
-                            "capabilities": {"conditional_write": has("conditional_write"), "object_identity": has("object_identity"), "status": has("status")}}),
-                        )
-                    }
-                    "tdl_sim_snapshot" => {
-                        let mut s = self.state.snapshot.clone();
-                        if let Some(Fault::Hide { object }) = self.fault("snapshot") {
-                            s.objects.retain(|o| o.name != object);
-                            s.complete = false;
-                        }
-                        if self.state.denied_capabilities.iter().any(|d| d == "object_identity") {
-                            s.objects.iter_mut().for_each(|o| o.handle = None);
-                        }
-                        tool(serde_json::to_value(s).expect("serializable"))
-                    }
-                    "tdl_sim_status" => {
-                        let unavailable = self.fault("status").is_some();
-                        let (rid, session) =
-                            (args["request_id"].as_str().unwrap_or_default(), args["session"].as_str().unwrap_or_default());
-                        let status = match self.state.receipts.get(&format!("{session}/{rid}")) {
-                            _ if unavailable => "unavailable",
-                            Some(r) if r["plan_hash"] != args["plan_hash"] => "other_plan",
-                            Some(r) if r["outcome"] == "applied" => "applied",
-                            Some(_) => "partial",
-                            None if session == self.state.snapshot.session => "not_applied",
-                            None => "unavailable",
-                        };
-                        let mut v = json!({"request_id": rid, "plan_hash": args["plan_hash"], "status": status});
-                        if status == "applied" {
-                            v["receipt"] = self.state.receipts[&format!("{session}/{rid}")].clone();
-                        }
-                        tool(v)
-                    }
-                    "tdl_sim_apply" => {
-                        let f = self.fault("apply");
-                        match &f {
-                            Some(Fault::LoseRequest) => return Answer::Hangup,
-                            Some(Fault::ToolError) => {
-                                return ok(json!({"content": [{"type": "text", "text": "internal error"}], "isError": true}));
-                            }
-                            Some(Fault::Race { object, param, value }) => {
-                                let _ = self.edit(object, param, value.clone());
-                            }
-                            _ => {}
-                        }
-                        let mut r = self.apply(&args, f.as_ref());
-                        match f {
-                            Some(Fault::LoseReply) => Answer::Hangup,
-                            Some(Fault::Garbage) => Answer::Raw("{\"jsonrpc\": \"2.0\", \"id\"".into()),
-                            Some(Fault::WrongId) => Answer::Message(json!({"jsonrpc": "2.0", "id": "other", "result": {}})),
-                            Some(Fault::ShortReceipt) => {
-                                r["results"].as_array_mut().map(Vec::pop);
-                                tool(r)
-                            }
-                            _ => tool(r),
-                        }
-                    }
-                    "read_tdxn" => {
-                        let path = args["comp_path"].as_str().unwrap_or("/");
-                        if path != self.state.snapshot.root {
-                            return tool(json!({"error": format!("COMP not found: {path}")}));
-                        }
-                        let doc = crate::tdxn::export(&self.state.snapshot, "tdl-simulated-host", Some(&self.target));
-                        doc.map_or_else(
-                            |e| ok(json!({"content": [{"type": "text", "text": e.to_string()}], "isError": true})),
-                            |d| tool(json!({"tdn": d})),
-                        )
-                    }
-                    _ => ok(json!({"content": [{"type": "text", "text": "the simulation has no unconditional writes"}], "isError": true})),
+                match self.call(&name, &args) {
+                    Effect::Done(v) => ok(json!({"content": [{"type": "text", "text": v.to_string()}], "structuredContent": v})),
+                    Effect::Failed(why) => ok(json!({"content": [{"type": "text", "text": why}], "isError": true})),
+                    Effect::Broken(a) => a,
                 }
             }
             _ => fail(-32601, "method not found"),
+        }
+    }
+
+    /// What a tool does, whatever way the question came.
+    fn call(&mut self, name: &str, args: &Value) -> Effect {
+        match name {
+            "tdl_sim_hello" => {
+                let (s, has) = (&self.state.snapshot, |c: &str| !self.state.denied_capabilities.iter().any(|d| d == c));
+                Effect::Done(json!({"protocol": PROTOCOL, "session": s.session, "build": s.build, "platform": s.platform, "modeled": true,
+                    "capabilities": {"conditional_write": has("conditional_write"), "object_identity": has("object_identity"), "status": has("status")}}))
+            }
+            "tdl_sim_snapshot" => Effect::Done(self.shown()),
+            "tdl_sim_status" => Effect::Done(self.status(args)),
+            "tdl_sim_apply" => self.apply_with_faults(args),
+            "read_tdxn" => {
+                let path = args["comp_path"].as_str().unwrap_or("/");
+                if path != self.state.snapshot.root {
+                    return Effect::Done(json!({"error": format!("COMP not found: {path}")}));
+                }
+                let doc = crate::tdxn::export(&self.state.snapshot, "tdl-simulated-host", Some(&self.target));
+                doc.map_or_else(|e| Effect::Failed(e.to_string()), |d| Effect::Done(json!({"tdn": d})))
+            }
+            _ => Effect::Failed("the simulation has no unconditional writes".into()),
+        }
+    }
+
+    fn shown(&mut self) -> Value {
+        let mut s = self.state.snapshot.clone();
+        if let Some(Fault::Hide { object }) = self.fault("snapshot") {
+            s.objects.retain(|o| o.name != object);
+            s.complete = false;
+        }
+        if self.state.denied_capabilities.iter().any(|d| d == "object_identity") {
+            s.objects.iter_mut().for_each(|o| o.handle = None);
+        }
+        json!(s)
+    }
+
+    fn status(&mut self, args: &Value) -> Value {
+        let unavailable = self.fault("status").is_some();
+        let (rid, session) = (args["request_id"].as_str().unwrap_or_default(), args["session"].as_str().unwrap_or_default());
+        let receipt = self.state.receipts.get(&format!("{session}/{rid}"));
+        let status = match receipt {
+            _ if unavailable => "unavailable",
+            Some(r) if r["plan_hash"] != args["plan_hash"] => "other_plan",
+            Some(r) if r["outcome"] == "applied" => "applied",
+            Some(_) => "partial",
+            None if session == self.state.snapshot.session => "not_applied",
+            None => "unavailable",
+        };
+        let mut v = json!({"request_id": rid, "plan_hash": args["plan_hash"], "status": status});
+        if status == "applied" {
+            v["receipt"] = json!(receipt);
+        }
+        v
+    }
+
+    /// `apply` with what the next fault breaks before, during or after it.
+    fn apply_with_faults(&mut self, args: &Value) -> Effect {
+        let f = self.fault("apply");
+        match &f {
+            Some(Fault::LoseRequest) => return Effect::Broken(Answer::Hangup),
+            Some(Fault::ToolError) => return Effect::Failed("internal error".into()),
+            Some(Fault::Race { object, param, value }) => drop(self.edit(object, param, value.clone())),
+            _ => {}
+        }
+        let mut r = self.apply(args, f.as_ref());
+        match f {
+            Some(Fault::LoseReply) => Effect::Broken(Answer::Hangup),
+            Some(Fault::Garbage) => Effect::Broken(Answer::Raw("{\"jsonrpc\": \"2.0\", \"id\"".into())),
+            Some(Fault::WrongId) => Effect::Broken(Answer::Message(json!({"jsonrpc": "2.0", "id": "other", "result": {}}))),
+            Some(Fault::ShortReceipt) => {
+                r["results"].as_array_mut().map(Vec::pop);
+                Effect::Done(r)
+            }
+            _ => Effect::Done(r),
         }
     }
 

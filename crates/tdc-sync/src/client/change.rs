@@ -121,32 +121,17 @@ pub fn plan_change(
     for o in [Some(initial), base.map(|b| &b.overrides)].into_iter().flatten() {
         keeps_files(o)?;
     }
-    let mut merged = None;
     let author = &crate::sync::steady(author, base.map(|b| &b.author), live);
-    let (graph, overrides, deletes) = match base {
-        Some(b) => {
-            let m = merge(b, author, live, decisions, t)?;
-            let parts = (m.graph.clone(), m.overrides.clone(), m.deletes.clone());
-            let clean = m.conflicts.is_empty();
-            merged = Some(m);
-            if !clean {
-                return Ok(Planned { merged, change: None });
-            }
-            parts
+    let merged = base.map(|b| merge(b, author, live, decisions, t)).transpose()?;
+    let (graph, overrides, deletes) = match &merged {
+        Some(m) if !m.conflicts.is_empty() => return Ok(Planned { merged, change: None }),
+        Some(m) => (m.graph.clone(), m.overrides.clone(), m.deletes.clone()),
+        // Without a base nothing here is known to be ours, whatever the names suggest.
+        None if !live.synthetic_identity && !live.objects.is_empty() => {
+            let m = "is not empty and there is no confirmed base; use an empty component or adopt the network explicitly";
+            return err("E731", format!("{} {m}", live.root));
         }
-        None => {
-            // Without a base nothing here is known to be ours, whatever the names suggest.
-            if !live.synthetic_identity && !live.objects.is_empty() {
-                return err(
-                    "E731",
-                    format!(
-                        "{} is not empty and there is no confirmed base; use an empty component or adopt the network explicitly",
-                        live.root
-                    ),
-                );
-            }
-            (initial.apply(author), initial.clone(), BTreeSet::new())
-        }
+        None => (initial.apply(author), initial.clone(), BTreeSet::new()),
     };
     let mut p = plan::build(&plan::Request { graph: &graph, live, target: t, deletes: &deletes, approvals })?;
     listed_code(&p, &overrides, author, listed)?;

@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use tdl::diag::{Diagnostic, Res, err};
-use tdl::journal::write_atomic;
+use tdl::files::write_atomic;
 use tdl::project::{load_target, registry, with_facts};
 use tdl::schema::{Catalog, LABEL, Texts};
 

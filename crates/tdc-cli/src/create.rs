@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use tdc_schema::canon::sha256_hex;
 use tdc_schema::learned::{Answers, LEARNED_ENDING};
 use tdc_schema::schema::{TEXTS_ENDING, Texts};
-use tdc_sync::journal::write_atomic;
+use tdc_sync::files::write_atomic;
 use tdc_syntax::diag::{Diagnostic, Res, err};
 
 const SKILL: &str = include_str!("../../../skills/tdl/SKILL.md");

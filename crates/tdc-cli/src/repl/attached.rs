@@ -28,6 +28,20 @@ impl Drop for TempDir {
     }
 }
 
+/// `ADDRESS=CHOICE` decides about a conflict. Every other word is an approval.
+fn answers(words: &[&str]) -> Res<(Decisions, BTreeSet<String>)> {
+    let (mut decisions, mut approvals) = (Decisions::new(), BTreeSet::new());
+    for w in words {
+        let Some((address, c)) = w.split_once('=') else {
+            approvals.insert(w.to_string());
+            continue;
+        };
+        let bad = |_| Diagnostic::error("E103", format!("unknown choice {c}; use source, live or pin"));
+        decisions.insert(address.into(), serde_json::from_value(json!(c)).map_err(bad)?);
+    }
+    Ok((decisions, approvals))
+}
+
 impl Repl<'_> {
     pub(super) fn attach(&mut self) -> Res<Value> {
         let dir = std::env::temp_dir().join(request_id());
@@ -55,22 +69,7 @@ impl Repl<'_> {
     pub(super) fn sync(&mut self, what: &str, words: &[&str]) -> Res<Value> {
         let named = words.first().copied().filter(|w| !w.contains(['=', ':'])).unwrap_or("");
         let (project, target) = (self.project, &self.project.target);
-        let mut decisions = Decisions::new();
-        let mut approvals = BTreeSet::new();
-        for w in words.iter().skip(usize::from(!named.is_empty())) {
-            match w.split_once('=') {
-                Some((a, c)) => {
-                    decisions.insert(
-                        a.into(),
-                        serde_json::from_value(json!(c))
-                            .map_err(|_| Diagnostic::error("E103", format!("unknown choice {c}; use source, live or pin")))?,
-                    );
-                }
-                None => {
-                    approvals.insert(w.to_string());
-                }
-            }
-        }
+        let (decisions, approvals) = answers(&words[usize::from(!named.is_empty())..])?;
         // The network is the simulated one, so its base counts and not that of the project.
         let base = self.host()?.store.base.clone();
         let o = optimizer_options(project.manifest.optimization.level, None, base.as_ref(), &decisions);

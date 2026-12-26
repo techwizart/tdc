@@ -56,9 +56,11 @@ Paths leave out `crates/` and `src/`. Where a module has a directory of the same
 | Merge with manual edits | `tdc-sync/sync/merge.rs`, one field in `sync/fields.rs`, the confirmed state in `sync/base.rs` |
 | Steps of a plan; approvals; deletions; lost state | `tdc-sync/plan/build.rs`; `plan/approvals.rs`; `plan/removal.rs`; `plan/state.rs` |
 | Requests, recovery; transport | `tdc-sync/client/request.rs`, `client/authorize.rs`; `mcp.rs`, `mcp/http.rs` |
+| Files that are complete or not there | `tdc-sync/files.rs` |
 | What a receipt says about new objects | `tdc-sync/client/receipt.rs` |
-| Import: from the network; expressions; to source text; the trial | `tdc-sync/import/read.rs`; `import/expression.rs`; `import/print.rs`; `import/rehearse.rs` |
+| Import: from the network; expressions; to source text; the trial | `tdc-sync/import/read.rs`; `import/expression.rs`, its text in `expression/parse.rs`; `import/print.rs`; `import/rehearse.rs` |
 | A command; its options | the module of its subject in `tdc-cli/command/`; there or in `command/args.rs` |
+| A project: building; `tdl.toml`; where declarations come from; `tdl.lock`; host and token | `tdc-cli/project.rs`; `project/manifest.rs`; `project/declarations.rs`; `project/lock.rs`; `project/host.rs` |
 | Editor | `tdc-cli/lsp/requests.rs`, `lsp/suggest.rs` |
 | Bridge: checks before a write; the checked plan; the write; operators | `bridge/feasible.py`; `PreparedPlan` in `bridge/form.py`; `bridge/execute.py`; `bridge/reading.py`, `bridge/writing.py` |
 | A decision that is proved | `tdc-ir/kernel/`, with `verification/`; `kernel/own.rs` has a twin in `bridge/rules.py` |

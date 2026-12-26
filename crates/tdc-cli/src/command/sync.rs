@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use tdl::client::{Store, phase_name};
 use tdl::diag::{Diagnostic, Res, err};
-use tdl::journal::write_atomic;
+use tdl::files::write_atomic;
 use tdl::plan::Request;
 use tdl::project::read_file;
 use tdl::sync::{Base, Decisions};
