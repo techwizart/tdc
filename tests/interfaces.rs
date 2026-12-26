@@ -128,6 +128,21 @@ fn a_clone_with_contents_of_its_own_is_a_warning() {
 }
 
 #[test]
+fn what_the_bridge_would_not_take_is_said_at_the_control() {
+    let told = |controls: &str| {
+        let text = format!("(module t) (defpatch main [] (let [c (component [{controls}] (td/constantCHOP :id \"k\"))] (outputs :c c)))");
+        native_with(&text, Level::References, &[], BTreeMap::new()).err().map(|d| (d.code.to_string(), d.message.clone()))
+    };
+    let error = |m: &str| Some(("E211".to_string(), m.to_string()));
+    let s = "(slider 1.0 0.0 2.0)";
+    assert_eq!(told(&format!("q (sequence 2 [a-b {s} ab {s}])")), error("two controls of a block would share the parameter name `ab`"));
+    assert_eq!(told(&format!("{} {s}", "a".repeat(82))), error("the name of a control has at most 81 letters and digits"));
+    assert_eq!(told(&format!("a (text \"{}\")", "x".repeat(1000))), error("a text of a control has at most 999 letters"));
+    // The name of a header is no word of the program, so a long text only gets a shorter one.
+    assert_eq!(told(&format!(":header \"{}\" a {s}", "x".repeat(200))), None);
+}
+
+#[test]
 fn sequences_and_python_parameters_are_controls() {
     let text = r#"(module t) (defpatch main []
       (let [p (with (component [points (sequence 2 [pos (xy 0.0 0.0) weight (slider 1.0 0.0 2.0)]) hook (python)]

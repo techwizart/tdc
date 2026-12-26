@@ -8,7 +8,7 @@ mod rename;
 pub use logical::LogicalDriver;
 pub use names::{
     CLONE, CONTROLS, EMPTY, ENTER, EXPORTS, FLAG, INITIAL, INSIDE, LEAVE, NAMED, ROOT_NAME, TOX, UNDER, border, call, called, container,
-    folder_of, is_component, is_custom, is_root, is_state, relative, resolve, valid_name, valid_path,
+    folder_of, inward, is_component, is_custom, is_root, is_state, outward, relative, resolve, valid_name, valid_path,
 };
 pub use rename::{exported, leaf, readdress};
 

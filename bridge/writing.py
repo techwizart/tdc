@@ -2,7 +2,7 @@
 import re
 
 from . import panel, reading, shapes, toxfile
-from .rules import CONTROLS, FLAG, INITIAL, INSIDE, KEY, LOOKS, PERSONAL, ROOT, SWITCHES, TOX, UNDER, HostError, block, same_float, tox
+from .rules import CONTROLS, FLAG, INITIAL, INSIDE, KEY, LOOKS, PERSONAL, ROOT, SWITCHES, TOX, UNDER, HostError, block, outward, same_float, tox
 
 
 def create(host, scope, kind, name, logical, position, empty=False, file=None):
@@ -226,7 +226,7 @@ def _set_driver(host, root, o, name, param, driver):
             p.mode = mode.EXPORT
     elif driver["mode"] == "constant":
         want = driver["value"]
-        p.val = reading.outward(root, o, want) if p.isOP and isinstance(want, str) else want
+        p.val = outward(root.path, o.path, want) if p.isOP and isinstance(want, str) else want
         if p.mode != mode.CONSTANT:
             p.mode = mode.CONSTANT
         got = p.val

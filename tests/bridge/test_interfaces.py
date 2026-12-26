@@ -74,21 +74,51 @@ class Interfaces(Rig):
         self.settled()
         self.assertEqual((self.op("b").par.clone.val, self.op("b").customPars), ("", []))
 
-    def test_a_filled_clone_can_go_again(self):
+    def filled_clone(self):
+        """A clone as TouchDesigner fills it, and a program that has no use for it any more."""
         text = '(let [a (voice)%s] (outputs :a a))'
         self.voices(text % ' b (td/baseCOMP :id "b" :clone (ref a) :gain 1.5)')
         self.sync()
-        self.op("b").create("constantCHOP", "copied")
-        self.settled()
-        self.voices(text % "")
-        # While nothing copies, the same operator may be the work of a person.
-        self.fails(3, "contains operators that the program did not make", "plan")
-        # What TouchDesigner does with a clone: it copies from the start.
         on = self.op("b").par.enablecloning
         on.default = on.val = True
+        for c in self.op("a").children:
+            self.op("b").create(c.OPType, c.name)
+        self.settled()
+        self.voices(text % "")
+        return self.op("b")
+
+    def test_a_filled_clone_can_go_again(self):
+        clone = self.filled_clone()
+        # While nothing copies, the same operators may be the work of a person.
+        clone.par.enablecloning.default = clone.par.enablecloning.val = False
+        self.fails(3, "contains operators that the program did not make", "plan")
+        clone.par.enablecloning.default = clone.par.enablecloning.val = True
         self.approve_all()
         self.settled()
         self.assertIsNone(self.op("b"))
+
+    def test_what_a_person_has_in_a_clone_keeps_it(self):
+        """The help: an immune node is unique, and may exist in a clone only."""
+        clone, message = self.filled_clone(), "contains operators that the program did not make"
+        kept = clone.children[0]
+        kept.cloneImmune = True
+        self.fails(3, message, "plan")
+        kept.cloneImmune = False
+        box = clone.create("baseCOMP", "mine")
+        self.fails(3, message, "plan")
+        box.destroy()
+        # Another operator of the same name, and one deep inside.
+        name = kept.name
+        kept.destroy()
+        other = clone.create("nullTOP", name)
+        self.fails(3, message, "plan")
+        other.destroy()
+        plan = self.ok("plan")
+        clone.create("nullTOP", "late")
+        # The bridge looks again, whatever the plan knew.
+        self.assertIn("b", str(plan["operations"]))
+        self.fails(3, message, "send", "--approve", "delete:main/b")
+        self.assertIsNotNone(self.op("b/late"))
 
     def test_a_component_with_a_class_loses_all_its_controls(self):
         text = '(let [p (component :class containerCOMP %s (td/constantCHOP :id "c"))] (outputs :p p))'

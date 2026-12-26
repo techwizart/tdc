@@ -46,6 +46,46 @@ pub fn in_block(name: &str, i: usize, field: &str) -> String {
     format!("{name}{i}{field}")
 }
 
+/// Most letters of a text and of a parameter name, most controls of a component and of a block. The bridge refuses more; `rules.py` has the same
+/// numbers, and tests/fixtures/bridge/controls.json holds them for both.
+pub const TEXT: usize = 999;
+pub const NAME: usize = 81;
+pub const CONTROLS: usize = 500;
+pub const ROWS: usize = 100;
+
+/// Why the bridge would not take a list of controls that the compiler made, and which control it is.
+pub fn problem(rows: &[Value]) -> Option<(usize, String)> {
+    fn long(v: &Value) -> bool {
+        match v {
+            Value::String(s) => s.chars().count() > TEXT,
+            Value::Array(a) => a.iter().any(long),
+            Value::Object(o) => o.values().any(long),
+            _ => false,
+        }
+    }
+    if rows.len() > CONTROLS {
+        return Some((CONTROLS, format!("a component has at most {CONTROLS} controls, headers included")));
+    }
+    rows.iter().enumerate().find_map(|(i, r)| {
+        let inner = r["rows"].as_array().map_or(&[][..], Vec::as_slice);
+        let word = |r: &Value, k: &str| r[k].as_str().unwrap_or_default().to_string();
+        let mut fields: Vec<String> = inner.iter().flat_map(|x| names(&word(x, "name"), &word(x, "kind"))).collect();
+        fields.sort();
+        let why = if long(r) {
+            format!("a text of a control has at most {TEXT} letters")
+        } else if [r].into_iter().chain(inner).any(|r| word(r, "name").len() > NAME) {
+            format!("the name of a control has at most {NAME} letters and digits")
+        } else if inner.len() > ROWS {
+            format!("a block has at most {ROWS} controls")
+        } else if let Some(w) = fields.windows(2).find(|w| w[0] == w[1]) {
+            format!("two controls of a block would share the parameter name `{}`", w[0])
+        } else {
+            return None;
+        };
+        Some((i, why))
+    })
+}
+
 /// The parameters of a list of controls, by name. A text that is no such list has none.
 pub fn definitions(text: &str) -> BTreeMap<String, Param> {
     let rows: Vec<Value> = serde_json::from_str(text).unwrap_or_default();
@@ -72,7 +112,10 @@ pub fn find<'a>(all: &'a BTreeMap<String, Param>, name: &str) -> Option<&'a Para
         all.iter().filter(|(_, p)| p.ty == Params::SEQUENCE).find_map(|(s, _)| {
             let rest = name.strip_prefix(s.as_str())?;
             let field = rest.trim_start_matches(|c: char| c.is_ascii_digit());
-            if field.len() == rest.len() { None } else { all.get(&in_block(s, 0, field)) }
+            // The host writes the number of a block without zeros in front.
+            let number = &rest[..rest.len() - field.len()];
+            let usual = matches!(number.len(), 1..=3) && (number == "0" || !number.starts_with('0'));
+            all.get(&in_block(s, 0, field)).filter(|_| usual)
         })
     };
     all.get(name).or_else(later)

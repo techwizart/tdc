@@ -15,7 +15,7 @@ import unittest
 from unittest import mock
 
 from rig import ADDRESS, PROJECT, ROOT, SANDBOX, Rig, fake_td, free_port, install, manage, quiet, td  # isort: skip
-from bridge import apply, canon, dispatcher, form, introspect, journal, reading, settings
+from bridge import apply, canon, dispatcher, feasible, form, introspect, journal, reading, rules, settings
 
 FIXTURES = os.path.join(ROOT, "tests", "fixtures", "bridge")
 
@@ -50,21 +50,73 @@ class Canonical(unittest.TestCase):
             for at, text, want in json.load(f):
                 self.assertEqual(form.bound("/project1/tdl_sandbox", at, text), want and tuple(want), (at, text))
 
+    def fixture(self, name):
+        with open(os.path.join(FIXTURES, name + ".json"), encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_the_table_of_paths(self):
+        rows = self.fixture("paths")
+        for name, f in (("relative", rules.relative), ("resolve", rules.resolve), ("call", form.call)):
+            for at, x, want in rows[name]:
+                self.assertEqual(f(at, x), want, (name, at, x))
+        for at, name, text in rows["relative"]:
+            self.assertEqual(rules.resolve(at, text), name)
+        for name, f in (("inward", rules.inward), ("outward", rules.outward)):
+            for at, x, want in rows[name]:
+                self.assertEqual(f("/project1/x", at, x), want, (name, at, x))
+
+    def test_the_table_of_controls(self):
+        v, plain = self.fixture("controls"), {"kind": "toggle", "label": "x", "default": True}
+        most = v["limits"]
+        self.assertEqual((most["text"], most["name"], most["controls"], most["rows"], most["most"]), (rules.TEXT, rules.NAME, rules.LIST, rules.ROWS, rules.MOST))
+        letters = lambda i: "".join(chr(97 + int(c)) for c in str(i))  # noqa: E731
+        many = lambda n, first="A": [dict(plain, name=first + letters(i)) for i in range(n)]  # noqa: E731
+        edges = {
+            "text": lambda n: [dict(plain, name="A", help="ä" * n)], "name": lambda n: [dict(plain, name="A" + "a" * (n - 1))], "controls": many,
+            "rows": lambda n: [{"name": "Q", "label": "Q", "kind": "sequence", "default": 1, "rows": many(n, "a")}],
+        }  # fmt: skip
+        good = v["good"] + [f(most[k]) for k, f in edges.items()]
+        bad = v["bad"] + [f(most[k] + 1) for k, f in edges.items()]
+        for rows in good:
+            self.assertEqual(rules.controls(json.dumps(rows)), rows)
+        for rows in bad:
+            self.assertRaises(ValueError, rules.controls, json.dumps(rows))
+        for name, kind in v["names"]:
+            self.assertEqual((rules.described(v["list"], name) or {}).get("kind"), kind, name)
+
+    def test_the_table_of_values(self):
+        kinds = {"float": "number"}
+        for kind, x, want in self.fixture("values"):
+            # Only a TDXN document writes a switch as a number. A plan always has true or false.
+            self.assertEqual(feasible.takes({"kind": kinds.get(kind, kind), "menu": None}, x), want is True, (kind, x))
+
+    def test_constants_are_those_of_the_contracts(self):
+        """The bridge runs without the files of the compiler, so it repeats a few facts."""
+        with open(os.path.join(ROOT, "schemas", "contracts.json"), encoding="utf-8") as f:
+            c = json.load(f)
+        self.assertEqual(set(rules.DELAYS), {k for d in c["delays"] if d.get("wires") for k in d["classes"]})
+        self.assertEqual(set(rules.PERSONAL), {f["attribute"] for f in c["flags"] if f.get("personal")})
+        self.assertEqual(set(rules.SWITCHES + rules.LOOKS), {f["attribute"] for f in c["flags"]})
+        self.assertEqual(set(rules.LOOKS), {f["attribute"] for f in c["flags"] if f.get("text")})
+        for kind, k in fake_td.CLASSES.items():
+            for field in k["params"]:
+                said = any(field in r["params"] and (kind in r["classes"] or k["family"] in r["classes"]) for r in c["loads"])
+                self.assertEqual(rules.loads(kind, field), said, (kind, field))
+
     def test_names_in_a_list_survive_the_way_out_and_in(self):
-        at = lambda path: types.SimpleNamespace(path=path)  # noqa: E731
-        root, words = at("/project1/x"), ["a", "stage/b", "stage/deep/c", "stage/deep/d"]
+        root, words = "/project1/x", ["a", "stage/b", "stage/deep/c", "stage/deep/d"]
         for home in ("/project1/x", "/project1/x/stage", "/project1/x/stage/deep"):
-            o = types.SimpleNamespace(parent=lambda home=home: at(home))
+            o = home + "/o"
             for n in range(1, 5):
                 for row in itertools.permutations(words, n):
                     text = " ".join(row)
-                    self.assertEqual(reading.inward(root, o, reading.outward(root, o, text)), text, home)
+                    self.assertEqual(rules.inward(root, o, rules.outward(root, o, text)), text, home)
             # A person may type full paths, alone or between names.
-            near = reading.outward(root, o, "stage/b")
-            self.assertEqual(reading.inward(root, o, "/project1/x/a %s /other/y" % near), "a stage/b /other/y" if home != "/project1/x" else "/project1/x/a stage/b /other/y")
+            near = rules.outward(root, o, "stage/b")
+            self.assertEqual(rules.inward(root, o, "/project1/x/a %s /other/y" % near), "a stage/b /other/y" if home != "/project1/x" else "/project1/x/a stage/b /other/y")
             # Patterns and everything else stay what they are.
             for text in ("geo* ^geo7", "a b*", "", "/other/x"):
-                self.assertEqual((reading.outward(root, o, text), reading.inward(root, o, text)), (text, text))
+                self.assertEqual((rules.outward(root, o, text), rules.inward(root, o, text)), (text, text))
 
     def test_ambiguous_json_is_rejected(self):
         bad = [

@@ -61,7 +61,8 @@ pub(crate) fn host_name(n: &str) -> Option<String> {
 /// Name of the parameter that holds a header.
 fn header_name(text: &str) -> String {
     let plain: String = text.chars().filter(char::is_ascii_alphanumeric).collect();
-    format!("Header{}", plain.to_lowercase())
+    let name = format!("Header{}", plain.to_lowercase());
+    name[..name.len().min(table::NAME)].into()
 }
 
 /// Label of a control that states none.

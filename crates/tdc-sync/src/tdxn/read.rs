@@ -1,9 +1,9 @@
 //! Tolerant reading of a TDXN document into a snapshot. What it cannot interpret stays as opaque data.
-use super::{MAX_SLOTS, SYNTHETIC, check_schema, each, paths, whole};
+use super::{MAX_SLOTS, SYNTHETIC, check_schema, whole};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use tdc_backend::snapshot::{HostDriver, Object, Snapshot};
-use tdc_ir::graph::{UNDER, resolve, valid_name};
+use tdc_ir::graph::{UNDER, inward, resolve, valid_name};
 use tdc_schema::schema::{ParKind, Target};
 use tdc_syntax::diag::{Diagnostic, Res};
 
@@ -28,15 +28,15 @@ pub fn read(doc: &Value, patch: &str, t: &Target) -> Res<Snapshot> {
     if kept.iter().any(|(k, v)| k != "options" || *v != json!({"include_dat_content": false})) {
         s.opaque = json!({"tdxn": kept});
     }
-    read_network(&doc["operators"], &doc["type_defaults"], ("", patch), t, &mut s.objects)?;
+    read_network(&doc["operators"], &doc["type_defaults"], text("network_path"), ("", patch), t, &mut s.objects)?;
     s.validate()?;
     Ok(s)
 }
 
-/// `home` is the name of the component around, empty at the top, and the prefix of the identities in it.
-fn read_network(ops: &Value, defaults: &Value, home: (&str, &str), t: &Target, out: &mut Vec<Object>) -> Res<()> {
+/// `home` is the name of the component around, empty at the top, and the prefix of the identities in it. `root` is the path of the whole network.
+fn read_network(ops: &Value, defaults: &Value, root: &str, home: (&str, &str), t: &Target, out: &mut Vec<Object>) -> Res<()> {
     for op in ops.as_array().into_iter().flatten() {
-        let mut o = object(op, defaults, home, t)?;
+        let mut o = object(op, defaults, root, home, t)?;
         // A component of a known class is read with its network. Everything else keeps it as it is.
         let known =
             t.catalog.classes.get(&o.class).is_some_and(|c| c.family == "COMP") && valid_name(op["name"].as_str().unwrap_or_default());
@@ -52,12 +52,12 @@ fn read_network(ops: &Value, defaults: &Value, home: (&str, &str), t: &Target, o
         o.logical_id = o.logical_id.map(|i| format!("{i}/@"));
         let (name, id) = (o.name.clone(), o.logical_id.clone().unwrap_or_default());
         out.push(o);
-        read_network(&children, defaults, (&name, &id), t, out)?;
+        read_network(&children, defaults, root, (&name, &id), t, out)?;
     }
     Ok(())
 }
 
-fn object(op: &Value, defaults: &Value, (home, patch): (&str, &str), t: &Target) -> Res<Object> {
+fn object(op: &Value, defaults: &Value, root: &str, (home, patch): (&str, &str), t: &Target) -> Res<Object> {
     let own = op["name"].as_str().unwrap_or_default();
     let name = &if home.is_empty() { own.to_string() } else { format!("{home}/{own}") };
     // A name in a component counts from there. At the top it stays as it is.
@@ -71,10 +71,8 @@ fn object(op: &Value, defaults: &Value, (home, patch): (&str, &str), t: &Target)
     o.position = merged.get("position").and_then(|p| Some([p[0].as_f64()?, p[1].as_f64()?]));
     for (k, v) in merged.get("parameters").and_then(Value::as_object).into_iter().flatten() {
         let d = match v {
-            Value::String(x)
-                if !home.is_empty() && !x.starts_with(['=', '~']) && matches!(t.kind(class, k), ParKind::Ref(_)) && paths(x) =>
-            {
-                HostDriver::Constant { value: json!(each(x, &full)) }.json()
+            Value::String(x) if !home.is_empty() && !x.starts_with(['=', '~']) && matches!(t.kind(class, k), ParKind::Ref(_)) => {
+                HostDriver::Constant { value: json!(inward(root, &format!("{root}/{name}"), x)) }.json()
             }
             v => driver(v, || t.kind(class, k)).json(),
         };

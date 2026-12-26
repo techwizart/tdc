@@ -6,7 +6,7 @@ import re
 from . import canon, form
 from .form import EXTERNAL, Denied, join
 from .reading import CELLS
-from .rules import CONTROLS, DELAYS, EMPTY, FLAG, INITIAL, INSIDE, LOOKS, ROOT, SWITCHES, TOX, UNDER, block, controls, described, gift, load_token, style, tox, unchecked
+from .rules import CONTROLS, DELAYS, EMPTY, FLAG, INITIAL, INSIDE, LOOKS, MOST, ROOT, SWITCHES, TOX, UNDER, block, controls, described, gift, load_token, style, tox, unchecked
 from .settings import folder, valid_path
 
 # Kinds of operations in the order of the protocol.
@@ -393,7 +393,7 @@ class Check:
 
     def _wire(self, i, slot, v):
         w, name = form.wire(v, self.everyone), self.everyone[i]
-        if not 0 <= slot < (1000 if name in self.open else min(self._shape(i)["max_inputs"], 1000)):
+        if not 0 <= slot < (MOST if name in self.open else min(self._shape(i)["max_inputs"], MOST)):
             raise Denied("E731", "%s has no input %d" % (name, slot))
         if w is None:
             return None

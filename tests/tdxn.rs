@@ -283,6 +283,28 @@ fn reading_interprets_known_parts_and_preserves_the_rest() {
     assert!(s.synthetic_identity && s.objects.iter().all(|o| o.handle.is_none() && o.owner.is_none()));
 }
 
+/// A document holds the text of a parameter, so dots mean what they mean in the host: they start at the operator itself.
+#[test]
+fn dots_in_a_component_name_the_component_around() {
+    let read = |text: &str| {
+        let m = json!([{"name": "m", "type": "infoCHOP", "parameters": {"op": text}}]);
+        let d = doc(json!([{"name": "leg", "type": "baseCOMP", "children": [{"name": "knee", "type": "baseCOMP", "children": m}]}]));
+        let s = parsed(&d);
+        let name = s.object("leg/knee/m").unwrap().params["op"]["value"].as_str().unwrap().to_string();
+        let again = ok(tdxn::export(&s, "t", Some(target())));
+        (name, again["operators"][0]["children"][0]["children"][0]["parameters"]["op"].as_str().unwrap().to_string())
+    };
+    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+    assert_eq!(read(".."), pair("leg/knee", "../knee"));
+    assert_eq!(read("../.."), pair("leg", "../../leg"));
+    assert_eq!(read("../knee"), pair("leg/knee", "../knee"));
+    assert_eq!(read("../.. n"), pair("leg leg/knee/n", "../../leg n"));
+    // What leaves the document, and patterns, stay as they are.
+    for text in ["../../..", "../../../x", "/other/x", "geo* ^geo7"] {
+        assert_eq!(read(text), pair(text, text));
+    }
+}
+
 #[test]
 fn documents_survive_reading_and_the_second_round_is_a_fixed_point() {
     for d in [rich(), fixture("stage.json"), doc(json!([])), with(rich(), "format", json!("tdn"))] {

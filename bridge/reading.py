@@ -2,16 +2,10 @@
 import base64
 import json
 import math
-import posixpath
-import re
 
 from . import canon, shapes
-from .rules import CONTROLS, EMPTY, FLAG, INITIAL, INSIDE, LOOKS, ROOT, SWITCHES, TOX, UNDER, HostError, within
+from .rules import CONTROLS, EMPTY, FLAG, INITIAL, INSIDE, LOOKS, ROOT, SWITCHES, TOX, UNDER, HostError, inward, within
 
-# Operator names in a parameter: `clock`, `../clock`, `../leg/knee`. Patterns and lists are left alone.
-# Observed in build 2025.33230: a name starts in the network around the operator, dots alone start at the operator itself, so `..` is the component around it.
-NAMES = re.compile(r"(\.\./)*[A-Za-z_]\w*(/[A-Za-z_]\w*)*|\.|\.\.(/\.\.)*", re.ASCII)
-DOTS = re.compile(r"[./]+")
 # Which parameter page a person looks at. That is no edit.
 VIEW = "pageindex"
 # Flags that change what a network does. Whether a viewer is open is only a look.
@@ -36,34 +30,6 @@ def look_of(o, name):
 
 def local(root, other):
     return other.path[len(root.path) + 1:] if other.path.startswith(root.path + "/") else other.path
-
-
-def inward(root, o, text):
-    """Name from the root for what an operator parameter of `o` holds. Text in the root is such a name already."""
-    up, words = o.parent().path, text.split()
-    if not words or not all(NAMES.fullmatch(w) or w.startswith("/") for w in words) or len(words) == 1 and text.startswith("/"):
-        return text
-    if up == root.path and not any(w.startswith(".") for w in words):
-        return text
-    out = []
-    for w in words:
-        path = posixpath.normpath(posixpath.join(o.path if DOTS.fullmatch(w) else up, w))
-        out.append(path[len(root.path) + 1:] if path.startswith(root.path + "/") else w)
-    return " ".join(out) if len(words) > 1 else out[0]
-
-
-def outward(root, o, name):
-    """Inverse of `inward`: TouchDesigner reads the parameter from the network that holds `o`. A component around it is called by its name, too."""
-    up, words = o.parent().path, name.split()
-    if not words or not all(NAMES.fullmatch(w) or w.startswith("/") for w in words) or up == root.path or words[0].startswith("."):
-        return name
-
-    def way(path):
-        r = posixpath.relpath(path, up)
-        return posixpath.join("" if r == "." else r, "..", posixpath.basename(path)) if DOTS.fullmatch(r) else r
-
-    out = [w if w.startswith(("/", ".")) else way(root.path + "/" + w) for w in words]
-    return " ".join(out) if len(words) > 1 else out[0]
 
 
 def rests(host, p):
@@ -113,7 +79,7 @@ def _constant(root, p):
     elif p.isOP and isinstance(v, (list, tuple)):
         v = " ".join(local(root, x) if hasattr(x, "path") else str(x) for x in v)
     elif p.isOP and isinstance(v, str):
-        v = inward(root, p.owner, v)
+        v = inward(root.path, p.owner.path, v)
     if p.isToggle:
         return bool(v)
     if v is None:
@@ -272,13 +238,21 @@ def _opaque_component(host, o, r, listed):
 
 
 def _copied(host, o):
-    """Whether TouchDesigner fills this component from another one. Nothing is evaluated here, so only a plain name counts."""
+    """Whether TouchDesigner filled this component from another one, with nothing else in it. Nothing is evaluated here, so only a plain name counts."""
     p, on = o.par["clone"], o.par["enablecloning"]
     constant = host.modes().CONSTANT
     if p is None or p.mode != constant or not str(p.val or "").strip() or on is not None and (on.mode != constant or not on.val):
         return False
     master = o.parent().op(str(p.val))
-    return master is not None and master.id != o.id
+    return master is not None and master.id != o.id and _copies(o, master)
+
+
+def _copies(o, master):
+    """Whether everything in a component is a copy of what its master holds. The help on clones: an immune node is "untouchable and unique" and may
+    "exist in a clone that does not exist in the clone master". Such a one is the work of a person, and so is one that was added since."""
+    theirs = {c.name: c for c in everything(master)}
+    same = lambda c, m: m is not None and m.OPType == c.OPType and not c.cloneImmune and _copies(c, m)  # noqa: E731
+    return all(same(c, theirs.get(c.name)) for c in everything(o))
 
 
 def _known_inside(host, o, r):

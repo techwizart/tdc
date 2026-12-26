@@ -410,7 +410,7 @@ class OP:
         self.isCustom, self.label, self.minInputs = bool(c.get("custom")), kind, {"feedbackTOP": 1, "crossTOP": 2}.get(kind, 0)
         self.nodeWidth, self.nodeHeight, self.utility = 130, 90, False
         # As the help describes them: which operators have which flag, and that only components can stop cooking.
-        self._flags = dict.fromkeys(("render", "display", "viewer", "bypass", "lock", "activeViewer"), False)
+        self._flags = dict.fromkeys(("render", "display", "viewer", "bypass", "lock", "activeViewer", "cloneImmune"), False)
         if self.family in ("CHOP", "DAT"):
             self._flags["export"] = False
         self._flags["allowCooking"], self._kept, self.isPrivate = True, None, False
@@ -452,7 +452,7 @@ class OP:
         return property(lambda self: self._flags[name], write)
 
     render, display, viewer = _flag("render"), _flag("display"), _flag("viewer")
-    bypass, lock, allowCooking, activeViewer = _flag("bypass"), _flag("lock"), _flag("allowCooking"), _flag("activeViewer")
+    bypass, lock, allowCooking, activeViewer, cloneImmune = _flag("bypass"), _flag("lock"), _flag("allowCooking"), _flag("activeViewer"), _flag("cloneImmune")
     export = _flag("export")
 
     def _export(self):

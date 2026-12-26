@@ -407,6 +407,9 @@ impl Elab<'_> {
             return Ok(());
         }
         let controls = c.controls.iter().map(|k| self.control(k, env)).collect::<Res<Vec<_>>>()?;
+        if let Some((i, why)) = tdc_schema::controls::problem(&controls) {
+            return Err(Diagnostic::error("E211", why).at(&c.controls[i].span));
+        }
         // Its parameters may read its controls, so the operator exists before their values.
         let id = self.home(home)?;
         env.extend(c.controls.iter().zip(&controls).filter(|k| !k.0.binder.is_empty()).map(|(k, row)| control_value(k, row, id)));

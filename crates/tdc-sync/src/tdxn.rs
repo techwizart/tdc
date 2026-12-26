@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 use tdc_backend::snapshot::{HostDriver, Object, Snapshot, physical_at};
-use tdc_ir::graph::{CONTROLS, Driver, Graph, ROOT_NAME, TOX, UNDER, Wire, folder_of, is_state, relative};
+use tdc_ir::graph::{CONTROLS, Driver, Graph, ROOT_NAME, TOX, UNDER, Wire, folder_of, is_state, outward, relative};
 use tdc_schema::schema::{ParKind, Target};
 use tdc_syntax::diag::{Diagnostic, Res};
 
@@ -82,17 +82,6 @@ pub fn document(s: &Snapshot, generator: &str) -> Res<Value> {
     export(s, generator, None)
 }
 
-/// A text of names or paths, without a pattern.
-fn paths(x: &str) -> bool {
-    let plain = |w: &str| w.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '/' | '.'));
-    x.split_whitespace().next().is_some() && x.split_whitespace().all(plain)
-}
-
-/// Prints every name in the text of an operator parameter another way.
-fn each(x: &str, f: &dyn Fn(&str) -> String) -> String {
-    x.split_whitespace().map(f).collect::<Vec<_>>().join(" ")
-}
-
 /// Like `document`. With a catalog, components are written with their networks.
 pub fn export(s: &Snapshot, generator: &str, t: Option<&Target>) -> Res<Value> {
     let inside = |o: &&Object| o.name.contains('/') && (t.is_none() || s.object(folder_of(&o.name)).is_none());
@@ -144,7 +133,9 @@ fn operator(s: &Snapshot, o: &Object, home: &str, t: Option<&Target>) -> Res<Val
     for (k, v) in o.params.iter().filter(|p| p.0 != UNDER) {
         let path = t.filter(|_| !home.is_empty() && v["mode"] == "constant").map(|t| t.kind(&o.class, k));
         let v = match (path, v["value"].as_str()) {
-            (Some(ParKind::Ref(_)), Some(x)) if paths(x) => HostDriver::Constant { value: json!(each(x, &from)) }.json(),
+            (Some(ParKind::Ref(_)), Some(x)) => {
+                HostDriver::Constant { value: json!(outward(&s.root, &format!("{}/{}", s.root, o.name), x)) }.json()
+            }
             _ => v.clone(),
         };
         params.insert(k.clone(), shorthand(o, k, &v)?);

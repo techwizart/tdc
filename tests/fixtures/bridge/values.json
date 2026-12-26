@@ -1,0 +1,21 @@
+[
+ ["float", 1.5, true],
+ ["float", 2, true],
+ ["float", "1", false],
+ ["float", true, false],
+ ["int", 2, true],
+ ["int", 2.0, true],
+ ["int", 2.5, false],
+ ["int", true, false],
+ ["bool", true, true],
+ ["bool", "on", false],
+ ["string", "a", true],
+ ["string", 1, false],
+ ["op", "a", true],
+ ["op", 1, false],
+ ["menu", "x", true],
+ ["menu", 1, false],
+ ["bool", 1, "tdxn"],
+ ["bool", 0, "tdxn"],
+ ["bool", 2, false]
+]

@@ -31,11 +31,20 @@ pub struct Readiness {
     pub unresolved: Vec<String>,
 }
 
+/// Most inputs, outputs and operators in one parameter that the bridge takes. The same as `MOST` in `rules.py`.
+pub const MOST: usize = 1000;
+
 /// Why a program that compiles cannot be sent, as far as that is known without a host.
 pub fn unsendable(g: &Graph, t: &Target) -> Vec<String> {
     let mut out: Vec<String> = g.blockers.iter().map(|b| b.message.clone()).collect();
     for n in &g.nodes {
+        if n.inputs.len() > MOST || n.inputs.iter().flatten().any(|w| w.out as usize >= MOST) {
+            out.push(format!("{}: a plan holds at most {MOST} inputs and outputs of an operator; join them in several steps", n.id));
+        }
         for (k, d) in &n.params {
+            if matches!(d, Driver::References { targets } if targets.len() > MOST) {
+                out.push(format!("{}.{k}: a plan holds at most {MOST} operators in one parameter", n.id));
+            }
             if let Driver::Export { source, .. } = d
                 && g.node(source).is_some_and(|s| !s.params.contains_key(EXPORTS))
             {

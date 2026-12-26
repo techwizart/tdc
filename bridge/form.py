@@ -2,11 +2,10 @@
 `feasible` hands to `execute`."""
 import ast
 import dataclasses
-import posixpath
 import re
 
 from . import canon
-from .rules import FLAG, ROOT
+from .rules import FLAG, MOST, ROOT, relative, resolve
 from .settings import Scope, folder, valid_path
 
 PLAN = "tdl.plan/1"
@@ -98,11 +97,6 @@ def bystanders(objects, touched):
     return FixedObject((n, canon.canonical({k: o[k] for k in keys if k in o})) for n, o in objects.items() if o["logical_id"] not in touched)
 
 
-def relative(at, name):
-    """How the operator named `at` calls another one, both named from the root."""
-    return name if name.startswith("/") or not folder(at) else posixpath.relpath("/" + name, "/" + folder(at))
-
-
 def call(at, name):
     """How code in the operator named `at` calls another one. A component around it is its parent. The same as `graph::call`."""
     up = at.count("/") + 1 if name == ROOT else at.count("/") - name.count("/") if at.startswith(name + "/") else 0
@@ -121,25 +115,10 @@ def bound(root, at, text):
         return ("/".join(parts[:-n]) or ROOT, param) if 0 < n <= len(parts) else None
     if not (op.startswith("op('") and op.endswith("')") and len(op) > 5):
         return None
-    name = _called(at, op[4:-2])
+    name = resolve(at, op[4:-2])
     if name.startswith(root + "/"):
         name = name[len(root) + 1:]
-    return (name, param) if valid_path(name[1:] if name.startswith("/") else name) else None
-
-
-def _called(at, text):
-    """Inverse of `relative`. A name that leaves the root stays as it is."""
-    if text.startswith("/"):
-        return text
-    parts = [p for p in folder(at).split("/") if p]
-    for p in text.split("/"):
-        if p != "..":
-            parts.append(p)
-        elif parts:
-            parts.pop()
-        else:
-            return text
-    return "/".join(parts)
+    return (name, param) if name == ROOT or valid_path(name[1:] if name.startswith("/") else name) else None
 
 
 class Denied(Exception):
@@ -212,7 +191,7 @@ def physical(v, names, at):
     if mode == "reference":
         return {"mode": "constant", "value": name_of(names, v.get("target"))}
     if mode == "references":
-        if not isinstance(v.get("targets"), list) or not 1 < len(v["targets"]) <= 1000:
+        if not isinstance(v.get("targets"), list) or not 1 < len(v["targets"]) <= MOST:
             raise Denied("E701", "malformed list of operators %r" % (v,))
         return {"mode": "constant", "value": " ".join(name_of(names, t) for t in v["targets"])}
     if mode == "bind":
@@ -227,7 +206,7 @@ def physical(v, names, at):
 def wire(v, names):
     if v is None:
         return None
-    if not isinstance(v, dict) or set(v) != {"src", "out"} or type(v["out"]) is not int or not 0 <= v["out"] < 1000:
+    if not isinstance(v, dict) or set(v) != {"src", "out"} or type(v["out"]) is not int or not 0 <= v["out"] < MOST:
         raise Denied("E701", "malformed wire %r" % (v,))
     return {"src": name_of(names, v["src"]), "out": v["out"]}
 

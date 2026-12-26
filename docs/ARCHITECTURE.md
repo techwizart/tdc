@@ -287,6 +287,24 @@ queue; the main thread takes it from there, once per frame and from a wall-clock
 - **Contents.** `tdl.projection/2` leaves contents out of the revision, because scripts fill tables all the time. In exchange the bridge compares each content that a plan promises (`result`), replaces (`before`)
   or takes along (`preconditions.content`, made by `guard_contents`). It accepts the revision of `tdl.projection/1` too, so an older client keeps its stricter comparison.
 - **Binds.** A bind has one meaning and several spellings. `snapshot::bind` and `form.bound` read them to the same pair of operator and parameter; `tests/fixtures/bridge/binds.json` holds cases for both.
+- **Rules on both sides.** The bridge decides again before it writes, with rules of its own in Python, so a wrong plan does no harm. Where both have to come to the same result, a table in `tests/fixtures/bridge`
+  is read by `tests/bridge.rs` and `tests/bridge/test_host.py`:
+
+  | Table | Rule |
+  |---|---|
+  | `paths.json` | Operator paths. A name starts in the network around the operator, dots alone start at the operator itself, in parameters, in code and in TDXN (`graph/names.rs`, `rules.py`) |
+  | `binds.json` | What a bind names |
+  | `controls.json` | Which lists of controls the bridge takes, its limits, and the parameters of a later block |
+  | `values.json` | Which constants a parameter takes |
+  | `ownership.json`, `gifts.json`, `carries.json` | What may happen to controls, first contents and values of a new file version |
+
+  Delays of wires, switches and parameters that load files are data of `contracts.json`. The bridge runs without the files of the compiler and repeats them; a test compares both.
+  These differences are intended:
+  - The compiler finds loops through wires and parameters. The bridge looks at wires only, because it cannot know what code reads.
+  - The compiler knows the inputs, menus and parameters of the catalog. The bridge asks the running TouchDesigner, whose answer counts. An unknown menu item is a warning here and an error there.
+  - A TDXN document may write a switch as 0 or 1. A plan has true or false.
+  - What is a copy in a clone, what a person changed, and who uses an operator, only the bridge can see. The compiler takes its answer, and the bridge looks again before it deletes.
+  - The search for users of an operator reads names in code generously. It may find one too many, never one too few that it could see.
 - **No permission lists.** The bridge has no policy of its own and accepts every operator class, expression and text that the policy named in the plan allows. Access is limited by the network, the optional token
   and `mutations` in `tdl.toml`. A project can still restrict itself with `[policy]`.
 - **Created on demand.** A missing component reads as an empty one with the handle `new`; the first plan creates it with all parents.

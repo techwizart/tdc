@@ -123,18 +123,75 @@ pub fn called(from: &str, text: &str) -> Option<String> {
     }
 }
 
-/// Inverse of `relative`. Text that leaves the root stays as it is.
-pub fn resolve(from: &str, text: &str) -> String {
-    if text.starts_with('/') {
-        return text.into();
+/// Whether the host reads a word as one operator: `clock`, `../clock`, `../leg/knee`, or dots alone. Patterns are none.
+fn is_way(w: &str) -> bool {
+    let mut rest = w;
+    while let Some(x) = rest.strip_prefix("../") {
+        rest = x;
     }
-    let mut at: Vec<&str> = folder_of(from).split('/').filter(|s| !s.is_empty()).collect();
-    for s in text.split('/') {
-        if s != ".." {
-            at.push(s);
-        } else if at.pop().is_none() {
-            return text.into();
+    is_dots(w) || valid_path(rest)
+}
+
+fn is_dots(w: &str) -> bool {
+    w == "." || w.split('/').all(|s| s == "..")
+}
+
+/// Where a path leads from an operator, empty for the root and `None` if it leaves the root or is a full path. A name starts in the network around the operator, dots alone start at the operator
+/// itself. Observed in build 2025.33230, in parameters and in `op('...')`. `rules.py` has the same rule; tests/fixtures/bridge/paths.json holds
+/// cases for both.
+fn walk(from: &str, word: &str) -> Option<String> {
+    if word.is_empty() || word.starts_with('/') {
+        return None;
+    }
+    let dots = is_dots(word);
+    let start = if dots && from != ROOT_NAME { from } else { folder_of(from) };
+    let mut at: Vec<&str> = start.split('/').filter(|s| !s.is_empty()).collect();
+    for s in word.split('/') {
+        match s {
+            "." if dots => {}
+            "." => return None,
+            ".." => drop(at.pop()?),
+            s => at.push(s),
         }
     }
-    at.join("/")
+    Some(at.join("/"))
+}
+
+/// Inverse of `relative`. Text that leaves the root stays as it is.
+pub fn resolve(from: &str, text: &str) -> String {
+    match walk(from, text) {
+        Some(root) if root.is_empty() => ROOT_NAME.into(),
+        Some(name) => name,
+        None => text.into(),
+    }
+}
+
+/// The words of an operator parameter, or `None` for a pattern and everything else that stays what it is.
+fn ways(text: &str) -> Option<Vec<&str>> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    (!words.is_empty() && words.iter().all(|w| w.starts_with('/') || is_way(w))).then_some(words)
+}
+
+/// Names from the root for what an operator parameter of the operator with the full path `at` holds. Text of an operator directly in the root is
+/// such a name already.
+pub fn inward(root: &str, at: &str, text: &str) -> String {
+    let Some(words) = ways(text).filter(|w| w.len() > 1 || !text.starts_with('/')) else { return text.into() };
+    if folder_of(at) == root && !words.iter().any(|w| w.starts_with('.')) {
+        return text.into();
+    }
+    let one = |w: &&str| {
+        let full = if w.starts_with('/') { Some(w.to_string()) } else { walk(at.trim_start_matches('/'), w).map(|x| format!("/{x}")) };
+        full.and_then(|f| Some(f.strip_prefix(root)?.strip_prefix('/')?.to_string())).unwrap_or_else(|| w.to_string())
+    };
+    words.iter().map(one).collect::<Vec<_>>().join(" ")
+}
+
+/// Inverse of `inward`.
+pub fn outward(root: &str, at: &str, text: &str) -> String {
+    let Some(words) = ways(text).filter(|w| folder_of(at) != root && !w[0].starts_with('.')) else { return text.into() };
+    let one = |w: &&str| {
+        let full = format!("{root}/{w}");
+        if w.starts_with(['/', '.']) { w.to_string() } else { relative(at.trim_start_matches('/'), full.trim_start_matches('/')) }
+    };
+    words.iter().map(one).collect::<Vec<_>>().join(" ")
 }

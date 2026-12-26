@@ -1,0 +1,30 @@
+{
+ "limits": {"text": 999, "name": 81, "controls": 500, "rows": 100, "most": 1000},
+ "good": [
+  [{"name": "Gain", "label": "Gain", "kind": "float", "default": 1.0, "min": 0.0, "max": 2.0}],
+  [{"name": "Gain", "label": "Gain", "kind": "float", "default": 5.0, "min": 0.0, "max": 2.0, "clamp": false}],
+  [{"name": "Q", "label": "Q", "kind": "sequence", "default": 2, "rows": [{"name": "a", "label": "a", "kind": "float", "default": 1.0, "min": 0.0, "max": 2.0}, {"name": "b", "label": "b", "kind": "float", "default": 1.0, "min": 0.0, "max": 2.0}]}],
+  [{"name": "Q", "label": "Q", "kind": "sequence", "default": 2, "rows": [{"name": "pos", "label": "p", "kind": "xy", "default": [0.0, 0.0]}, {"name": "pos", "label": "pos", "kind": "float", "default": 1.0, "min": 0.0, "max": 2.0}]}],
+  [{"name": "A", "label": "a", "kind": "toggle", "default": true}, {"name": "B", "label": "B", "kind": "float", "default": 1.0, "min": 0.0, "max": 2.0, "enable": "A"}]
+ ],
+ "bad": [
+  [{"name": "Q", "label": "Q", "kind": "sequence", "default": 2, "rows": [{"name": "ab", "label": "ab", "kind": "float", "default": 1.0, "min": 0.0, "max": 2.0}, {"name": "ab", "label": "ab", "kind": "float", "default": 1.0, "min": 0.0, "max": 2.0}]}],
+  [{"name": "Q", "label": "Q", "kind": "sequence", "default": 2, "rows": [{"name": "pos", "label": "p", "kind": "xy", "default": [0.0, 0.0]}, {"name": "posx", "label": "posx", "kind": "float", "default": 1.0, "min": 0.0, "max": 2.0}]}]
+ ],
+ "list": [{"name": "Q", "label": "Q", "kind": "sequence", "default": 2, "rows": [{"name": "a", "label": "a", "kind": "float", "default": 1.0, "min": 0.0, "max": 2.0}, {"name": "pos", "label": "p", "kind": "xy", "default": [0.0, 0.0]}]}],
+ "names": [
+  ["Q", "sequence"],
+  ["Q0a", "float"],
+  ["Q1a", "float"],
+  ["Q12a", "float"],
+  ["Q999a", "float"],
+  ["Q01a", null],
+  ["Q00a", null],
+  ["Q1000a", null],
+  ["Qa", null],
+  ["Q1b", null],
+  ["Q1posx", "xy"],
+  ["Q1posz", null],
+  ["Q1", null]
+ ]
+}

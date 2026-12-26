@@ -223,7 +223,7 @@ The Python tests are in `tests/bridge` and run with `scripts/bridge-test.sh`. Al
 | Requirement | Where | Evidence | Open |
 |---|---|---|---|
 | Operators stand in their component, wires stay inside | `component.rs`, `lower/borders.rs` `components`, `graph/check.rs` `check_components` | **T** `components::a_component_holds_its_operators_and_wires_stay_inside`, `components::wires_pass_every_border_on_their_way`, `components::a_component_needs_a_name`, `components::equal_computations_in_two_components_stay_apart`, `components::programs_without_components_do_not_change` | TDXN export |
-| Names are relative to the reader | `graph/names.rs` `relative`, `resolve`; `reading.py` `inward`, `outward` | **T** `components::names_are_relative_to_the_component`; `test_components.py` Components | none |
+| Names are relative to the reader | `graph/names.rs` `relative`, `resolve`; `names.rs`, `rules.py` `inward`, `outward` | **T** `components::names_are_relative_to_the_component`; `test_components.py` Components | none |
 | Components are made first, removed last, and only when empty | `plan/build.rs`, `plan/removal.rs`, `feasible.py`, `execute.py` | **T** `components::a_component_is_made_first_and_removed_last`, `components::a_component_with_work_of_a_person_is_not_removed`; `test_components.py` Components | none |
 | E0 nothing that a person made or moved is lost silently | `kernel/own.rs`, `plan/approvals.rs` `control_approvals`, `rules.py` `fate`, `panel.py` | **K** K10; **T** `bridge::the_table_of_ownership_agrees_with_the_python_host`; `test_controls.py`, `test_ownership.py` Components | a live run with bridge 2.8 |
 
@@ -285,7 +285,7 @@ The Python tests are in `tests/bridge` and run with `scripts/bridge-test.sh`. Al
 | Requirement | Where | Evidence | Open |
 |---|---|---|---|
 | Several operators or a pattern where the help says so, each checked | `schemas/contracts.json` `several`, `native/parameter.rs` `references`, `pval` | **T** `instances::a_parameter_may_name_several_operators`, `instances::every_operator_of_a_list_is_checked`, `instances::lists_reach_through_components` | what a pattern finds |
-| Lists come back from the host as they were sent; edits by hand, renames, conflicts | `snapshot.rs`, `plan.rs`, `reading.py` `inward`, `outward` | a property test in `tests/instances.rs`; `test_operators.py` Components, `test_host.py` | a live run |
+| Lists come back from the host as they were sent; edits by hand, renames, conflicts | `snapshot.rs`, `plan.rs`, `names.rs`, `rules.py` `inward`, `outward` | a property test in `tests/instances.rs`; `test_operators.py` Components, `test_host.py` | a live run |
 | Cameras, objects and lights in the wrong place are refused | `contracts.json` | **T** `instances::every_operator_of_a_list_is_checked` | none |
 | Numbers of instances and modes agree | `contracts.json` `settings`, `validate/settings.rs` `settings` | **T** `instances::numbers_of_instances_are_checked_before_anything_is_sent`, `instances::a_parameter_without_effect_is_reported_once` | the largest number that a graphics card takes |
 | Channels of instances exist | `validate/provides.rs` `name_of`, `channels` | **T** `instances::channels_of_instances_have_to_exist`, `instances::names_with_ranges_are_written_out` | attributes of SOPs and POPs, columns of tables |
@@ -422,11 +422,15 @@ The host is the model of `tests/common`, the simulated host or the stand-in of `
 
 ## Second audit
 
-"live" is TouchDesigner 2025.33230 with bridge 2.19.0, in a component made for the test. The repairs themselves need bridge 2.19.1 there.
+"live" is TouchDesigner 2025.33230 with bridge 2.19.0, in a component made for the test.
 
 | Promise | Where | Evidence | Open |
 |---|---|---|---|
-| A reference to a component around the operator names that component | `reading.py` `inward`, `outward` | `test_code.py` `test_a_component_around_an_operator_is_called_as_touchdesigner_reads_it`; live: how names and dots are resolved | the repaired form of `(ref self)` on a live host |
-| A clone that TouchDesigner has filled can go again | `reading.py` `_copied`, `plan/removal.rs` | `test_interfaces.py` `test_a_filled_clone_can_go_again`; live: the clone, its own value inside, the refusal before | the removal on a live host |
+| A reference to a component around the operator names that component | `names.rs`, `rules.py` `inward`, `outward` | `test_code.py` `test_a_component_around_an_operator_is_called_as_touchdesigner_reads_it`; live with bridge 2.19.1: how names and dots are resolved, in parameters and in `op()`, and the repaired form | none |
+| A clone that TouchDesigner has filled can go again | `reading.py` `_copied`, `plan/removal.rs` | `test_interfaces.py` `test_a_filled_clone_can_go_again`; live with bridge 2.19.1: the clone, its own value inside, the removal | none |
 | A clone with contents of the program is a warning | `validate.rs` `replaced` | **T** `interfaces::a_clone_with_contents_of_its_own_is_a_warning`; live: TouchDesigner replaced them | none |
 | Particles, bones, panels and components that read each other need nothing opaque | as above, `contracts.json` | live: no loop is reported, with bones driven by `export` | none |
+| Both sides read a path alike, also in TDXN and after a new name | `names.rs` `walk`, `rules.py` `_walk`, `tdxn/read.rs` | **T** `bridge::the_table_of_paths_agrees_with_the_python_host`, `tdxn::dots_in_a_component_name_the_component_around`; `test_host.py` `test_the_table_of_paths` | none |
+| The bridge takes every list of controls that compiles | `controls.rs` `problem`, `rules.py` `controls` | **T** `bridge::the_table_of_controls_agrees_with_the_python_host`, `interfaces::what_the_bridge_would_not_take_is_said_at_the_control`; `test_host.py` `test_the_table_of_controls` | none |
+| What a person has in a clone does not go with it | `reading.py` `_copies` | `test_interfaces.py` `test_what_a_person_has_in_a_clone_keeps_it` | a live run |
+| Facts that the bridge repeats are those of the contracts | `rules.py` | `test_host.py` `test_constants_are_those_of_the_contracts` | none |
