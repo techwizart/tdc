@@ -78,6 +78,34 @@ fn every_correction_names_real_things() {
 }
 
 #[test]
+fn every_dependency_contract_names_real_references() {
+    let c = contracts();
+    for (key, cat) in catalogs() {
+        let is_reference = |class: &str, p: &String| cat.classes[class].params.get(p).is_some_and(|x| cat.reference(x).is_some());
+        for d in &c.delays {
+            assert!(d.wires || !d.params.is_empty(), "{key}: {d:?}");
+            assert!(d.classes.iter().all(|k| d.params.iter().all(|p| is_reference(k, p))), "{key}: {d:?}");
+        }
+        for r in &c.reads {
+            for p in &r.params {
+                let (class, name) = p.split_once('.').unwrap();
+                assert!(is_reference(class, &name.to_string()) && r.up_to.iter().all(|u| is_reference(class, u)), "{key}: {p}");
+                // One reference is late or partial, never both.
+                assert!(!c.delays.iter().any(|d| d.classes.iter().any(|k| k == class) && d.params.iter().any(|q| q == name)), "{p}");
+                let takes = &cat.reference(&cat.classes[class].params[name]).unwrap();
+                let named: Vec<&Class> = cat.classes.iter().filter(|(n, _)| cat.is_a(n, takes)).map(|x| x.1).collect();
+                // What a row leaves out exists on the operators that it speaks of.
+                assert!(r.without.iter().all(|w| named.iter().any(|k| k.params.contains_key(w))), "{key}: {r:?}");
+            }
+        }
+        for r in c.references.iter().filter(|r| !r.called.is_empty()) {
+            let (class, _) = r.params[0].split_once('.').unwrap();
+            assert!(r.called.iter().all(|n| !cat.classes[class].params.contains_key(n)), "{key}: {r:?} is a parameter itself");
+        }
+    }
+}
+
+#[test]
 fn every_class_of_component_is_reviewed() {
     let c = contracts();
     for (key, cat) in catalogs() {

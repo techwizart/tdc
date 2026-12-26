@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use tdc_backend::lower::{Assets, Policy, components, lower};
 use tdc_ir::graph::{Graph, OriginMap};
 use tdc_ir::ir::Program;
-use tdc_ir::validate::{Certificate, doubtful_ports, drawn, settings, validate};
+use tdc_ir::validate::{Certificate, doubtful_ports, drawn, settings, unconfirmed_loops, validate};
 use tdc_optimizer::{OptLevel, Options, Report, finish, optimize_certified};
 use tdc_schema::canon::sha256_hex;
 use tdc_schema::schema::Target;
@@ -98,6 +98,7 @@ impl Job<'_> {
         warnings.extend(more);
         let certificate = validate(&program, self.target, self.strict)?;
         warnings.extend(doubtful_ports(&program, self.target));
+        warnings.extend(unconfirmed_loops(&program, self.target));
         warnings.extend(drawn(&program, self.target));
         let (notes, more): (Vec<_>, Vec<_>) = settings(&program, self.target)?.into_iter().partition(|d| d.severity == Severity::Note);
         warnings.extend(more);

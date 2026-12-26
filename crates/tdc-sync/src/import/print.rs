@@ -92,7 +92,11 @@ impl<'a> Importer<'a> {
                 h => format!("cycle-{}-{cycles}", h.replace('/', "--")),
             };
             let gap = " ".repeat(pad);
-            let bind = |i: &usize| format!("[{} {}] {}", self.binder(*i), self.ops[*i].class.family, form(*i));
+            let ty = |i: usize| match self.needs_class(&g.members, i) {
+                true => format!("td/{}", self.ops[i].object.class),
+                false => self.ops[i].class.family.clone(),
+            };
+            let bind = |i: &usize| format!("[{} {}] {}", self.binder(*i), ty(*i), form(*i));
             let bound: Vec<String> = g.members.iter().map(bind).collect();
             let outside = |i: &usize| edges[*i].iter().any(|j| !g.members.contains(j));
             let exposed = self.exposed(home);

@@ -2,6 +2,7 @@
 use super::{Importer, Op, PASSES, Par};
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_backend::snapshot::Object;
+use tdc_ir::contracts::uses;
 use tdc_ir::graph::{Driver, EXTERNAL, Graph, Node, Wire, folder_of};
 use tdc_syntax::diag::Diagnostic;
 
@@ -87,6 +88,19 @@ impl<'a> Importer<'a> {
         let params = o.refs().map(|(k, ids)| {
             let d = match &o.params[k] {
                 Par::Bind { id, param, .. } => Driver::Bind { target: place(id), param: param.clone() },
+                // Only what it reads of data goes through a border.
+                Par::Expression { body, keys, ids, .. } => {
+                    let (mut reads, mut values) = (vec![], BTreeMap::new());
+                    for (key, id) in keys.iter().zip(ids) {
+                        let (mut params, mut whole) = (vec![], false);
+                        uses(body, key, &mut params, &mut whole);
+                        if !whole {
+                            values.insert(place(id), params.into_iter().map(String::from).collect());
+                        }
+                        reads.push(place(id));
+                    }
+                    Driver::Expression { expr: String::new(), reads, values, source: "td-expr".into() }
+                }
                 _ => Driver::References { targets: ids.iter().map(|id| place(id)).collect() },
             };
             (k.clone(), d)

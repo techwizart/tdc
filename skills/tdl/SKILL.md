@@ -157,6 +157,7 @@ redesign before sending. Do not restructure an existing network without asking; 
 - One family only (E320); use a converting operator otherwise. An operator may need a number of inputs (E320 says how many).
 - A loop needs a delay (E410) made for it, such as a Feedback TOP. It takes the start as a wire **and** the end of the loop as a parameter:
   `(rec [[last TOP] (td/feedbackTOP :id "last" :inputs [start] :top (ref mixed)) [mixed TOP] (td/compositeTOP :id "mixed" :operand "over" :inputs [start last])] mixed)`
+  The same form serves particles (`:targetpop (ref end)` of a Particle POP), bones that follow an Inverse Kin CHOP and panels that show what the mouse does on them. Give a class where a parameter asks for one: `[hip td/boneCOMP]`.
 - 3D objects and panels hang under each other by `:under (ref body)`, one parent each, in the same network.
 - Another output of an operator: `(port op 1)`. Another channel on a parameter: `(channel chop 1)` or `(channel chop "tx")`.
 - Made by hand in the same component: `(external "name" TOP)` as an input. Elsewhere in the TouchDesigner project: not by wire, but by path in a Select operator,

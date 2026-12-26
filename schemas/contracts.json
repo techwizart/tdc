@@ -23,7 +23,8 @@
   {"params": ["audiondiCHOP.ndiintop"], "accepts": ["ndiinTOP"], "evidence": "inferred", "source": "TouchDesigner help, Audio NDI CHOP: \"Specify which NDI In TOP's NDI stream\""},
   {"params": ["mediafileinfoDAT.topchop"], "accepts": ["audiofileinCHOP", "moviefileinTOP"], "evidence": "confirmed", "source": "TouchDesigner help, Media File Info DAT: \"Reference to a Movie File In TOP or Audio File In CHOP\""},
   {"params": ["*.repocomp", "panelexecuteDAT.panels"], "accepts": ["PanelCOMP"], "evidence": "inferred", "source": "TouchDesigner help, \"the path to the panel component you would like to reposition\"; Panel Execute DAT: \"which Panel COMPs to monitor\""},
-  {"params": ["*.iop0op"], "accepts": ["OP"], "evidence": "confirmed", "source": "TouchDesigner help, Internal Operators: any operator inside the component"}
+  {"params": ["*.iop0op"], "accepts": ["OP"], "evidence": "confirmed", "source": "TouchDesigner help, Internal Operators: any operator inside the component"},
+  {"params": ["depthTOP.op"], "accepts": ["renderTOP", "renderpassTOP", "lightCOMP"], "called": ["rendertop"], "evidence": "inferred", "source": "TouchDesigner help, Depth TOP: \"from a scene described in a specified Render TOP\"; Render Pass TOP: \"To make use of the depth buffer, use the Depth TOP\"; Rendering Shadows: \"by pointing a Depth TOP at the light\". The help calls the parameter rendertop, the interface file op"}
  ],
  "styles": [
   {"declared": "Toggle", "help": ["toggle", "joinpair toggle"]},
@@ -171,7 +172,17 @@
  ],
  "delays": [
   {"classes": ["feedbackCHOP"], "wires": true, "source": "TouchDesigner help, Feedback CHOP: \"It allows connecting CHOPs in circular loops without Infinite Recursion errors. It simply copies its input without cooking it first\""},
-  {"classes": ["feedbackPOP"], "params": ["targetpop"], "source": "TouchDesigner help, Feedback POP: \"A reference to a POP node downstream in the network whose data is retrieved one frame later\""}
+  {"classes": ["feedbackPOP"], "params": ["targetpop"], "source": "TouchDesigner help, Feedback POP: \"A reference to a POP node downstream in the network whose data is retrieved one frame later\""},
+  {"classes": ["particlePOP"], "params": ["targetpop"], "source": "TouchDesigner help, Particle POP: \"A reference to a POP node downstream in the network. This reference will cause a feedback loop and re-injects the particles next frame\""},
+  {"classes": ["bulletsolverCOMP"], "params": ["feedback"], "source": "TouchDesigner help, Bullet Solver COMP: \"will take the transform/velocity channels from the CHOP and override the respective actor's transform or velocity at the beginning of the next simulation step\""},
+  {"classes": ["actorCOMP"], "params": ["bulletfb"], "source": "TouchDesigner help, Actor COMP: \"overwrite the current values at the beginning of the next frame. A feedback loop can be created with this parameter and the Bullet Solver CHOP\""}
+ ],
+ "reads": [
+  {"params": ["inversekinCHOP.boneroot"], "without": ["rx", "ry", "rz"], "source": "TouchDesigner help, Inverse Kin CHOP: rotation values of the bones \"will be over-written by the kinematic solver\", which starts from the rest angles; Bone COMP: the movement \"is controlled through an IK CHOP ... through an expression in the Transform channels of the Bone Component\""},
+  {"params": ["inversekinCHOP.boneend"], "without": ["rx", "ry", "rz"], "up_to": "boneroot", "source": "TouchDesigner help, Inverse Kin CHOP: \"This chain includes all bones in between those just chosen\"; the rotations as for the root"},
+  {"params": ["inversecurveCHOP.bonestart"], "without": ["rx", "ry", "rz", "length", "tx", "ty", "tz"], "source": "TouchDesigner help, Inverse Curve CHOP: \"create a set of rotate and bone-length channels for each bone. Additionally, the CHOP will also output 3 translate channels for the first bone in the chain\""},
+  {"params": ["inversecurveCHOP.boneend"], "without": ["rx", "ry", "rz", "length", "tx", "ty", "tz"], "up_to": "bonestart", "source": "TouchDesigner help, Inverse Curve CHOP: \"Specify the first and last bone in the chain with Bone Start / Bone End\""},
+  {"params": ["panelCHOP.component"], "without": ["top", "topfill", "topsmoothness", "composite", "multrgb", "bgcolorr", "bgcolorg", "bgcolorb", "bgalpha", "borderar", "borderag", "borderab", "borderaalpha", "borderbr", "borderbg", "borderbb", "borderbalpha"], "source": "TouchDesigner help, Panel Value: they \"hold the current states of Panel Components\" and \"change based on users interactions with control panels\". The page Look of the panels: background, borders and their colors"}
  ],
  "hierarchy": [
   {"classes": ["ObjectCOMP"], "source": "TouchDesigner help, 3D Parenting: \"The Object Component types (Geometry, Camera, Light, Null...) can be placed in a 3D hierarchy using the top and bottom connectors\"; \"Each Component can have only one parent\""},

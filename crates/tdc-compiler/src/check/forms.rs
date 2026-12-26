@@ -347,8 +347,10 @@ impl Checker<'_> {
         let bs = bs.vector().ok_or_else(|| bs.error("E103", "`rec` needs a binding vector"))?;
         let names = bs.chunks(2).map(|b| {
             let p = self.params(&b[0].with(Node::Vector(vec![b[0].clone()])), None)?;
-            if !matches!(p[0].1, Ty::Fam(_)) {
-                return Err(b[0].error("E210", "`rec` binds native outputs; annotate each name with a family"));
+            if !matches!(p[0].1, Ty::Fam(_) | Ty::Op(_)) {
+                return Err(
+                    b[0].error("E210", "`rec` binds native outputs; annotate each name with a family or a class, written `td/CLASS`")
+                );
             }
             Ok(p[0].clone())
         });

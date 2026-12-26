@@ -600,8 +600,13 @@ fn reads_through_a_component_are_checked_and_controls_close_no_circle() {
     };
     let g = build(&format!("(module t)\n(defpatch main []\n {})", wears("hue")));
     assert_eq!((driver(&g, "a", "material").as_str(), driver(&g, "m", "colorr").as_str()), ("main/m", "op('a').par.Hue"));
-    // A parameter that the program drives is another matter.
-    assert_eq!(refused(&wears("(td-expr F32 :reads {:g self} :body (param :g :tx))")).code, "E410");
+    // So may a colour follow another parameter of the object, but not what the object looks like as a whole.
+    build(&format!("(module t)\n(defpatch main []\n {})", wears("(td-expr F32 :reads {:g self} :body (param :g :tx))")));
+    let round = wears("(td-expr F32 :reads {:g self} :body (param :g :ty))").replace(
+        ":tx (td-expr F32 :body hue)",
+        ":ty (td-expr F32 :reads {:g self} :body (param :g :tz)) :tz (td-expr F32 :reads {:g self} :body (param :g :ty))",
+    );
+    assert_eq!(refused(&round).code, "E410");
 }
 
 /// A shape that is drawn, in a component that holds nothing else.

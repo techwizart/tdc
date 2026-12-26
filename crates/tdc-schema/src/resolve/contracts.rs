@@ -34,6 +34,9 @@ pub struct Correction {
     /// Classes that certainly do not fit, for lists that are not complete.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refuses: Vec<String>,
+    /// Names that the help still uses for the parameter.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub called: Vec<String>,
     pub evidence: Proof,
     pub source: String,
 }
@@ -301,6 +304,20 @@ pub struct Delays {
     pub source: String,
 }
 
+/// References that do not read all of the operator that they name. A loop that is none for this reason stays marked as unconfirmed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reads {
+    /// `CLASS.NAME`.
+    pub params: Vec<String>,
+    /// Parameters of the named operator that do not matter to the reader.
+    pub without: Vec<String>,
+    /// The reader looks at a chain: the named operator and those above it, up to the one that this other parameter of the reader names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub up_to: Option<String>,
+    pub source: String,
+}
+
 /// Operators whose content somebody writes, and not another operator.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -346,6 +363,8 @@ pub struct Contracts {
     pub outputs: Vec<Gives>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub delays: Vec<Delays>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reads: Vec<Reads>,
     /// Kinds of components that have a connector at the top and one at the bottom. A wire joins two of one kind.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hierarchy: Vec<Gives>,
@@ -383,7 +402,14 @@ impl Contracts {
             return bad(format!("the flag {:?} needs a name, an attribute, a list and a source", f.name));
         }
         let two = |p: &&String| p.split('.').filter(|x| !x.is_empty()).count() != 2;
-        if let Some(p) = c.several.iter().flat_map(|s| &s.params).chain(c.settings.iter().flat_map(|s| &s.params)).find(two) {
+        if let Some(p) = c
+            .several
+            .iter()
+            .flat_map(|s| &s.params)
+            .chain(c.settings.iter().flat_map(|s| &s.params))
+            .chain(c.reads.iter().flat_map(|s| &s.params))
+            .find(two)
+        {
             return bad(format!("{p:?} is not CLASS.NAME or *.NAME"));
         }
         let idle = |s: &&Setting| {
@@ -410,6 +436,7 @@ impl Contracts {
             .chain(c.loads.iter().map(|m| &m.source))
             .chain(c.outputs.iter().chain(&c.hierarchy).map(|m| &m.source))
             .chain(c.delays.iter().map(|m| &m.source))
+            .chain(c.reads.iter().map(|m| &m.source))
             .chain(c.texts.iter().map(|m| &m.source))
             .chain(c.creation.iter().flat_map(|m| [&m.source, &m.why]))
             .chain(c.plain.iter().map(|m| &m.source));
@@ -428,6 +455,7 @@ impl Contracts {
         let (flags, loads, outputs) = (self.flags.clone(), self.loads.clone(), self.outputs.clone());
         let mut out = Resolved { flags, loads, outputs, ..Resolved::default() };
         (out.delays, out.hierarchy, out.texts) = (self.delays.clone(), self.hierarchy.clone(), self.texts.clone());
+        out.reads = self.reads.clone();
         // What an operator may do to a computer is no matter of the build.
         (out.several, out.creation, out.plain) = (self.several.clone(), self.creation.clone(), self.plain.clone());
         self.references(c, &mut out);

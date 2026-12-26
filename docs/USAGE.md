@@ -157,6 +157,22 @@ tdl lock
 
 `tdl cook analyze|simulate|explain|compare|coverage` predicts offline which operators cook and why ([COOK.md](COOK.md)).
 
+### Loops
+
+What needs what within one frame is counted per parameter, so that nothing has to be hidden in `(opaque ...)`:
+
+| Written | Needs |
+|---|---|
+| a wire, `(channel op i)`, `(property op ...)`, `:after` | everything that the operator gives |
+| `(param op :name)`, `(bind (param ...))` | only that one parameter |
+| `(ref op)` on a parameter, `:under` | everything, except where the contracts know better |
+| a delayed reference, such as `:targetpop` of a Particle POP, `:top` of a Feedback TOP, `:feedback` of a Bullet Solver COMP | what was there one frame before |
+
+- A value that depends on itself is an error (E410), and the message shows the way, parameter by parameter. Only a delay that Derivative documents opens a loop; `schemas/contracts.json` lists them under `delays` with the words of the help.
+- Two operators may read different parameters of each other. An Inverse Kin CHOP may name the bones that follow it, because it writes over their rotation, and a Panel CHOP a panel whose background follows the mouse (`reads` in the same file).
+- In those cases no value depends on itself, but the operators as a whole still need each other, and Derivative does not say that TouchDesigner cooks that without a loop. `check` warns (W312), the plan lists it under `unresolved`, and strict mode refuses it. Look at
+  the operators after the first `send`; if TouchDesigner reports a cook dependency loop, use a Feedback operator.
+
 ## Project files
 
 ```toml
@@ -205,7 +221,7 @@ One module per file, UTF-8, `;` comments. The specification tables in section 3.
 | Form | Meaning |
 |---|---|
 | `(def name [T] e)`, `(deftype N T)` | Constant and type alias |
-| `(rec [[a TOP] e ...] body)` | Operators that refer to each other. Every cycle needs a certified delay |
+| `(rec [[a TOP] e ...] body)` | Operators that refer to each other, each with its family or its class, `[eye td/cameraCOMP]`. A parameter that takes only some classes, such as `:camera`, needs the class. See Loops below |
 | `(iterate [x init ...] :max N :while c body)` | Bounded loop inside one tick. Simulated; no native lowering (E451) |
 | `(external "name" td/CLASS [:reads :none])` | Existing operator outside the program. Never written. `:reads :none` declares that it reads nothing from this program; without it strict mode refuses, because a cycle cannot be excluded |
 | `(ref op)`, `(port op i)`, `(none)` | Reference, output connector (the first is 0), empty input slot |

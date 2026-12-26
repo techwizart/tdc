@@ -586,7 +586,7 @@ impl Target {
     /// The parameter that somebody probably meant: the one whose label they wrote, or else the one with the most similar name.
     pub fn meant(&self, class: &str, written: &str) -> Option<String> {
         let names = || self.catalog.classes.get(class).into_iter().flat_map(|k| k.params.keys()).map(String::as_str);
-        self.labelled(class, written).map(String::from).or_else(|| nearest(written, names()))
+        self.called(class, written).or_else(|| self.labelled(class, written)).map(String::from).or_else(|| nearest(written, names()))
     }
     /// The question whether somebody meant this parameter, with what it does.
     pub fn proposal(&self, class: &str, name: &str) -> String {

@@ -133,6 +133,47 @@ class Hierarchy(Rig):
         self.assertEqual(self.inside(), [])
 
 
+class Loops(Rig):
+    """Loops that TouchDesigner documents, without anything opaque. The stand-in does not cook, so this is about what is sent and read back."""
+
+    PROGRAMS = {
+        "particles": """(let [start (td/pointgeneratorPOP :id "start")
+            loop (rec [[parts POP] (td/particlePOP :id "parts" :inputs [start] :targetpop (ref end))
+                       [push POP] (td/forceradialPOP :id "push" :inputs [parts]) [end POP] (td/nullPOP :id "end" :inputs [push])] {:end end})]
+          (outputs :v (get loop :end)))""",
+        "bones": """(let [goal (td/nullCOMP :id "goal" :tx 2.0)
+            arm (rec [[hip td/boneCOMP] (td/boneCOMP :id "hip" :rx (channel ik "hip:rx"))
+                      [knee td/boneCOMP] (td/boneCOMP :id "knee" :under (ref hip) :rx (channel ik "knee:rx"))
+                      [ik CHOP] (td/inversekinCHOP :id "ik" :boneroot (ref hip) :boneend (ref knee) :endaffector (ref goal))] {:ik ik})]
+          (outputs :v (get arm :ik)))""",
+        "panel": """(let [all (rec [[box td/containerCOMP] (td/containerCOMP :id "box" :top (ref img))
+                                    [mouse CHOP] (td/panelCHOP :id "mouse" :component (ref box))
+                                    [img TOP] (td/constantTOP :id "img" :colorr (channel mouse 0))] {:img img})]
+          (outputs :v (get all :img)))""",
+        "each other": """(let [both (rec [[a COMP] (td/geometryCOMP :id "a" :tx (td-expr F32 :reads {:b (ref b)} :body (param :b :ty)) :tz 3.0)
+                                         [b COMP] (td/geometryCOMP :id "b" :tx (td-expr F32 :reads {:a (ref a)} :body (param :a :tz)))] {:a a :b b})]
+          (outputs :a (get both :a) :b (get both :b)))""",
+        "depth": """(let [r (td/renderTOP :id "r") d (td/depthTOP :id "d" :op (ref r))] (outputs :v d))""",
+    }
+
+    def test_documented_loops_are_sent_and_come_back(self):
+        for name, body in self.PROGRAMS.items():
+            with self.subTest(name):
+                self.source('(outputs :none (td/textDAT :id "none"))')
+                self.approve_all()
+                self.source(body)
+                self.approve_all()
+                self.settled()
+                live, out = self.tmp + "/live.json", self.tmp + "/imported"
+                self.ok("snapshot", "--out", live)
+                with open(self.ok("import", live, "--out", out, "--replace")["source"], encoding="utf-8") as f:
+                    text = f.read()
+                self.assertNotIn("opaque", text)
+                self.assertNotIn("keep-observed", text)
+                self.write_file("src/main.tdl", text)
+                self.assertEqual(self.plan()["operations"], [], text)
+
+
 class Content(Rig):
     BODY = """(let [t (td/tableDAT :id "t" :content %s) n (td/textDAT :id "n" :content "a = 1\\n")
       e (td/executeDAT :id "e" :content "def onStart():\\n    return\\n" :active false) d (td/oscinDAT :id "d" :callbacks (ref n))]

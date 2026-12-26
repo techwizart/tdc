@@ -22,7 +22,11 @@ pub const WORDS: &[Word] = &[
     w("state", &["name T :init value :clock :frame :key \"key\""], "A value that is kept from frame to frame."),
     w("next", &["state value"], "Value of a state in the next frame."),
     w("prev", &["state"], "Value of a state in the previous frame."),
-    w("rec", &["[[a T] value ...] body"], "Operators that refer to each other. Every loop needs a delay."),
+    w(
+        "rec",
+        &["[[a T] value ...] body"],
+        "Operators that refer to each other. T is a family, or a class written td/CLASS. No value may depend on itself without a delay.",
+    ),
     w("iterate", &["[x start ...] :max n :while condition body"], "A bounded loop within one frame. Simulated only."),
     w("clone", &["\"key\" value"], "Copies a value with state on purpose."),
     w(

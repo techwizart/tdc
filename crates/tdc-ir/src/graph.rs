@@ -52,6 +52,9 @@ pub enum Driver {
         expr: String,
         #[serde(default)]
         reads: Vec<String>,
+        /// Those of `reads` of which it reads only these parameters, and nothing that the operator gives.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        values: BTreeMap<String, BTreeSet<String>>,
         source: String,
     },
     Bind {

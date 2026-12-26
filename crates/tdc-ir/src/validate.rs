@@ -4,6 +4,8 @@ mod settings;
 
 pub use settings::settings;
 
+use crate::contracts::uses;
+use crate::flow::{Flow, Need, Place, Uses};
 use crate::graph::is_component;
 use crate::ir::*;
 use crate::kernel::rank::{Dep, accept_temporal};
@@ -54,18 +56,9 @@ fn drives(add: &mut impl FnMut(VId, bool), v: &PVal, late: bool) {
     }
 }
 
-/// Parameters of `me` that an expression on one of its other parameters reads.
+/// Parameters of `me` that an expression reads.
 fn own_parameters<'b>(reads: &[(String, VId)], body: &'b PyAst, me: VId, out: &mut Vec<&'b str>) {
-    match body {
-        PyAst::Param(k, p) if reads.iter().any(|r| r.0 == *k && r.1 == me) => out.push(p),
-        PyAst::Bin(_, a, b) => {
-            own_parameters(reads, a, me, out);
-            own_parameters(reads, b, me, out);
-        }
-        PyAst::Neg(a) => own_parameters(reads, a, me, out),
-        PyAst::Call(_, v) => v.iter().for_each(|x| own_parameters(reads, x, me, out)),
-        _ => {}
-    }
+    reads.iter().filter(|r| r.1 == me).for_each(|r| uses(body, &r.0, out, &mut false));
 }
 
 /// Whether an expression reads only parameters of a component that nothing in the program drives, such as its controls. They do not change
@@ -78,28 +71,6 @@ fn reads_only_settings(p: &Program, from: VId, v: &PVal) -> bool {
     is_component(&b.path)
         && !read.is_empty()
         && x.params.iter().all(|(k, v, _)| matches!(v, PVal::Set(Atom::Lit(..))) || !read.contains(&k.as_str()))
-}
-
-/// Parameters of a component may follow its other parameters, such as its controls, as long as they do not go in a circle.
-fn component_parameters(p: &Program) -> Res<()> {
-    for b in p.bindings.iter().filter(|b| is_component(&b.path)) {
-        let Rhs::Native(x) = &b.rhs else { continue };
-        let mut deps = vec![];
-        let at = |k: &str| x.params.iter().position(|p| p.0 == k);
-        for (to, (_, v, _)) in x.params.iter().enumerate() {
-            let mut read = vec![];
-            if let PVal::TdExpr { reads, body } = v {
-                own_parameters(reads, body, b.id, &mut read);
-            }
-            deps.extend(read.into_iter().filter_map(at).map(|from| Dep { from, to, delayed: false }));
-        }
-        if let Some(path) = find_cycle(x.params.len(), &deps) {
-            let names: Vec<&str> = path.iter().map(|i| x.params[*i].0.as_str()).collect();
-            let m = format!("parameters of the component depend on themselves: {}", names.join(" -> "));
-            return Err(Diagnostic::error("E410", m).at(&x.params[path[0]].2.span).path(&b.path));
-        }
-    }
-    Ok(())
 }
 
 /// What a native operator reads through its wires and parameters.
@@ -119,7 +90,103 @@ fn native_reads(p: &Program, t: &Target, b: &Binding, x: &Native, add: &mut impl
     }
 }
 
-/// Every dependency of the program. Only certified time crossings are marked as delayed.
+/// What the value of a parameter needs.
+fn needs(v: &PVal, late: bool) -> Vec<Need<'_>> {
+    let data = |from: &VId| Need::Data { from: *from, late: false };
+    match v {
+        PVal::Set(Atom::Val(v)) => vec![data(v)],
+        PVal::Ref(v) => vec![Need::Named { it: *v, late }],
+        PVal::Refs(v) => v.iter().map(|v| Need::Named { it: *v, late }).collect(),
+        PVal::Bind { target, param } => vec![Need::Value { of: *target, param }],
+        PVal::TdExpr { reads, body } => {
+            let one = |(k, of): &(String, VId)| {
+                let (mut params, mut whole) = (vec![], false);
+                uses(body, k, &mut params, &mut whole);
+                let values = params.into_iter().map(|param| Need::Value { of: *of, param });
+                values.chain(whole.then(|| data(of))).collect::<Vec<_>>()
+            };
+            reads.iter().flat_map(one).collect()
+        }
+        // Nobody knows what a file reads of the operators that it declares.
+        PVal::PyExpr { reads, .. } => reads.iter().map(|r| data(&r.0)).collect(),
+        _ => vec![],
+    }
+}
+
+/// What every binding needs, parameter by parameter.
+fn everything<'a>(p: &'a Program, t: &Target, deps: &[Dep]) -> Vec<Uses<'a>> {
+    let mut all: Vec<Uses> = p.bindings.iter().map(|_| Uses::default()).collect();
+    let data = |from: VId, late: bool| Need::Data { from, late };
+    for b in &p.bindings {
+        let u = &mut all[b.id];
+        match &b.rhs {
+            Rhs::Native(x) => {
+                let late = t.delays_wires(&x.class);
+                u.class = &x.class;
+                u.data = x.inputs.iter().flatten().map(|i| data(i.node, late)).chain(x.after.iter().map(|v| data(*v, false))).collect();
+                u.params = x.params.iter().map(|(k, v, _)| (k.as_str(), needs(v, t.delays(&x.class, k)))).collect();
+            }
+            Rhs::Foreign { inputs, uniforms, .. } => {
+                u.data = inputs.iter().map(|i| data(i.node, false)).collect();
+                u.params = uniforms.iter().map(|(k, v)| (k.as_str(), v.iter().flat_map(|v| needs(v, false)).collect())).collect();
+            }
+            _ => {}
+        }
+        u.params.retain(|p| !p.1.is_empty());
+    }
+    let computed = |i: usize| !matches!(p.bindings[i].rhs, Rhs::Native(_) | Rhs::Foreign { .. });
+    deps.iter().filter(|d| computed(d.to)).for_each(|d| all[d.to].data.push(data(d.from, d.delayed)));
+    all
+}
+
+/// Operators that need each other, although no value depends on itself. TouchDesigner says only that a change of data or of a parameter makes the
+/// readers cook, not that it always tells the two apart, so this stays open.
+fn entangled(p: &Program, deps: &[Dep]) -> Vec<Vec<VId>> {
+    let n = p.bindings.len();
+    if accept_temporal(n, deps).is_some() {
+        return vec![];
+    }
+    let (mut out, mut back) = (vec![vec![]; n], vec![vec![]; n]);
+    for d in deps.iter().filter(|d| !d.delayed && d.from != d.to) {
+        out[d.from].push(d.to);
+        back[d.to].push(d.from);
+    }
+    let mut groups: Vec<Vec<VId>> = vec![];
+    for i in 0..n {
+        if !groups.iter().any(|g| g.contains(&i)) {
+            let (to, from) = (all_from(&out, i), all_from(&back, i));
+            groups.push((i..n).filter(|j| to[*j] && from[*j]).collect());
+        }
+    }
+    groups.retain(|g| g.len() > 1);
+    groups
+}
+
+/// Warnings about operators that need each other without a circle of values.
+pub fn unconfirmed_loops(p: &Program, t: &Target) -> Vec<Diagnostic> {
+    let one = |g: Vec<VId>| {
+        let d = Diagnostic::warning("W312", loop_text(p, &g)).at(&p.bindings[g[0]].origin.span).path(&p.path(g[0]));
+        let params = |i: &VId| if let Rhs::Native(x) = &p.bindings[*i].rhs { Some((x.class.as_str(), &x.params)) } else { None };
+        let row = g.iter().filter_map(params).flat_map(|(c, v)| v.iter().filter_map(move |v| t.reads(c, &v.0))).next();
+        *match row {
+            Some(r) => d.contract(&r.source),
+            None => d,
+        }
+    };
+    entangled(p, &dependencies(p, t)).into_iter().map(one).collect()
+}
+
+fn loop_text(p: &Program, g: &[VId]) -> String {
+    // Reads and calculations between them have no meaning for a reader.
+    let operator = |i: &&VId| matches!(p.bindings[**i].rhs, Rhs::Native(_) | Rhs::Foreign { .. });
+    let names: Vec<String> = g.iter().filter(operator).map(|i| p.path(*i)).collect();
+    format!(
+        "{} need each other. No value depends on itself, but it is not confirmed that TouchDesigner cooks them without a loop",
+        names.join(", ")
+    )
+}
+
+/// Every dependency between operators as a whole. Only certified time crossings are marked as delayed.
 pub fn dependencies(p: &Program, t: &Target) -> Vec<Dep> {
     let mut d = vec![];
     let n = p.bindings.len();
@@ -196,10 +263,11 @@ fn cycle_from(out: &[Vec<usize>], start: usize) -> Option<Vec<usize>> {
 
 pub fn validate(p: &Program, t: &Target, strict: bool) -> Res<Certificate> {
     let deps = dependencies(p, t);
-    let Some(ranks) = accept_temporal(p.bindings.len(), &deps) else { return Err(cycle_error(p, &deps)) };
-    component_parameters(p)?;
+    let flow = Flow::of(&everything(p, t, &deps), t);
+    let Some(ranks) = flow.ranks() else { return Err(cycle_error(p, &flow)) };
     effects(p, &deps)?;
     let mut unresolved = BTreeSet::from_iter(t.gaps());
+    unresolved.extend(entangled(p, &deps).iter().map(|g| loop_text(p, g)));
     for b in &p.bindings {
         unknown_facts(p, t, b, &mut unresolved);
         if let Some(d) = host_ports(p, t, b).filter(Diagnostic::is_error) {
@@ -220,13 +288,15 @@ pub fn validate(p: &Program, t: &Target, strict: bool) -> Res<Certificate> {
     Ok(c)
 }
 
-fn cycle_error(p: &Program, deps: &[Dep]) -> Box<Diagnostic> {
-    let path = find_cycle(p.bindings.len(), deps).unwrap_or_default();
-    let names: Vec<String> = path.iter().map(|v| p.path(*v)).collect();
+fn cycle_error(p: &Program, flow: &Flow) -> Box<Diagnostic> {
+    let path = flow.cycle().unwrap_or_default();
+    let name = |(v, k): &Place| k.map_or(p.path(*v), |k| format!("{}.{k}", p.path(*v)));
+    let names: Vec<String> = path.iter().map(name).collect();
     let mut d = Diagnostic::error("E410", format!("values depend on themselves within one tick: {}", names.join(" -> ")));
-    for v in path.iter().skip(1) {
-        let o = &p.bindings[*v].origin;
-        d = if d.primary.is_none() { d.at(&o.span) } else { d.label(&o.span, "on the cycle") };
+    let params = |v: usize| if let Rhs::Native(x) = &p.bindings[v].rhs { Some(&x.params) } else { None };
+    for (v, k) in path.iter().skip(1) {
+        let at = k.and_then(|k| params(*v)?.iter().find(|x| x.0 == k)).map_or(&p.bindings[*v].origin, |x| &x.2);
+        d = if d.primary.is_none() { d.at(&at.span) } else { d.label(&at.span, "on the cycle") };
     }
     d.fix("carry the value across frames with `state`/`prev`/`next`", None)
 }
@@ -389,7 +459,8 @@ fn effects(p: &Program, deps: &[Dep]) -> Res<()> {
     for (i, (a, ra, ka)) in writers.iter().enumerate() {
         for (b, rb, kb) in &writers[..i] {
             let same = if ra.is_some() && rb.is_some() { ra == rb } else { ka == kb };
-            if same && !reaches(&out, a.id, b.id) && !reaches(&out, b.id, a.id) {
+            // In both directions is no order either.
+            if same && all_from(&out, a.id)[b.id] == all_from(&out, b.id)[a.id] {
                 return Err(Diagnostic::error(
                     "E452",
                     format!("`{}` and `{}` may both write {} without a defined order", b.path, a.path, ra.or(*rb).unwrap_or(ka)),
@@ -404,17 +475,14 @@ fn effects(p: &Program, deps: &[Dep]) -> Res<()> {
     Ok(())
 }
 
-/// Whether something leads from `a` to `b`. `out` lists what reads each value.
-fn reaches(out: &[Vec<usize>], a: usize, b: usize) -> bool {
+/// Everything that something leads to from `a`, and `a` itself. `out` lists what reads each value.
+fn all_from(out: &[Vec<usize>], a: usize) -> Vec<bool> {
     let mut seen = vec![false; out.len()];
     let mut stack = vec![a];
     while let Some(x) = stack.pop() {
-        if x == b {
-            return true;
-        }
         if !std::mem::replace(&mut seen[x], true) {
             stack.extend(&out[x]);
         }
     }
-    false
+    seen
 }

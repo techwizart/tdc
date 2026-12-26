@@ -3,7 +3,7 @@ use super::{
     CONTROLS, Driver, ENTER, EXTERNAL, FLAG, Graph, INITIAL, LEAVE, Node, ROOT_NAME, TOX, UNDER, Wire, container, folder_of, is_component,
     is_root, valid_path,
 };
-use crate::kernel::rank::{Dep, accept_temporal};
+use crate::flow::{Flow, Need, Place, Uses};
 use crate::kernel::slice::{NodeRow, SliceError, UNKNOWN, WireRow, validate_slice};
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_schema::schema::Target;
@@ -13,15 +13,23 @@ fn family(f: &str) -> u8 {
     tdc_types::types::FAMILIES.iter().position(|x| *x == f).map_or(UNKNOWN, |i| i as u8)
 }
 
-/// Whether an expression reads only parameters of a component that nothing drives, such as its controls. See the same in `validate`.
-fn reads_only_settings(n: &Node, d: &Driver) -> bool {
-    let Driver::Expression { expr, source, .. } = d else { return false };
-    let reads = |k: &str| {
-        let name = format!(".par.{k}");
-        expr.match_indices(&name).any(|(i, _)| !expr[i + name.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))
-    };
-    let driven = |(k, v): (&String, &Driver)| !matches!(v, Driver::Constant { .. }) && reads(k);
-    is_component(&n.id) && source == "td-expr" && !n.params.iter().any(driven)
+/// What the driver of a parameter needs. `at` knows the numbers of the operators.
+fn needs<'a>(d: &'a Driver, late: bool, at: &dyn Fn(&str) -> Option<usize>) -> Vec<Need<'a>> {
+    let named = |id: &String| at(id).map(|it| Need::Named { it, late });
+    match d {
+        Driver::Reference { target } => named(target).into_iter().collect(),
+        Driver::References { targets } => targets.iter().filter_map(named).collect(),
+        Driver::Bind { target, param } => at(target).map(|of| Need::Value { of, param }).into_iter().collect(),
+        Driver::Expression { reads, values, .. } => {
+            let one = |id: &'a String| match (at(id), values.get(id)) {
+                (None, _) => vec![],
+                (Some(of), Some(params)) => params.iter().map(|param| Need::Value { of, param }).collect(),
+                (Some(from), None) => vec![Need::Data { from, late: false }],
+            };
+            reads.iter().flat_map(one).collect()
+        }
+        _ => d.sources().into_iter().filter_map(at).map(|from| Need::Data { from, late: false }).collect(),
+    }
 }
 
 /// Slots that one row of the kernel can number. It keeps a slot in one byte, and the last value means that nothing is known.
@@ -242,34 +250,22 @@ impl Graph {
     fn check_time(&self, t: &Target) -> Res<()> {
         let index: BTreeMap<&str, usize> = self.nodes.iter().enumerate().map(|(i, n)| (n.id.as_str(), i)).collect();
         let borders = self.borders();
-        let mut deps = vec![];
+        let mut all: Vec<Uses> = self.nodes.iter().map(|n| Uses { class: &n.class, ..Uses::default() }).collect();
+        let at = |id: &str| index.get(id).copied();
         for (to, n) in self.nodes.iter().enumerate() {
             let late = t.delays_wires(&n.class);
             for (slot, w) in n.inputs.iter().enumerate().filter_map(|(i, w)| Some((i as u32, w.as_ref()?))) {
-                let from = borders.get(&(w.src.as_str(), LEAVE, w.out)).or(index.get(w.src.as_str()));
+                let from = borders.get(&(w.src.as_str(), LEAVE, w.out)).copied().or(at(&w.src));
+                // A wire to a component goes to the operator at its border.
                 let to = borders.get(&(n.id.as_str(), ENTER, slot)).copied().unwrap_or(to);
-                if let Some(from) = from {
-                    deps.push(Dep { from: *from, to, delayed: late });
-                }
+                all[to].data.extend(from.map(|from| Need::Data { from, late }));
             }
-            for (p, d) in &n.params {
-                // A component may read its other parameters; `validate` looks at them one by one.
-                let own = is_component(&n.id) && matches!(d, Driver::Expression { .. });
-                let settings = |f: &str| index.get(f).is_some_and(|i| reads_only_settings(&self.nodes[*i], d));
-                deps.extend(
-                    d.sources().iter().filter(|f| !(settings(f) || own && **f == n.id)).filter_map(|f| index.get(f)).map(|from| Dep {
-                        from: *from,
-                        to,
-                        delayed: t.delays(&n.class, p),
-                    }),
-                );
-            }
+            let params = n.params.iter().map(|(p, d)| (p.as_str(), needs(d, t.delays(&n.class, p), &at)));
+            all[to].params = params.filter(|p| !p.1.is_empty()).collect();
         }
-        if accept_temporal(self.nodes.len(), &deps).is_some() {
-            return Ok(());
-        }
-        let path = crate::validate::find_cycle(self.nodes.len(), &deps).unwrap_or_default();
-        let names: Vec<&str> = path.iter().map(|i| self.nodes[*i].id.as_str()).collect();
+        let Some(path) = Flow::of(&all, t).cycle() else { return Ok(()) };
+        let name = |(i, p): &Place| p.map_or(self.nodes[*i].id.clone(), |p| format!("{}.{p}", self.nodes[*i].id));
+        let names: Vec<String> = path.iter().map(name).collect();
         Err(Diagnostic::error("E410", format!("operators form an instantaneous cycle: {}", names.join(" -> "))))
     }
 }

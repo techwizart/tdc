@@ -4,7 +4,7 @@ use super::layout::node_name;
 use super::policy::Level;
 use super::source::{interface, one_expression};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use tdc_ir::graph::{Content, Driver, EXTERNAL, ROOT_NAME, is_root, relative};
 use tdc_ir::ir::{self, Atom, Binding, Native, PVal, PortRef, VId};
 use tdc_schema::canon::sha256_hex;
@@ -25,6 +25,7 @@ impl<'a> Lower<'a> {
             Driver::Expression {
                 expr: tdc_ir::contracts::render(&read, &|_| self.src_name(&self.g.nodes[n].name, &src)),
                 reads: vec![src],
+                values: BTreeMap::new(),
                 // Only the first channel may come from another operator that computes the same value.
                 source: if picked.is_some() { "td-expr" } else { "channel" }.into(),
             }
@@ -159,7 +160,7 @@ impl<'a> Lower<'a> {
             return Err(bad("E622", format!("the opaque value of `{k}` must be exactly one Python expression")));
         }
         if !bind {
-            return Ok(Driver::Expression { expr: text.into(), reads: vec![], source: "opaque".into() });
+            return Ok(Driver::Expression { expr: text.into(), reads: vec![], values: BTreeMap::new(), source: "opaque".into() });
         }
         let raw = crate::snapshot::HostDriver::Bind { expr: text.into() }.json();
         let whole = self.p.bindings.iter().any(|b| is_root(&b.path));
@@ -188,7 +189,8 @@ impl<'a> Lower<'a> {
             PVal::PyExpr { asset, reads, .. } => {
                 let expr = self.written(asset, at)?;
                 self.note(format!("{}: dependencies of {asset:?} are declared, not proven", b.path));
-                Driver::Expression { expr, reads: reads.iter().map(|r| self.wire(r.0).src).collect(), source: format!("asset:{asset}") }
+                let reads = reads.iter().map(|r| self.wire(r.0).src).collect();
+                Driver::Expression { expr, reads, values: BTreeMap::new(), source: format!("asset:{asset}") }
             }
             PVal::Bind { target, param } => {
                 self.need_references(b, k, at, "a bind, which generates a reference,")?;
@@ -232,7 +234,16 @@ impl<'a> Lower<'a> {
         let from = &self.g.nodes[n].name;
         let names: BTreeMap<&str, String> = reads.iter().map(|(k, v)| (k.as_str(), self.src_name(from, &self.wire(*v).src))).collect();
         let expr = tdc_ir::contracts::render(body, &|k| names[k].clone());
-        Driver::Expression { expr, reads: reads.iter().map(|r| self.wire(r.1).src).collect(), source: "td-expr".into() }
+        let (mut values, mut whole): (BTreeMap<String, BTreeSet<String>>, BTreeSet<String>) = Default::default();
+        for (k, v) in reads {
+            let (mut params, mut data) = (vec![], false);
+            tdc_ir::contracts::uses(body, k, &mut params, &mut data);
+            let id = self.wire(*v).src;
+            values.entry(id.clone()).or_default().extend(params.into_iter().map(String::from));
+            whole.extend(data.then_some(id));
+        }
+        values.retain(|id, _| !whole.contains(id));
+        Driver::Expression { expr, reads: reads.iter().map(|r| self.wire(r.1).src).collect(), values, source: "td-expr".into() }
     }
 
     /// The expression that somebody wrote into a file.

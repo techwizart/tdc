@@ -111,6 +111,201 @@ fn loops_through_operators_that_wait_a_frame() {
     assert_eq!(f.unsupported.len(), 1, "{f:?}");
 }
 
+/// Loops that TouchDesigner documents, and how they are written without hiding anything.
+const PARTICLES: &str = r#"(let [start (td/pointgeneratorPOP :id "start")
+      loop (rec [[parts POP] (td/particlePOP :id "parts" :inputs [start] :targetpop (ref end))
+                 [push POP] (td/forceradialPOP :id "push" :inputs [parts])
+                 [end POP] (td/nullPOP :id "end" :inputs [push])] {:end end})]
+  (outputs :v (get loop :end)))"#;
+const SOLVED: &str = r#"(let [goal (td/nullCOMP :id "goal" :tx 2.0)
+      arm (rec [[hip td/boneCOMP] (td/boneCOMP :id "hip" :length 2.0 :rx (channel ik "hip:rx") :ry (channel ik "hip:ry"))
+                [knee td/boneCOMP] (td/boneCOMP :id "knee" :length 2.0 :under (ref hip) :rx (channel ik "knee:rx"))
+                [ik CHOP] (td/inversekinCHOP :id "ik" :solvertype "inverse" :boneroot (ref hip) :boneend (ref knee) :endaffector (ref goal))] {:ik ik})]
+  (outputs :v (get arm :ik)))"#;
+const SHOWS: &str = r#"(let [all (rec [[box td/containerCOMP] (td/containerCOMP :id "box" :top (ref img))
+                 [mouse CHOP] (td/panelCHOP :id "mouse" :component (ref box))
+                 [img TOP] (td/constantTOP :id "img" :colorr (channel mouse 0))] {:img img})]
+  (outputs :v (get all :img)))"#;
+const EACH_OTHER: &str = r#"(let [both (rec [[a COMP] (td/geometryCOMP :id "a" :tx (td-expr F32 :reads {:b (ref b)} :body (+ (param :b :ty) 1.0)) :tz 3.0)
+                  [b COMP] (td/geometryCOMP :id "b" :tx (td-expr F32 :reads {:a (ref a)} :body (param :a :tz)) :ty (bind (param (ref a) :ry)))] {:a a :b b})]
+  (outputs :a (get both :a) :b (get both :b)))"#;
+const PHYSICS: &str = r#"(let [all (rec [[world td/bulletsolverCOMP] (td/bulletsolverCOMP :id "world" :feedback (ref pushed))
+                 [found CHOP] (td/bulletsolverCHOP :id "found" :comp (ref world))
+                 [pushed CHOP] (td/mathCHOP :id "pushed" :inputs [found])] {:p pushed})]
+  (outputs :v (get all :p)))"#;
+
+fn told(body: &str) -> Vec<tdl::diag::Diagnostic> {
+    let text = format!("(module t)\n(defpatch main []\n  {body})");
+    let n = ok(native_at(&text, Level::Open, &Options { level: OptLevel::O0, ..Options::default() }));
+    let open = n.logical.certificate.unresolved.iter().filter(|u| u.contains("need each other")).count();
+    let said: Vec<_> = n.logical.warnings.into_iter().filter(|w| w.message.contains("need each other")).collect();
+    assert_eq!(open, said.len(), "what a warning says is unresolved as well");
+    said
+}
+
+#[test]
+fn documented_loops_need_nothing_opaque() {
+    for body in [PARTICLES, SOLVED, SHOWS, EACH_OTHER, PHYSICS] {
+        let (g, _, source) = round(body);
+        assert!(!source.contains("opaque") && !source.contains("keep-observed"), "{source}");
+        assert!(ok(at(&source_body(&source), OptLevel::O0)).check(target()).is_ok(), "{:?}", g.nodes);
+    }
+    // A delay is a fact of the contracts. Where only the parameters are free of a circle, that is said, and strict mode refuses it.
+    assert_eq!([PARTICLES, PHYSICS].map(|b| told(b).len()), [0, 0]);
+    for (body, names, source) in [
+        (SOLVED, "main/hip, main/knee, main/ik", Some("Inverse Kin")),
+        (SHOWS, "main/box, main/mouse, main/img", Some("Panel Value")),
+        (EACH_OTHER, "main/a, main/b", None),
+    ] {
+        let w = told(body);
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert!(w[0].code == "W312" && w[0].message.starts_with(names) && w[0].message.contains("not confirmed"), "{w:?}");
+        assert_eq!(w[0].contract.as_ref().map(|c| source.is_some_and(|s| c.contains(s))), source.map(|_| true), "{w:?}");
+        let text = format!("(module t)\n(defpatch main []\n  {body})");
+        let job = tdl::compiler::Job {
+            file: "t.tdl",
+            text: &text,
+            sources: &BTreeMap::new(),
+            patch: "main",
+            target: target(),
+            budget: Default::default(),
+            strict: true,
+        };
+        assert_eq!(job.logical().err().map(|d| d.code), Some("W312".into()));
+    }
+}
+
+#[test]
+fn the_cook_model_claims_nothing_about_an_unconfirmed_loop() {
+    let cook = ok(tdl::cook::contract::Contracts::parse(&read("schemas/cook/offline.json")));
+    let loops = |body: &str| {
+        let r = tdl::cook::network::Reading {
+            contracts: &cook,
+            trust: tdl::cook::contract::Level::Inferred,
+            assume: &Default::default(),
+            flags: &Default::default(),
+            inputs: &Default::default(),
+            cooking: true,
+        };
+        let g = ok(at(body, OptLevel::O0)).direct();
+        let n = tdl::cook::network::Network::build(&g, &r);
+        n.cycles.iter().map(Vec::len).collect::<Vec<_>>()
+    };
+    // Per operator there is a loop, and it says so instead of an order.
+    assert_eq!([SOLVED, SHOWS, EACH_OTHER].map(loops), [vec![3], vec![3], vec![2]]);
+}
+
+/// The body of the patch in a source text.
+fn source_body(source: &str) -> String {
+    let i = source.find("(defpatch main []").unwrap() + "(defpatch main []".len();
+    source[i..].trim().strip_suffix(')').unwrap().to_string()
+}
+
+#[test]
+fn real_circles_stay_errors() {
+    for (why, body, from, to) in [
+        (
+            "the solver starts from where the goal is, and the goal moves with the chain",
+            SOLVED,
+            r#":endaffector (ref goal)"#,
+            r#":endaffector (ref knee)"#,
+        ),
+        ("only the rotations are written over", SOLVED, r#":length 2.0 :rx (channel ik "hip:rx")"#, r#":length (channel ik "hip:rx")"#),
+        (
+            "what stands above the root counts in full",
+            SOLVED,
+            r#"[ik CHOP]"#,
+            r#"[top td/boneCOMP] (td/boneCOMP :id "top" :rx (channel ik 0)) [ik CHOP]"#,
+        ),
+        (
+            "the size of a panel decides where the mouse is",
+            SHOWS,
+            ":top (ref img)",
+            ":w (td-expr Int :reads {:m (ref mouse)} :body (channel :m 0))",
+        ),
+        ("two values that wait for each other", EACH_OTHER, "(+ (param :b :ty) 1.0)", "(+ (param :b :tx) 1.0)"),
+        ("the wire beside the delayed reference", PARTICLES, ":inputs [start]", ":inputs [end]"),
+        ("an operator between, which waits for nobody", PHYSICS, ":inputs [found]", ":inputs [found] :gain (channel pushed 0)"),
+    ] {
+        let mut text = body.replace(from, to);
+        if why.starts_with("what stands above") {
+            text = text.replace(r#":id "hip" :length"#, r#":id "hip" :under (ref top) :length"#);
+        }
+        if why.starts_with("two values") {
+            text = text.replace("(param :a :tz)", "(param :a :tx)");
+        }
+        assert_ne!(text, body);
+        let d = at(&text, OptLevel::O0).expect_err(why);
+        assert!(d.code == "E410" && d.message.contains(" -> "), "{why}: {d}");
+    }
+    // The forum of TouchDesigner knows this one: the target of a camera hangs on the camera.
+    let d = at(r#"(outputs :v (get (rec [[eye td/cameraCOMP] (td/cameraCOMP :id "eye" :lookat (ref aim)) [aim td/nullCOMP] (td/nullCOMP :id "aim" :under (ref eye))] {:e eye}) :e))"#, OptLevel::O0).unwrap_err();
+    assert!(d.code == "E410" && d.message.contains("main/eye.lookat") && d.message.contains("main/aim.@under"), "{d}");
+    // An operator may read another parameter of its own, not what it gives.
+    let own = |body: &str| {
+        at(
+            &format!(
+                r#"(outputs :v (get (rec [[x CHOP] (td/constantCHOP :id "x" :const1value 2.0 :const0value (td-expr F32 :reads {{:x (ref x)}} :body {body}))] {{:x x}}) :x))"#
+            ),
+            OptLevel::O0,
+        )
+    };
+    assert!(own("(param :x :const1value)").is_ok());
+    assert_eq!([own("(param :x :const0value)"), own("(channel :x 0)")].map(code), ["E410", "E410"]);
+}
+
+#[test]
+fn a_name_in_rec_may_have_a_class() {
+    let two = |a: &str| {
+        at(
+            &format!(
+                r#"(outputs :v (get (rec [[eye {a}] (td/cameraCOMP :id "eye") [view TOP] (td/renderTOP :id "view" :camera (ref eye))] {{:v view}}) :v))"#
+            ),
+            OptLevel::O0,
+        )
+    };
+    // The camera of a render has to be one, which the family does not tell.
+    assert!(two("td/cameraCOMP").is_ok());
+    assert_eq!(code(two("COMP")), "E210");
+    let d = two("td/nullCOMP").unwrap_err();
+    assert!(d.code == "E210" && d.message.contains("td/nullCOMP") && d.message.contains("td/cameraCOMP"), "{d}");
+    assert_eq!([two("(Signal F32)"), two("td/nothingCOMP")].map(code), ["E210", "E210"]);
+}
+
+#[test]
+fn a_parameter_is_read_where_it_is_and_only_data_goes_through_a_border() {
+    let inside = |body: &str| {
+        format!(
+            r#"(let [far (td/lfoCHOP :id "far" :frequency 2.0) box (component {{:k (td/constantCHOP :id "k" :const0value (td-expr F32 :reads {{:l (ref far)}} :body {body}))}})] (outputs :v (get box :k)))"#
+        )
+    };
+    let expr = |g: &Graph| named(g, "box/k").params["const0value"].logical().unwrap()["expr"].as_str().unwrap().to_string();
+    let (g, ..) = round(&inside("(param :l :frequency)"));
+    assert_eq!(expr(&g), "op('../far').par.frequency");
+    assert!(named(&g, "box").inputs.is_empty(), "nothing flows into it");
+    let (g, ..) = round(&inside("(channel :l 0)"));
+    assert_eq!((expr(&g), named(&g, "box").inputs.len()), ("op('in_far')[0]".into(), 1));
+    let g = ok(at(&inside("(* (channel :l 0) (param :l :frequency))"), OptLevel::O0));
+    assert_eq!((expr(&g), named(&g, "box").inputs.len()), ("(op('in_far')[0] * op('../far').par.frequency)".into(), 1));
+}
+
+#[test]
+fn a_depth_top_looks_at_a_render_or_a_light() {
+    let on = |x: &str, name: &str| {
+        let text = format!(
+            "(module t)\n(defpatch main []\n (let [x (td/{x} :id \"x\") d (td/depthTOP :id \"d\" :{name} (ref x))] (outputs :v d)))"
+        );
+        native_at(&text, Level::Open, &Options::default())
+    };
+    let doubt = |x: &str| ok(on(x, "op")).logical.warnings.iter().filter(|w| w.message.contains("depthTOP.op")).count();
+    // The help names the first three. The declaration speaks of any 3D object, which nobody has seen to work.
+    assert_eq!(["renderTOP", "renderpassTOP", "lightCOMP", "geometryCOMP"].map(doubt), [0, 0, 0, 1]);
+    assert_eq!([on("constantTOP", "op"), on("baseCOMP", "op")].map(code), ["E210", "E210"]);
+    // The help calls the parameter by an older name.
+    let d = on("renderTOP", "rendertop").err().unwrap();
+    assert!(d.code == "E302" && d.fixes[0].replacement.as_deref() == Some(":op"), "{d:?}");
+}
+
 const BODIES: &str = r#"(let [root (td/nullCOMP :id "root")
       arm (component :class geometryCOMP :initial :empty :under (ref root) :tx 1.0
             (let [tip (td/nullCOMP :id "tip") nail (td/geometryCOMP :id "nail" :under (ref tip))] {:nail nail}))
@@ -180,12 +375,12 @@ fn a_component_that_the_program_takes_from_under_another_one_is_free() {
     assert!(m.conflicts.iter().any(|c| c.field.as_deref() == Some("par.@under")), "{:?}", m.conflicts);
 }
 
-/// Bones that turn with what `ik` finds from where they are. A circle, which only opaque values let a program say.
-const BENDS: &str = r#"(let [hip (td/boneCOMP :id "hip" :rx (opaque :expression "op('ik')['hip:rx']"))
-      knee (td/boneCOMP :id "knee" :under (ref hip) :rx (opaque :expression "op('ik')['knee:rx']") :ry 5.0)
+/// A hip that follows where its own knee is. A real circle, which only an opaque value lets a program say.
+const BENDS: &str = r#"(let [hip (td/boneCOMP :id "hip" :tx (opaque :expression "op('at')['tx']"))
+      knee (td/boneCOMP :id "knee" :under (ref hip) :ry 5.0)
       hand (td/nullCOMP :id "hand" :under (ref knee))
-      ik (td/inversekinCHOP :id "ik" :solvertype "inverse" :boneroot (ref hip) :boneend (ref knee))]
-  (outputs :a hand :b ik))"#;
+      at (td/objectCHOP :id "at" :target (ref knee))]
+  (outputs :a hand :b at))"#;
 
 fn imported(live: &Snapshot) -> tdl::import::Imported {
     ok(tdl::import::import_for(live, "imported", "main", target(), Level::Open, &Default::default()))

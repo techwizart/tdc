@@ -150,7 +150,7 @@ fn has_field_agrees_with_fields() {
             ("kept".into(), Driver::KeepObserved),
             ("reset".into(), Driver::ResetToDefault),
             ("set".into(), Driver::Constant { value: Value::Null }),
-            ("a.b".into(), Driver::Expression { expr: "1".into(), reads: vec![], source: "td-expr".into() }),
+            ("a.b".into(), Driver::Expression { expr: "1".into(), reads: vec![], values: Default::default(), source: "td-expr".into() }),
         ]),
         inputs: vec![None; 11],
         content: Some(tdl::graph::Content { text: String::new(), asset: None, sha256: String::new() }),

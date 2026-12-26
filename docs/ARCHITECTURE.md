@@ -109,7 +109,7 @@ test enforces this. Files are read at run time, so a new catalog or a renamed op
   the words that only explain. Lock files without `facts` stay valid.
   The same file says which references take several operators (`several`), what a value has to agree with (`settings`: a range, an order of two
   values, a mode or a companion in another parameter, or the names of the channels in another operator), how channels get their names (`names`) and which operators keep nothing between two cooks (`stateless`). `outputs` names the families whose operators always have an output, so a wire may start there,
-  `delays` what operators without an adapter read one frame late, `hierarchy` the kinds of components with a connector at the top and at the bottom, and `texts` the operators whose content somebody writes.
+  `delays` what operators without an adapter read one frame late, `reads` which references do not read all of the operator that they name, `hierarchy` the kinds of components with a connector at the top and at the bottom, and `texts` the operators whose content somebody writes.
   `validate::settings` applies them to the whole program. It says something only about values that the program fixes; a `confirmed` row gives errors, an
   `inferred` one warnings, and a missing companion is always a warning, because a person may have set it. What only TouchDesigner can tell is a note
   (`Logical::notes`, `runtime_facts` in the output), apart from `unresolved`, which lists gaps in the contracts. These are contracts for single parameters, not a language of rules.
@@ -232,6 +232,11 @@ code (`op('../clock')`) and what TouchDesigner stores in an operator parameter a
 `form.relative` and `reading.outward` translate one way, `graph::resolve` and `reading.inward` back. Equal computations in two components are
 not shared. A plan makes components first and removes them last. The bridge sets parameters
 before wires, and connects components at the very end, because a change of the connect order moves connectors.
+
+`flow.rs` decides what depends on what within one frame, once for the program (`validate.rs`), the finished network (`graph/check.rs`) and an import (`import/settle.rs`). Operators and driven parameters are places, and the
+unchanged kernel ranks them. `Driver::Expression` keeps in `values` of which operators it reads only parameters; a missing entry means the whole operator, so an older graph is judged more strictly, never less. `validate::dependencies` stays the coarse view per
+operator: the optimizer, the order of effects and demand use it, and a loop that only this view has is reported as unconfirmed. The cook model has no places for parameters; it reports such operators as a cycle about which nothing is certain. The bridge sees
+only wires, and its `DELAYS` are the `wires` rows of the contracts. At the border of a component only data is led through; a parameter is read where it is, because an In operator does not have it.
 
 The component above another one is the field `@under`, a reference whose default is no wire. So the merge, plans, receipts and the check for circles need nothing new; only `merge` takes it back
 like a wire when the program does not name it any more. So an import always names it, as a reference or as `(keep-observed)`, and `plan/removal.rs` counts a kept value as one of a person. What a component gives at a connector is not known from its class: `Target::outlet` answers only for components from files, and

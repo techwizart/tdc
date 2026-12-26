@@ -1,7 +1,7 @@
 //! Makes components and leads wires through their borders. Runs after lowering and every optimization.
 use super::layout::{arrange, node_name};
 use serde_json::json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use tdc_ir::graph::{Driver, ENTER, EXTERNAL, Graph, INSIDE, LEAVE, Node, OriginMap, Wire, container, is_component, relative};
 use tdc_schema::rules::Rule;
 use tdc_schema::schema::Target;
@@ -26,6 +26,25 @@ struct Borders<'a> {
     made: BTreeMap<String, (String, Wire)>,
     /// The first operator that reads each source.
     readers: BTreeMap<String, String>,
+}
+
+/// Replaces an operator in an expression, except where a parameter of it is read. Returns the names of those parameters.
+fn lead_data(expr: &mut String, from: &str, to: &str) -> BTreeSet<String> {
+    let mut params = BTreeSet::new();
+    let mut parts = expr.split(from);
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for rest in parts {
+        match rest.strip_prefix(".par.") {
+            Some(p) => {
+                params.insert(p.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect());
+                out += from;
+            }
+            None => out += to,
+        }
+        out += rest;
+    }
+    *expr = out;
+    params
 }
 
 impl<'a> Borders<'a> {
@@ -113,11 +132,24 @@ impl<'a> Borders<'a> {
                     self.lead_named(t, reader)?;
                 }
             }
-            Driver::Expression { expr, reads, source } if source == "td-expr" || source == "channel" => {
-                for r in reads {
+            Driver::Expression { expr, reads, values, source } if source == "td-expr" || source == "channel" => {
+                // An operator at the border gives the same data, but it has not the same parameters. Those are read where they are.
+                let mut also: Vec<(String, BTreeSet<String>)> = vec![];
+                for r in reads.iter_mut().filter(|r| !values.contains_key(*r)) {
+                    let outside = r.clone();
                     if let Some((old, new)) = self.lead_named(r, reader)? {
-                        *expr = expr.replace(&format!("op('{}')", relative(at, &old)), &format!("op('{}')", border_name(&new)));
+                        let (from, to) = (format!("op('{}')", relative(at, &old)), format!("op('{}')", border_name(&new)));
+                        let params = lead_data(expr, &from, &to);
+                        if !params.is_empty() {
+                            also.push((outside, params));
+                        }
                     }
+                }
+                for (id, params) in also {
+                    if !reads.contains(&id) {
+                        reads.push(id.clone());
+                    }
+                    values.insert(id, params);
                 }
             }
             _ => {}

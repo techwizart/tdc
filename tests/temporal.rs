@@ -63,7 +63,6 @@ fn every_kind_of_reference_counts_as_an_edge() {
         "(td/levelTOP :id \"l\" :inputs [b])",
         "(td/levelTOP :id \"l\" :inputs [ext] :brightness1 (td-expr F32 :reads {:s (ref b)} :body (* 0.5 (property :s :width))))",
         "(td/levelTOP :id \"l\" :inputs [ext] :brightness1 (py-expr F32 :source (asset \"e.py\") :reads [(param (ref b) :opacity)] :reason \"r\"))",
-        "(td/levelTOP :id \"l\" :inputs [ext] :brightness1 (bind (param (ref b) :opacity)))",
         "(td/levelTOP :id \"l\" :inputs [ext] :after [b])",
         "(td/feedbackTOP :id \"l\" :inputs [b])",
         "(td/feedbackTOP :id \"l\" :inputs [ext] :top (ref b) :after [b])",
@@ -71,6 +70,12 @@ fn every_kind_of_reference_counts_as_an_edge() {
     ] {
         assert_eq!(error(two(a, wire)).code, "E410", "{a}");
     }
+    // A bind follows one parameter. Nothing drives that one, so there is no circle, but whether the host agrees is not confirmed.
+    let bound = "(td/levelTOP :id \"l\" :inputs [ext] :brightness1 (bind (param (ref b) :opacity)))";
+    let through = |opacity: &str| format!("(td/levelTOP :id \"n\" :inputs [a] {opacity})");
+    ok(two(bound, &through("")));
+    assert_eq!(error(two(bound, &through(":opacity (bind (param (ref a) :brightness1))"))).code, "E410");
+    assert_eq!(error(two(bound, &through(":opacity (td-expr F32 :reads {:a (ref a)} :body (property :a :width))"))).code, "E410");
     // The reference that a feedback operator reads is one frame old.
     ok(two("(td/feedbackTOP :id \"l\" :inputs [ext] :top (ref b))", wire));
     // A channel that drives a parameter is an edge between families.
@@ -79,6 +84,84 @@ fn every_kind_of_reference_counts_as_an_edge() {
         "(outputs :v (rec [[a CHOP] (td/mathCHOP :id \"m\" :inputs [c] :gain (channel b 0)) [b CHOP] (td/nullCHOP :id \"n\" :inputs [a])] b))",
     );
     assert_eq!(error(r).code, "E410");
+}
+
+#[test]
+fn writers_that_read_parameters_of_each_other_have_no_order() {
+    let r = patch(
+        "[a CHOP]",
+        "(outputs :v (rec [[x CHOP] (td/oscoutCHOP :id \"x\" :inputs [a] :port (td-expr Int :reads {:y (ref y)} :body (param :y :localport))) [y CHOP] (td/oscoutCHOP :id \"y\" :inputs [a] :port (td-expr Int :reads {:x (ref x)} :body (param :x :localport)))] y))",
+    );
+    assert_eq!(error(r).code, "E452");
+}
+
+/// What parameter `k` of one operator reads of another: the value of a parameter, a channel, or nothing.
+#[derive(Clone, Copy, Debug)]
+enum Reads {
+    Nothing,
+    Value(usize, usize),
+    Channel(usize),
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 300, failure_persistence: None, ..ProptestConfig::default() })]
+
+    /// The program, the finished network and a plain search over operators and parameters agree about what is a circle.
+    #[test]
+    fn values_and_operators_are_told_apart_everywhere(
+        rows in prop::collection::vec(prop::collection::vec(prop_oneof![
+            2 => Just(Reads::Nothing),
+            3 => (0usize..4, 0usize..3).prop_map(|(o, p)| Reads::Value(o, p)),
+            1 => (0usize..4).prop_map(Reads::Channel),
+        ], 3), 2..5)
+    ) {
+        const P: [&str; 3] = ["const0value", "const1value", "const2value"];
+        let n = rows.len();
+        let form = |o: usize| {
+            let one = |k: usize| match rows[o][k] {
+                Reads::Value(x, p) if x < n => format!(" :{} (td-expr F32 :reads {{:s (ref o{x})}} :body (param :s :{}))", P[k], P[p]),
+                Reads::Channel(x) if x < n => format!(" :{} (td-expr F32 :reads {{:s (ref o{x})}} :body (channel :s 0))", P[k]),
+                _ => String::new(),
+            };
+            format!("[o{o} CHOP] (td/constantCHOP :id \"o{o}\"{}{}{})", one(0), one(1), one(2))
+        };
+        let all: Vec<String> = (0..n).map(form).collect();
+        let text = format!("(module t)\n(defpatch main []\n (outputs :v (rec [{}] o0)))", all.join(" "));
+        // Operators first, then their parameters.
+        let size = 4 * n;
+        let mut reach = vec![vec![false; size]; size];
+        for (o, row) in rows.iter().enumerate() {
+            for (k, r) in row.iter().enumerate() {
+                let me = n + 3 * o + k;
+                match *r {
+                    Reads::Value(x, p) if x < n => reach[n + 3 * x + p][me] = true,
+                    Reads::Channel(x) if x < n => reach[x][me] = true,
+                    _ => continue,
+                }
+                reach[me][o] = true;
+            }
+        }
+        for k in 0..size {
+            for i in 0..size {
+                for j in 0..size {
+                    reach[i][j] |= reach[i][k] && reach[k][j];
+                }
+            }
+        }
+        let cyclic = (0..size).any(|i| reach[i][i]);
+        match native_with(&text, Level::References, &[], BTreeMap::new()) {
+            Err(d) => prop_assert!(cyclic && d.code == "E410", "{d}\n{text}"),
+            Ok(m) => {
+                prop_assert!(!cyclic, "{text}");
+                prop_assert!(m.graph.check(target()).is_ok());
+                // The same operators with one more read that closes a circle: the network says so without the program.
+                let mut g = m.graph;
+                let last = tdl::graph::Driver::Expression { expr: "op('o0')[0]".into(), reads: vec!["main/o0".into()], values: Default::default(), source: "td-expr".into() };
+                g.nodes.iter_mut().find(|x| x.name == "o0").unwrap().params.insert("const3value".into(), last);
+                prop_assert_eq!(code(g.check(target())), "E410");
+            }
+        }
+    }
 }
 
 #[test]

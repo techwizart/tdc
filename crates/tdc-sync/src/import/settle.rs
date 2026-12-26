@@ -2,10 +2,14 @@
 use super::order::{components, cyclic, reaches};
 use super::{Importer, Input, OPAQUE, Op, Par, Place, plain_path};
 use std::collections::{BTreeMap, BTreeSet};
+use tdc_ir::contracts::uses;
+use tdc_ir::flow::{Flow, Need, Uses};
 use tdc_ir::graph::{UNDER, folder_of};
 use tdc_schema::resolve::Fit;
 use tdc_schema::schema::ParKind;
 use tdc_types::types::FAMILIES;
+
+const CLOSES: &str = "the reference closes a cycle that no adapter marks as delayed";
 
 impl<'a> Importer<'a> {
     /// Reason why the wires of an operator cannot be written so that they compile and stay unchanged.
@@ -172,9 +176,50 @@ impl<'a> Importer<'a> {
                 }
             }
         }
-        // `rec` binds outputs by family, so uses that need the concrete class are not available there.
+        while let Some((i, k)) = self.closing_reference() {
+            self.demote(i, &k, CLOSES);
+        }
         while let Some((i, k)) = self.unsupported_in_rec() {
             self.demote(i, &k, "a `rec` form cannot express this reference");
+        }
+    }
+
+    /// The last reference on a circle of values, as the compiler sees it.
+    fn closing_reference(&self) -> Option<(usize, String)> {
+        let path = Flow::of(&self.uses_of_all(), self.target).cycle()?;
+        let named = path.into_iter().filter_map(|(i, k)| Some((i, k?)));
+        let mine = named.filter(|(i, k)| self.ops[*i].refs().any(|r| r.0 == k));
+        mine.max().map(|(i, k)| (i, k.to_string()))
+    }
+
+    /// What every operator needs, for the same check that the compiler makes.
+    fn uses_of_all(&self) -> Vec<Uses<'_>> {
+        let mut all = vec![];
+        for o in &self.ops {
+            let class = o.object.class.as_str();
+            let late = self.target.delays_wires(class);
+            let data = o.wires.iter().filter_map(|w| Some(Need::Data { from: self.place_index(&w.id)?, late })).collect();
+            let params = o.params.iter().map(|(k, p)| (k.as_str(), self.needs(p, self.target.delays(class, k))));
+            all.push(Uses { class, data, params: params.filter(|p| !p.1.is_empty()).collect() });
+        }
+        all
+    }
+
+    fn needs<'p>(&'p self, p: &'p Par, late: bool) -> Vec<Need<'p>> {
+        match p {
+            Par::Ref { ids, .. } => ids.iter().filter_map(|id| Some(Need::Named { it: self.place_index(id)?, late })).collect(),
+            Par::Bind { id, param, .. } => self.place_index(id).map(|of| Need::Value { of, param }).into_iter().collect(),
+            Par::Control { of, param, .. } => self.index.get(of.as_str()).map(|of| Need::Value { of: *of, param }).into_iter().collect(),
+            Par::Expression { body, keys, ids, .. } => {
+                let one = |(key, id): (&String, &String)| {
+                    let (of, mut read, mut whole) = (self.place_index(id)?, vec![], false);
+                    uses(body, key, &mut read, &mut whole);
+                    let values = read.into_iter().map(move |param| Need::Value { of, param });
+                    Some(values.chain(whole.then_some(Need::Data { from: of, late: false })))
+                };
+                keys.iter().zip(ids).filter_map(one).flatten().collect()
+            }
+            _ => vec![],
         }
     }
 
@@ -209,8 +254,12 @@ impl<'a> Importer<'a> {
             return Err("a parameter of a component cannot name an operator in it");
         }
         let edge = if self.target.delays(&self.ops[i].object.class, k) { None } else { self.meet(j, i) };
-        if edge.is_some_and(|(from, to)| reaches(now, to, from)) {
-            return Err("the reference closes a cycle that no adapter marks as delayed");
+        // The source writes a component as one value, so nothing in it can need something that needs the component.
+        let boxed = |(from, to)| {
+            reaches(now, to, from) && (0..self.ops.len()).any(|x| self.ops[x].open && reaches(now, to, x) && reaches(now, x, from))
+        };
+        if edge.is_some_and(boxed) {
+            return Err(CLOSES);
         }
         Ok(edge)
     }
@@ -221,9 +270,6 @@ impl<'a> Importer<'a> {
             // `rec` binds operators, not components.
             if c.iter().any(|i| self.ops[*i].open) {
                 return self.reference_within(c, true).or_else(|| self.reference_within(c, false));
-            }
-            if let Some(found) = self.special_use_in(c) {
-                return Some(found);
             }
         }
         None
@@ -242,15 +288,14 @@ impl<'a> Importer<'a> {
         })
     }
 
-    /// A reference to a member of the cycle `c` that needs more than its family.
-    fn special_use_in(&self, c: &[usize]) -> Option<(usize, String)> {
-        let member = |id: &str| self.place_index(id).filter(|j| c.contains(j));
-        for (i, o) in self.ops.iter().enumerate() {
-            let general = |k: &str, j: usize| self.needs_fit(i, k) && self.fit(&o.object.class, k, &self.ops[j].class.family) == Fit::No;
-            if let Some((k, _)) = o.refs().find(|(k, ids)| ids.iter().filter_map(|id| member(id)).any(|j| general(k, j))) {
-                return Some((i, k.clone()));
-            }
-        }
-        None
+    /// Whether a reference from the cycle `c` to its member `j` needs more than the family of it.
+    pub(super) fn needs_class(&self, c: &[usize], j: usize) -> bool {
+        let family = &self.ops[j].class.family;
+        let special = |i: usize, k: &str, ids: &[String]| {
+            self.needs_fit(i, k)
+                && ids.iter().any(|id| self.place_index(id) == Some(j))
+                && self.fit(&self.ops[i].object.class, k, family) != Fit::Yes
+        };
+        c.iter().any(|i| self.ops[*i].refs().any(|(k, ids)| special(*i, k, ids)))
     }
 }

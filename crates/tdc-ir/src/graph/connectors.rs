@@ -49,7 +49,16 @@ impl Graph {
                 match d {
                     Driver::Reference { target } => id(target),
                     Driver::References { targets } => targets.iter_mut().for_each(id),
-                    Driver::Expression { reads, .. } => reads.iter_mut().for_each(id),
+                    Driver::Expression { reads, values, .. } => {
+                        reads.iter_mut().for_each(id);
+                        *values = std::mem::take(values)
+                            .into_iter()
+                            .map(|(mut k, v)| {
+                                id(&mut k);
+                                (k, v)
+                            })
+                            .collect();
+                    }
                     _ => {}
                 }
             }

@@ -90,10 +90,10 @@ class RoundTrip(Rig):
         self.assertEqual(self.handles(), before)
         self.settled()
 
-    BENDS = """(let [hip (td/boneCOMP :id "hip" :rx (opaque :expression "op('ik')['hip:rx']"))
-      knee (td/boneCOMP :id "knee" :under (ref hip) :rx (opaque :expression "op('ik')['knee:rx']") :ry 5.0)
-      ik (td/inversekinCHOP :id "ik" :solvertype "inverse" :boneroot (ref hip) :boneend (ref knee))]
-  (outputs :o ik))"""
+    BENDS = """(let [hip (td/boneCOMP :id "hip" :tx (opaque :expression "op('at')['tx']"))
+      knee (td/boneCOMP :id "knee" :under (ref hip) :ry 5.0)
+      at (td/objectCHOP :id "at" :target (ref knee))]
+  (outputs :o at))"""
 
     def above(self, name):
         up = self.op(name)._above

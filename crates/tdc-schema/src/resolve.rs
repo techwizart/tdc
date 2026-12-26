@@ -9,7 +9,7 @@ mod values;
 
 pub use contracts::{
     Black, Contents, Contracts, Correction, Delays, FILE, FORMAT, Flag, Gives, Keeps, Length, LengthRule, Loads, Memory, NameRule, Names,
-    Proof, Risk, Setting, Several, Stateless, Style, Texts, When,
+    Proof, Reads, Risk, Setting, Several, Stateless, Style, Texts, When,
 };
 pub use creation::Creation;
 pub use findings::Finding;
@@ -38,6 +38,7 @@ pub struct Resolved {
     black: Option<Black>,
     outputs: Vec<Gives>,
     delays: Vec<Delays>,
+    reads: Vec<Reads>,
     hierarchy: Vec<Gives>,
     texts: Vec<Texts>,
     creation: Vec<Risk>,
@@ -92,6 +93,7 @@ impl Resolved {
             black,
             outputs,
             delays,
+            reads,
             hierarchy,
             texts,
             // These decide what is asked, not what is accepted.
@@ -103,7 +105,7 @@ impl Resolved {
         let references: BTreeMap<String, &Correction> = references.iter().map(|((c, p), r)| (format!("{c}.{p}"), r)).collect();
         let mut v = json!({"references": references, "components": components, "flags": flags, "several": several, "settings": settings, "names": names,
             "lengths": lengths, "stateless": stateless, "memory": memory, "loads": loads, "black": black, "outputs": outputs,
-            "delays": delays, "hierarchy": hierarchy, "texts": texts, "doubtful": elsewhere.is_some(), "reviewed": reviewed});
+            "delays": delays, "reads": reads, "hierarchy": hierarchy, "texts": texts, "doubtful": elsewhere.is_some(), "reviewed": reviewed});
         for rows in v.as_object_mut().into_iter().flat_map(|m| m.values_mut()) {
             // Only of a row itself: deeper down such a name may be a parameter.
             let plain = |row: &mut Value| {
@@ -206,6 +208,19 @@ impl Target {
         let named = |l: &[String], x: &str| l.iter().any(|y| y == x);
         self.adapters.classes.get(class).is_some_and(|k| named(&k.delayed_params, param))
             || self.contracts().delays.iter().any(|d| named(&d.classes, class) && named(&d.params, param))
+    }
+
+    /// What a reference reads of the operator that it names, where that is not all of it.
+    pub fn reads(&self, class: &str, param: &str) -> Option<&Reads> {
+        let class = self.host_class(class);
+        self.contracts().reads.iter().find(|r| r.params.iter().any(|p| names(p, class, param)))
+    }
+
+    /// The parameter that the help calls by another name.
+    pub(crate) fn called(&self, class: &str, name: &str) -> Option<&str> {
+        let class = self.host_class(class);
+        let mut all = self.contracts().references.iter().filter(|((c, _), r)| c == class && r.called.iter().any(|x| x == name));
+        all.next().map(|((_, p), _)| p.as_str())
     }
 
     /// Whether wires bring what the other operator had one frame before.

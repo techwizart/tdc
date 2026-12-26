@@ -38,3 +38,19 @@ pub fn render(e: &PyAst, path: &dyn Fn(&str) -> String) -> String {
         PyAst::Channel(s, c) => format!("op({})[{}]", q(&path(s)), q(c)),
     }
 }
+
+/// What a body reads from the operator `key`: names of parameters, and whether it reads channels or properties.
+pub fn uses<'b>(body: &'b PyAst, key: &str, params: &mut Vec<&'b str>, data: &mut bool) {
+    match body {
+        PyAst::Num(_) => {}
+        PyAst::Bin(_, a, b) => {
+            uses(a, key, params, data);
+            uses(b, key, params, data);
+        }
+        PyAst::Neg(a) => uses(a, key, params, data),
+        PyAst::Call(_, v) => v.iter().for_each(|x| uses(x, key, params, data)),
+        PyAst::Param(k, p) if k == key => params.push(p),
+        PyAst::Property(k, _) | PyAst::Channel(k, _) if k == key => *data = true,
+        PyAst::Param(..) | PyAst::Property(..) | PyAst::Channel(..) => {}
+    }
+}

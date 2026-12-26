@@ -207,9 +207,11 @@ Measured on Linux x86-64 with 32 threads.
   from the snapshot never counts as an edit, and the theorem says nothing about its real value.
 - `client/authorize.rs` collects the facts for V3 from host replies. The theorem assumes that they are true. It
   cannot show that a host reports its handles, owners or capabilities correctly.
-- `validate.rs` and `graph/check.rs` extract dependencies for V4. Which dependency is delayed comes from
-  state cells and from `delayed_params` in the adapter file. A dependency they miss, or a wrong
-  delay mark, is outside the theorem.
+- `validate.rs` and `graph/check.rs` extract dependencies for V4, and `flow.rs` gives operators and their driven
+  parameters a number each. V4 and K6 speak of any numbered places, so they hold for these without a change. Which
+  dependency is delayed comes from state cells, from `delayed_params` in the adapter file and from `delays` in the
+  contracts; which part of an operator a reference reads comes from `reads` there. A dependency they miss, or a wrong
+  mark, is outside the theorem. A random test in `tests/temporal.rs` compares the extraction with a plain search.
 - `journal.rs` makes entries durable and translates replies to journal events.
 - `graph/check.rs` maps nodes and wires to K1 rows, with unknown catalog facts as `UNKNOWN`.
 

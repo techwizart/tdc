@@ -84,7 +84,9 @@ impl From<LogicalDriver> for Driver {
             LogicalDriver::Constant { value } => Driver::Constant { value },
             LogicalDriver::Reference { target } => Driver::Reference { target },
             LogicalDriver::References { targets } => Driver::References { targets },
-            LogicalDriver::Expression { expr } => Driver::Expression { expr, reads: vec![], source: "observed".into() },
+            LogicalDriver::Expression { expr } => {
+                Driver::Expression { expr, reads: vec![], values: Default::default(), source: "observed".into() }
+            }
             LogicalDriver::Bind { target, param } => Driver::Bind { target, param },
             LogicalDriver::Export { source, channel } => {
                 u32::try_from(channel).map_or(Driver::KeepObserved, |channel| Driver::Export { source, channel })
