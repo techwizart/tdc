@@ -65,6 +65,12 @@ pub struct Object {
 const CELLS: &str = "cells";
 
 impl Object {
+    /// Custom parameters that the program gave this component, by name.
+    pub fn own_params(&self) -> BTreeMap<String, tdc_schema::schema::Param> {
+        let list = self.params.get(tdc_ir::graph::CONTROLS).and_then(|v| v["value"].as_str());
+        list.map_or(BTreeMap::new(), tdc_schema::controls::definitions)
+    }
+
     /// The input slots in order, with operators by name.
     pub fn wires(&self) -> impl Iterator<Item = Option<Wire>> {
         self.inputs.iter().map(Wire::read)
@@ -224,9 +230,12 @@ impl Snapshot {
         for (i, w) in o.wires().enumerate() {
             f.insert(format!("in.{i}"), json!(w.map(|w| Wire { src: id(&w.src), ..w })));
         }
+        use tdc_schema::controls::find;
+        let own = o.own_params();
         for (k, v) in &o.params {
             let kind = match k.as_str() {
                 UNDER => Some(ParKind::Ref(vec!["COMP".into()])),
+                k if find(&own, k).is_some() => find(&own, k).map(|p| t.catalog.kind(p)),
                 _ => t.catalog.classes.get(&o.class).filter(|c| c.params.contains_key(k)).map(|_| t.kind(&o.class, k)),
             };
             f.insert(format!("par.{k}"), self.driver(&o.name, v, kind, ids, t.several(&o.class, k)).json());

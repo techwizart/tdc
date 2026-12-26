@@ -116,6 +116,8 @@ impl<'a> Checker<'a> {
             for f in &self.modules.map[m].forms {
                 let id = Gid { module: m.clone(), name: f.list().expect("list")[1].sym().expect("checked").clone() };
                 match self.globals[&id].kind {
+                    // One that gives a component is checked as soon as somebody calls it.
+                    GlobalKind::Fn if self.unit.fns.contains_key(&id) => {}
                     GlobalKind::Fn | GlobalKind::Patch => self.function(&id, f)?,
                     GlobalKind::Def => drop(self.def_type(&id, f)?),
                     GlobalKind::Type => drop(self.alias_type(&id, f)?),
@@ -152,7 +154,7 @@ impl<'a> Checker<'a> {
             match g.kind {
                 GlobalKind::Fn => {
                     let ps = self.params(&items[2], None)?;
-                    let r = self.ty(&items[3])?;
+                    let r = if gives_component(&items[3]) { component_result() } else { self.ty(&items[3])? };
                     self.sigs.insert(id, (ps.into_iter().map(|p| p.1).collect(), r));
                 }
                 GlobalKind::Extern => {
@@ -305,6 +307,22 @@ impl<'a> Checker<'a> {
         Ok(out)
     }
 
+    /// Parameters and result of a function. A component is as wide as its body makes it, so the body is checked first.
+    pub(crate) fn signature(&mut self, id: &Gid, at: &Syn) -> Res<(Vec<Ty>, Ty)> {
+        if self.sigs[id].1 == component_result() {
+            if !self.busy.insert(id.clone()) || self.current.as_ref() == Some(id) {
+                return Err(at.error("E222", format!("recursive definitions: `{id}` makes itself")));
+            }
+            let form = self.globals[id].form.clone();
+            let saved = (std::mem::take(&mut self.scope), self.module.clone(), self.current.clone(), self.in_patch);
+            let r = self.function(id, &form);
+            (self.scope, self.module, self.current, self.in_patch) = saved;
+            self.busy.remove(id);
+            r?;
+        }
+        Ok(self.sigs[id].clone())
+    }
+
     fn function(&mut self, id: &Gid, f: &Syn) -> Res<()> {
         let items = f.list().expect("list");
         self.module = id.module.clone();
@@ -324,7 +342,18 @@ impl<'a> Checker<'a> {
             rest = &rest[1..];
         }
         let (nexts, last) = self.nexts(rest, f)?;
-        let body = self.want(last, &result)?;
+        let (body, result) = if !patch && result == component_result() {
+            let e = self.infer_raw(last, None)?;
+            if !matches!(e.ty, Ty::Comp { .. }) {
+                let m = "the function has to give a component, `(component ...)`";
+                return Err(last.locate(Diagnostic::error("E210", m).types("component", &e.ty)));
+            }
+            let t = e.ty.clone();
+            self.sigs.get_mut(id).expect("collected").1 = t.clone();
+            (e, t)
+        } else {
+            (self.want(last, &result)?, result)
+        };
         self.in_patch = false;
         self.current = None;
         let func = Func { params, result, states, nexts, body, span: items[1].span().clone() };
@@ -411,4 +440,14 @@ impl<'a> Checker<'a> {
         self.scope.truncate(n);
         r
     }
+}
+
+/// Whether the result type of a function is the word `component`.
+fn gives_component(s: &Syn) -> bool {
+    s.sym().is_some_and(|n| n.text == "component")
+}
+
+/// Stands for the result until the body is checked. No program can write this type.
+fn component_result() -> Ty {
+    Ty::Opaque("component".into())
 }

@@ -254,7 +254,7 @@ impl Client {
             "this bridge cannot tell who made a custom parameter, so controls could be lost; it needs version 2.8: run install.install()";
         let tool = self.offered(&self.profile.tools.ownership, missing)?;
         let args = json!({"session": self.info.session, "project": project, "root": root, "controls": lists});
-        plan::control_approvals(&answer(self.mcp.read(&tool, args))?["components"])
+        plan::control_approvals(&answer(self.mcp.read(&tool, args))?["components"], &p.taken_controls())
     }
 
     /// Positions per operator name and the complete set of notes. Changes nothing that is calculated, so it may be repeated.

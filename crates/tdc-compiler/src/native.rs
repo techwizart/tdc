@@ -53,7 +53,12 @@ impl Checker<'_> {
                 _ => fields.push((k, ks, v)),
             }
         }
-        let mut params = self.fields(class, c, fields)?;
+        // A clone has the custom parameters of its master, with values of its own.
+        let master =
+            fields.iter().find(|x| x.0 == tdc_ir::graph::CLONE && c.family == "COMP").map(|x| self.infer_raw(x.2, None)).transpose()?;
+        let own =
+            master.map_or(Own::default(), |e| if let Ty::Comp { own, .. } = &e.ty { own.clone() } else { crate::builtins::own_of(&e) });
+        let mut params = self.settings(class, &own, fields)?;
         params.extend(more);
         let args = OpArgs { id, inputs, params, after, resource, content };
         Ok(self.expr(s, Kind::Op(class.into(), Box::new(args)), Ty::Op(class.into())))
@@ -196,7 +201,13 @@ impl Elab<'_> {
         let at = &e.origin;
         let id = self.id(a.id.as_ref(), "an operator id cannot be empty", env)?;
         let inputs = a.inputs.as_ref().map_or(Ok(vec![]), |x| self.wires(x, env))?;
-        let params = self.params(class, &a.params, env)?;
+        let mut params = self.params(class, &a.params, env)?;
+        // TouchDesigner gives a clone the definitions of its master. Said here, they belong to the program there too, and not to a person.
+        if let Some(PVal::Ref(master)) = params.iter().find(|p| p.0 == tdc_ir::graph::CLONE).map(|p| p.1.clone())
+            && let Some(list) = self.controls_of(master)
+        {
+            params.insert(0, (tdc_ir::graph::CONTROLS.into(), list, at.clone()));
+        }
         let after = a.after.as_ref().map_or(Ok(vec![]), |x| self.operators_before(x, env))?;
         let resource = self.text_at("resource", a.resource.as_ref(), env)?;
         let content = a.content.as_ref().map(|x| self.content(x, env)).transpose()?;

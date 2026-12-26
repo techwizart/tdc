@@ -71,7 +71,7 @@ impl Checker<'_> {
             }
             GlobalKind::Fn => {
                 self.note_call(&id, s);
-                let (a, r) = self.sigs[&id].clone();
+                let (a, r) = self.signature(&id, s)?;
                 Ok(self.expr(s, Kind::FnRef(id), Ty::Fn(a, Box::new(r))))
             }
             k => Err(s.error("E210", format!("`{}` is a {k:?}, not a value", n.text))),
@@ -152,7 +152,7 @@ impl Checker<'_> {
             self.note_call(&id, h);
             return match self.globals[&id].kind {
                 GlobalKind::Fn => {
-                    let (ps, r) = self.sigs[&id].clone();
+                    let (ps, r) = self.signature(&id, h)?;
                     let args = self.call_args(s, &items[1..], &ps, &n.text)?;
                     Ok(self.expr(s, Kind::Call(id, args), r))
                 }

@@ -1,12 +1,13 @@
 //! What a plan needs a yes for, and what its policy does not allow at all.
 use super::{Operation, Plan};
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use tdc_backend::snapshot::{Object, Snapshot};
-use tdc_ir::graph::TOX;
+use tdc_ir::graph::{CONTROLS, TOX};
 use tdc_ir::kernel::own::{Facts, Fate, Origin, fate};
+use tdc_schema::controls::{definitions, find};
 use tdc_schema::custom::Tox;
-use tdc_schema::schema::Target;
+use tdc_schema::schema::{Param, Target};
 use tdc_syntax::diag::{Diagnostic, Res};
 
 /// End of an approval for a file that TouchDesigner finds on its own computer.
@@ -57,6 +58,10 @@ pub fn check_policy(p: &Plan) -> Res<()> {
             let m = format!("policy `{}` does not allow a value in {} that nobody can interpret", p.policy, op.id());
             return Err(Diagnostic::error("E610", m).path(op.id()));
         }
+        if p.policy != "open" && python(p, op) {
+            let m = format!("policy `{}` does not allow the code that a Python parameter of {} would get", p.policy, op.id());
+            return Err(Diagnostic::error("E610", m).path(op.id()));
+        }
         let code = modes.iter().any(|m| ["expression", "bind", "opaque"].contains(m));
         if (code && p.policy == "native") || (text && !["declared", "open"].contains(&p.policy.as_str())) {
             return Err(Diagnostic::error("E610", format!("policy `{}` does not allow new code in {}", p.policy, op.id())).path(op.id()));
@@ -65,12 +70,33 @@ pub fn check_policy(p: &Plan) -> Res<()> {
     Ok(())
 }
 
+/// Whether an operation puts code into a Python parameter that the program gave a component, as a value or as a start value.
+fn python(p: &Plan, op: &Operation) -> bool {
+    let rows: Vec<(&String, &str, &Value)> = match op {
+        Operation::CreateNode { params, .. } => {
+            params.iter().map(|(k, v)| (k, v["mode"].as_str().unwrap_or_default(), &v["value"])).collect()
+        }
+        Operation::SetParam { field, mode, after, .. } => vec![(field, mode, after)],
+        _ => return false,
+    };
+    let list = p.result.get(op.id()).and_then(|r| r.get(&format!("par.{CONTROLS}"))).and_then(|v| v["value"].as_str());
+    let own = list.map_or(BTreeMap::new(), definitions);
+    let is_code = |p: &Param| p.ty == "ParPython";
+    rows.into_iter().any(|(k, mode, v)| match k.as_str() {
+        CONTROLS => own.values().any(|p| is_code(p) && p.default.as_ref().is_some_and(|d| d.value != "")),
+        _ => mode != "default" && *v != json!("") && find(&own, k).is_some_and(is_code),
+    })
+}
+
 /// What has to be approved about the custom parameters of components, from the facts of the host.
-pub fn control_approvals(components: &Value) -> Res<Vec<String>> {
+/// `taken` are those whose position the program overwrites now.
+pub fn control_approvals(components: &Value, taken: &BTreeSet<(String, String)>) -> Res<Vec<String>> {
     let mut out = vec![];
     for (id, list) in components.as_object().into_iter().flatten() {
         for (name, f) in list.as_object().into_iter().flatten() {
-            out.extend(control_approval(id, name, facts(f))?);
+            let mut facts = facts(f);
+            facts.survives &= !taken.contains(&(id.clone(), name.clone()));
+            out.extend(control_approval(id, name, facts)?);
         }
     }
     Ok(out)

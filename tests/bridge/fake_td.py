@@ -141,6 +141,8 @@ class Par:
     def destroy(self):
         touch()
         # The parts of a color go together.
+        if self.style == "Sequence":
+            delattr(self.owner.seq, self.name)
         for p in [p for p in self.owner.customPars if p is self or self.style in Page.GROUPS and p.style == self.style and p.name[:-1] == self.name[:-1]]:
             self.owner.customPars.remove(p)
             del self.owner._pars[p.name]
@@ -185,6 +187,64 @@ class Sequence:
         for i in range(n, self._n):
             for k, _ in rows:
                 del o._pars["%s%d%s" % (self.name, i, k)]
+        self._n = n
+        o._changed()
+
+
+class CustomSequence:
+    """As the help describes it: `blockSize` takes the groups after the header into the first block, and its parameters get the names of the block."""
+
+    maxBlocks = None
+
+    def __init__(self, owner, name):
+        self.owner, self.name, self._n = owner, name, 0
+
+    def _block(self, i):
+        return [p for p in self.owner.customPars if re.match("%s%d[a-z]" % (self.name, i), p.name)]
+
+    @property
+    def blockSize(self):
+        return len({p.name[:-1] if p.style in Page.GROUPS else p.name for p in self._block(0)})
+
+    @blockSize.setter
+    def blockSize(self, n):
+        touch()
+        assert self._n == 0 and n > 0
+        o, taken = self.owner, []
+        page = o._pars[self.name].__dict__["_page"]
+        after = page.pars[page.pars.index(o._pars[self.name]) + 1:]
+        for p in after:
+            key = p.name[:-1] if p.style in Page.GROUPS else p.name
+            if key not in taken:
+                taken.append(key)
+            if len(taken) > n:
+                break
+            del o._pars[p.name]
+            p.__dict__["name"] = "%s0%s" % (self.name, p.name.lower())
+            o._pars[p.name] = p
+        self._n = 1
+        o._changed()
+
+    @property
+    def numBlocks(self):
+        return self._n
+
+    @numBlocks.setter
+    def numBlocks(self, n):
+        touch()
+        assert self._n > 0 and n > 0
+        o, first = self.owner, self._block(0)
+        for i in range(self._n, n):
+            at = o.customPars.index(self._block(i - 1)[-1])
+            for j, p in enumerate(first):
+                x = Par.__new__(Par)
+                x.__dict__.update(p.__dict__, name="%s%d%s" % (self.name, i, p.name[len(self.name) + 1:]), _val=p.default, _expr="", _bind="", _mode=ParMode.CONSTANT)
+                o._pars[x.name] = x
+                o.customPars.insert(at + 1 + j, x)
+        for i in range(n, self._n):
+            for p in self._block(i):
+                o.customPars.remove(p)
+                del o._pars[p.name]
         self._n = n
         o._changed()
 
@@ -302,6 +362,12 @@ class Page:
     appendFileSave, appendFolder = _maker("ParFileSave", "FileSave"), _maker("ParFolder", "Folder")
     for _k in ("OP", "CHOP", "TOP", "SOP", "POP", "DAT", "COMP", "MAT", "Object", "PanelCOMP", "TOPMulti"):
         locals()["append" + _k] = _maker("Par" + _k, _k)
+    appendPython = _maker("ParPython", "Python")
+
+    def appendSequence(self, key, label=None, order=None, replace=True):
+        self._add(key, "ParSequence", "Sequence", label)
+        setattr(self.owner.seq, key, CustomSequence(self.owner, key))
+
     GROUPS = ("RGB", "RGBA", "XY", "XYZ", "XYZW", "UV", "UVW", "WH")
 
     def _group(style):  # noqa: N805
@@ -315,7 +381,11 @@ class Page:
         return [p for p in self.owner.customPars if p.__dict__["_page"] is self]
 
     def sort(self, *names):
-        at = lambda p: next(i for i, n in enumerate(names) if p.name == n or p.style in self.GROUPS and p.name[:-1] == n)  # noqa: E731
+        def at(p):
+            # The blocks of a sequence follow it.
+            own = [s for s in vars(self.owner.seq) if re.match(s + "[0-9]+[a-z]", p.name)] if p.isCustom else []
+            return next(i for i, n in enumerate(names) if n in own or p.name == n or p.style in self.GROUPS and p.name[:-1] == n)
+
         order = sorted(self.pars, key=at)
         self.owner.customPars[:] = [p for p in self.owner.customPars if p not in order] + order
 

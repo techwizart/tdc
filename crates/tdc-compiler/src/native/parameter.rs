@@ -57,7 +57,14 @@ impl Checker<'_> {
     }
 
     /// Checks a parameter that is read by name. Components may have custom parameters, which the catalog cannot list.
-    pub(crate) fn parameter_of(&mut self, s: &Syn, class: &str, name: &str) -> Res<()> {
+    pub(crate) fn parameter_of(&mut self, s: &Syn, class: &str, own: &Own, name: &str) -> Res<()> {
+        if tdc_schema::controls::find(own, name).is_some() {
+            return Ok(());
+        }
+        if let Some(n) = crate::controls::host_name(name).filter(|n| tdc_schema::controls::find(own, n).is_some()) {
+            let d = Diagnostic::error("E302", format!("the control is called `{n}` in TouchDesigner"));
+            return Err(s.locate(d.fix(format!("write `:{n}`"), Some(format!(":{n}")))));
+        }
         if !name.chars().all(|c| c.is_ascii_alphanumeric()) {
             return Err(s.error("E302", format!("`{name}` is not a parameter name")));
         }
@@ -70,7 +77,10 @@ impl Checker<'_> {
                     None => d,
                 }));
             }
-            _ => self.warnings.push(*s.locate(Diagnostic::warning("W312", format!("parameter `{name}` is not described by the catalog")))),
+            _ => {
+                let d = Diagnostic::warning("W312", format!("parameter `{name}` is not described by the catalog"));
+                self.warnings.push(*s.locate(d));
+            }
         }
         Ok(())
     }
@@ -101,8 +111,26 @@ impl Checker<'_> {
         v.locate(d).fix("write `(ref x)` without brackets", None)
     }
 
-    fn parameter(&mut self, class: &str, name: &str, p: &Param, v: &Syn) -> Res<Expr> {
-        let kind = self.target.kind(class, name);
+    /// What a parameter takes. One that only the program knows is in no class, so its own row says it.
+    fn kind_of(&self, class: &str, name: &str, p: &Param) -> ParKind {
+        let known = self.target.catalog.classes.get(class).is_some_and(|c| c.params.contains_key(name));
+        if known { self.target.kind(class, name) } else { self.target.catalog.kind(p) }
+    }
+
+    fn fit_of(&self, class: &str, name: &str, kind: &ParKind, source: &str) -> Fit {
+        let cat = &self.target.catalog;
+        if cat.classes.get(class).is_some_and(|c| c.params.contains_key(name)) {
+            return self.target.fit(class, name, source);
+        }
+        match kind {
+            ParKind::Ref(all) if all.iter().any(|w| cat.is_a(source, w)) => Fit::Yes,
+            ParKind::Ref(all) if all.iter().any(|w| cat.is_a(w, source)) => Fit::Open,
+            _ => Fit::No,
+        }
+    }
+
+    pub(crate) fn parameter(&mut self, class: &str, name: &str, p: &Param, v: &Syn) -> Res<Expr> {
+        let kind = self.kind_of(class, name, p);
         if let (ParKind::Ref(_), Some(items)) = (&kind, v.vector()) {
             return self.references(class, name, p, v, items);
         }
@@ -112,8 +140,10 @@ impl Checker<'_> {
             _ => None,
         };
         let e = self.infer_raw(v, hint.as_ref())?;
-        let target = self.target;
-        let fit = |c: &str| target.fit(class, name, c);
+        let this: &Self = self;
+        let known: Vec<(String, Fit)> =
+            this.classes_in(&e.ty).into_iter().map(|c| (c.clone(), this.fit_of(class, name, &kind, &c))).collect();
+        let fit = |c: &str| known.iter().find(|k| k.0 == c).map_or(Fit::No, |k| k.1);
         if let (ParKind::Ref(_), Ty::List(item)) = (&kind, &e.ty) {
             let one = self.choose(self.expr(v, e.kind.clone(), (**item).clone()), v, &fit)?;
             if matches!(&one.ty, Ty::Ref(c) if fit(c) != Fit::No) {
@@ -185,9 +215,19 @@ impl Checker<'_> {
         })
     }
 
+    /// Classes that a reference may mean.
+    fn classes_in(&self, t: &Ty) -> Vec<String> {
+        match t {
+            Ty::Comp { class, value, .. } => [vec![class.clone()], self.classes_in(value)].concat(),
+            Ty::List(t) => self.classes_in(t),
+            Ty::Ref(c) => vec![c.clone()],
+            _ => vec![],
+        }
+    }
+
     fn accepts_operator(&mut self, x: &Given, source: &str, live: bool) -> bool {
-        let Given { class, name, v, .. } = *x;
-        let fit = self.target.fit(class, name, source);
+        let Given { class, name, v, kind, .. } = *x;
+        let fit = self.fit_of(class, name, kind, source);
         // What a person picks later is not known to be general.
         if let (Fit::Open, false, Some(r)) = (fit, live, self.target.reference(class, name)) {
             let m = format!("{class}.{name} takes {}; whether it takes {source} is not known", any_of(&r.accepts));

@@ -9,7 +9,7 @@ use tdl::client::{Change, Info, Store, embody_calls, plan_change, ruleset};
 use tdl::compiler::Native;
 use tdl::diag::{Res, err};
 use tdl::files::write_atomic;
-use tdl::graph::{Graph, Node, TOX, UNDER, container, is_state};
+use tdl::graph::{CLONE, CONTROLS, Driver, Graph, Node, TOX, UNDER, container, is_custom, is_state};
 use tdl::optimizer::Options;
 use tdl::project::GENERATOR;
 use tdl::readiness::Readiness;
@@ -142,6 +142,18 @@ fn require_bridge(h: &Info, g: &Graph, t: &Target) -> Res<()> {
     let personal = first(&|n| n.params.keys().any(|k| t.is_personal(k)));
     needs(k.personal, personal, "has the flag `:active-viewer`; the bridge needs version 2.11 for it")?;
     needs(k.under, first(&|n| n.params.contains_key(UNDER)), "stands `:under` another component; the bridge needs version 2.13 for it")?;
+    let driven = |n: &Node| {
+        let list =
+            n.params.get(CONTROLS).and_then(|d| if let Driver::Constant { value } = d { value.as_str() } else { None }).unwrap_or("");
+        n.params.contains_key(CLONE) && !list.is_empty()
+            || !n.params.contains_key(TOX) && n.params.keys().any(|k| is_custom(k))
+            || ["\"sequence\"", "\"python\"", "\"labels\""].iter().any(|w| list.contains(w))
+    };
+    needs(
+        k.driven,
+        first(&driven),
+        "has custom parameters that the program sets, or a sequence among them; the bridge needs version 2.16 for it",
+    )?;
     let plain = t.adapters.lowering.get("text").map(|r| r.class.as_str());
     let text = first(&|n| n.content.is_some() && Some(n.class.as_str()) != plain);
     needs(k.texts, text, "has `:content`; the bridge needs version 2.13 for it")

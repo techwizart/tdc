@@ -113,7 +113,7 @@ impl<'a> Importer<'a> {
 
     /// The expression as a `td-expr`, or as the control that it reads.
     fn typed(&self, o: &Object, k: &str, text: &str) -> Option<Par> {
-        let kind = self.target.kind(&o.class, k);
+        let kind = self.kind(o, k);
         let (body, reads) = parse(text)?;
         let known = self.snapshot.ids();
         let mut places = vec![];

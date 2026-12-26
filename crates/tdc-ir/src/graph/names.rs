@@ -11,6 +11,14 @@ pub const INSIDE: &str = "@";
 /// Field of a component that lists its controls as JSON text. No parameter of a class can have this name.
 pub const CONTROLS: &str = "@controls";
 
+/// Parameter of a component that names the one whose copy it is. The copy has the custom parameters of that one, with values of its own.
+pub const CLONE: &str = "clone";
+
+/// Whether a parameter is a custom one. Only their names begin with a capital letter.
+pub fn is_custom(param: &str) -> bool {
+    param.starts_with(|c: char| c.is_ascii_uppercase())
+}
+
 /// Beginning of the field for a switch of an operator, followed by its name in the host. A switch that the program does not name has no field.
 pub const FLAG: &str = "@flag.";
 

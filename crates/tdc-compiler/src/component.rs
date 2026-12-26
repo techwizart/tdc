@@ -4,8 +4,9 @@ use crate::elab::{Elab, Label, Scope, V};
 use std::rc::Rc;
 use tdc_ir::graph::{CONTROLS, EMPTY, INITIAL, INSIDE, UNDER};
 use tdc_ir::ir::*;
+use tdc_schema::controls::{find as own_param, in_block};
 use tdc_schema::resolve::{Contents, Fit};
-use tdc_schema::schema::nearest;
+use tdc_schema::schema::{Param, Params, nearest};
 use tdc_syntax::diag::{Diagnostic, Res};
 use tdc_syntax::syntax::{ComponentForm, Node, Origin, Syn};
 use tdc_types::scalar::Lit;
@@ -77,7 +78,7 @@ impl Checker<'_> {
     /// Decides between a component and the operator that it gives by the parameters that are read. `data` is a read of channels or sizes,
     /// which a component does not have. Custom parameters are in no catalog, so every component may have one that the catalog lacks.
     pub(crate) fn reader(&mut self, e: Expr, s: &Syn, params: &[&str], data: bool) -> Res<Expr> {
-        let Ty::Comp { class, custom, value } = e.ty.clone() else { return Ok(e) };
+        let Ty::Comp { class, custom, own, value } = e.ty.clone() else { return Ok(e) };
         let Ty::Ref(inner) = *value else { return self.choose(e, s, &|_| Fit::Yes) };
         let classes = &self.target.catalog.classes;
         let fit = |c: &str, custom: bool| match classes.get(c) {
@@ -88,6 +89,12 @@ impl Checker<'_> {
         };
         let component = match class.as_str() {
             _ if data => Fit::No,
+            // Its own controls are known, so a read of one means the component.
+            c if !params.is_empty()
+                && params.iter().all(|p| own_param(&own, p).is_some() || classes.get(c).is_some_and(|k| k.params.contains_key(p))) =>
+            {
+                Fit::Yes
+            }
             // One of several components, of which nobody knows the class.
             "COMP" if inner != "COMP" => Fit::Open,
             c => fit(c, custom),
@@ -109,15 +116,16 @@ impl Checker<'_> {
         let of = class.clone().or(base).unwrap_or_default();
         let bound = f.option("as").is_some();
         // The names of its controls end with it.
-        let (controls, id, inputs, params, body) = self.scoped(vec![], |c| {
+        let (controls, own, id, inputs, params, body) = self.scoped(vec![], |c| {
             let controls = c.component_names(&f, &of)?;
+            let own = crate::controls::own(&controls);
             let id = f.option("id").map(|v| c.want_static(v, &Ty::Str, "the id of a component")).transpose()?;
-            let (inputs, params) = c.component_options(&f, &of)?;
-            Ok((controls, id, inputs, params, c.infer_raw(f.body, hint)?))
+            let (inputs, params) = c.component_options(&f, &of, &own)?;
+            Ok((controls, own, id, inputs, params, c.infer_raw(f.body, hint)?))
         })?;
         let ty = match body.ty.clone() {
             t if hint == Some(&Ty::Outputs) => t,
-            t => Ty::Comp { class: of, custom: named || !controls.is_empty(), value: Box::new(t.plain()) },
+            t => Ty::Comp { class: of, custom: named || !controls.is_empty(), own, value: Box::new(t.plain()) },
         };
         let c = Component { class, id, bound, inputs, params, controls, named, body };
         Ok(self.expr(s, Kind::Component(Box::new(c)), ty))
@@ -138,7 +146,7 @@ impl Checker<'_> {
     }
 
     /// Options of a component other than its names. Its flags and `:initial` are parameters too.
-    fn component_options(&mut self, f: &ComponentForm, class: &str) -> Res<Settings> {
+    fn component_options(&mut self, f: &ComponentForm, class: &str, own: &Own) -> Res<Settings> {
         let (mut fields, mut more, mut inputs) = (vec![], vec![], None);
         for (k, at, v) in &f.options {
             match *k {
@@ -170,12 +178,143 @@ impl Checker<'_> {
                 _ => fields.push((*k, *at, *v)),
             }
         }
-        let mut params = match self.target.catalog.classes.get(class) {
-            Some(c) => self.fields(class, c, fields)?,
-            None => vec![],
-        };
+        let mut params = self.settings(class, own, fields)?;
         params.extend(more);
         Ok((inputs, params))
+    }
+
+    /// Parameters of a component from outside: those of its class and its own controls. A control is written like in its definition, `:max-size`, or
+    /// with the name that TouchDesigner shows, `:Maxsize`. One with parts takes a vector, a sequence takes one record for each block.
+    pub(crate) fn settings(&mut self, class: &str, own: &Own, all: Vec<(&str, &Syn, &Syn)>) -> Res<Vec<(String, Expr)>> {
+        let Some(k) = self.target.catalog.classes.get(class) else { return Ok(vec![]) };
+        let (mut out, mut rest): (Vec<(String, Expr)>, _) = (vec![], vec![]);
+        for (name, at, v) in all {
+            let host = crate::controls::host_name(name).unwrap_or_default();
+            let mut found = vec![];
+            for n in [name, &host] {
+                if found.is_empty() {
+                    self.control_values(own, n, v, &mut found)?;
+                }
+            }
+            if found.is_empty() && !k.params.contains_key(name) && !own.is_empty() {
+                let d = Diagnostic::error("E302", format!("the component has no control `{name}`, and {class} no such parameter"));
+                return Err(at.locate(match nearest(&host, own.keys().map(String::as_str)) {
+                    Some(n) => d.fix(format!("did you mean `:{n}`?"), Some(format!(":{n}"))),
+                    None => d,
+                }));
+            }
+            if found.is_empty() {
+                rest.push((name, at, v));
+            }
+            for (n, p, v) in found {
+                if out.iter().any(|x| x.0 == n) {
+                    return Err(at.error("E202", format!("parameter `{n}` has two writers")));
+                }
+                let e = self.parameter(class, &n, &p, v)?;
+                out.push((n, e));
+            }
+        }
+        let mut params = self.fields(class, k, rest)?;
+        params.extend(out);
+        Ok(params)
+    }
+
+    /// The parameters of a control with their values, or nothing if `name` is none.
+    fn control_values<'s>(&self, own: &Own, name: &str, v: &'s Syn, out: &mut Vec<(String, Param, &'s Syn)>) -> Res<()> {
+        if let Some(p) = own_param(own, name) {
+            if p.ty != Params::SEQUENCE {
+                out.push((name.into(), p.clone(), v));
+                return Ok(());
+            }
+            let blocks = v.vector().filter(|b| b.iter().all(|x| matches!(x.node, Node::Record(_))));
+            let blocks = blocks
+                .ok_or_else(|| v.error("E210", format!("`{name}` is a sequence; write one record for each block: `[{{:value 1.0}}]`")))?;
+            for (i, b) in blocks.iter().enumerate() {
+                let Node::Record(fields) = &b.node else { unreachable!("checked") };
+                for (k, _, x) in fields {
+                    let field = crate::controls::host_name(k).unwrap_or_default().to_lowercase();
+                    let before = out.len();
+                    self.control_values(own, &in_block(name, i, &field), x, out)?;
+                    if out.len() == before {
+                        return Err(x.error("E302", format!("a block of `{name}` has no control `{k}`")));
+                    }
+                }
+            }
+            return Ok(());
+        }
+        let parts: Vec<(String, Param)> = "rgbaxyzwuvh"
+            .chars()
+            .filter_map(|c| {
+                let n = format!("{name}{c}");
+                own_param(own, &n).filter(|p| p.group.is_some()).map(|p| (n, p.clone()))
+            })
+            .collect();
+        if parts.is_empty() {
+            return Ok(());
+        }
+        // In the order in which the control has them.
+        let kind = |all: &[&str]| all.len() == parts.len() && all.iter().all(|c| parts.iter().any(|p| p.0.ends_with(c)));
+        let order = [
+            &["r", "g", "b", "a"][..],
+            &["r", "g", "b"],
+            &["x", "y", "z", "w"],
+            &["x", "y", "z"],
+            &["x", "y"],
+            &["u", "v", "w"],
+            &["u", "v"],
+            &["w", "h"],
+        ];
+        let order = order.into_iter().find(|o| kind(o)).unwrap_or_default();
+        let Some(values) = v.vector().filter(|v| v.len() == order.len()) else {
+            let m = format!(
+                "`{name}` has the parts {}; write `[{}]`, or one of them, such as `:{name}{}`",
+                order.join(" "),
+                order.join(" "),
+                order[0]
+            );
+            return Err(v.error("E210", m));
+        };
+        for (c, v) in order.iter().zip(values) {
+            let n = format!("{name}{c}");
+            let p = parts.iter().find(|p| p.0 == n).expect("it has all of them").1.clone();
+            out.push((n, p, v));
+        }
+        Ok(())
+    }
+
+    /// `(with COMPONENT :control value ...)`: gives parameters of a component other values or drivers, for this one instance.
+    pub(crate) fn with(&mut self, form: &Syn, item: &Syn, kw: Vec<(&str, &Syn, &Syn)>) -> Res<Expr> {
+        let e = self.infer_raw(item, None)?;
+        let Ty::Comp { class, own, .. } = e.ty.clone() else {
+            let d = Diagnostic::error("E210", "`with` configures a component of the program").types("a component", &e.ty);
+            let d = match &e.ty {
+                Ty::Op(k) => d.fix(format!("write the parameters into the constructor, `(td/{k} ... :name value)`"), None),
+                _ => d.fix("a function that makes a component says so by its result type `component`", None),
+            };
+            return Err(item.locate(d));
+        };
+        if matches!(e.kind, Kind::Local(_) | Kind::Global(_) | Kind::Get(..) | Kind::Builtin("at" | "ref", ..)) {
+            let m = "this component exists already, and `with` would change it for everybody who uses it";
+            let fix = "configure it where it is made: `[name (with (component ...) :control value)]`";
+            return Err(item.error("E211", m).fix(fix, None));
+        }
+        let (mut fields, mut more) = (vec![], vec![]);
+        for (k, at, v) in kw {
+            match (k, &v.node) {
+                ("under", _) => more.push(self.under(&class, v)?),
+                ("flags", _) => more.extend(self.flags(&class, v)?),
+                ("pars", Node::Record(r)) => fields.extend(r.iter().map(|(k, _, x)| (k.as_str(), x, x))),
+                ("pars", _) => return Err(v.error("E103", "`:pars` is a record of parameter values")),
+                ("id" | "class" | "as" | "inputs" | "initial", _) => {
+                    return Err(at.error("E211", format!("`:{k}` belongs to the definition of the component, not to one use of it")));
+                }
+                _ => fields.push((k, at, v)),
+            }
+        }
+        let mut params = self.settings(&class, &own, fields)?;
+        params.extend(more);
+        let t = e.ty.clone();
+        Ok(self.expr(form, Kind::Builtin("with", vec![e], params), t))
     }
 
     fn component_inputs(&mut self, v: &Syn) -> Res<Expr> {
@@ -265,10 +404,10 @@ impl Elab<'_> {
         if c.controls.is_empty() && !c.named {
             return Ok(());
         }
-        let controls = self.controls(c, env)?;
+        let controls = c.controls.iter().map(|k| self.control(k, env)).collect::<Res<Vec<_>>>()?;
         // Its parameters may read its controls, so the operator exists before their values.
         let id = self.home(home)?;
-        env.extend(c.controls.iter().filter(|k| !k.binder.is_empty()).map(|k| control_value(k, id)));
+        env.extend(c.controls.iter().zip(&controls).filter(|k| !k.0.binder.is_empty()).map(|(k, row)| control_value(k, row, id)));
         if c.bound {
             env.push(V::Ref(id));
         }
@@ -293,20 +432,40 @@ impl Elab<'_> {
         Ok(())
     }
 
-    /// What the host needs to know about the controls.
-    fn controls(&mut self, c: &Component, env: &mut Vec<V>) -> Res<Vec<serde_json::Value>> {
-        let mut out = vec![];
-        for k in &c.controls {
-            let (mut lits, mut choices) = (vec![], vec![]);
-            for (i, x) in k.args.iter().enumerate() {
-                match self.arg(i, x, env)? {
-                    V::List(v) => choices = v.iter().map(|c| self.text(c, x)).collect::<Res<_>>()?,
-                    v => lits.push(self.lit(&v, x)?),
-                }
+    /// What the host needs to know about a control.
+    fn control(&mut self, k: &Control, env: &mut Vec<V>) -> Res<serde_json::Value> {
+        let (mut lits, mut choices) = (vec![], vec![]);
+        for (i, x) in k.args.iter().enumerate() {
+            match self.arg(i, x, env)? {
+                V::List(v) => choices = v.iter().map(|c| self.text(c, x)).collect::<Res<_>>()?,
+                v => lits.push(self.lit(&v, x)?),
             }
-            out.push(crate::controls::describe(k, &lits, &choices).map_err(|m| Diagnostic::error("E211", m).at(&k.span))?);
         }
-        Ok(out)
+        let rows = k.rows.iter().map(|r| self.control(r, env)).collect::<Res<_>>()?;
+        crate::controls::describe(k, &lits, &choices, rows).map_err(|m| Diagnostic::error("E211", m).at(&k.span))
+    }
+
+    /// Gives the operator of a component other parameters. What they need is made before it.
+    pub(crate) fn configure(&mut self, item: &Expr, params: &[(String, Expr)], env: &mut Vec<V>) -> Res<V> {
+        let made = self.raw_arg(0, item, env)?;
+        let V::Comp(home, _) = &made else { return self.fail("E210", "this value does not come from a component", &item.origin) };
+        let (id, class) = (self.home(home)?, self.home_class(home)?);
+        let from = self.bindings.len();
+        let values = self.params(&class, params, env)?;
+        let needs = self.bindings.split_off(from);
+        let at = self.bindings.iter().position(|b| b.id == id).expect("just made");
+        if let Rhs::Native(n) = &mut self.bindings[at].rhs {
+            n.params.retain(|p| values.iter().all(|v| v.0 != p.0));
+            n.params.extend(values);
+        }
+        self.bindings.splice(at..at, needs);
+        Ok(made)
+    }
+
+    /// The list of controls of an operator, if the program gives it some.
+    pub(crate) fn controls_of(&self, id: VId) -> Option<PVal> {
+        let Rhs::Native(n) = &self.bindings.iter().find(|b| b.id == id)?.rhs else { return None };
+        n.params.iter().find(|p| p.0 == CONTROLS).map(|p| p.1.clone())
     }
 
     fn connectors(&mut self, x: &Expr, env: &mut Vec<V>) -> Res<Vec<Option<PortRef>>> {
@@ -363,11 +522,9 @@ impl Elab<'_> {
     }
 }
 
-/// What the name of a control stands for in the body: a read of the parameter, or a record with one read per part.
-fn control_value(k: &Control, component: VId) -> V {
+/// What the name of a control stands for in the body: a read of the parameter, a record with one read per part, or a list with one per block.
+fn control_value(k: &Control, row: &serde_json::Value, component: VId) -> V {
     let read = |p: String| V::Driver(PVal::TdExpr { reads: vec![("c".into(), component)], body: PyAst::Param("c".into(), p) });
-    match crate::controls::parts(k.kind) {
-        [] => read(k.name.clone()),
-        parts => V::Rec(parts.iter().map(|p| (p.to_string(), read(format!("{}{p}", k.name)))).collect()),
-    }
+    let blocks = row["default"].as_u64().unwrap_or(0) as usize;
+    crate::controls::stands_for(k, blocks, &read, &|r| V::Rec(r.into_iter().collect()), &V::List)
 }

@@ -8,7 +8,7 @@ use crate::plan::{default_value, observed, split, switch};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_backend::snapshot::{Object, Snapshot};
-use tdc_ir::graph::{Driver, Fields, Graph, Node, TOX, UNDER, container, is_state};
+use tdc_ir::graph::{CONTROLS, Driver, Fields, Graph, Node, TOX, UNDER, container, is_custom, is_state};
 use tdc_schema::canon::canonical;
 use tdc_schema::schema::Target;
 use tdc_syntax::diag::{Diagnostic, Res};
@@ -207,13 +207,18 @@ impl<'a> Merge<'a> {
         // The same holds for a manual value of such a parameter: it stays a visible override.
         let manual = self.previous.fields.get(x.id).into_iter().flat_map(BTreeMap::keys);
         let mut returned = BTreeSet::new();
+        let own = x.node.own_params();
         for k in x.was.into_iter().flat_map(Fields::keys).chain(manual) {
             let Some(p) = k.strip_prefix("par.").filter(|_| !x.want.contains_key(k)) else { continue };
             let goes = match x.node.params.get(p) {
                 Some(Driver::KeepObserved) => false,
                 _ if ours(p) => true,
                 Some(_) => false,
-                None => class.is_some_and(|c| c.params.contains_key(p)) && self.untouched(x, k),
+                // One that the program does not define any more goes as a whole, which its list says.
+                None if is_custom(p) && !x.node.params.contains_key(TOX) => {
+                    tdc_schema::controls::find(&own, p).is_some() && self.untouched(x, k)
+                }
+                None => (p == CONTROLS || class.is_some_and(|c| c.params.contains_key(p))) && self.untouched(x, k),
             };
             if goes {
                 x.want.insert(k.clone(), default_value());

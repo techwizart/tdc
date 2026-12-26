@@ -32,6 +32,9 @@ impl Dim {
     }
 }
 
+/// Custom parameters of a component. Of a sequence only the first block.
+pub type Own = std::rc::Rc<BTreeMap<String, tdc_schema::schema::Param>>;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ty {
     Bool,
@@ -63,10 +66,11 @@ pub enum Ty {
     /// Parameter driver producing a value of the inner type.
     Driver(Box<Ty>),
     /// A component with its class, which stands for what its body gives. `custom`: it may have parameters that its class does not have. A plain
-    /// box of the program has none.
+    /// box of the program has none. `own` are those that the program gives it, by name, as far as they are known without a value.
     Comp {
         class: String,
         custom: bool,
+        own: Own,
         value: Box<Ty>,
     },
     /// Explicitly empty input slot.
@@ -361,6 +365,8 @@ pub struct Control {
     /// Checked options such as `help`, as the host gets them.
     pub options: Vec<(String, serde_json::Value)>,
     pub page: Option<String>,
+    /// Controls in every block of a sequence.
+    pub rows: Vec<Control>,
     pub span: Span,
 }
 

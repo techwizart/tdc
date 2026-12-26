@@ -50,9 +50,11 @@ pub(super) fn reference(c: &mut Checker, x: &Call) -> Res<Expr> {
     let e = c.infer_raw(x.pos[0], None)?;
     let t = match &e.ty {
         Ty::Op(k) | Ty::Fam(k) => Ty::Ref(k.clone()),
-        Ty::Comp { class, custom, value } => match &**value {
+        Ty::Comp { class, custom, own, value } => match &**value {
             // Both stay possible until the place that uses it is known.
-            Ty::Op(k) | Ty::Fam(k) => Ty::Comp { class: class.clone(), custom: *custom, value: Box::new(Ty::Ref(k.clone())) },
+            Ty::Op(k) | Ty::Fam(k) => {
+                Ty::Comp { class: class.clone(), custom: *custom, own: own.clone(), value: Box::new(Ty::Ref(k.clone())) }
+            }
             Ty::Ref(_) => return Ok(e),
             _ => return Ok(c.component_of(e, x.form)),
         },
@@ -82,18 +84,38 @@ pub(crate) fn component(e: &mut Elab, arg: &Expr, form: &Expr, env: &mut Vec<V>)
     }
 }
 
+/// The controls of a component that is meant itself.
+pub(crate) fn own_of(e: &Expr) -> Own {
+    match &e.kind {
+        Kind::Builtin("component", v, _) => match &v[0].ty {
+            Ty::Comp { own, .. } => own.clone(),
+            _ => Own::default(),
+        },
+        _ => Own::default(),
+    }
+}
+
+pub(super) fn with(c: &mut Checker, x: &Call) -> Res<Expr> {
+    c.with(x.form, x.pos[0], x.kw.clone())
+}
+
+pub(super) fn eval_with(e: &mut Elab, x: Use, env: &mut Vec<V>) -> Res<V> {
+    e.configure(&x.args[0], x.kw, env)
+}
+
 pub(super) fn param(c: &mut Checker, x: &Call) -> Res<Expr> {
     let e = c.infer_raw(x.pos[0], None)?;
     let k = c.infer(x.pos[1], None)?;
     let read: Vec<&str> = if let Kind::Kw(p) = &k.kind { vec![p] } else { vec![] };
     let e = c.reader(e, x.pos[0], &read, false)?;
     let class = if let Ty::Ref(w) = &e.ty { w.clone() } else { String::new() };
+    let own = own_of(&e);
     let e = c.coerce(e, &Ty::Ref("OP".into()), x.pos[0])?;
     if k.ty != Ty::Kw {
         return Err(x.pos[1].error("E210", "a parameter name is written `:Name`"));
     }
     if let Kind::Kw(p) = &k.kind {
-        c.parameter_of(x.pos[1], &class, p)?;
+        c.parameter_of(x.pos[1], &class, &own, p)?;
     }
     x.done(c, vec![e, k], Ty::Opaque("param".into()))
 }

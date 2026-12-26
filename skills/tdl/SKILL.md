@@ -128,7 +128,11 @@ component itself. Inside, the name is the live value, on a parameter or in a `td
 - Kinds: `(slider start min max)`, whole numbers for steps; `(toggle true)`; `(button)` pulse; `(hold)` on while pressed; `(choice "a" ["a" "b"])`; `(combo ...)`;
   `(text "")`; `(file "")`; `(save-file)`; `(folder)`; `(pick CHOP)` an operator; `(color r g b)`, `(rgba ...)`, `(xy ...)`, `(xyz ...)`, `(xyzw ...)`, `(uv ...)`,
   `(uvw ...)`, `(wh ...)`, read with `(get name :r)`.
-- Options: `:label "" :help "" :line true :locked true :enable a-toggle :clamp false`, for several numbers `:min :max`.
+- Lists of equal blocks: `(sequence 2 [pos (xy 0.0 0.0) weight (slider 1.0 0.0 2.0)])`, read with `(get (at name 0) :weight)`. Python: `(python)`.
+- **Reuse:** `(defn voice [[in CHOP]] component (component [gain (slider 1.0 0.0 2.0)] ...))` makes a component with an interface. Each use configures its own:
+  `(with (voice src) :gain 0.5)`, `:gain (channel lfo 0)`, `:gain master` with a control of the component around it, `:gain (bind (param (ref a) :Gain))`. What no
+  `with` names stays free for the person. Outside: `(td-expr F32 :reads {:a (ref a)} :body (param :a :Gain))`.
+- Options: `:label "" :help "" :line true :locked true :enable a-toggle :clamp false`, for several numbers `:min :max`, for menus `:labels ["A" "B"]`.
 - The program owns the list, the range and the start value. A control that nobody has moved follows a new start value; one that a person has moved stays there.
   `tdl observe .` shows the positions now, `tdl observe BOX` those of a box.
 - `:page` and `:header` stand between the controls, not inside one: `[:page "Sound" gain (slider 1.0 0.0 4.0) :page "Look" size (slider 0.3 0.0 1.0)]`.

@@ -1,9 +1,12 @@
 //! Whether the parameters of one operator agree with each other and with the operators that they name.
 use super::provides::{length, name_of};
+use crate::graph::{CONTROLS, is_custom};
 use crate::ir::*;
 use serde_json::Value;
 use std::collections::BTreeSet;
+use tdc_schema::resolve::Item;
 use tdc_schema::resolve::{Ends, Limit, Proof, Setting, When};
+use tdc_schema::schema::Param;
 use tdc_schema::schema::{Fact, Target};
 use tdc_syntax::diag::{Diagnostic, Res, Severity, Span};
 use tdc_types::scalar::Lit;
@@ -157,6 +160,13 @@ impl<'a> Operator<'a> {
         idle
     }
 
+    /// A custom parameter that the program gives this component.
+    fn own(&self, k: &str) -> Option<Param> {
+        let list = self.n.params.iter().filter(|_| is_custom(k)).find(|p| p.0 == CONTROLS)?;
+        let PVal::Set(Atom::Lit(Lit::Str(list), _)) = &list.1 else { return None };
+        tdc_schema::controls::find(&tdc_schema::controls::definitions(list), k).cloned()
+    }
+
     fn open_mode(&self, k: &str, w: &When, at: &Span) -> Box<Diagnostic> {
         let is = either(&w.is);
         let m = format!("`{k}` of {} counts only while `{}` is {is}, and the program leaves that to TouchDesigner", self.n.class, w.param);
@@ -166,7 +176,14 @@ impl<'a> Operator<'a> {
     /// What the catalog knows about the parameter, most of it from a running TouchDesigner. Reviewed rows know more, so where one gives a range this is silent.
     fn told(&self, k: &str, v: &PVal, at: &Span, r: &mut Report) -> Res<()> {
         let class = &self.n.class;
-        let Some(p) = self.t.catalog.classes.get(class).and_then(|c| c.params.get(k)) else { return Ok(()) };
+        let own = self.own(k);
+        let Some(p) = own.as_ref().or_else(|| self.t.catalog.classes.get(class)?.params.get(k)) else { return Ok(()) };
+        if let (Some(_), PVal::Set(Atom::Lit(Lit::Str(word), _))) = (&own, v)
+            && let Item::Refused(m) = self.t.catalog.item(p, word.as_str())
+        {
+            let m = format!("{k} has no choice {word:?}; there are {}", m.values.join(", "));
+            return Err(self.at(Diagnostic::error("E313", m), at));
+        }
         if p.read_only {
             let m = format!("{class}.{k} is read-only in TouchDesigner, which refuses the value");
             r.out.push(*self.at(Diagnostic::warning("W326", m), at));

@@ -275,6 +275,7 @@ fn follow<'t>(text: &'t str, defs: &[Def<'t>], env: &mut Vec<Local<'t>>, x: &'t 
             follow(text, defs, env, x.items.last()?, depth + 1, whole)
         }
         "component" if whole => Some(x),
+        "with" => follow(text, defs, env, x.items.get(1)?, depth + 1, whole),
         "component" => {
             env.extend(binds(text, x));
             follow(text, defs, env, x.items.last()?, depth + 1, whole)

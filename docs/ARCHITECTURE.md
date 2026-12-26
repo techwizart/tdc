@@ -193,7 +193,9 @@ These give a diagnostic or an `unresolved` entry. None is replaced by generated 
 
 Controls are one field of the component, `@controls`, whose value is JSON text. So the merge, conflicts and receipts treat them like any constant. The
 bridge remembers the text together with what it looked like afterwards; if the parameters look different later, the field reads as changed by hand.
-Positions are left out of snapshots.
+Positions are left out of snapshots, but for the controls that the program sets: those are fields like every other parameter, in the record under `assigned`.
+`tdc-schema/src/controls.rs` turns the list into parameters of a catalog, so types, ranges and choices have one meaning, whoever sets a control. `Ty::Comp` carries them
+as `own`, the graph and the snapshot read them from the list. A sequence is one control: its blocks are made, kept and removed together.
 `kernel/own.rs` decides what happens to each custom parameter from a few facts: who made it, whether it is wanted, fits, was moved, is read by others.
 `plan` asks the bridge for these facts (`tdl_ownership`) and lists the approvals; the bridge decides again with the same table at the moment of the write.
 The managed root is in the graph only when it has controls, as the operator `.` with the id `main/@`; creating it

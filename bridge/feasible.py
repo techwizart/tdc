@@ -4,7 +4,7 @@ Changes nothing outside the throw-away component in the bridge. `prepare` is the
 from . import canon, form
 from .form import EXTERNAL, Denied, join
 from .reading import CELLS
-from .rules import CONTROLS, DELAYS, EMPTY, FLAG, INITIAL, INSIDE, ROOT, SWITCHES, TOX, UNDER, block, controls, gift, load_token, tox, unchecked
+from .rules import CONTROLS, DELAYS, EMPTY, FLAG, INITIAL, INSIDE, ROOT, SWITCHES, TOX, UNDER, block, controls, described, gift, load_token, style, tox, unchecked
 from .settings import folder, valid_path
 
 # Kinds of operations in the order of the protocol.
@@ -168,9 +168,24 @@ class Check:
             modes = {v.get("mode") for v in rows.values() if isinstance(v, dict)}
             if level != "open" and "opaque" in modes:
                 raise Denied("E610", "policy `%s` does not allow a value in %s that nobody can interpret" % (level, o["id"]))
+            if level != "open" and self._python(o):
+                raise Denied("E610", "policy `%s` does not allow the code that a Python parameter of %s would get" % (level, o["id"]))
             text = TOX in rows or o["kind"] == "SetContent" or made and o["content"] is not None
             if modes & {"expression", "bind"} and level == "native" or text and level not in ("declared", "open"):
                 raise Denied("E610", "policy `%s` does not allow new code in %s" % (level, o["id"]))
+
+    def _python(self, o):
+        """Whether an operation puts code into a Python parameter that the program gave a component, as a value or as a start value."""
+        rows = o["params"] if o["kind"] == "CreateNode" else {o["field"]: join(o["mode"], o["after"])} if o["kind"] == "SetParam" else {}
+        text = (self.plan["result"].get(o["id"], {}).get("par." + CONTROLS) or {}).get("value")
+        try:
+            listed = controls(text) if text and any(k == CONTROLS or k[:1].isupper() for k in rows) else []
+        except ValueError as e:
+            raise Denied("E701", "%s: %s" % (o["id"], e)) from None
+        code = lambda k: k is not None and k["kind"] == "python"  # noqa: E731
+        if CONTROLS in rows and any(code(k) and k["default"] for r in listed for k in [r, *r.get("rows", ())]):
+            return True
+        return any(v.get("mode") != "default" and v.get("value") != "" and code(described(listed, k)) for k, v in rows.items() if k[:1].isupper())
 
     # ---- files
 
@@ -250,7 +265,7 @@ class Check:
 
     def _param(self, i, field, logical):
         """The driver of one field as the host writes it."""
-        if field == CONTROLS and i.endswith(INSIDE):
+        if field == CONTROLS and i not in self.files and (i.endswith(INSIDE) or self._shape(i)["family"] == "COMP"):
             self._controls(i, logical)
         elif field == TOX:
             if i not in self.files:
@@ -276,7 +291,8 @@ class Check:
                 raise Denied("E701", "%s: %s" % (name, e)) from None
         elif logical.get("mode") != "default":
             raise Denied("E702", "the controls of %s are a list or nothing" % name)
-        problem, needs = self.host.control_needs(self.scope, name, i, text, self.view.controls)
+        taken = [o["field"] for o in self.plan["operations"] if o["kind"] == "SetParam" and o["id"] == i and o.get("before_mode") == "default" and o["field"][:1].isupper()]
+        problem, needs = self.host.control_needs(self.scope, name, i, text, self.view.controls, taken)
         if problem:
             raise Denied("E731", problem)
         self._approved(needs)
@@ -310,7 +326,7 @@ class Check:
 
     def _driver(self, i, field, logical):
         name, shape = self.everyone[i], self._shape(i)
-        info = shape["params"].get(field)
+        info = self._control(i, field) or shape["params"].get(field)
         later = None if info else block(shape["sequences"], field)
         if later:
             info = shape["params"].get(later[2])
@@ -323,6 +339,17 @@ class Check:
         if v["mode"] == "constant":
             self._constant(i, field, info, v.get("value"), logical.get("mode") in ("reference", "references"))
         return v
+
+    def _control(self, i, field):
+        """What a custom parameter takes that the program itself gives the component, as in `shapes.param_shape`."""
+        text = (self.plan["result"][i].get("par." + CONTROLS) or {}).get("value") if field[:1].isupper() and i not in self.files else None
+        k = described(controls(text), field) if text else None
+        if k is None:
+            return None
+        kind = {"int": "int", "toggle": "bool", "choice": "menu", "pick": "op", "python": "other"}.get(k["kind"])
+        kind = kind or ("number" if k["kind"] == "float" or isinstance(k.get("default"), list) else "string")
+        shown = "Pulse" if k["kind"] in ("pulse", "momentary") else style(k)
+        return {"style": shown, "kind": kind, "menu": k.get("choices"), "read_only": False}
 
     def _constant(self, i, field, info, x, refers):
         if not takes(info, x) or number(x) and i in self.files and not self._in_range(i, field, x):
@@ -412,6 +439,12 @@ class Check:
             raise Denied("E710", "%s.%s no longer holds the planned previous value" % (i, field))
         if field == INITIAL:
             self.emptied |= self._first_contents(obj, i)
+        if field[:1].isupper() and o.get("before_mode") == "default" and i not in self.files:
+            # The program takes over a position. A new list of controls asks for that itself.
+            listed = any(x["kind"] == "SetParam" and x["id"] == i and x["field"] == CONTROLS for x in self.plan["operations"])
+            now = self.plan["result"][i].get("par." + CONTROLS)
+            if now and not listed:
+                self._controls(i, now)
         return {"driver": self._param(i, field, join(o["mode"], o["after"]))}
 
     def _set_input(self, o, obj):

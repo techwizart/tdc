@@ -5,14 +5,59 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use tdc_backend::lower::Level;
 use tdc_backend::snapshot::{Object, local};
-use tdc_ir::graph::{CONTROLS, ENTER, EXTERNAL, FLAG, INITIAL, INSIDE, LEAVE, ROOT_NAME, folder_of, valid_path};
+use tdc_ir::graph::{CLONE, CONTROLS, ENTER, EXTERNAL, FLAG, INITIAL, INSIDE, LEAVE, LogicalDriver, ROOT_NAME, folder_of, valid_path};
 use tdc_schema::resolve::Contents;
 
 impl<'a> Importer<'a> {
     /// Decides which components the source writes with their network, and which operators at their borders the compiler makes itself.
     pub(super) fn take_apart(&mut self) {
+        // One that keeps its parameter needs its controls in the source, and may be the master of others.
         self.open_components();
+        while self.keep_clones() {
+            self.open_components();
+        }
         self.find_borders();
+    }
+
+    /// The operator of the program whose copy this one is, if the source can say that. The compiler gives the copy the controls of that one.
+    fn master(&self, o: &Object) -> Option<&'a Object> {
+        let s = self.snapshot;
+        if !o.params.contains_key(CLONE) || self.learned.kept.contains_key(&(o.name.clone(), CLONE.to_string())) {
+            return None;
+        }
+        let fields = s.fields(o, &s.ids(), self.target);
+        let Some(LogicalDriver::Reference { target }) = fields.get(&format!("par.{CLONE}")).and_then(LogicalDriver::read) else {
+            return None;
+        };
+        // One of nobody has only its name.
+        s.by_id(&target).or_else(|| s.object(target.strip_prefix(EXTERNAL)?))
+    }
+
+    /// Whether the compiler gives an operator the controls that it has.
+    fn inherits(&self, o: &Object) -> bool {
+        self.master(o).is_some_and(|m| !self.learned.closed.contains_key(&m.name) && m.params.get(CONTROLS) == o.params.get(CONTROLS))
+    }
+
+    /// The list of controls that an operator would have if the source were sent: its own, or that of its master, which can be a clone as well.
+    fn given(&self, o: &'a Object) -> Option<&'a Value> {
+        let (mut o, mut seen) = (o, BTreeSet::new());
+        while o.name != ROOT_NAME && !self.open.contains(o.name.as_str()) {
+            if !seen.insert(&o.name) {
+                return None;
+            }
+            o = self.master(o)?;
+        }
+        o.params.get(CONTROLS)
+    }
+
+    /// A clone keeps its parameter as it is where the source would give it other controls than it has. True if there is a new one.
+    fn keep_clones(&mut self) -> bool {
+        let all = self.snapshot.objects.iter().filter(|o| self.master(o).is_some() && !self.open.contains(o.name.as_str()));
+        let odd = all.filter(|o| self.given(o) != o.params.get(CONTROLS));
+        let odd: Vec<_> = odd.map(|o| ((o.name.clone(), CLONE.to_string()), "its master has other controls")).collect();
+        let more = !odd.is_empty();
+        self.learned.kept.extend(odd);
+        more
     }
 
     fn open_components(&mut self) {
@@ -22,8 +67,9 @@ impl<'a> Importer<'a> {
         all.sort_by_key(|o| o.name.matches('/').count());
         let holds: BTreeSet<&str> = all.iter().map(|o| folder_of(&o.name)).collect();
         for o in all {
-            let ours =
-                o.params.contains_key(CONTROLS) || o.params.contains_key(INITIAL) || s.by_logical(o).is_some_and(|i| i.ends_with("/@"));
+            let ours = o.params.contains_key(CONTROLS) && !self.inherits(o)
+                || o.params.contains_key(INITIAL)
+                || s.by_logical(o).is_some_and(|i| i.ends_with("/@"));
             if !holds.contains(o.name.as_str()) && !ours {
                 continue;
             }

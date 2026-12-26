@@ -106,6 +106,9 @@ pub struct Caps {
     /// Wires between components from top to bottom.
     #[serde(default)]
     pub under: bool,
+    /// Custom parameters whose values belong to the program, those of clones, sequences and Python.
+    #[serde(default)]
+    pub driven: bool,
     /// Content of tables and of all operators for text, not only of the Text DATs that the compiler makes.
     #[serde(default)]
     pub texts: bool,

@@ -64,8 +64,8 @@ impl Checker<'_> {
         let family = |c: &str| self.target.catalog.classes.get(c).map(|k| k.family.clone());
         match (a, b) {
             _ if a == b => true,
-            (Ty::Comp { class: c, custom: m, value: x }, Ty::Comp { class: d, custom: n, value: y }) => {
-                m <= n && self.target.catalog.is_a(c, d) && self.fits(x, y)
+            (Ty::Comp { class: c, custom: m, own: p, value: x }, Ty::Comp { class: d, custom: n, own: q, value: y }) => {
+                m <= n && q.iter().all(|(k, v)| p.get(k) == Some(v)) && self.target.catalog.is_a(c, d) && self.fits(x, y)
             }
             (Ty::Comp { value, .. }, b) => self.fits(value, b),
             (a, Ty::Sig(t, _)) if a == &**t && !matches!(a, Ty::Sig(..)) => true,
@@ -100,11 +100,13 @@ impl Checker<'_> {
             return Some(a.clone());
         }
         // One of two components is still a component, so a reference to it can still mean either.
-        if let (Ty::Comp { class: c, custom: m, value: x }, Ty::Comp { class: d, custom: n, value: y }) = (a, b)
+        if let (Ty::Comp { class: c, custom: m, own: p, value: x }, Ty::Comp { class: d, custom: n, own: q, value: y }) = (a, b)
             && let Some(value) = self.join(x, y)
         {
             let class = if c == d { c.clone() } else { "COMP".into() };
-            return Some(Ty::Comp { class, custom: *m || *n, value: Box::new(value) });
+            // Only what both have can be meant for whichever it is.
+            let own = p.iter().filter(|(k, v)| q.get(*k) == Some(v)).map(|(k, v)| (k.clone(), v.clone())).collect();
+            return Some(Ty::Comp { class, custom: *m || *n, own: std::rc::Rc::new(own), value: Box::new(value) });
         }
         // Other values that hold components have only what those give in common.
         let bare = (a.bare(), b.bare());

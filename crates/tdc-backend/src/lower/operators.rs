@@ -5,11 +5,11 @@ use super::policy::Level;
 use super::source::{interface, one_expression};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use tdc_ir::graph::{Content, Driver, EXTERNAL, ROOT_NAME, is_root, relative};
+use tdc_ir::graph::{CONTROLS, Content, Driver, EXTERNAL, ROOT_NAME, is_root, relative};
 use tdc_ir::ir::{self, Atom, Binding, Native, PVal, PortRef, VId};
 use tdc_schema::canon::sha256_hex;
 use tdc_schema::rules::{ForeignKind, Language};
-use tdc_schema::schema::UniformBinding;
+use tdc_schema::schema::{ParKind, UniformBinding};
 use tdc_syntax::diag::{Diagnostic, Res, Span};
 use tdc_syntax::syntax::Origin;
 use tdc_types::scalar::Lit;
@@ -71,11 +71,24 @@ impl<'a> Lower<'a> {
         if !self.t.catalog.classes.contains_key(&x.class) {
             return Ok(());
         }
+        let list = x.params.iter().find(|p| p.0 == CONTROLS).map(|p| &p.1);
+        let own = match list {
+            Some(PVal::Set(Atom::Lit(Lit::Str(list), _))) => tdc_schema::controls::definitions(list),
+            _ => BTreeMap::new(),
+        };
         for (k, v, at) in &x.params {
             if matches!(v, PVal::KeepObserved | PVal::ResetToDefault) {
                 continue;
             }
             let empty = matches!(v, PVal::Set(Atom::Lit(Lit::Str(s), _)) if s.trim().is_empty());
+            // The start value of a Python parameter is code, like any other value of it.
+            if k == CONTROLS && level < Level::Open && self.holds_python(v) {
+                return deny(
+                    format!("policy `{}` does not permit the code in a `python` parameter", level.name()),
+                    &b.origin.span,
+                    "leave its start value empty, or use a parameter of another kind",
+                );
+            }
             if !empty && level < Level::Open && self.t.loads(&x.class, k) {
                 let m = format!(
                     "policy `{}` does not permit {}.{k}: TouchDesigner would load a file of its own computer, which nobody checked",
@@ -84,11 +97,19 @@ impl<'a> Lower<'a> {
                 );
                 return deny(m, &at.span, "put the file into the project and run `tdl schema learn FILE.tox`");
             }
-            if level < Level::Open && self.t.adapters.code.carries_code(&x.class, k, &self.t.kind(&x.class, k)) {
+            let python = !empty && tdc_schema::controls::find(&own, k).is_some_and(|p| p.ty == "ParPython");
+            if level < Level::Open && (python || self.t.adapters.code.carries_code(&x.class, k, &self.t.kind(&x.class, k))) {
                 return deny(format!("{}.{k} holds or selects code that no manifest entry covers", x.class), &at.span, declare);
             }
         }
         Ok(())
+    }
+
+    fn holds_python(&self, list: &PVal) -> bool {
+        let PVal::Set(Atom::Lit(Lit::Str(list), _)) = list else { return false };
+        let code =
+            |p: &tdc_schema::schema::Param| self.t.catalog.kind(p) == ParKind::Unknown && p.default.as_ref().is_some_and(|d| d.value != "");
+        tdc_schema::controls::definitions(list).values().any(code)
     }
 
     pub(super) fn native(&mut self, b: &Binding, x: &Native) -> Res<()> {

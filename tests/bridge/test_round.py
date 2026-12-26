@@ -90,6 +90,33 @@ class RoundTrip(Rig):
         self.assertEqual(self.handles(), before)
         self.settled()
 
+    VOICES = """(defn voice [] component
+  (component [gain (slider 1.0 0.0 2.0) points (sequence 2 [pos (xy 0.0 0.0) weight (slider 1.0 0.0 2.0)])]
+    (td/constantCHOP :id "level" :const0value gain :const1value (get (get (at points 1) :pos) :y))))
+(defpatch main []
+  (let [src (td/constantCHOP :id "src")
+        a (voice)
+        b (with (voice) :gain (channel src 0) :points [{:weight 0.5} {} {:pos [1.0 2.0]}])
+        c (with (voice) :gain (bind (param (ref a) :Gain)))
+        d (td/baseCOMP :id "d" :clone (ref a) :gain 1.5)
+        desk (component [main-gain (slider 0.5 0.0 1.0)] (let [left (with (voice) :gain main-gain)] left))]
+    (outputs :a a :b b :c c :d d :desk desk)))"""
+
+    def test_interfaces_come_back_with_what_drives_them(self):
+        self.write_file("src/main.tdl", "(module stage)\n" + self.VOICES)
+        self.sync()
+        self.settled()
+        # A person plays with one, adds a block, and changes a value that the program set.
+        self.op("a").par.Gain.val, self.op("a").seq.Points.numBlocks = 0.75, 3
+        self.op("d").par.Gain.val = 0.25
+        text, report = self.imported()
+        self.assertNotIn("(keep-observed)", text, report)
+        for part in ("(ref src)", "gain main-gain", "(bind (param (ref a) :Gain))", ":clone (ref a)", ":Points2posy 2.0", "0.25", "(sequence 2 ["):
+            self.assertIn(part.lower(), text.lower())
+        for level in ("O0", "O1"):
+            self.assertEqual(self.ok("--opt-level", level, "plan", "--out", self.change)["operations"], [], level)
+        self.assertEqual((self.op("a").par.Gain.val, self.op("a").seq.Points.numBlocks, self.op("d").par.Gain.val), (0.75, 3, 0.25))
+
     BENDS = """(let [hip (td/boneCOMP :id "hip" :tx (opaque :expression "op('at')['tx']"))
       knee (td/boneCOMP :id "knee" :under (ref hip) :ry 5.0)
       at (td/objectCHOP :id "at" :target (ref knee))]

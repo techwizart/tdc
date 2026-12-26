@@ -130,7 +130,7 @@ impl<'a> Importer<'a> {
     fn add_types_from_references(&self, types: &mut BTreeMap<String, String>) {
         for o in &self.ops {
             for (k, ids) in o.refs() {
-                let ParKind::Ref(wanted) = self.target.kind(&o.object.class, k) else { continue };
+                let ParKind::Ref(wanted) = self.kind(o.object, k) else { continue };
                 // A parameter that takes several families says nothing about the one at hand.
                 let family = wanted.first().filter(|f| wanted.len() == 1 && FAMILIES.contains(&f.as_str()));
                 for id in ids {

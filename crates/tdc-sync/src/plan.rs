@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_backend::snapshot::{Object, ROOT_NEW, RootObject, Snapshot};
-use tdc_ir::graph::{CONTROLS, FLAG, Fields, LogicalDriver, TOX};
+use tdc_ir::graph::{CONTROLS, FLAG, Fields, LogicalDriver, TOX, is_custom};
 use tdc_schema::canon::{canonical, digest};
 use tdc_schema::custom::Tox;
 use tdc_schema::schema::Target;
@@ -358,7 +358,22 @@ impl Plan {
         })
     }
 
-    /// New list of controls per component, or null where all of them go.
+    /// Controls that the program starts to set or drive, by component. Until now their positions belonged to a person.
+    pub fn taken_controls(&self) -> BTreeSet<(String, String)> {
+        let one = |o: &Operation| match o {
+            Operation::SetParam { id, field, before_mode, .. }
+                if is_custom(field)
+                    && before_mode.as_deref() == Some("default")
+                    && !self.result[id].contains_key(&format!("par.{TOX}")) =>
+            {
+                Some((id.clone(), field.clone()))
+            }
+            _ => None,
+        };
+        self.operations.iter().filter_map(one).collect()
+    }
+
+    /// New list of controls per component, or null where all of them go, and the present one where the program takes a position over.
     pub fn control_lists(&self) -> BTreeMap<String, Value> {
         let one = |o: &Operation| match o {
             Operation::CreateNode { id, params, .. } => params.get(CONTROLS).map(|v| (id.clone(), v["value"].clone())),
@@ -367,6 +382,12 @@ impl Plan {
             }
             _ => None,
         };
-        self.operations.iter().filter_map(one).collect()
+        let now = |id: String| {
+            let list = self.result[&id].get(&format!("par.{CONTROLS}"))?["value"].clone();
+            Some((id, list))
+        };
+        let mut lists: BTreeMap<String, Value> = self.taken_controls().into_iter().filter_map(|(id, _)| now(id)).collect();
+        lists.extend(self.operations.iter().filter_map(one));
+        lists
     }
 }

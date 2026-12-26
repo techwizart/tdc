@@ -101,6 +101,21 @@ class Files(Rig):
 
     # ---- use
 
+    def test_a_control_of_the_component_around_it_drives_a_file(self):
+        _, token = self.learn(pulse())
+        self.source("""(let [level (td/constantCHOP :id "level")
+              deck (component [rate (slider 0.5 0.0 2.0)] (let [p (td/pulseCOMP :id "p" :inputs [level] :Speed rate :Depth 0.25)] p))]
+          (outputs :d deck))""")
+        self.ok("send", "--approve", token)
+        self.settled()
+        self.assertEqual((self.op("deck/p").par.Speed.expr, self.op("deck/p").par.Depth.val), ("parent().par.Rate", 0.25))
+        # What a person sets in the file's own interface stays theirs.
+        self.op("deck/p").par.Shape.val = "saw"
+        self.op("deck").par.Rate.val = 1.5
+        self.ok("send")
+        self.settled()
+        self.assertEqual((self.op("deck/p").par.Shape.val, self.op("deck").par.Rate.val), ("saw", 1.5))
+
     def test_two_components_from_one_file(self):
         _, token = self.learn(pulse())
         td.loaded.clear()

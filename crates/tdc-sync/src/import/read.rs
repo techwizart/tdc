@@ -4,7 +4,9 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use tdc_backend::lower::Level;
 use tdc_backend::snapshot::{Ids, Object, local, opaque_bind};
-use tdc_ir::graph::{CONTROLS, EMPTY, EXTERNAL, FLAG, Fields, INITIAL, LogicalDriver, ROOT_NAME, TOX, UNDER, folder_of, valid_path};
+use tdc_ir::graph::{
+    CONTROLS, EMPTY, EXTERNAL, FLAG, Fields, INITIAL, LogicalDriver, ROOT_NAME, TOX, UNDER, folder_of, is_custom, valid_path,
+};
 use tdc_schema::canon::canonical;
 use tdc_schema::schema::{Class, ParKind};
 use tdc_syntax::syntax::quote;
@@ -62,6 +64,16 @@ fn constant(kind: &ParKind, v: &Value) -> Result<Par, &'static str> {
 }
 
 impl<'a> Importer<'a> {
+    /// What a parameter of an operator takes, also one that the program itself gave a component.
+    pub(super) fn kind(&self, o: &Object, k: &str) -> ParKind {
+        let own = if is_custom(k) { tdc_schema::controls::find(&o.own_params(), k).cloned() } else { None };
+        match own {
+            _ if k == UNDER => ParKind::Ref(vec!["COMP".into()]),
+            Some(p) => self.target.catalog.kind(&p),
+            None => self.target.kind(&o.class, k),
+        }
+    }
+
     /// Facts about the snapshot as a whole.
     pub(super) fn describe(&mut self) {
         let s = self.snapshot;
@@ -226,8 +238,9 @@ impl<'a> Importer<'a> {
 
     fn params(&mut self, o: &Object, class: &Class, fields: &Fields) -> BTreeMap<String, Par> {
         let mut out = BTreeMap::new();
+        let own = o.own_params();
         for k in o.params.keys().filter(|k| !k.starts_with(FLAG) && ![TOX, CONTROLS, INITIAL].contains(&k.as_str())) {
-            if k != UNDER && !class.params.contains_key(k) {
+            if k != UNDER && !class.params.contains_key(k) && tdc_schema::controls::find(&own, k).is_none() {
                 self.note(format!("{}.{k}: {} declares no such parameter; kept in the overlay", o.name, o.class));
                 continue;
             }
@@ -253,7 +266,7 @@ impl<'a> Importer<'a> {
     /// What the source says for the driver of a parameter, or why it has to keep what is there.
     fn parameter(&self, o: &Object, k: &str, v: &Value) -> Result<Par, &'static str> {
         let class = o.class.as_str();
-        let kind = if k == UNDER { ParKind::Ref(vec!["COMP".into()]) } else { self.target.kind(class, k) };
+        let kind = self.kind(o, k);
         let Some(d) = LogicalDriver::read(v) else { return Err(UNREAD) };
         let empty = match &d {
             LogicalDriver::Default => true,

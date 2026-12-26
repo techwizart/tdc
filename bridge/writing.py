@@ -88,26 +88,44 @@ def manage(host, scope, name, handle, flags):
         host.assign(o, FLAG + f, True if f in flags and f not in PERSONAL else None)
 
 
+def _sequences(o):
+    """Sequences of the class, and those among its custom parameters."""
+    return shapes.sequences(o) + [p.name for p in o.customPars if p.style == "Sequence"] if o.isCOMP else shapes.sequences(o)
+
+
+def _counted(r, name, n):
+    """The program made or removed blocks of one of its controls, so that is no work of a person."""
+    counts = (r.get("controls") or {}).get("sequences") or {}
+    if name in counts:
+        counts[name] = n
+
+
 def grow(host, o, b):
     """Makes the block `b`. The number of blocks from before is kept in the record."""
     q, r = getattr(o.seq, b[0]), host.record(o)
     r.setdefault("blocks", {}).setdefault(b[0], q.numBlocks)
+    if ((r.get("controls") or {}).get("sequences") or {}).get(b[0]) == q.numBlocks:
+        _counted(r, b[0], b[1] + 1)
     o.store(KEY, r)
     q.numBlocks = b[1] + 1
 
 
 def shrink(host, o, name):
     """Takes away the last blocks that `grow` made and that hold nothing any more."""
-    b, r = block(shapes.sequences(o), name), host.record(o)
+    b, r = block(_sequences(o), name), host.record(o)
     least = (r.get("blocks") or {}).get(b[0]) if b else None
     if least is None:
         return
     q = getattr(o.seq, b[0])
+    alone = ((r.get("controls") or {}).get("sequences") or {}).get(b[0]) == q.numBlocks
     while q.numBlocks > least:
         last = [p for p in o.pars(b[0] + "*") if (block([b[0]], p.name) or (0, 0))[1] == q.numBlocks - 1]
         if any(p.name in r["assigned"] or not reading.rests(host, p) for p in last):
             break
         q.numBlocks -= 1
+    if alone:
+        _counted(r, b[0], q.numBlocks)
+        o.store(KEY, r)
 
 
 def set_param(host, scope, name, handle, param, driver):
@@ -159,7 +177,7 @@ def _set_file(host, o, name, text):
 def _missing_block(o, param):
     """The block that has to be made before the parameter exists, or None. TouchDesigner answers for parameters of blocks that do not exist
     yet, so the blocks are counted."""
-    b = block(shapes.sequences(o), param)
+    b = block(_sequences(o), param)
     return b if b and getattr(o.seq, b[0]).numBlocks <= b[1] else None
 
 

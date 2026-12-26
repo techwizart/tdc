@@ -6,7 +6,7 @@ import posixpath
 import re
 
 from . import canon, shapes
-from .rules import CONTROLS, EMPTY, FLAG, INITIAL, INSIDE, ROOT, SWITCHES, TOX, UNDER, HostError
+from .rules import CONTROLS, EMPTY, FLAG, INITIAL, INSIDE, ROOT, SWITCHES, TOX, UNDER, HostError, within
 
 # Operator names in a parameter: `clock`, `../clock`, `../leg/knee`. Patterns and lists are left alone.
 NAMES = re.compile(r"(\.\./)*[A-Za-z_]\w*(/[A-Za-z_]\w*)*", re.ASCII)
@@ -191,6 +191,12 @@ def notes_of_people(host, scope, name):
     return sorted(x.name for x in everything(o) if x.id not in plain and not mine(x))
 
 
+def ours(o, own):
+    """Names of the custom parameters that the controls of the program are, with all blocks of its sequences."""
+    numbered = own.get("sequences") or {}
+    return {*own.get("names", ()), *(p.name for p in o.customPars if numbered and within(numbered, p.name))}
+
+
 def controls_now(o, names):
     """How the controls look now, without their positions."""
     mine = {p.name: p for p in o.customPars}
@@ -200,9 +206,12 @@ def controls_now(o, names):
         p = mine.get(n)
         if p is None:
             continue
-        number = p.isNumber and not (p.isPulse or p.isMomentary or p.isToggle or p.isMenu)
+        number = p.isNumber and not (p.isPulse or p.isMomentary or p.isToggle or p.isMenu or p.style == "Sequence")
         more = [p.normMin, p.normMax, bool(p.clampMin), bool(p.clampMax)] if number else list(p.menuNames or []) if p.isMenu else []
-        rows.append([n, str(p.style), str(p.label), "" if p.isPulse or p.style == "Header" else plain(p.default), more, str(p.page.name), str(p.help or ""),
+        if p.isMenu and list(p.menuLabels or more) != more:
+            more = [more, list(p.menuLabels)]
+        # How many blocks a sequence has is up to the person, like a position.
+        rows.append([n, str(p.style), str(p.label), "" if p.isPulse or p.style in ("Header", "Sequence") else plain(p.default), more, str(p.page.name), str(p.help or ""),
                      str(p.enableExpr or ""), bool(p.startSection), bool(p.readOnly)])  # fmt: skip
     return rows
 
@@ -233,7 +242,7 @@ def _opaque_component(host, o, r, listed):
             x["children"] = o.numChildrenRecursive
         if o.isPrivate:
             x["private"] = True
-    made = file["names"] if file else (r.get("controls") or {}).get("names", ())
+    made = file["names"] if file else ours(o, r.get("controls") or {})
     extra = [p for p in o.customPars if p.name not in made]
     if extra:
         x["custom_parameters"] = len(extra)
@@ -262,8 +271,10 @@ def _fields(host, root, o, r, flags):
     params, assigned, own = {}, r.get("assigned") or {}, r.get("controls") or {}
     if own:
         params[CONTROLS] = _controls_field(o, own)
+    mine = ours(o, own) if own else ()
     for p in o.pars("*"):
-        if p.isCustom and p.name in own.get("names", ()):
+        # Positions belong to the person, but for the ones that the program sets or drives itself.
+        if p.isCustom and p.name in mine and p.name not in assigned:
             continue
         if p.isPulse or p.isMomentary or p.style == "Header" or p.name not in assigned and (p.name == VIEW or rests(host, p)):
             continue
@@ -363,11 +374,11 @@ def look(host, scope, name, samples, cook, preview):
         "warnings": str(o.warnings() or "")[:4000],
         "cook": {"total": o.totalCooks, "frame": o.cookAbsFrame, "cpu_ms": o.cpuCookTime, "forced": bool(cook)},
     }
-    made = (r.get("controls") or {}).get("names", ()) if o.isCOMP else ()
+    made = ours(o, r.get("controls") or {}) if o.isCOMP else ()
     if made:
         # Where the controls stand now, which no plan ever compares.
         root = host.root(scope)
-        v["controls"] = {p.name: driver(host, root, p) for p in o.customPars if p.name in made and not (p.isPulse or p.isMomentary or p.style == "Header")}
+        v["controls"] = {p.name: driver(host, root, p) for p in o.customPars if p.name in made and not (p.isPulse or p.isMomentary or p.style in ("Header", "Sequence"))}
     # Operators with shaders say here which line is wrong. Their warning only says that something is.
     compiled = getattr(o, "compileResult", None)
     if compiled and (v["errors"] or v["warnings"]):

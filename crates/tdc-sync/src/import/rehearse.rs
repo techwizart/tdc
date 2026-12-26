@@ -3,7 +3,7 @@ use super::{Importer, Op, PASSES, Par};
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_backend::snapshot::Object;
 use tdc_ir::contracts::uses;
-use tdc_ir::graph::{Driver, EXTERNAL, Graph, Node, Wire, folder_of};
+use tdc_ir::graph::{CONTROLS, Driver, EXTERNAL, Graph, Node, Wire, folder_of, is_custom};
 use tdc_syntax::diag::Diagnostic;
 
 /// Where the network of a program differs from the observed one.
@@ -105,6 +105,9 @@ impl<'a> Importer<'a> {
             };
             (k.clone(), d)
         });
+        // Without the list nobody would know the custom parameters among them.
+        let list = o.object.params.get(CONTROLS).map(|v| (CONTROLS.to_string(), Driver::Constant { value: v["value"].clone() }));
+        let list = list.filter(|_| o.refs().any(|(k, _)| is_custom(k)));
         Node {
             id: self.program_id(&o.object.name),
             name: o.object.name.clone(),
@@ -113,7 +116,7 @@ impl<'a> Importer<'a> {
             state_id: None,
             position: [0, 0],
             inputs,
-            params: params.collect(),
+            params: params.chain(list).collect(),
             content: None,
             after: vec![],
             effects: vec![],

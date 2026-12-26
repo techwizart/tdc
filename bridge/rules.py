@@ -32,7 +32,7 @@ KINDS = {
     "float": ("Float", ""), "int": ("Int", ""), "toggle": ("Toggle", ""), "pulse": ("Pulse", ""), "momentary": ("Momentary", ""), "choice": ("Menu", ""),
     "combo": ("StrMenu", ""), "text": ("Str", ""), "file": ("File", ""), "savefile": ("FileSave", ""), "folder": ("Folder", ""), "header": ("Header", ""),
     "color": ("RGB", "rgb"), "rgba": ("RGBA", "rgba"), "xy": ("XY", "xy"), "xyz": ("XYZ", "xyz"), "xyzw": ("XYZW", "xyzw"), "uv": ("UV", "uv"),
-    "uvw": ("UVW", "uvw"), "wh": ("WH", "wh"),
+    "uvw": ("UVW", "uvw"), "wh": ("WH", "wh"), "python": ("Python", ""), "sequence": ("Sequence", ""),
 }  # fmt: skip
 PICKS = ("OP", "CHOP", "TOP", "SOP", "POP", "DAT", "COMP", "MAT", "Object", "PanelCOMP", "TOPMulti")
 
@@ -56,18 +56,22 @@ def _switch(x):
 # Fields of a control, and what each may hold.
 FIELDS = {
     "label": _word, "page": _word, "help": _word, "enable": _word, "line": _switch, "locked": _switch, "clamp": _switch, "min": _number, "max": _number,
-    "of": PICKS.__contains__, "choices": lambda x: isinstance(x, list) and all(map(_word, x)), "default": lambda x: True, "kind": _word, "name": _word,
+    "of": PICKS.__contains__, "choices": lambda x: isinstance(x, list) and all(map(_word, x)), "labels": lambda x: isinstance(x, list) and all(map(_word, x)),
+    "rows": lambda x: isinstance(x, list) and 0 < len(x) <= 100 and all(_known(r, r"[a-z][a-z0-9]{0,80}") and r["kind"] not in ("header", "sequence") for r in x), "default": lambda x: True, "kind": _word, "name": _word,
 }  # fmt: skip
 
 
-def _known(r):
+def _known(r, name=r"[A-Z][a-z0-9]{0,80}"):
     """Whether one row is a control that this bridge knows. A row without a field that it needs raises KeyError."""
     kind, d = r["kind"], r.get("default")
     letters = "" if kind == "pick" else KINDS[kind][1]
-    if not all(k in FIELDS and FIELDS[k](v) for k, v in r.items()) or not re.fullmatch(r"[A-Z][a-z0-9]{0,80}", r["name"]) or "label" not in r:
+    if not all(k in FIELDS and FIELDS[k](v) for k, v in r.items()) or not re.fullmatch(name, r["name"]) or "label" not in r:
         return False
     if kind in ("header", "pulse", "momentary"):
         return "default" not in r
+    if kind == "sequence":
+        fields = [n for x in r["rows"] for n in parts(x)]
+        return type(d) is int and 1 <= d <= 100 and len(set(fields)) == len(fields) and all(x.get("enable", fields[0]) in fields for x in r["rows"])
     if letters:
         return isinstance(d, list) and len(d) == len(letters) and all(map(_number, d))
     if kind in ("float", "int"):
@@ -75,7 +79,7 @@ def _known(r):
         return _number(d) and r["min"] < r["max"] and inside and (kind == "float" or all(type(x) is int for x in (d, r["min"], r["max"])))
     if kind == "toggle":
         return _switch(d)
-    if kind in ("choice", "combo") and not r["choices"]:
+    if kind in ("choice", "combo") and (not r["choices"] or len(r.get("labels", r["choices"])) != len(r["choices"])):
         return False
     return _word(d) and (kind != "pick" or "of" in r) and (kind != "choice" or d in r["choices"])
 
@@ -86,7 +90,8 @@ def controls(text):
         rows = json.loads(text)
         fine = isinstance(rows, list) and 0 < len(rows) <= 500 and all(_known(r) for r in rows)
         names = [n for r in rows for n in parts(r)] if fine else []
-        fine = fine and len(set(names)) == len(names) and all(r.get("enable", names[0]) in names for r in rows)
+        numbered = [r["name"] for r in rows if r["kind"] == "sequence"] if fine else []
+        fine = fine and len(set(names)) == len(names) and not any(within(numbered, n) for n in names) and all(r.get("enable", names[0]) in names for r in rows)
     except (KeyError, TypeError, ValueError, AttributeError, IndexError):
         fine = False
     if not fine:
@@ -94,8 +99,30 @@ def controls(text):
     return rows
 
 
+def in_block(r, i):
+    """The controls of block `i` of a sequence, with the names that TouchDesigner gives them there."""
+    name = lambda n: "%s%d%s" % (r["name"], i, n)  # noqa: E731
+    return [dict(x, name=name(x["name"]), **({"enable": name(x["enable"])} if "enable" in x else {})) for x in r["rows"]]
+
+
+def within(sequences, name):
+    """The one of these sequences in whose blocks a parameter stands, or None."""
+    return next((s for s in sequences if re.match(re.escape(s) + "[0-9]+[a-z]", name)), None)
+
+
+def described(rows, name):
+    """The control to which a parameter belongs, in whatever block, or None."""
+    for r in rows:
+        if name in parts(r):
+            return r
+        m = re.match(re.escape(r["name"]) + "([0-9]{1,3})[a-z]", name) if r["kind"] == "sequence" else None
+        if m:
+            return described(in_block(r, int(m[1])), name)
+    return None
+
+
 def parts(r):
-    """Names of the parameters of one control."""
+    """Names of the parameters of one control. A sequence counts as the one that adds and removes its blocks."""
     return [r["name"] + c for c in ("" if r["kind"] == "pick" else KINDS[r["kind"]][1])] or [r["name"]]
 
 

@@ -7,7 +7,7 @@ use super::{FORMAT, Operation, Plan, Precondition, compatible_host, default_valu
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_backend::snapshot::{Ids, Object, Snapshot};
-use tdc_ir::graph::{Driver, Fields, Graph, INITIAL, Node, TOX, border, folder_of, is_state};
+use tdc_ir::graph::{Driver, Fields, Graph, INITIAL, Node, TOX, border, folder_of, is_custom, is_state};
 use tdc_ir::kernel::edits::{Entry, diff_checked};
 use tdc_ir::kernel::own::{Gift, gift};
 use tdc_schema::canon::Interner;
@@ -206,7 +206,8 @@ impl<'a> Draft<'a> {
         }
         let changes = field_diff(|k| observed(o, &have, k), &desired);
         // Switches do not touch what an operator remembers, and the content is compared itself.
-        let lasting = |k: &&String| *k != "content" && !k.strip_prefix("par.").is_some_and(is_state);
+        // Nor do custom parameters: what reads them inside is an operator of its own.
+        let lasting = |k: &&String| *k != "content" && !k.strip_prefix("par.").is_some_and(|p| is_state(p) || is_custom(p));
         let touched: Vec<String> = changes.iter().map(|c| &c.0).filter(lasting).cloned().collect();
         for (key, before, after) in changes {
             self.change(n, o, &key, before, after)?;
@@ -317,7 +318,7 @@ impl<'a> Draft<'a> {
 
     /// The plan with all operations in the order in which they run.
     fn finish(self) -> Plan {
-        let Steps { mut creates, params, contents, inputs, renames, mut deletes } = self.steps;
+        let Steps { mut creates, mut params, contents, inputs, renames, mut deletes } = self.steps;
         // A component is made before its contents and removed after them.
         let depth = |o: &Operation| match o {
             Operation::CreateNode { name, .. } | Operation::DeleteNode { name, .. } => name.matches('/').count(),
@@ -325,6 +326,8 @@ impl<'a> Draft<'a> {
         };
         creates.sort_by_key(depth);
         deletes.sort_by_key(|o| std::cmp::Reverse(depth(o)));
+        // A custom parameter exists after the list that defines it and after the master that a clone follows.
+        params.sort_by_key(|o| matches!(o, Operation::SetParam { field, .. } if is_custom(field)));
         // Structure first, then drivers and wires. Renames come late so that previous values still print old names.
         Plan { operations: [creates, params, contents, inputs, renames, deletes].concat(), ..self.plan }
     }

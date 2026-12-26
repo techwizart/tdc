@@ -331,7 +331,7 @@ What the body gives decides nothing about the component; its name is its identit
 In `(ref ball)` the parameter decides: `:geometry` of a Render TOP takes the component, a SOP parameter the operator that the body gives. Where both fit,
 `check` asks (E210). Then let the body give a record, `{:out x}`: `(ref ball)` is the component, `(ref (get ball :out))` the operator in it. An operator that is
 only needed inside, such as the shape above, needs no wire out. This holds for every component, also one without options and one of several in an `if` or a list, and one that a function returns.
-The result type of a function names only what the component gives, so make a component that others refer to with `define-syntax`, or return a record for the operator in it.
+A function with the result type `component` gives the component itself, with its controls; with any other result type it gives only what is in it.
 Without options and controls it has no parameters besides those of its class, so a read of any other means the operator in it.
 
 Not covered: any of these options on the component of the project, which takes only controls. What TouchDesigner puts into a new
@@ -512,7 +512,53 @@ controls `:page "Look"` starts a page and `:header "Colors"` writes a title:
   expr)
 ```
 
-Not possible: Sequence and Python parameters. Add those by hand on a page of your own; `tdl` keeps them.
+| More kinds | In TouchDesigner | Value |
+|---|---|---|
+| `(sequence 2 [pos (xy 0.0 0.0) weight (slider 1.0 0.0 2.0)])` | Sequence with two blocks to start with | a list with one record for each of these blocks: `(get (at points 0) :weight)` |
+| `(python)`, `(python "op('x')")` | Python | only for a `bind`. A text in it is code, so it needs the policy `open` |
+
+`:labels ["Add" "Subtract"]` on a `choice` or `combo` gives the choices another text in the menu.
+
+A person can add blocks to a sequence and take them away. Blocks that a person added stay, also with a new range or start value. The body reads only the blocks that the program names.
+Other fields in the blocks mean that TouchDesigner has to make the sequence again: if somebody changed something in it, `send` asks for `reset:ID#Name` first.
+A block holds plain controls, without pages, headers and other sequences. A sequence `points` and a control `points2x` would share a name and are refused (E202).
+
+### Reusable components
+
+The controls of a component are its interface. A function with the result type `component` makes it as often as you like, and `with` gives one instance its own values and drivers:
+
+```lisp
+(defn voice [[source CHOP]] component
+  (component [gain (slider 1.0 0.0 2.0)
+              tint (color 1.0 0.5 0.0)
+              points (sequence 1 [weight (slider 1.0 0.0 2.0)])]
+    (td/mathCHOP :id "level" :inputs [source] :gain gain :postoff (get (at points 0) :weight))))
+
+(defpatch main []
+  (let [lfo (td/lfoCHOP :id "lfo")
+        a (voice lfo)                                                 ; all knobs are free
+        b (with (voice lfo) :gain 0.25 :tint [0.1 0.2 0.3])           ; set
+        c (with (voice lfo) :gain (channel lfo 0))                    ; driven by a channel
+        d (with (voice lfo) :gain (bind (param (ref a) :Gain)))       ; moves together with a
+        e (with (voice lfo) :points [{:weight 0.5} {} {:weight 2.0}]) ; makes two more blocks
+        out (td/constantCHOP :id "out" :const0value (td-expr F32 :reads {:a (ref a)} :body (param :a :Gain)))]
+    (outputs :a a :b b :c c :d d :e e :out out)))
+```
+
+- `with` takes every parameter of the component: its controls, those of its class, `:pars {...}`, `:flags` and `:under`. The name is that of the definition, `:max-size`, or that of TouchDesigner, `:Maxsize`.
+  A control with parts takes a vector, one part has its own name, `:Tintr`. In `(param :a :Gain)` only the name of TouchDesigner counts.
+- Values are checked like those of every operator: type, range, choices, and names, with a suggestion for a wrong one.
+- `with` stands where the component is made, `[b (with (voice lfo) ...)]`. A component that exists already is not changed from another place (E211). `with` around `with` works; the outer one wins.
+- In a component around it, a control of that one can drive the inner ones: `(component [master (slider 0.5 0.0 1.0)] (let [left (with (voice lfo) :gain master)] left))`.
+- `(component :pars {:gain (channel lfo 0)} [gain (slider 1.0 0.0 2.0)] ...)` sets a control in its own definition.
+- A clone has the controls of its master and values of its own: `(td/baseCOMP :id "copy" :clone (ref a) :gain 1.5)`. TouchDesigner decides what is in it.
+- After an `if`, `with` takes the controls that all the possible components have with the same definition.
+- Components from `.tox` files have an interface as well, which was learned: `(td/pulseCOMP :id "slow" :Speed master)`.
+
+**Whose value is it?** One that the program names belongs to the program, like every other parameter: if a person moves it, that is an edit, which stays and which `tdl sync` shows. The others
+belong to the person. When the program starts to set a control that somebody has moved, `send` asks for `reset:ID#Name`. When it stops, the control goes back to its start value and is free again.
+
+Setting controls from the program, sequences, Python parameters, labels and clones with controls need version 2.16 of the bridge. [examples/mixer](../examples/mixer) shows all of this in one small project.
 
 **On the project component.** Written directly as the content of the patch, `component` means the component of the whole project, the `root` of
 `tdl.toml`. It adds no box and moves no operator:
@@ -684,7 +730,7 @@ nobody has checked how a TDXN importer treats them; the bridge sends all of them
 | | Why |
 |---|---|
 | A channel export | TouchDesigner has no parameter assignment for it. `(channel op i)` does the same with an expression |
-| Sequence and Python parameters among the controls, custom parameters that a person made | kept and never touched |
+| Custom parameters that a person made, blocks that a person added to a sequence | kept and never touched |
 | What is in a component that a person made or that comes from a file | it stays theirs; from a live network such a component is one operator |
 | Storage, comments, colors, tags, places in the editor | kept in `overlay.json`; `tdl layout` sorts the network |
 | A constant text that begins with `=` or `~` | a TDXN document would read it as code (E610) |

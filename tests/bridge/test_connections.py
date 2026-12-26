@@ -355,6 +355,28 @@ class Content(Rig):
             with self.assertRaisesRegex(form.Denied, "policy `native`"):
                 prepare(self, dict(plan, operations=[one]))
 
+    def test_a_python_parameter_with_code_is_new_code(self):
+        self.source("""(let [a (component [hook (python "op('x')")] (td/constantCHOP :id "c")) b (with (component [hook (python)] (td/constantCHOP :id "c")) :hook "op('y')")
+          c (component [hook (python)] (td/constantCHOP :id "c"))] (outputs :a a :b b :c c))""")
+        self.edit_file("tdl.toml", "[target.stage]", '[policy]\nlevel = "open"\n\n[target.stage]')
+        self.plan()
+        plan = planned(self)
+        plan["policy"] = "open"
+        prepare(self, plan)
+        plan["policy"] = "declared"
+        with self.assertRaisesRegex(form.Denied, "Python parameter"):
+            prepare(self, plan)
+        for name, fine in (("a", False), ("b", False), ("c", True)):
+            i = "main/%s/@" % name
+            one = dict(plan, operations=[o for o in plan["operations"] if o["id"] == i], result={i: plan["result"][i]})
+            if fine:
+                prepare(self, one)
+            else:
+                with self.assertRaisesRegex(form.Denied, "Python parameter", msg=name):
+                    prepare(self, one)
+        self.sync()
+        self.settled()
+
     def test_a_text_of_a_person_stays_below_the_open_policy(self):
         self.source('(let [n (td/textDAT :id "n" :content (asset "n.py")) m (td/constantCHOP :id "m" :const0value %s)] (outputs :n n :m m))' % "1.0")
         self.write_file("n.py", "a = 1")

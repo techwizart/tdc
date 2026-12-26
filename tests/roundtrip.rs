@@ -123,6 +123,55 @@ fn class_parameters_controls_flags_and_scenes_come_back() {
 }
 
 #[test]
+fn values_that_a_program_gives_to_controls_come_back() {
+    let (i, live) = round(
+        r#"(module t)
+(defn voice [] component
+  (component [gain (slider 1.0 0.0 2.0) tint (color 1.0 0.5 0.0) look (choice "a" ["a" "b"] :labels ["One" "Two"])
+              points (sequence 2 [pos (xy 0.0 0.0) on (toggle true) weight (slider 1.0 0.0 2.0 :enable on)]) hook (python)]
+    (td/constantCHOP :id "level" :const0value gain :const1value (get (get (at points 1) :pos) :y) :const2value (get tint :g))))
+(defpatch main []
+  (let [src (td/constantCHOP :id "src")
+        a (voice)
+        b (with (voice) :gain 0.25 :look "b" :points [{:weight 0.5} {:pos [1.0 (channel src 0)]} {:on false}])
+        c (with (voice) :gain (bind (param (ref a) :Gain)) :tint [0.5 0.25 (td-expr F32 :reads {:b (ref b)} :body (param :b :Gain))])
+        d (td/baseCOMP :id "d" :clone (ref a) :gain 1.5)
+        deck (component [main-gain (slider 0.5 0.0 1.0)] (let [left (with (voice) :gain main-gain)] left))]
+    (outputs :a a :b b :c c :d d :deck deck)))"#,
+    );
+    whole(&i, &live);
+    for part in ["sequence 2", "(python)", ":labels [\"One\" \"Two\"]", ":Gain 0.25"] {
+        assert!(i.source.contains(part), "{part}\n{}", i.source);
+    }
+}
+
+#[test]
+fn a_clone_with_controls_of_its_own_keeps_them() {
+    let (i, live) = round(
+        r#"(module t) (defpatch main []
+  (let [a (component [gain (slider 1.0 0.0 2.0)] (td/constantCHOP :id "c" :const0value gain))
+        b (component :clone (ref a) [size (slider 3 1 8)] (td/constantCHOP :id "c" :const0value size))
+        c (component :clone (ref (external "/project1/other" COMP)) [size (slider 3 1 8)] (td/constantCHOP :id "c" :const0value size))]
+    (outputs :a a :b b :c c)))"#,
+    );
+    whole(&i, &live);
+    assert_eq!(i.source.matches("(slider 3 1 8)").count(), 2, "{}", i.source);
+}
+
+#[test]
+fn a_clone_without_the_controls_of_its_master_does_not_get_them_by_an_import() {
+    let text = r#"(module t) (defpatch main []
+  (let [a (component [gain (slider 1.0 0.0 2.0)] (td/constantCHOP :id "c" :const0value gain)) b (td/baseCOMP :id "b" :clone (ref a))] (outputs :a a :b b)))"#;
+    let (i, mut live) = round(text);
+    assert!(i.source.contains(":clone (ref a)"), "{}", i.source);
+    // As a network looks that an earlier version sent.
+    live.objects.iter_mut().find(|o| o.name == "b").unwrap().params.remove(CONTROLS);
+    let i = again(&live);
+    assert!(i.source.contains(":clone (keep-observed)"), "{}", i.source);
+    assert!(i.report.iter().any(|l| l.contains("its master has other controls")), "{:?}", i.report);
+}
+
+#[test]
 fn operators_may_name_the_component_around_them() {
     let body = r#"(let [ball (component :class geometryCOMP :as self {:cam (td/cameraCOMP :id "cam" :lookat (ref self))})
         view (td/renderTOP :id "view" :camera (ref (get ball :cam)) :geometry (ref ball))] (outputs :v view))"#;

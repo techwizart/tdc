@@ -1,7 +1,7 @@
 //! Checks of a finished graph: classes, slots, components and time.
 use super::{
-    CONTROLS, Driver, ENTER, EXTERNAL, FLAG, Graph, INITIAL, LEAVE, Node, ROOT_NAME, TOX, UNDER, Wire, container, folder_of, is_component,
-    is_root, valid_path,
+    CLONE, CONTROLS, Driver, ENTER, EXTERNAL, FLAG, Graph, INITIAL, LEAVE, Node, ROOT_NAME, TOX, UNDER, Wire, container, folder_of,
+    is_component, is_custom, is_root, valid_path,
 };
 use crate::flow::{Flow, Need, Place, Uses};
 use crate::kernel::slice::{NodeRow, SliceError, UNKNOWN, WireRow, validate_slice};
@@ -194,9 +194,12 @@ impl Graph {
         if is_root(&n.id) != (n.name == ROOT_NAME) || !is_root(&n.id) && !valid_path(&n.name) || !unique {
             return fail("E202", n, format!("operator name {:?} is invalid or used twice", n.name));
         }
+        let controls = n.own_params();
         for (p, d) in &n.params {
             let own = p.starts_with(FLAG)
                 || (p == CONTROLS || p == INITIAL) && n.id.ends_with("/@")
+                || p == CONTROLS && n.params.contains_key(CLONE)
+                || is_custom(p) && tdc_schema::controls::find(&controls, p).is_some()
                 || p == TOX && t.tox(&n.class).is_some()
                 || p == UNDER
                     && n.family == "COMP"

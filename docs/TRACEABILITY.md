@@ -387,3 +387,16 @@ The host is the model of `tests/common`, the simulated host or the stand-in of `
 | The bridge holds a plan to the policy that the plan states | `feasible.py` `_policy` | `test_connections.py` | none |
 | An import can be sent, or its report says why not | `import/rehearse.rs` `refusal`, `learn` | **T** `drivers::an_import_never_hands_out_a_program_that_cannot_be_sent`, `drivers::a_source_that_the_compiler_refuses_says_so` | none |
 | An import loses no expression at a border and no empty text | `import/read.rs` `params`, `import/print.rs` | **T** `drivers::an_expression_that_goes_past_a_border_stays_as_text`, `drivers::an_empty_text_is_said_where_a_new_operator_would_have_another_one` | none |
+
+## Interfaces of components
+
+| Promise | Where | Evidence | Open |
+|---|---|---|---|
+| Controls are parameters like those of a class, so types, ranges, choices and names are checked by the same rules | `tdc-schema/src/controls.rs`, `component.rs` `settings`, `validate/settings.rs` `own` | **T** `interfaces::mistakes_with_controls_from_outside_are_explained`, `interfaces::controls_are_read_and_bound_from_outside_without_warnings` | none |
+| Every instance has values and drivers of its own | `component.rs` `with`, `configure` | **T** `interfaces::instances_of_a_component_have_values_of_their_own`, `interfaces::the_mixer_uses_one_component_several_times`, `interfaces::the_example_in_the_guide_compiles_and_the_outer_with_wins`; `test_interfaces.py`, `test_tox.py` | a live run |
+| The interface goes through functions, choices and nested components | `check.rs` `signature`, `check/fit.rs` | **T** `interfaces::the_interface_goes_through_functions_and_choices`, `interfaces::a_function_that_gives_no_component_or_itself_is_refused`, `interfaces::a_nested_component_is_configured_by_its_parent` | none |
+| A clone has the controls of its master | `native.rs`, `panel.py` `_from_master` | **T** `interfaces::a_clone_has_the_controls_of_its_master_with_its_own_values`; `test_interfaces.py` | when TouchDesigner itself updates a clone |
+| Sequences are one thing, and blocks and values of a person stay | `panel.py` `_sequence_facts`, `_put_sequence` | **T** `interfaces::sequences_and_python_parameters_are_controls`, `interfaces::a_control_never_has_the_name_of_a_parameter_in_a_block`; `test_interfaces.py` | names and order of blocks on a live host |
+| A position is taken over only with a yes, and given back | `plan.rs` `taken_controls`, `plan/approvals.rs` `control_approvals`, `feasible.py` | **T** `interfaces::a_changed_interface_comes_back_from_the_network`; `test_interfaces.py` | none |
+| Code in a Python parameter needs the open policy | `lower/operators.rs` `code`, `plan/approvals.rs` `python`, `feasible.py` `_python` | **T** `interfaces::code_in_a_python_parameter_needs_the_policy_for_it`; `test_connections.py` | none |
+| An import brings interfaces back with what drives them | `controls/print.rs`, `import/read.rs` `kind`, `import/rehearse.rs` | **T** `roundtrip::values_that_a_program_gives_to_controls_come_back`, `roundtrip::a_clone_with_controls_of_its_own_keeps_them`, `roundtrip::a_clone_without_the_controls_of_its_master_does_not_get_them_by_an_import`; `test_round.py` | none |

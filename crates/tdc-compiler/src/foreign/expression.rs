@@ -41,7 +41,7 @@ fn check_td_expr(c: &mut Checker, s: &Syn, a: &Args, result: &Syn, t: &Ty) -> Re
         let (mut params, mut data) = (vec![], false);
         uses(&body, k, &mut params, &mut data);
         let read = c.reader(e.clone(), x, &params, data)?;
-        classes.insert(k.clone(), class_of(c, &read));
+        classes.insert(k.clone(), (class_of(c, &read), crate::builtins::own_of(&read)));
         *e = c.coerce(read, &Ty::Ref("OP".into()), x)?;
     }
     // Only a parameter or a channel can hold something other than a number.
@@ -86,13 +86,14 @@ fn class_of(c: &Checker, e: &Expr) -> String {
 }
 
 /// Checks parameter reads against the class of the operator they name.
-fn parameters(c: &mut Checker, s: &Syn, classes: &BTreeMap<String, String>) -> Res<()> {
+fn parameters(c: &mut Checker, s: &Syn, classes: &BTreeMap<String, (String, Own)>) -> Res<()> {
     let Some(items) = s.list() else { return Ok(()) };
     if let [h, src, name] = items
         && h.sym().is_some_and(|h| h.text == "param")
         && let (Some(k), Node::Kw(p) | Node::Str(p)) = (src.kw(), &name.node)
     {
-        return c.parameter_of(name, classes.get(k).map_or("", String::as_str), p);
+        let (class, own) = classes.get(k).cloned().unwrap_or_default();
+        return c.parameter_of(name, &class, &own, p);
     }
     items.iter().try_for_each(|x| parameters(c, x, classes))
 }

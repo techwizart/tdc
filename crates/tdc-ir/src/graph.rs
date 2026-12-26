@@ -6,8 +6,8 @@ mod names;
 
 pub use logical::LogicalDriver;
 pub use names::{
-    CONTROLS, EMPTY, ENTER, FLAG, INITIAL, INSIDE, LEAVE, ROOT_NAME, TOX, UNDER, border, call, called, container, folder_of, is_component,
-    is_root, is_state, relative, resolve, valid_name, valid_path,
+    CLONE, CONTROLS, EMPTY, ENTER, FLAG, INITIAL, INSIDE, LEAVE, ROOT_NAME, TOX, UNDER, border, call, called, container, folder_of,
+    is_component, is_custom, is_root, is_state, relative, resolve, valid_name, valid_path,
 };
 
 use serde::{Deserialize, Serialize};
@@ -172,6 +172,16 @@ impl Optimized {
 pub type Fields = BTreeMap<String, Value>;
 
 pub const EXTERNAL: &str = "external:";
+
+impl Node {
+    /// Custom parameters that the program gives this operator, by name.
+    pub fn own_params(&self) -> BTreeMap<String, tdc_schema::schema::Param> {
+        match self.params.get(CONTROLS) {
+            Some(Driver::Constant { value: Value::String(list) }) => tdc_schema::controls::definitions(list),
+            _ => BTreeMap::new(),
+        }
+    }
+}
 
 impl Graph {
     pub fn node(&self, id: &str) -> Option<&Node> {
