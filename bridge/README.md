@@ -1,6 +1,6 @@
 # TouchDesigner bridge
 
-The Windows side of `tdl`: a small extension inside TouchDesigner that answers ten tools (hello, snapshot, apply, status, observe, ownership, layout, classes, asset, component) over
+The Windows side of `tdl`: a small extension inside TouchDesigner that answers eleven tools (hello, snapshot, apply, status, pulse, observe, ownership, layout, classes, asset, component) over
 plain HTTP in the home network. Python standard library only, no second process. **Setup and daily use: [docs/BRIDGE.md](../docs/BRIDGE.md).**
 
 It is tested against a stand-in for the TouchDesigner API (`tests/bridge/fake_td.py`) with the real `tdl` program. It also runs in
@@ -8,8 +8,8 @@ TouchDesigner 2025.33230; what differed there is part of the stand-in now.
 
 | File | Task | Uses TouchDesigner |
 |---|---|---|
-| `install.py` | Textport commands: install, inspect, restart, disable, uninstall, adopt, export_tox | yes |
-| `manage.py` | Start, stop, adoption, report | yes |
+| `install.py` | Textport commands: install, inspect, restart, disable, uninstall, unadopt, export_tox | yes |
+| `manage.py` | Start, stop, report, take marks off | yes |
 | `runtime.py` | One running bridge per process: session, tools, log | yes |
 | `introspect.py` | `Host`: identity, ownership and the managed root. Binds the functions of the next seven modules, which take it as first argument; its first lines say who calls what | yes |
 | `shapes.py` | What operators of a class look like, learned from throw-away ones | yes |

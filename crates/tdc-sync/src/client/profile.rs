@@ -89,9 +89,6 @@ pub struct Info {
     /// True when the host says that it is a simulation.
     pub modeled: bool,
     pub unsupported: Vec<String>,
-    /// What the host permits now, as it describes it. Capabilities say what it can do.
-    #[serde(skip_serializing_if = "Value::is_null")]
-    pub authorization: Value,
     /// Facts about the program on the host side.
     #[serde(skip_serializing_if = "Value::is_null")]
     pub bridge: Value,

@@ -5,12 +5,11 @@ main = "src/main.tdl"
 
 [target.stage]
 root = "/project1/instances"
-catalog = "2025.33550-windows"
-adapters = "stage-a"
-# Permits writes from this side. The bridge has its own switch, and both must be on.
+# catalog = "2025.33230-windows"   # the build of your TouchDesigner, if it is not the default
+# Allows `tdl send` to change this component.
 mutations = true
 
 [target.stage.host]
 profile = "touchdesigner"
 url = "http://192.168.1.100:9876/mcp"
-timeout_ms = 10000
+timeout_ms = 60000

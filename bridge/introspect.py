@@ -178,6 +178,11 @@ class Host:
                     raise HostError("TouchDesigner named the new component %s instead of %s" % (got, part))
             up = o
 
+    def exists(self, path):
+        """Whether an operator stands at this full path, wherever in the project."""
+        self.main()
+        return self.td.op(path) is not None
+
     def child(self, scope, name, handle=None):
         """The operator itself. Stays inside this call; the caller must not keep it."""
         root = self.root(scope)

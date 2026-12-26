@@ -66,24 +66,24 @@ because the help rarely says that an operator does *not* depend on time.
 |---|---|---|---|
 | CHOP | 185 | 108 | 77 |
 | COMP | 44 | 20 | 24 |
-| DAT | 76 | 16 | 60 |
+| DAT | 76 | 17 | 59 |
 | MAT | 18 | 12 | 6 |
 | POP | 105 | 87 | 18 |
 | SOP | 115 | 89 | 26 |
 | TOP | 149 | 99 | 50 |
-| all | 692 | 431 | 261 |
+| all | 692 | 432 | 260 |
 
 | Property | documented | inferred | unknown |
 |---|---|---|---|
 | `runs` | 692 | 0 | 0 |
 | `inputs` | 687 | 5 | 0 |
 | `output` | 687 | 5 | 0 |
-| `time` | 72 | 359 | 261 |
+| `time` | 72 | 360 | 260 |
 | `demand` | 47 | 644 | 1 |
 | `delayed` | 2 | 690 | 0 |
 | `through` | 0 | 692 | 0 |
 | `domain` | 445 | 247 | 0 |
-| `effects` | 0 | 458 | 234 |
+| `effects` | 0 | 459 | 233 |
 | `state` | 7 | 330 | 355 |
 | `transfer` | 7 | 685 | 0 |
 | `slice` | 26 | 45 | 621 |

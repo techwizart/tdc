@@ -94,8 +94,8 @@ of several equal operators may be the shared one. Both graphs compute the same.
 
 The graph, the plan and `tdl.lock` name the rules, for example `O1/2`. `tdl plan` shows `changes` (created, deleted, set, wired, kept) and `optimizer` (network and program).
 
-What counts as "changed by hand": `tdl` remembers the settings that TouchDesigner itself gives a new operator. Networks that were created before this version lack that
-record, so their generated operators stay as they are. Creating them again helps.
+What counts as "changed by hand": `tdl` remembers the settings that TouchDesigner itself gives a new operator. A network that was taken over with `--adopt`
+lacks that record, so its generated operators stay as they are.
 
 ## Evidence
 

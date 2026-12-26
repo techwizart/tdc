@@ -84,7 +84,7 @@ tdl check examples/stage.tdl
    ```
 
 [examples/rings](examples/rings) shows five pulsing rings with sliders, [examples/mixer](examples/mixer) one component used several times with settings of its own, [examples/instances](examples/instances) thousands of moving boxes drawn by hardware instancing,
-[examples/paint](examples/paint) a panel to draw on with the mouse. [examples/tox](examples/tox) uses a component from a `.tox` file. [editors/nvim](editors/nvim) has a plugin for Neovim.
+[examples/paint](examples/paint) a panel to draw on with the mouse. [examples/tox](examples/tox) uses a component from a `.tox` file. The single files `examples/*.tdl` are for `tdl check`, `sim` and `cook`; some have inputs that you connect in TouchDesigner. [editors/nvim](editors/nvim) has a plugin for Neovim.
 
 ## Let an agent write it
 

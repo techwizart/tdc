@@ -7,7 +7,7 @@ from .dispatcher import Busy, Expired
 VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 TEXT, OBJECT = {"type": "string"}, {"type": "object"}
 TOOLS = {
-    "tdl_hello": ("Protocol, session, build, capabilities and present permissions. Reads only.", {"protocol": TEXT}, ["protocol"]),
+    "tdl_hello": ("Protocol, session, build and capabilities. Reads only.", {"protocol": TEXT}, ["protocol"]),
     "tdl_snapshot": (
         "The managed root as tdl.snapshot/2. Evaluates and cooks nothing.",
         {"session": TEXT, "project": TEXT, "root": TEXT, "opened": {"type": "array", "items": TEXT, "maxItems": 1000}},

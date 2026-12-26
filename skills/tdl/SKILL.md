@@ -172,8 +172,7 @@ redesign before sending. Do not restructure an existing network without asking; 
 Text and tables that are no code go in with `:content`: `(td/tableDAT :id "steps" :content [["name" "value"] ["a" "1"]])`. Callbacks of an Execute DAT the same way, from a
 file: `(td/chopexecuteDAT ... :content (asset "py/watch.py"))`. `(opaque :expression "math.sin({a}[0])" :reads {:a (ref a)})` holds any Python that `td-expr` cannot say; `{a}` becomes the operator. `(export (channel a "tx"))` exports a channel. `(pulse)` only declares an event; `tdl pulse OPERATOR PARAMETER` presses it.
 
-The exception, after the order in section 2. Code stays in a file of the project and is declared; the compiler makes the operator and
-its Text DAT. That a Text DAT has no text parameter does not mean that code cannot be sent.
+The exception, after the order in section 2. Code stays in a file of the project; `:content (asset "file")` puts it into a DAT, and the operator that runs it names that DAT.
 
 A GLSL TOP has **at most 3 inputs**, a GLSL Multi TOP more. A uniform takes a number, a signal, a
 control or a `td-expr`, so knobs and channels go in directly. Only many values at once, such as a spectrum, go in as an image, with a CHOP to TOP.
@@ -226,7 +225,8 @@ At the end report which points are reached, which are not, and which nobody has 
 - Solve the task in the project. If the language lacks something, say so and ask. Do not change the compiler on the side.
 - `tdl doctor` names what is wrong with the connection. `tdl explain CODE` explains an error.
 - Conflicts on every component, or `E712`, after the bridge or TouchDesigner was started again: a new session, not real conflicts. Check that the operators are still
-  there, then `tdl sync adopt --confirm-session SESSION` (the id is in the answer of `tdl snapshot --out .tdl/live.json`).
+  there, then `tdl sync adopt --confirm-session SESSION` (`tdl doctor` names it).
+- A component that `tdl` does not remove holds something that may be the work of a person; after reopening also its first contents, such as a torus. Never work around it: ask the user to delete or move it.
 - A parameter that you take out of the program goes back to its default with the next `send`, unless a person changed it. `(keep-observed)` leaves it as it is.
 - Changes made by hand in TouchDesigner are kept. Changed on both sides is a conflict: ask, then `tdl sync resolve ADDRESS source|live`.
 - An operator that somebody put between yours stays; the plan notes it. Do not fight it: read it with `(external "mine" CHOP)` or leave it alone.

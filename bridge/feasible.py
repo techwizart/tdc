@@ -386,7 +386,8 @@ class Check:
         if not takes(info, x) or number(x) and i in self.files and not self._in_range(i, field, x):
             raise Denied("E210", "%s.%s does not take the value %r" % (self.everyone[i], field, x))
         for name in x.split() if refers else ():
-            if info["kind"] != "op" or name not in self.present and name.split("/")[0] not in self.present:
+            there = self.host.exists(name) if name.startswith("/") else name in self.present or name.split("/")[0] in self.present
+            if info["kind"] != "op" or not there:
                 raise Denied("E731", "%s.%s cannot refer to %s" % (self.everyone[i], field, name))
 
     def _in_range(self, i, field, x):

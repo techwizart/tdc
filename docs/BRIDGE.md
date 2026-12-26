@@ -157,7 +157,7 @@ Edits made by hand in TouchDesigner:
 | No answer after `send` or `apply` (exit 5, E720) | `tdl recover`. Never send again first |
 | All operators are gone: deleted by hand, or the project was not saved | `tdl send`; everything is created again |
 | TouchDesigner or the project was reopened | `tdl doctor` shows the new session. Look at the network, then `tdl sync adopt --confirm-session SESSION` |
-| "cannot go with what is in it" after reopening | Nobody can tell any more who made the contents, for example the first torus of a Geometry COMP. Delete them in TouchDesigner, then send again |
+| "cannot go with what is in it" after reopening | Delete the contents in TouchDesigner, for example the first torus of a Geometry COMP, then send again |
 
 Taking over operators that you built by hand is explicit and needs nothing on the Windows side: `tdl plan --adopt '*'`, see
 [USAGE.md](USAGE.md#people-in-the-same-network). `install.unadopt([...])` in the Textport takes the marks off again.
@@ -194,8 +194,8 @@ The log is `%LOCALAPPDATA%\tdl-bridge\bridge.log`, the request record is `journa
 - **Operations.** Create, rename, set a parameter (constant, default, any expression or bind), wire, set the text of Text DATs, delete with an
   approval. A plan never presses a pulse; `tdl_pulse` does, for each request at most once.
 - **Your work.** Before the first change the bridge checks, in one step on the main thread, that the network is the one the plan was made for:
-  same session, same objects, same old values. What a DAT holds counts only where the program writes it, or where the DAT goes; so a script may go on filling a table. Operators that you made are not touched. A component is deleted only if it holds nothing
-  but what TouchDesigner put there itself.
+  same session, same objects, same old values. What a DAT holds counts only where the program writes it, or where the DAT goes; so a script may go on filling a table. Operators that you made are not touched, and a component with work of yours in it is not deleted, see
+  [USAGE.md](USAGE.md#language), "What goes with a component".
 - **Content and code.** `:content` writes the text of DATs, and `(opaque ...)` an expression as it stands. Both need the policy `open`, or for content a file listed at `declared`. The bridge
   checks that an expression is one, reads every table back cell by cell, and refuses a text for an operator that takes none. It also refuses a plan with code, contents, opaque values or files that the policy in
   this plan does not allow. That finds mistakes of a client; it is no access control, because the client names the policy.
@@ -209,8 +209,7 @@ The log is `%LOCALAPPDATA%\tdl-bridge\bridge.log`, the request record is `journa
   Wires from top to bottom are taken away before new ones are led. After a stop they are led back; one that cannot be is named in the message.
 - **Internal state.** An object that keeps its identity can still lose internal state, for example the memory of a feedback or lag operator.
 - **Scope.** The direct children of the component, and the contents of components that the program made with `(component ...)`. What is
-  inside other components is counted and otherwise left alone. A component with an operator of yours in it is not deleted.
-
+  inside other components is counted and otherwise left alone.
 - **Questions about operators.** `tdl schema learn` makes throw-away operators in `/tdl_bridge/probe`, a component of the bridge that never cooks, and nowhere else. Each is removed before
   the next one is made, also after an error or when the client is gone; what an interrupted TouchDesigner left there goes with the next question. If one cannot be removed, the component goes with it.
   One request works for about 50 ms (`detail_ms`) and at least on one class, then the next frame gets its turn. For every class the request has to hold the approval

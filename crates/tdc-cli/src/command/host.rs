@@ -65,10 +65,10 @@ pub(super) struct ObserveArgs {
     /// Samples per channel, at most 64
     #[arg(long, default_value_t = 1)]
     samples: u32,
-    /// Cook the operators first. The host must permit it
+    /// Cook the operators first
     #[arg(long)]
     cook: bool,
-    /// Write a small JPEG of one image operator. The host must permit it
+    /// Write a small JPEG of one image operator
     #[arg(long)]
     preview: Option<PathBuf>,
 }

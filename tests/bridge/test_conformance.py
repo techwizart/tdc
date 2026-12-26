@@ -193,7 +193,7 @@ class ConformanceToken(Conformance):
     test_smoke_needs_nobody = test_a_skipped_action_is_never_a_pass = None
 
     def prepare(self):
-        self.edit_file("tdl.toml", "timeout_ms = 10000", 'timeout_ms = 10000\ntoken_env = "TDL_BRIDGE_TOKEN"')
+        self.edit_file("tdl.toml", "timeout_ms = 60000", 'timeout_ms = 60000\ntoken_env = "TDL_BRIDGE_TOKEN"')
         folder = os.path.join(self.tmp, ".config", "tdl")
         os.makedirs(folder)
         with open(os.path.join(folder, "hosts.toml"), "w", encoding="utf-8") as f:

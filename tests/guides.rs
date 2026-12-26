@@ -55,12 +55,14 @@ fn around(block: &str) -> String {
         }
         b if b.starts_with("(use tdl.panel") => {
             let (first, rest) = b.split_once('\n').unwrap();
-            let rest = rest.replace("...)", "(outputs :now (get hand :now)))");
-            format!("{first}\n(defpatch main [] (component [edit (toggle false)]\n{rest}))")
+            let rest = rest.replace("...)", "(get hand :now))");
+            format!(
+                "{first}\n(defpatch main [] (let [easel (component :class containerCOMP :w 1280 :h 720 [edit (toggle false)]\n{rest})] (outputs :easel easel)))"
+            )
         }
         b if b.starts_with(":rotate") => {
             let at = b.find(":gain").unwrap();
-            let one = "(let [lfo (td/lfoCHOP :id \"lfo\") level (channel lfo 0) box (component [speed (slider 1.0 0.0 2.0)] {:out (td/constantCHOP :id \"c\")})]";
+            let one = "(let [lfo (td/lfoCHOP :id \"lfo\" :channelname \"tx\") level (channel lfo 0) box (component [speed (slider 1.0 0.0 2.0)] {:out (td/constantCHOP :id \"c\")})]";
             let (rotate, gain) = b.split_at(at);
             format!(
                 "(defpatch main [] {one} (outputs :r (td/transformTOP :id \"r\" :inputs [(td/noiseTOP :id \"n\")] {rotate}) :g (td/mathCHOP :id \"g\" :inputs [lfo] {gain}))))"
@@ -91,6 +93,7 @@ fn blocks(file: &str) -> Vec<String> {
 fn every_example_of_the_guides_compiles() {
     let files = [
         ("shaders/shade.frag", "out vec4 fragColor; void main() { fragColor = vec4(1.0); }"),
+        ("shaders/dim.frag", "out vec4 fragColor; void main() { fragColor = vec4(1.0); }"),
         ("py/watch.py", "def onOffToOn(channel, sampleIndex, val, prev):\n    return\n"),
         ("anim/channels.tsv", "name\tid\nfade\t0"),
         ("anim/keys.tsv", "id\tx\n0\t1"),
@@ -102,22 +105,70 @@ fn every_example_of_the_guides_compiles() {
         for b in blocks(file) {
             let program = around(&b);
             let (good, said) = check(&program, &files);
-            assert!(good, "{file}\n{program}\n{said}");
+            assert!(good && said.contains("\"can_be_sent\": true"), "{file}\n{program}\n{said}");
             n += 1;
         }
     }
     assert!(n >= PARTS.len(), "{n}");
 }
 
+/// Every file among the examples, at both levels. One that shows only a part of a program needs a frame here.
 #[test]
-fn every_project_among_the_examples_compiles() {
-    for e in std::fs::read_dir(root().join("examples")).unwrap().map(|e| e.unwrap()).filter(|e| e.path().join("tdl.toml").is_file()) {
-        // The outer one of these needs a file that only TouchDesigner can make.
-        let dir = if e.file_name() == "tox" { e.path().join("part") } else { e.path() };
-        let schemas = root().join("schemas");
-        let (code, said) = run_tdl(&dir, &["--schemas", schemas.to_str().unwrap(), "check"]);
-        assert_eq!(code, 0, "{}\n{said}", dir.display());
+fn every_file_among_the_examples_compiles() {
+    let schemas = root().join("schemas");
+    let (mut open, mut n, mut blocked) = (vec![root().join("examples")], 0, vec![]);
+    while let Some(dir) = open.pop() {
+        for p in std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()) {
+            let name = p.strip_prefix(root().join("examples")).unwrap().to_str().unwrap().to_string();
+            if p.is_dir() && !name.ends_with(".tdl") {
+                open.push(p);
+                continue;
+            }
+            // `tox::the_example_compiles_without_touchdesigner` learns the file that this one needs.
+            if !name.ends_with(".tdl") || name == "tox/src/main.tdl" {
+                continue;
+            }
+            n += 1;
+            let text = std::fs::read_to_string(&p).unwrap();
+            if name.ends_with(".fragment.tdl") {
+                let frame = match name.as_str() {
+                    "echo.fragment.tdl" => "@",
+                    "twice.fragment.tdl" => "@ (defpatch main [[a (Signal F32)]] (outputs :b (twice a)))",
+                    "callback.fragment.tdl" => "(defpatch main [[raw CHOP]] @)",
+                    "property.fragment.tdl" => "(defpatch main [[image TOP]] (outputs :image @))",
+                    "expression.fragment.tdl" => {
+                        "(defpatch main [] (let [control (component [gain (slider 1.0 0.0 2.0)] {:k (td/constantCHOP :id \"k\")})] (outputs :a (td/mathCHOP :id \"a\" :inputs [(get control :k)] :gain @))))"
+                    }
+                    "pixel.fragment.tdl" => {
+                        let (shader, use_it) = text.split_once("\n(outputs").unwrap();
+                        let program = format!("(module e)\n{shader}\n(defpatch main [[image TOP] [gain (Signal F32)]] (outputs{use_it})");
+                        let (good, said) = check(&program, &[("shaders/grade.frag", &read("examples/grade.frag"))]);
+                        assert!(good && said.contains("\"can_be_sent\": true"), "{name}\n{said}");
+                        continue;
+                    }
+                    _ => panic!("{name} needs a frame"),
+                };
+                let patch = if name.starts_with("echo") { text.replace("defpatch echo", "defpatch main") } else { text };
+                let files =
+                    [("scripts/vendor.py", "def onCook(scriptOp):\n    return\n"), ("expr/scale.pyexpr", "op('control').par.Gain * 2")];
+                let (good, said) = check(&format!("(module e)\n{}", frame.replace('@', &patch)), &files);
+                assert!(good && said.contains("\"can_be_sent\": true"), "{name}\n{said}");
+                continue;
+            }
+            let home = p.ancestors().skip(1).find(|d| d.join("tdl.toml").is_file()).unwrap();
+            let patch = text.split("(defpatch ").nth(1).unwrap().split_whitespace().next().unwrap();
+            for level in ["O0", "O1"] {
+                let args = ["--schemas", schemas.to_str().unwrap(), "--opt-level", level, "--patch", patch, "check", p.to_str().unwrap()];
+                let (code, said) = run_tdl(home, &args);
+                assert_eq!(code, 0, "{name} {level}\n{said}");
+                if serde_json::from_str::<serde_json::Value>(&said).unwrap()["can_be_sent"] != true && level == "O0" {
+                    blocked.push(name.clone());
+                }
+            }
+        }
     }
+    // It says so itself.
+    assert_eq!((blocked, n), (vec!["wall.tdl".to_string()], 20));
 }
 
 /// Every special form once, with every keyword that its help shows.

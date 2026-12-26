@@ -154,7 +154,7 @@ pub(super) enum Cmd {
     },
     /// Read-only report: connection, authentication, target, root, permissions, open requests
     Doctor,
-    /// Errors, cook facts and samples of a few operators, if the host permits it
+    /// Errors, cook facts and samples of a few operators
     Observe(ObserveArgs),
     /// Sort the operators of the project in the network editor and write notes from the comments of the source
     Layout {

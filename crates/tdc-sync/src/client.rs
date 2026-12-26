@@ -59,7 +59,6 @@ impl Client {
             capabilities: Caps::default(),
             modeled: false,
             unsupported: vec![],
-            authorization: Value::Null,
             bridge: Value::Null,
         };
         if profile.kind == Kind::TdlHost {
@@ -195,7 +194,7 @@ impl Client {
         }
     }
 
-    /// Looks at a few operators. `cook` and `preview` need the permission of the host.
+    /// Looks at a few operators.
     pub fn observe(&mut self, project: &str, root: &str, names: &[String], samples: u32, cook: bool, preview: bool) -> Res<Value> {
         let tool = self.offered(&self.profile.tools.observe, "this host cannot be observed")?;
         let args = json!({"session": self.info.session, "project": project, "root": root, "names": names, "samples": samples, "cook": cook, "preview": preview});
@@ -325,7 +324,7 @@ fn greet(mcp: &mut Mcp, profile: &Profile, info: &mut Info) -> Res<()> {
     }
     info.platform = h["platform"].as_str().map(str::to_string);
     info.modeled = h["modeled"] == true;
-    (info.authorization, info.bridge) = (h["authorization"].clone(), h["bridge"].clone());
+    info.bridge = h["bridge"].clone();
     info.capabilities = serde_json::from_value(h["capabilities"].clone()).unwrap_or_default();
     // A claim counts only when the tool that would honor it exists with the expected interface.
     info.capabilities.status &= offered(mcp, &tools.status, &["request_id", "session", "plan_hash"]);

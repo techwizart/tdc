@@ -59,6 +59,17 @@ class Components(Rig):
         self.source(body % ':const1size 2.0')
         self.fails(1, "E302", "check")
 
+    def test_an_operator_elsewhere_in_the_project_is_named_by_its_full_path(self):
+        """The way that the guide shows. Nothing there is changed, and one that does not exist is refused before anything is written."""
+        body = '(let [r (td/renderTOP :id "r" :camera (ref (external "/project1/eye" td/cameraCOMP :reads :none)))] (outputs :v r))'
+        self.source(body)
+        self.fails(3, "cannot refer to /project1/eye", "send")
+        self.assertEqual(self.inside(), [])
+        eye = td.op("/project1").create("cameraCOMP", "eye")
+        self.sync()
+        self.assertEqual((self.op("r").par.camera.val, eye.storage), ("/project1/eye", {}))
+        self.settled()
+
     def test_a_menu_without_items_refuses_nothing(self):
         body = '(let [k (td/constantCHOP :id "k") l (td/%s :id "%s" :inputs [k] :%s "%s")] (outputs :l l))'
         # The host lists no items for the first one, so nobody knows that the word is wrong. For the second one it does.

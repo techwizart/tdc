@@ -106,14 +106,14 @@ test enforces this. Files are read at run time, so a new catalog or a renamed op
   keeps the declaration. For a build that the file does not name, a correction only makes a declaration doubtful: what one of both allows is a warning. `Target::reference`, `kind` and `fit` in `tdc-schema/src/resolve.rs` join both; the type checker, lowering, import, TDXN,
   the editor and the reports ask there. The file is not part of the target fingerprint: it decides which programs are accepted, never what an accepted
   program becomes, so confirmed networks stay valid. `tdl.lock` pins it apart from that, with the numbers of inputs and the components from files (`Target::facts`), and leaves out
-  the words that only explain. Lock files without `facts` stay valid.
+  the words that only explain. `lock.rs` refuses a file that has only one of both for a target.
   The same file says which references take several operators (`several`), what a value has to agree with (`settings`: a range, an order of two
   values, a mode or a companion in another parameter, or the names of the channels in another operator), how channels get their names (`names`) and which operators keep nothing between two cooks (`stateless`). `outputs` names the families whose operators always have an output, so a wire may start there,
   `delays` what operators without an adapter read one frame late, `reads` which references do not read all of the operator that they name, `hierarchy` the kinds of components with a connector at the top and at the bottom, and `texts` the operators whose content somebody writes.
   `validate::settings` applies them to the whole program. It says something only about values that the program fixes; a `confirmed` row gives errors, an
   `inferred` one warnings, and a missing companion is always a warning, because a person may have set it. What only TouchDesigner can tell is a note
   (`Logical::notes`, `runtime_facts` in the output), apart from `unresolved`, which lists gaps in the contracts. These are contracts for single parameters, not a language of rules.
-- `schemas/adapters/hosts/*.json` describes servers. The Embody profile follows the pinned source revision named in the file. Mutations need capabilities that only the simulated host declares.
+- `schemas/adapters/hosts/*.json` describes servers. The Embody profile follows the pinned source revision named in the file. Writes need the three capabilities that `bridge/` and the simulated host declare; the Embody profile can only read.
 
 ## Decisions
 
@@ -224,7 +224,7 @@ pointer was at the last cook. A flag with `personal` in `contracts.json` is writ
 does not remember it. `memory` names operators that keep an image; `plan/state.rs` follows their input back and asks when the size of the image changes.
 
 Several operators in one parameter are one field, `{"mode": "references", "targets": [...]}` with logical ids, so a list merges as a whole and follows
-renames. One operator keeps the earlier form `reference`. TouchDesigner stores names separated by spaces, each relative to the operator; the bridge translates every
+renames. A single one has the form `reference`. TouchDesigner stores names separated by spaces, each relative to the operator; the bridge translates every
 name. A text with a wildcard is a constant, and nothing is translated in it.
 
 An id says where an operator stands: `main/leg/@` is the component, `main/leg/@/knee` an operator in it. The sign cannot occur in a name of a
@@ -233,7 +233,7 @@ through an operator on each side of a border, with an id such as `main/leg/@/in/
 of a connector is known without asking the host. The optimizer, the merge and the kernel need no notion of a component; the checks of the graph
 follow a wire to the operator behind a connector. `Graph::direct` takes the borders out again for the cook model. Operator names in graphs, plans and snapshots are paths from the root;
 code (`op('../clock')`) and what TouchDesigner stores in an operator parameter are relative to the operator. `graph::relative`,
-`form.relative` and `reading.outward` translate one way, `graph::resolve` and `reading.inward` back. Equal computations in two components are
+`rules.relative` and `rules.outward` translate one way, `graph::resolve`, `rules.resolve` and `rules.inward` back; `place` holds the rule for both. Equal computations in two components are
 not shared. A plan makes components first and removes them last. The bridge sets parameters
 before wires, and connects components at the very end, because a change of the connect order moves connectors.
 
@@ -294,7 +294,7 @@ queue; the main thread takes it from there, once per frame and from a wall-clock
 
   | Table | Rule |
   |---|---|
-  | `paths.json` | Operator paths. A name starts in the network around the operator, dots alone start at the operator itself, in parameters, in code and in TDXN (`graph/names.rs`, `rules.py`) |
+  | `paths.json` | Operator paths in parameters, in code and in TDXN: where a word starts, `.`, `..`, `//` and full paths (`graph/names.rs`, `rules.py`) |
   | `binds.json` | What a bind names |
   | `controls.json` | Which lists of controls the bridge takes, its limits, and the parameters of a later block |
   | `values.json` | Which constants a parameter takes |

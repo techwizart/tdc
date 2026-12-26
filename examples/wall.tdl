@@ -1,4 +1,5 @@
 (module stage.wall)
+; Twelve pillars from one function. It compiles and simulates; `sin-cycle` of a signal has no operator behind it, so `tdl check` says `"can_be_sent": false`.
 (defn pillar [[i Int] [n Int] [phase (Signal F32)] [energy (Signal F32)]] SOP
   (let [u (/ (f32 i) (f32 n))
         wave (sin-cycle (- phase u))

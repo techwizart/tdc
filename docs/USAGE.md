@@ -64,7 +64,7 @@ TouchDesigner on another computer: [BRIDGE.md](BRIDGE.md) explains the setup, `t
 | `tdl plan [FILE] [--against SNAPSHOT] --out change.json` | Difference as operations with preconditions |
 | `tdl apply change.json --expect-revision R [--request-id ID]` | Send at most once, read back, confirm |
 | `tdl send [--dry-run] [--approve A]...` | `plan`, `apply` and `layout` in one step. If an approval or a decision is missing it sends nothing and names the command to go on |
-| `tdl verify [OUTPUT...]` | Ask TouchDesigner about every operator: errors, warnings, lines of shaders that do not compile, images without a source, what moves and what stands still |
+| `tdl verify [OUTPUT...]` | Ask TouchDesigner about every operator: errors, warnings, lines of shaders that do not compile, images without a source, what moves and what stands still. An error that is gone at the second call came from the very first cook |
 | `tdl doctor` | Read-only report about connection, root and permissions; every check names its repair |
 | `tdl observe NAME... [--cook] [--samples N]` | Values, errors and cook time of up to 16 operators. `--cook` cooks them first. `tdl observe .` or a box shows where its controls stand now |
 | `tdl observe NAME --cook --preview look.jpg` | Picture of one image operator, up to 1280x720 |
@@ -72,7 +72,7 @@ TouchDesigner on another computer: [BRIDGE.md](BRIDGE.md) explains the setup, `t
 | `tdl status`, `tdl recover [--dismiss ID --reason TEXT]` | Requests and unknown outcomes. Neither sends writes |
 | `tdl plan --adopt NAME`, `tdl send --adopt NAME` | Take over an operator or a component that people made, see [People in the same network](#people-in-the-same-network) |
 | `tdl sync pull [--dry-run]`, `resolve`, `pin`, `release`, `write-back`, `adopt` | Manual changes |
-| `tdl lock` | Record in `tdl.lock` the fingerprints of compiler, catalog and adapters, and of the contracts, numbers of inputs and components from files. After an update with better catalogs every other command stops with E401: run `tdl lock`, then `tdl plan` shows whether the network changes. Neither sends anything |
+| `tdl lock` | Write `tdl.lock`, see [The lock file](#the-lock-file) |
 | `tdl schema counts` | How much is known: types, menus, defaults, ports and outputs, and what comes from another build |
 | `tdl test --suite regression` | Cases in `tests/suites/NAME.json` |
 | `tdl repl [--offline]` | Interactive session. `:show mathCHOP` and `:find blur` read the catalog, `:look clock l1/femur` reads operators in TouchDesigner |
@@ -81,8 +81,7 @@ TouchDesigner on another computer: [BRIDGE.md](BRIDGE.md) explains the setup, `t
 
 `--catalog` takes a key such as `2025.33550-macos-arm64` or a file; `tdl schema list` shows the keys. `tdl schema diff` takes keys too.
 
-Global options: `--schemas DIR`, `--project DIR`, `--target NAME`, `--patch NAME`, `--catalog FILE`, `--adapters FILE`.
-A second catalog is loaded as data; Rust is not rebuilt.
+`tdl --help` and `tdl COMMAND --help` list all options.
 
 ### Catalogs that come with `tdl`
 
@@ -124,9 +123,8 @@ in TouchDesigner, and sends nothing. The way back is the old line and `tdl lock`
   delete it and generate again to take those of a newer `tdl`.
 - **Texts.** Only `show`, `inspect`, `find`, the editor, the REPL and messages about unknown parameters read `td-KEY.help.json`. No fingerprint covers it. Without the file
   everything else works, and a catalog without own texts borrows those of the default catalog and says so.
-- **Locks.** `tdl.lock` pins catalog, adapters and the facts that decide what is accepted. One that lacks a part, for any of its targets, is refused (E401); `tdl lock` writes a new one.
-  If they change later, for example with a newer `tdl`, E401 names them; `tdl lock` accepts them.
-- **Old projects.** Catalog files in the project and lists of custom operators work as before. Custom operators belong to one build: `tdl schema learn` again.
+- **Locks.** See [The lock file](#the-lock-file).
+- **Custom operators.** Their list belongs to one build: run `tdl schema learn` again.
 
 ### Ask TouchDesigner
 
@@ -217,6 +215,16 @@ snapshots, the request journal and the confirmed base.
 sources, assets, overrides, catalog, adapters and contracts, the level and version of the optimizer, policy, limits, patch and root. Builds with equal `inputs` write the same bytes.
 `timing` is the only thing in the answer of `build` that changes from run to run. Commands that talk to TouchDesigner also look at `.tdl/`, see [OPTIMIZER.md](OPTIMIZER.md#living-with-a-network).
 
+### The lock file
+
+A project works without `tdl.lock`. With one, every command refuses declarations other than the pinned ones (E401), so the same program means the same on every computer.
+
+- It pins, for **every target** in `tdl.toml`, the fingerprint of catalog and adapters **and** the reviewed facts: contracts, numbers of inputs, learned components. Besides that the version of the language and the
+  level of the optimizer.
+- A file that lacks a part for one of its targets is refused as a whole. `tdl lock` always writes a complete one; do not edit it by hand.
+- Run `tdl lock` after a new target, another catalog or optimizer level, `tdl schema learn --write`, and an update of `tdl`. Then `tdl plan` shows whether the network changes. Neither sends anything.
+- `tdl schema audit` says under `lock` what is pinned. A target that is not in the file yet is not pinned.
+
 ## Language
 
 One module per file, UTF-8, `;` comments. `tdl explain WORD` says how a word of the language is written and what it does, also for a keyword such as `:under` and a control such as
@@ -242,6 +250,7 @@ Some of them in more detail:
 | Form | Meaning |
 |---|---|
 | `(def name [T] e)`, `(deftype N T)` | Constant and type alias |
+| `(defpatch main [[audio (Signal F32)] [film TOP]] ...)` | Inputs of the patch. In TouchDesigner each is an In operator of the project component: connect something to it, or what reads it has errors |
 | `(rec [[a TOP] e ...] body)` | Operators that refer to each other, each with its family or its class, `[eye td/cameraCOMP]`. A parameter that takes only some classes, such as `:camera`, needs the class. See Loops below |
 | `(iterate [x init ...] :max N :while c body)` | Bounded loop inside one tick. Simulated; no native lowering (E451) |
 | `(external "name" td/CLASS [:reads :none])` | Existing operator outside the program. Never written. `:reads :none` declares that it reads nothing from this program; without it strict mode refuses, because a cycle cannot be excluded |
@@ -359,8 +368,15 @@ Without options and controls it has no parameters besides those of its class, so
 
 Not covered: any of these options on the component of the project, which takes only controls. What TouchDesigner puts into a new
 component, such as the torus of a Geometry COMP, stays there next to your operators and is drawn with them, unless `:initial :empty` removes it. `check` warns (W320) once the program draws something
-there itself, and `tdl verify` lists it under `not_in_the_program`. In a component that exists already, removing it needs `--approve delete:main/ball/@/torus1`; one that somebody changed or uses is
-never removed. Taking `:initial :empty` out of the program brings nothing back. What stays goes with its component as long as nobody changed or replaced it and the project was not opened again since; then nobody can tell any more who made it, and you delete it by hand first. In these cases `tdl` refuses to remove the component until you decide about it. The class of a component cannot change in place; give it another name.
+there itself, and `tdl verify` lists it under `not_in_the_program`. In a component that exists already, removing it needs `--approve delete:main/ball/@/torus1`. Taking `:initial :empty` out of the
+program brings nothing back. The class of a component cannot change in place; give it another name.
+
+**What goes with a component.** Every removal needs `--approve delete:ID`. A component goes only if everything in it surely belongs to the program or to TouchDesigner:
+
+- What TouchDesigner put into it goes along while nobody changed, replaced or uses it. Equal name, type and values are no proof: an operator that somebody made again is theirs.
+- Everything else keeps the component, at any depth: operators, annotations, manual edits, and in a clone what is clone immune or differs from the master. Move it out or delete it in TouchDesigner, then send again.
+- **After the project was opened again** nobody can tell any more who made the first contents, so they keep the component too. Delete them by hand, or avoid them from the start with `:initial :empty`.
+- What is inside a component from a `.tox` belongs to the file and goes with it.
 
 **Parents.** `:under (ref body)` leads a wire from the bottom of `body` to the top of this component, so that it moves with it (3D objects) or lies in it (panels):
 `(td/cameraCOMP :id "eye" :under (ref arm))`, also on `(component ...)`. Each has one parent, of its own kind and in the same network; a component inside another one has that one as its parent
@@ -707,7 +723,7 @@ void main()
   (syntax-rules ()
     ((_ image :id name :uAmount amount)
      (td/glslTOP :id name :inputs [image] :vec [{:name "uAmount" :valuex amount}]
-       :pixeldat (ref (td/textDAT :id (str "/" name "/code") :content (asset "shaders/shade.frag")))))))
+       :pixeldat (ref (td/textDAT :id (str "/" name "/code") :content (asset "shaders/dim.frag")))))))
 ```
 
 - **Policy.** `open` takes everything. `declared` takes code only from files in `[[policy.assets]]`, and an operator may name only a DAT of the program that holds such a file and nothing else, without inputs or
@@ -826,10 +842,10 @@ nobody has checked how a TDXN importer treats them; the bridge sends all of them
 
 | | Why |
 |---|---|
-| A channel export | Write `(export (channel op "tx"))`, see Exports. An export that a person made stays as it is |
+| A channel export that a person made | it stays as it is; one of the program is `(export ...)` |
 | Custom parameters that a person made, blocks that a person added to a sequence | kept and never touched |
 | What is in a component that a person made or that comes from a file | it stays theirs; from a live network such a component is one operator |
-| Storage, comments, colors, tags, places in the editor | kept in `overlay.json`; `tdl layout` sorts the network |
+| Storage, tags, places in the editor | kept in `overlay.json`; `tdl layout` sorts the network |
 | A constant text that begins with `=` or `~` | a TDXN document would read it as code (E610) |
 | A relative path that leads out of the project component | write an absolute one, `(ref (external "/project1/other" TOP))` |
 | Wires across the border of a component from top to bottom | TouchDesigner has no connector for them there |
@@ -899,10 +915,14 @@ The same way leads on after `.tdl` was lost, or from another computer: the marks
 Restoring the program value removes an override. `sync pin` keeps a value through program changes. `sync
 release` returns the field to the program. `sync write-back` edits the source literal when exactly one literal
 produced the field, and recompiles to prove that nothing else changes. Changes that can reset state, delete or
-replace operators need `--approve` with the token that `send` or `plan` prints. After a host restart every handle is
-new, so writes stop with E712 until a person runs `tdl sync adopt --confirm-session SESSION`. If an operator was replaced within one
-session, inspect it and name it: `tdl sync adopt --confirm-session SESSION --replaced main/source1`. Replacements that happen together
-with a host restart cannot be told apart from the restart.
+replace operators need `--approve` with the token that `send` or `plan` prints.
+
+**After TouchDesigner or the project was opened again** all operators have new numbers, and `tdl` cannot know whether they are still the same ones. Writes stop with E712 until a person has looked and runs
+`tdl sync adopt --confirm-session SESSION`; `tdl doctor` names the session.
+
+- The marks in the project tell which operators belong to the program. Their identity, your edits and your overrides stay: what was changed in between shows up as a manual change.
+- An operator that was replaced while the project was closed cannot be told from the one before. Within one session it can: look at it, then name it with `--replaced main/source1`.
+- First contents of components count as somebody's from then on, see [What goes with a component](#language).
 
 ## REPL
 
