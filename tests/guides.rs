@@ -101,7 +101,7 @@ fn every_example_of_the_guides_compiles() {
         ("data/desk.json", r#"{"const0value": 0.5}"#),
     ];
     let mut n = 0;
-    for file in ["README.md", "docs/USAGE.md", "skills/tdl/SKILL.md"] {
+    for file in ["README.md", "docs/USAGE.md", "skills/tdl/SKILL.md", "skills/tdl/LANGUAGE.md", "skills/tdl/REFERENCE.md"] {
         for b in blocks(file) {
             let program = around(&b);
             let (good, said) = check(&program, &files);
@@ -343,6 +343,8 @@ fn every_command_in_the_guides_exists() {
         "docs/COOK.md",
         "docs/OPTIMIZER.md",
         "skills/tdl/SKILL.md",
+        "skills/tdl/LANGUAGE.md",
+        "skills/tdl/REFERENCE.md",
         "examples/tox/README.md",
     ];
     let texts = files.map(|f| (f, read(f)));

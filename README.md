@@ -88,7 +88,7 @@ tdl check examples/stage.tdl
 
 ## Let an agent write it
 
-`tdl new` also puts instructions for coding agents into the project: `AGENTS.md` and a skill in `.agents/skills/tdl`. Start your agent in the project
+`tdl new` also puts instructions for coding agents into the project: `AGENTS.md` and a skill in `.agents/skills/tdl`, three files of which the agent reads `SKILL.md` first and the others when it needs them. Start your agent in the project
 directory and say what you want, for example "make a control panel that mixes two videos, with a crossfader". The agent looks up operators, writes
 the program, sends it, looks at the result and repairs it. All it needs are the `tdl` command and files; it runs no scripts, so this does not depend on the
 operating system. To judge an image it must be able to open image files.
