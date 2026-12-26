@@ -2,4 +2,4 @@ negative control K9-forget-open-cooks: cook.rs: 'Tri::Maybe => Tri::Maybe,\n    
 
 assertion failed: ra.cook[k] == Tri::Maybe || ra.cook[k] == rc.cook[k]
 
-No generated inputs within 40 s. Concrete case: regressions::an_open_cook_leaves_an_open_reason
+No generated inputs. Concrete case: regressions::an_open_cook_leaves_an_open_reason

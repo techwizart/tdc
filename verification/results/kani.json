@@ -6,7 +6,7 @@
  "command": "scripts/verify-kani.sh",
  "tool_command": ".tools/kani/bin/cargo-kani kani --target-dir verification/kani/target -Z unstable-options --harness-timeout 1800s --export-json verification/results/kani.raw.log -j 6 --output-format terse",
  "kind": "bounded exhaustive",
- "elapsed_s": 118.2,
+ "inputs": "2e9d1796aa84930832f39279ced89543622da55f34b2a58d97d18e51b5798765",
  "outcome": "pass",
  "failures": [],
  "proofs": [
@@ -19,7 +19,6 @@
    "bounds": "0..3 nodes, 0..3 wires, 5 ids, 3 families or unknown, slot and output values 0..2, capacity 0..2 or unknown",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 68.453,
    "harnesses": [
     {
      "harness": "k1_slice::k1_three_nodes_three_wires",
@@ -28,8 +27,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 8,
      "covers_expected": 8,
-     "properties": 259,
-     "elapsed_s": 5.932
+     "properties": 259
     },
     {
      "harness": "k1_slice::k1_two_nodes_two_wires",
@@ -38,8 +36,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 8,
      "covers_expected": 8,
-     "properties": 259,
-     "elapsed_s": 3.531
+     "properties": 259
     },
     {
      "harness": "k1_slice::k1_other_sizes",
@@ -48,8 +45,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 1,
      "covers_expected": 1,
-     "properties": 722,
-     "elapsed_s": 58.99
+     "properties": 722
     }
    ]
   },
@@ -64,7 +60,6 @@
    "bounds": "0, 1, 2 and 3 fields; keys and values are arbitrary u64",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 302.869,
    "harnesses": [
     {
      "harness": "k2_edits::k2_three_fields_no_edits",
@@ -73,8 +68,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 1,
      "covers_expected": 1,
-     "properties": 517,
-     "elapsed_s": 5.694
+     "properties": 517
     },
     {
      "harness": "k2_edits::k2_three_fields_one_edit",
@@ -83,8 +77,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 1,
      "covers_expected": 1,
-     "properties": 517,
-     "elapsed_s": 47.244
+     "properties": 517
     },
     {
      "harness": "k2_edits::k2_three_fields_two_edits",
@@ -93,8 +86,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 1,
      "covers_expected": 1,
-     "properties": 517,
-     "elapsed_s": 84.073
+     "properties": 517
     },
     {
      "harness": "k2_edits::k2_three_fields_three_edits",
@@ -103,8 +95,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 1,
      "covers_expected": 1,
-     "properties": 517,
-     "elapsed_s": 99.77
+     "properties": 517
     },
     {
      "harness": "k2_edits::k2_smaller_domains",
@@ -113,8 +104,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 6,
      "covers_expected": 6,
-     "properties": 832,
-     "elapsed_s": 62.617
+     "properties": 832
     },
     {
      "harness": "k2_edits::k2_case_split_is_exhaustive",
@@ -123,8 +113,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 4,
      "covers_expected": 4,
-     "properties": 399,
-     "elapsed_s": 2.325
+     "properties": 399
     },
     {
      "harness": "k2_edits::k2_changed_source_is_refused",
@@ -133,8 +122,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 2,
      "covers_expected": 2,
-     "properties": 441,
-     "elapsed_s": 1.146
+     "properties": 441
     }
    ]
   },
@@ -148,7 +136,6 @@
    "bounds": "arbitrary u64 values, all flag combinations; two slots",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 0.42,
    "harnesses": [
     {
      "harness": "k3_merge::k3_one_sided_identical_divergent",
@@ -157,8 +144,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 4,
      "covers_expected": 4,
-     "properties": 190,
-     "elapsed_s": 0.136
+     "properties": 190
     },
     {
      "harness": "k3_merge::k3_independent_slots_merge",
@@ -167,8 +153,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 1,
      "covers_expected": 1,
-     "properties": 184,
-     "elapsed_s": 0.086
+     "properties": 184
     },
     {
      "harness": "k3_merge::k3_protected_pinned_and_masked",
@@ -177,8 +162,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 4,
      "covers_expected": 4,
-     "properties": 190,
-     "elapsed_s": 0.198
+     "properties": 190
     }
    ]
   },
@@ -192,7 +176,6 @@
    "bounds": "all request facts arbitrary; 0..2 targets; two submissions",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 7.115,
    "harnesses": [
     {
      "harness": "k4_authz::k4_empty_plan_is_never_fresh",
@@ -201,8 +184,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 1,
      "covers_expected": 1,
-     "properties": 957,
-     "elapsed_s": 0.611
+     "properties": 957
     },
     {
      "harness": "k4_authz::k4_one_target",
@@ -211,8 +193,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 16,
      "covers_expected": 16,
-     "properties": 971,
-     "elapsed_s": 4.274
+     "properties": 971
     },
     {
      "harness": "k4_authz::k4_two_targets",
@@ -221,8 +202,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 2,
      "covers_expected": 2,
-     "properties": 959,
-     "elapsed_s": 1.769
+     "properties": 959
     },
     {
      "harness": "k4_authz::k4_replay_adds_no_write",
@@ -231,8 +211,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 2,
      "covers_expected": 2,
-     "properties": 456,
-     "elapsed_s": 0.461
+     "properties": 456
     }
    ]
   },
@@ -246,7 +225,6 @@
    "bounds": "every sequence of 6 events from a new entry",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 0.727,
    "harnesses": [
     {
      "harness": "k5_journal::k5_base_needs_evidence_and_no_blind_resend",
@@ -255,8 +233,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 5,
      "covers_expected": 5,
-     "properties": 161,
-     "elapsed_s": 0.727
+     "properties": 161
     }
    ]
   },
@@ -272,7 +249,6 @@
    "bounds": "3 nodes; 4 instantaneous edges, or 3 with one delayed edge first or last, or 2 with any delay flags",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 41.923,
    "harnesses": [
     {
      "harness": "k6_temporal::k6_acceptance_matches_reachability",
@@ -281,8 +257,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 2,
      "covers_expected": 2,
-     "properties": 606,
-     "elapsed_s": 11.258
+     "properties": 606
     },
     {
      "harness": "k6_temporal::k6_delayed_edge_breaks_only_its_own_cycles",
@@ -291,8 +266,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 2,
      "covers_expected": 2,
-     "properties": 606,
-     "elapsed_s": 16.492
+     "properties": 606
     },
     {
      "harness": "k6_temporal::k6_all_delay_flags",
@@ -301,8 +275,7 @@
      "unwinding_assertions": 3,
      "covers_satisfied": 2,
      "covers_expected": 2,
-     "properties": 609,
-     "elapsed_s": 11.885
+     "properties": 609
     },
     {
      "harness": "k6_temporal::k6_f13",
@@ -311,8 +284,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 1,
      "covers_expected": 1,
-     "properties": 445,
-     "elapsed_s": 2.288
+     "properties": 445
     }
    ]
   },
@@ -329,7 +301,6 @@
    "bounds": "all F32, F64 and i64 values and literals; ordered F32 clamp bounds. The arithmetic is stated in the harness; its agreement with scalar::apply is tested, not proved",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 9.705,
    "harnesses": [
     {
      "harness": "k7_identity::k7_add_and_subtract_f32",
@@ -338,8 +309,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 5,
      "covers_expected": 5,
-     "properties": 16,
-     "elapsed_s": 0.562
+     "properties": 16
     },
     {
      "harness": "k7_identity::k7_multiply_and_divide_f32",
@@ -348,8 +318,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 3,
      "covers_expected": 3,
-     "properties": 8,
-     "elapsed_s": 0.143
+     "properties": 8
     },
     {
      "harness": "k7_identity::k7_f64",
@@ -358,8 +327,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 2,
      "covers_expected": 2,
-     "properties": 12,
-     "elapsed_s": 7.71
+     "properties": 12
     },
     {
      "harness": "k7_identity::k7_i64",
@@ -368,8 +336,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 2,
      "covers_expected": 2,
-     "properties": 53,
-     "elapsed_s": 0.122
+     "properties": 53
     },
     {
      "harness": "k7_identity::k7_nested_clamps",
@@ -378,8 +345,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 3,
      "covers_expected": 3,
-     "properties": 16,
-     "elapsed_s": 0.213
+     "properties": 16
     },
     {
      "harness": "k7_identity::k7_unary_and_equal_operands",
@@ -388,8 +354,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 2,
      "covers_expected": 2,
-     "properties": 7,
-     "elapsed_s": 0.132
+     "properties": 7
     },
     {
      "harness": "k7_identity::k7_floor_is_idempotent",
@@ -398,8 +363,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 1,
      "covers_expected": 1,
-     "properties": 2,
-     "elapsed_s": 0.823
+     "properties": 2
     }
    ]
   },
@@ -412,7 +376,6 @@
    "bounds": "up to 3 linear steps per operator; an operator that rounds as described in the harness, which was measured on one host build; sums and differences for all F32 pairs that do not make NaN. Products are covered by an argument and a test, not by a proof",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 64.352,
    "harnesses": [
     {
      "harness": "k8_fuse::k8_same_steps_same_roundings",
@@ -421,8 +384,7 @@
      "unwinding_assertions": 1,
      "covers_satisfied": 4,
      "covers_expected": 4,
-     "properties": 28,
-     "elapsed_s": 0.262
+     "properties": 28
     },
     {
      "harness": "k8_fuse::k8_a_constant_minus_a_value",
@@ -431,8 +393,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 2,
      "covers_expected": 2,
-     "properties": 6,
-     "elapsed_s": 4.427
+     "properties": 6
     },
     {
      "harness": "k8_fuse::k8_one_sum_in_double",
@@ -441,8 +402,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 1,
      "covers_expected": 1,
-     "properties": 5,
-     "elapsed_s": 59.663
+     "properties": 5
     }
    ]
   },
@@ -457,7 +417,6 @@
    "bounds": "3 operators and all acyclic graphs on them; in the first harness a dependency that gives a reason is also requested. About the model, not about TouchDesigner",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 34.127,
    "harnesses": [
     {
      "harness": "k9_cook::k9_passes_follow_the_documented_recursion",
@@ -466,8 +425,7 @@
      "unwinding_assertions": 1,
      "covers_satisfied": 3,
      "covers_expected": 3,
-     "properties": 868,
-     "elapsed_s": 9.167
+     "properties": 868
     },
     {
      "harness": "k9_cook::k9_two_passes_cover_what_can_happen",
@@ -476,8 +434,7 @@
      "unwinding_assertions": 1,
      "covers_satisfied": 2,
      "covers_expected": 2,
-     "properties": 956,
-     "elapsed_s": 24.96
+     "properties": 956
     }
    ]
   },
@@ -491,7 +448,6 @@
    "bounds": "every combination of the facts. That the bridge computes the facts rightly is tested, not proved",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 0.204,
    "harnesses": [
     {
      "harness": "k10_own::k10_nothing_of_a_person_is_lost_without_a_yes",
@@ -500,8 +456,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 4,
      "covers_expected": 4,
-     "properties": 36,
-     "elapsed_s": 0.144
+     "properties": 36
     },
     {
      "harness": "k10_own::k10_only_untouched_gifts_of_the_host_go",
@@ -510,8 +465,7 @@
      "unwinding_assertions": 0,
      "covers_satisfied": 3,
      "covers_expected": 3,
-     "properties": 17,
-     "elapsed_s": 0.06
+     "properties": 17
     }
    ]
   }

@@ -35,7 +35,10 @@ changed Verus total, or a control that is not refuted. Removing a proof therefor
 manifest change. The self-test checks this on a scratch copy: a removed theorem, `assume(false)`, a
 skipped body, conditional code, a removed or unlisted harness, an unreachable premise and missing
 tools must each fail the gate. Results go to `verification/results/`: `verus.json`, `kani.json`,
-`controls.json`, `summary.json` and `counterexamples/`.
+`controls.json`, `summary.json` and `counterexamples/`. They are part of the repository and hold no times
+or paths, so another run of the same sources leaves the working tree clean. `inputs` is a digest of the
+kernel, the harnesses and the manifest; `summary.json` is written only if all parts belong to the same
+ones. The times of your last run are in `times.log` there, which Git ignores.
 
 ## General theorems (Verus)
 
@@ -172,13 +175,13 @@ strongly connected component; deny every request; accept equal ranks; skip the f
 
 ## Results
 
-Measured on Linux x86-64 with 32 threads. `verification/results/summary.json` has the current values.
+Measured on Linux x86-64 with 32 threads.
 
 | Part | Result |
 |---|---|
 | Verus | 139 obligations, 0 errors |
 | Kani | 34 harnesses, about 140 s with 6 jobs; largest process about 4.4 GB, all together about 11 GB |
-| Negative controls | 47 mutations, all refuted; 39 regressions pass on the production kernel |
+| Negative controls | 49 mutations, all refuted; 41 regressions pass on the production kernel |
 | `scripts/verify-all.sh` | about 11 minutes with other jobs running, including the self-test |
 
 ## Trusted base

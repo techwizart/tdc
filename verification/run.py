@@ -4,8 +4,11 @@ usage: python3 -I verification/run.py {audit|kani|verus|controls|summary} [CONTR
 
 Every deviation is a failure: missing or wrong tool, timeout, unlisted or missing proof,
 unsatisfied cover, unreachable harness, negative control that is not refuted.
+
+The results are part of the repository and say only what was proved, so a run of the same sources writes the
+same bytes. How long the last run took is in `results/times.log`, which stays on this computer.
 """
-import json, os, pathlib, re, shutil, signal, subprocess, sys, tempfile, time
+import hashlib, json, os, pathlib, re, shutil, signal, subprocess, sys, tempfile, time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 KERNEL = ROOT / "crates/tdc-ir/src/kernel"
@@ -53,6 +56,24 @@ def show(command):
 def write(name, data):
     RESULTS.mkdir(parents=True, exist_ok=True)
     (RESULTS / name).write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n")
+
+
+def note_times(times):
+    """Seconds by part, proof, harness, function or control."""
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    f = RESULTS / "times.log"
+    known = json.loads(f.read_text()) if f.is_file() else {}
+    f.write_text(json.dumps(known | {k: round(v, 3) for k, v in times.items()}, indent=1, sort_keys=True) + "\n")
+    return known | times
+
+
+def inputs():
+    """Digest of everything that the results are about: the kernel, the harnesses and the manifest."""
+    files = [*KERNEL.rglob("*.rs"), *(CRATE / "src").glob("*.rs"), ROOT / "verification/manifest.json"]
+    h = hashlib.sha256()
+    for f in sorted(files):
+        h.update(f"{f.relative_to(ROOT).as_posix()}\0{hashlib.sha256(f.read_bytes()).hexdigest()}\n".encode())
+    return h.hexdigest()
 
 
 def proofs(tool):
@@ -161,7 +182,7 @@ def kani():
     expected = {h["name"] for p in proofs("kani") for h in p["harnesses"]}
     if set(results) != expected:
         failures.append(f"harness set differs: missing {sorted(expected - set(results))}, unlisted {sorted(set(results) - expected)}")
-    report = []
+    report, times = [], {"kani": elapsed}
     for p in proofs("kani"):
         rows, good = [], True
         for h in p["harnesses"]:
@@ -179,16 +200,16 @@ def kani():
             good &= ok
             rows.append({"harness": h["name"], "outcome": "verified" if ok else "failed", "unwind": h["unwind"],
                          "unwinding_assertions": len(unwinding), "covers_satisfied": int(d.get("satisfied", 0)),
-                         "covers_expected": h["covers"], "properties": int(d.get("total_properties", 0)),
-                         "elapsed_s": int((r or {}).get("duration_ms", 0)) / 1000})
+                         "covers_expected": h["covers"], "properties": int(d.get("total_properties", 0))})
+            times[h["name"]] = int((r or {}).get("duration_ms", 0)) / 1000
         report.append({"id": p["id"], "production_symbols": p["symbols"], "statement": p["statement"],
                        "bounds": p["scope"], "outcome": "verified" if good else "failed",
-                       "counterexample": None if good else "verification/results/kani.log",
-                       "elapsed_s": round(sum(r["elapsed_s"] for r in rows), 3), "harnesses": rows})
+                       "counterexample": None if good else "verification/results/kani.log", "harnesses": rows})
+        times[p["id"]] = sum(times[r["harness"]] for r in rows)
+    note_times(times)
     write("kani.json", {"tool": "kani", "version": version, "cbmc": data["tools"]["cbmc"], "rustc": data["tools"]["rustc"],
                         "command": "scripts/verify-kani.sh", "tool_command": show(command), "kind": "bounded exhaustive",
-                        "elapsed_s": round(elapsed, 1), "outcome": "fail" if failures else "pass",
-                        "failures": failures, "proofs": report})
+                        "inputs": inputs(), "outcome": "fail" if failures else "pass", "failures": failures, "proofs": report})
     need(not failures, "; ".join(failures))
     print(f"kani: {len(results)} harnesses verified in {elapsed:.0f} s")
 
@@ -224,18 +245,19 @@ def verus():
         failures.append(f"incomplete verification: {result}")
     if result.get("verified") != MANIFEST["verus_verified_total"]:
         failures.append(f"{result.get('verified')} obligations verified, manifest lists {MANIFEST['verus_verified_total']}")
-    report = []
+    report, times = [], {"verus": elapsed}
     for p in proofs("verus"):
-        rows = [{"function": f, "outcome": "verified" if functions.get(f, {}).get("success") else "missing or failed",
-                 "elapsed_s": functions.get(f, {}).get("time-micros", 0) / 1e6} for f in p["functions"]]
+        rows = [{"function": f, "outcome": "verified" if functions.get(f, {}).get("success") else "missing or failed"} for f in p["functions"]]
+        times |= {f: functions.get(f, {}).get("time-micros", 0) / 1e6 for f in p["functions"]}
+        times[p["id"]] = sum(times[f] for f in p["functions"])
         bad = [r["function"] for r in rows if r["outcome"] != "verified"]
         failures += [f"{p['id']}: {b} is not proved" for b in bad]
         report.append({"id": p["id"], "production_symbols": p["symbols"], "statement": p["statement"], "bounds": None,
-                       "scope": p["scope"], "outcome": "failed" if bad else "verified", "counterexample": None,
-                       "elapsed_s": round(sum(r["elapsed_s"] for r in rows), 3), "functions": rows})
+                       "scope": p["scope"], "outcome": "failed" if bad else "verified", "counterexample": None, "functions": rows})
+    note_times(times)
     write("verus.json", {"tool": "verus", "version": version, "command": "scripts/verify-verus.sh",
                          "tool_command": show(verus_command(KERNEL / "mod.rs")), "kind": "general theorem",
-                         "elapsed_s": round(elapsed, 1), "verified": result.get("verified"), "errors": result.get("errors"),
+                         "inputs": inputs(), "verified": result.get("verified"), "errors": result.get("errors"),
                          "audit": checked, "outcome": "fail" if failures else "pass", "failures": failures, "proofs": report})
     need(not failures, "; ".join(failures))
     print(f"verus: {result['verified']} obligations verified, 0 errors, audit clean")
@@ -246,12 +268,12 @@ def cargo_test(crate, target, *names):
                 "--target-dir", target, "--", *names], timeout=600)
 
 
-def playback(c, work, crate, spent):
-    """Concrete inputs for a refutation. Kani disables formula slicing here, so the time is limited;
-    the verdict and the concrete regression do not depend on it."""
+def playback(c, work, crate):
+    """Concrete inputs for a refutation, or None. Kani disables formula slicing here, so the time is limited;
+    the verdict and the concrete regression do not depend on it. The manifest names the controls that take too long."""
+    if not c.get("playback", True):
+        return None
     limit = LIMITS["kani_playback"]
-    if spent > limit:
-        return f"Generated inputs skipped: the verdict took {spent:.0f} s. Concrete case: regressions::{c['regression']}\n"
     command = kani_command(work / "target-kani", work / "playback.json", [c["harness"]], limit=limit, playback=True)
     try:
         _, out, _ = run(command, cwd=crate, timeout=2 * limit)
@@ -260,7 +282,18 @@ def playback(c, work, crate, spent):
     found = re.search(r"Concrete playback unit test.*?```\n(.*?)```", out, re.S)
     if found and "kani::concrete_playback_run" in found.group(1):
         return found.group(1)
-    return f"No generated inputs within {limit} s. Concrete case: regressions::{c['regression']}\n"
+    return None
+
+
+def evidence_text(c, head, shown, generated, old):
+    """What a counterexample file says. On a slow computer there may be no generated inputs this time. Those of an earlier run stay if
+    they belong to the same mutation and the same violated assertions."""
+    text = f"{head}\n\n" + "\n".join(shown) + "\n\n"
+    if generated is not None:
+        return text + generated
+    if c.get("playback", True) and old.startswith(text) and "kani::concrete_playback_run" in old:
+        return old
+    return text + f"No generated inputs. Concrete case: regressions::{c['regression']}\n"
 
 
 def control(c, work):
@@ -274,6 +307,7 @@ def control(c, work):
     target.write_text(text.replace(c["old"], c["new"]))
     crate = work / "verification/kani"
     evidence = RESULTS / "counterexamples" / f"{c['id']}.txt"
+    head = f"negative control {c['id']}: {c['file']}: {c['old'].strip()!r} -> {c['new'].strip()!r}"
     begin = time.monotonic()
     if "harness" in c:
         export = work / "control.json"
@@ -288,7 +322,7 @@ def control(c, work):
         refuted = code != 0 and r["status"] != "Success" and any(x["category"] == "assertion" for x in failed)
         need(not any(x["category"] == "unwind" for x in failed), f"{c['id']}: unwinding bound exceeded")
         shown = [x["description"] for x in failed]
-        text = "\n".join(shown) + "\n\n" + playback(c, work, crate, time.monotonic() - begin)
+        text = "\n".join(shown)
     else:
         code, result, functions, err = verus_run(kernel / "mod.rs")
         refuted = (code != 0 and result["errors"] > 0 and not result["encountered-vir-error"]
@@ -297,13 +331,18 @@ def control(c, work):
         text = err.replace(str(work) + "/", "")
     need(refuted, f"{c['id']}: the broken rule was NOT refuted ({text[:300]})")
     evidence.parent.mkdir(parents=True, exist_ok=True)
-    evidence.write_text(f"negative control {c['id']}: {c['file']}: {c['old'].strip()!r} -> {c['new'].strip()!r}\n\n{text}")
+    if "harness" in c:
+        evidence.write_text(evidence_text(c, head, shown, playback(c, work, crate), evidence.read_text() if evidence.is_file() else ""))
+    else:
+        evidence.write_text(f"{head}\n\n{text}")
     code, out, _ = cargo_test(crate, work / "target-test", "--exact", f"regressions::{c['regression']}")
     need(code != 0 and "1 failed" in out, f"{c['id']}: regression {c['regression']} does not detect the mutation")
     row = {"id": c["id"], "proof": c["proof"], "file": f"crates/tdc-ir/src/kernel/{c['file']}", "target": c.get("harness", c.get("function")),
            "outcome": "refuted", "violated": shown[:4], "counterexample": str(evidence.relative_to(ROOT)),
-           "regression": c["regression"], "elapsed_s": round(time.monotonic() - begin, 1)}
-    print(f"control {c['id']}: refuted in {row['elapsed_s']} s", flush=True)
+           "regression": c["regression"]}
+    elapsed = time.monotonic() - begin
+    note_times({c["id"]: elapsed})
+    print(f"control {c['id']}: refuted in {elapsed:.1f} s", flush=True)
     return row
 
 
@@ -333,23 +372,23 @@ def controls(only=()):
     if any(f.read_bytes() != b for f, b in before.items()):
         failures.append("the production kernel changed while controls ran")
     if not only:
+        note_times({"controls": time.monotonic() - begin})
         write("controls.json", {"kind": "negative controls on mutated copies", "command": "scripts/verify-controls.sh",
-                                "versions": versions, "elapsed_s": round(time.monotonic() - begin, 1),
+                                "versions": versions, "inputs": inputs(),
                                 "regressions_on_production": passed, "expected": len(MANIFEST["controls"]),
                                 "outcome": "fail" if failures else "pass", "failures": failures, "controls": rows})
     need(not failures, "; ".join(failures))
     print(f"controls: {len(rows)} of {len(chosen)} mutations refuted; {passed} regressions pass on production")
 
 
-def summary():
-    parts = {}
-    inputs = [*KERNEL.rglob("*.rs"), *(CRATE / "src").glob("*.rs"), ROOT / "verification/manifest.json"]
-    newest = max(f.stat().st_mtime for f in inputs)
+def summarize():
+    """Joins the three parts, if all of them belong to the present sources, and returns the rows."""
+    parts, now = {}, inputs()
     for name in ("kani", "verus", "controls"):
         f = RESULTS / f"{name}.json"
         need(f.is_file(), f"{f} is missing")
-        need(f.stat().st_mtime >= newest, f"{name}.json is older than the kernel, the harnesses or the manifest")
         parts[name] = json.loads(f.read_text())
+        need(parts[name].get("inputs") == now, f"{name}.json belongs to another version of the kernel, the harnesses or the manifest")
     refuted = {}
     for c in parts["controls"]["controls"]:
         refuted.setdefault(c["proof"], []).append(c["id"])
@@ -357,15 +396,20 @@ def summary():
     for tool in ("kani", "verus"):
         d = parts[tool]
         for p in d["proofs"]:
-            rows.append({k: p.get(k) for k in ("id", "production_symbols", "statement", "bounds", "scope", "elapsed_s", "outcome", "counterexample")}
+            rows.append({k: p.get(k) for k in ("id", "production_symbols", "statement", "bounds", "scope", "outcome", "counterexample")}
                         | {"tool": tool, "version": d["version"], "command": d["command"], "kind": d["kind"],
                            "negative_controls": refuted.get(p["id"], [])})
     good = all(p["outcome"] == "pass" for p in parts.values()) and {r["id"] for r in rows} == {p["id"] for p in MANIFEST["proofs"]}
     write("summary.json", {"outcome": "pass" if good else "fail", "proofs": rows})
     need(good, "summary: not every part passed")
+    return rows
+
+
+def summary():
+    rows, times = summarize(), note_times({})
     print("proof  tool   outcome   seconds  controls")
     for r in rows:
-        print(f"{r['id']:<6} {r['tool']:<6} {r['outcome']:<9} {r['elapsed_s']:>7.1f}  {len(r['negative_controls'])}")
+        print(f"{r['id']:<6} {r['tool']:<6} {r['outcome']:<9} {times.get(r['id'], 0):>7.1f}  {len(r['negative_controls'])}")
 
 
 def main():
@@ -376,13 +420,19 @@ def main():
     if action not in actions:
         sys.exit(__doc__)
     # A failed run must not leave an older green result behind.
-    if action in ("kani", "verus", "controls") and not rest:
+    part = action in ("kani", "verus", "controls") and not rest
+    if part:
         for f in {f"{action}.json", "summary.json"}:
             (RESULTS / f).unlink(missing_ok=True)
     try:
         actions[action]()
     except Failure as e:
         sys.exit(f"verification failed: {e}")
+    if part:
+        try:
+            summarize()
+        except Failure as e:
+            print(f"no summary.json yet: {e}")
 
 
 main()
