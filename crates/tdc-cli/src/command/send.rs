@@ -134,7 +134,7 @@ pub(super) fn send(c: &Common, approve: Vec<String>, dry_run: bool) -> Res<Outpu
     let change = dir.join("send.json");
     let _ = std::fs::remove_file(&change);
     let (planned, report) = match plan_in(&x, PlanArgs { out: Some(change.clone()), approve, ..Default::default() })? {
-        Planned::Ready { change, report } => (change, report),
+        Planned::Ready { change, report, .. } => (change, report),
         Planned::Conflicts(all) => {
             let next = after_conflicts(c, &all)?;
             let mut o = Planned::Conflicts(all).output();
@@ -209,7 +209,7 @@ fn replaced_by_hand(c: &Common, conflicts: &[Conflict]) -> Res<Option<String>> {
     let ids: BTreeSet<&str> = conflicts.iter().filter(|c| c.reason == "identity").map(|c| c.id.as_str()).collect();
     let x = Ctx::new(c, None)?;
     let Some(base) = Store::read_base(&x.p.session_dir())?.filter(|_| !ids.is_empty()) else { return Ok(None) };
-    let session = x.live(None, None)?.session;
+    let session = x.live(None)?.session;
     let adopt = format!("tdl sync adopt --confirm-session {session}");
     if session != base.session {
         return Ok(Some(format!(

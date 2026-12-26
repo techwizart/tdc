@@ -39,13 +39,14 @@ pub fn steady(author: &Graph, before: Option<&Graph>, live: &Snapshot) -> Graph 
     g
 }
 
-/// What the optimizer has to know about manual work and about the confirmed network. `own` are overrides from a file
-/// that no network confirmed yet.
+/// What the optimizer has to know about manual work and about the confirmed network. It has to start from the same state as the merge: with a
+/// base its overrides count and the decisions about it, without one only `own`, the overrides from a file that no network confirmed yet.
 pub fn optimizer_options(level: OptLevel, own: Option<&Overrides>, base: Option<&Base>, decisions: &Decisions) -> Options {
     let mut o = Options { level, ..Default::default() };
     if level == OptLevel::O0 {
         return o;
     }
+    let own = own.filter(|_| base.is_none());
     let was = base.and_then(|b| b.author.optimized.as_ref());
     // Operators with a manual value. A new name alone says nothing about the value.
     let mut valued = BTreeSet::new();
@@ -65,7 +66,7 @@ pub fn optimizer_options(level: OptLevel, own: Option<&Overrides>, base: Option<
         }
     }
     // A person gave a manual value to this one operator, so it needs an operator of its own.
-    for (address, _) in decisions.iter().filter(|d| *d.1 != Choice::Source) {
+    for (address, _) in decisions.iter().filter(|d| base.is_some() && *d.1 != Choice::Source) {
         valued.insert(address.split_once('#').map_or(address.as_str(), |x| x.0).to_string());
     }
     o.named.retain(|id| !valued.contains(id));

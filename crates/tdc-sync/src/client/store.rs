@@ -3,8 +3,10 @@ use super::Change;
 use super::receipt::Written;
 use crate::files::write_atomic;
 use crate::journal::Journal;
-use crate::sync::Base;
+use crate::plan::Plan;
+use crate::sync::{Base, Known};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use tdc_backend::snapshot::Snapshot;
 use tdc_ir::kernel::journal::Phase;
@@ -16,6 +18,15 @@ pub struct Store {
     dir: PathBuf,
     pub journal: Journal,
     pub base: Option<Base>,
+}
+
+/// Whether the requests that stopped were building the network again, because nothing of the confirmed one was left. Then the base describes
+/// operators that are gone, and new ones have their ids.
+fn replaced<'a>(b: &Base, live: &Snapshot, mut stopped: impl Iterator<Item = &'a Plan>) -> bool {
+    let is_there = |(id, k): (&String, &Known)| k.handle.is_some() && live.by_id(id).is_some_and(|o| o.handle == k.handle);
+    // Such a plan found nothing that it could keep.
+    let anew = stopped.any(|p| p.preconditions.is_empty());
+    anew && !b.objects.is_empty() && !b.objects.iter().any(is_there)
 }
 
 impl Store {
@@ -37,7 +48,7 @@ impl Store {
     /// The base for the next plan, if requests of this session stopped after the host had made operators for them. The receipts say which
     /// objects those are. The confirmed base itself does not move.
     pub fn resumed(&self, live: &Snapshot, t: &Target) -> Option<Base> {
-        let mut b: Option<Base> = None;
+        let mut stopped = vec![];
         for (key, item) in &self.journal.items {
             let here = key.session == live.session && key.root == live.root && key.project == live.project;
             if !here || live.synthetic_identity || !live.complete || item.entry.phase != Phase::Partial {
@@ -45,10 +56,13 @@ impl Store {
             }
             let Ok(c) = Change::deserialize(&item.pending) else { continue };
             let made = Written::read(&item.receipt).created(&c.plan);
-            let from = b.as_ref().or(self.base.as_ref());
-            b = Base::resume(from, (&c.author, &c.overrides), &c.plan.result, &made, live, t).or(b);
+            stopped.push((c, made));
         }
-        b
+        let base = self.base.as_ref().filter(|b| !replaced(b, live, stopped.iter().map(|s| &s.0.plan)));
+        let resume = |b: Option<Base>, (c, made): &(Change, BTreeMap<String, String>)| {
+            Base::resume(b.as_ref().or(base), (&c.author, &c.overrides), &c.plan.result, made, live, t).or(b)
+        };
+        stopped.iter().fold(None, resume)
     }
 
     pub fn save_base(&mut self, b: Base) -> Res<()> {

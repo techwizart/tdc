@@ -89,6 +89,7 @@ of several equal operators may be the shared one. Both graphs compute the same.
 | A combined operator has to be taken apart | manual values move with their field, and settings of the combined operator go back to their default |
 | An equal value is added | the operator that is already in the network stays the shared one |
 | The level or the version of the rules changes | the plan lists the change and needs the approval `optimizer:O1/2` once, besides `delete:ID` for every operator that goes |
+| The network is lost, or the plan is against a document | nothing is kept: the program is compiled as for an empty network. If a request stops while it builds the network again, the next plan goes on from what it made |
 | Nothing changed | the plan is empty |
 
 The graph, the plan and `tdl.lock` name the rules, for example `O1/2`. `tdl plan` shows `changes` (created, deleted, set, wired, kept) and `optimizer` (network and program).

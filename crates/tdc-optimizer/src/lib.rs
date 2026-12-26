@@ -60,7 +60,7 @@ impl std::str::FromStr for OptLevel {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Options {
     pub level: OptLevel,
     /// Logical ids with a manual override or tombstone. Their operators stay, and nothing is assumed about their value.

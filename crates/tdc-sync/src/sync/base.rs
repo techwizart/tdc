@@ -188,6 +188,12 @@ impl Base {
         found.then_some(b)
     }
 
+    /// Whether nothing of the confirmed network is left: somebody emptied the component, or the host project was opened without saving. One
+    /// missing operator is a decision of a person, a missing network is none.
+    pub fn lost(&self, live: &Snapshot) -> bool {
+        !self.objects.is_empty() && live.complete && live.objects.is_empty()
+    }
+
     /// Whether a person changed a setting of an operator that the program does not control.
     pub(super) fn by_hand(&self, n: &Node, want: &Fields) -> bool {
         let Some(have) = self.confirmed.get(&n.id) else { return false };

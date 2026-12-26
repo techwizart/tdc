@@ -144,15 +144,18 @@ impl Project {
 
     /// Like `native`, for a caller that does not show the numbers of the reference build. The report of the optimizer lacks them.
     pub fn native_without_baseline(&self, file: &str, text: &str, patch: &str) -> Res<Native> {
-        let o = optimizer::Options { skip_baseline: true, ..self.optimizer()? };
-        self.native_job(&self.job(file, text, patch), &o)
+        self.native_with(file, text, patch, self.optimizer()?)
+    }
+
+    /// Like `native_without_baseline`, with what the optimizer shall know about a network.
+    pub fn native_with(&self, file: &str, text: &str, patch: &str, o: optimizer::Options) -> Res<Native> {
+        self.native_job(&self.job(file, text, patch), &optimizer::Options { skip_baseline: true, ..o })
     }
 
     /// The program as it goes into the network that this computer confirmed. The optimizer then keeps what is there and what a person changed, so the
     /// graph may differ from an ordinary build. It computes the same.
     pub fn native_for_network(&self, file: &str, text: &str, patch: &str, decisions: &Decisions) -> Res<Native> {
-        let o = optimizer::Options { skip_baseline: true, ..self.network_optimizer(decisions)? };
-        self.native_job(&self.job(file, text, patch), &o)
+        self.native_with(file, text, patch, self.network_optimizer(decisions)?)
     }
 
     /// Compiles one job with the policy of the project.

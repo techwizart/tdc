@@ -96,7 +96,10 @@ fn save(x: &Ctx, s: &mut Store, base: Base) -> Res<()> {
 fn pull(x: &Ctx, s: &mut Store, base: &Base, a: &PullArgs) -> Res<Output> {
     let decisions = x.decisions(&[])?;
     let n = x.native_for_network(a.file.as_deref(), &decisions)?;
-    let live = x.live(a.against.as_deref(), None)?;
+    let live = x.live(a.against.as_deref())?;
+    if base.lost(&live) {
+        return err("E510", "nothing of the network is left, so there is no manual change to record; `tdl plan` creates all of it again");
+    }
     let m = tdl::sync::merge(base, &n.graph, &live, &decisions, &x.p.target)?;
     let report = json!({"ok": m.conflicts.is_empty(), "overrides": m.overrides, "conflicts": conflicts(&m.conflicts), "deletes": m.deletes, "notes": m.notes, "dry_run": a.dry_run});
     if !m.conflicts.is_empty() {
@@ -190,7 +193,7 @@ fn write_back(x: &Ctx, s: &mut Store, mut base: Base, id: &str, field: &str) -> 
 
 fn adopt(x: &Ctx, s: &mut Store, base: &Base, session: &str, replaced: Vec<String>) -> Res<Output> {
     settled(s)?;
-    let live = x.live(None, None)?;
+    let live = x.live(None)?;
     if live.session != session {
         return err("E712", format!("the host session is {}, not {session}", live.session));
     }
@@ -207,7 +210,7 @@ fn adopt_existing(x: &Ctx, s: &mut Store, session: &str) -> Res<Output> {
     }
     settled(s)?;
     let n = x.native_for_network(None, &x.decisions(&[])?)?;
-    let live = x.live(None, None)?;
+    let live = x.live(None)?;
     if live.session != session {
         return err("E712", format!("the host session is {}, not {session}", live.session));
     }

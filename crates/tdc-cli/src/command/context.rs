@@ -70,23 +70,19 @@ impl Ctx {
         Ok(tdl::layout::layout(n, &name, &text))
     }
 
-    pub(super) fn live(&self, against: Option<&Path>, graph: Option<&tdl::graph::Graph>) -> Res<Snapshot> {
-        Ok(self.observe(against, graph)?.0)
+    pub(super) fn live(&self, against: Option<&Path>) -> Res<Snapshot> {
+        Ok(self.observe(against)?.0)
     }
 
     /// Observation, and what is known about the host that gave it.
-    pub(super) fn observe(&self, against: Option<&Path>, graph: Option<&tdl::graph::Graph>) -> Res<(Snapshot, Option<tdl::client::Info>)> {
+    pub(super) fn observe(&self, against: Option<&Path>) -> Res<(Snapshot, Option<tdl::client::Info>)> {
         let Some(path) = against else {
             let i = self.p.info();
             let mut client = self.p.connect()?;
             let s = client.snapshot(&self.p.manifest.project.id, &i.root, &self.p.target)?;
             return Ok((s, Some(client.info)));
         };
-        let mut s = self.read_snapshot(path)?;
-        if let Some(g) = graph.filter(|_| s.synthetic_identity) {
-            tdl::tdxn::assume_identity(&mut s, g);
-        }
-        Ok((s, None))
+        Ok((self.read_snapshot(path)?, None))
     }
 
     pub(super) fn read_snapshot(&self, path: &Path) -> Res<Snapshot> {

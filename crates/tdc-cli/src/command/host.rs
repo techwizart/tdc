@@ -14,7 +14,7 @@ use tdl::project::read_file;
 
 pub(super) fn snapshot(c: &Common, out: Option<PathBuf>) -> Res<Output> {
     let x = Ctx::new(c, None)?;
-    let s = x.live(None, None)?;
+    let s = x.live(None)?;
     Ok(match write_or(out.as_ref(), pretty(&json!(s)))? {
         Some(t) => Output::Raw(t),
         None => Output::Json(
@@ -97,8 +97,11 @@ pub(super) fn observe(c: &Common, a: ObserveArgs) -> Res<Output> {
 
 pub(super) fn verify(c: &Common, outputs: &[String]) -> Res<Output> {
     let x = Ctx::new(c, None)?;
-    let same = matches!(plan_in(&x, PlanArgs::default())?, Planned::Ready { change, .. } if change.plan.operations.is_empty());
-    let v = tdl::verify::verify(&x.p, &x.native_for_network(None, &x.decisions(&[])?)?, outputs, same)?;
+    let (n, same) = match plan_in(&x, PlanArgs::default())? {
+        Planned::Ready { program, change, .. } => (*program, change.plan.operations.is_empty()),
+        Planned::Conflicts(_) => (x.native_for_network(None, &x.decisions(&[])?)?, false),
+    };
+    let v = tdl::verify::verify(&x.p, &n, outputs, same)?;
     Ok(if v["ok"] == json!(true) { Output::Json(v) } else { Output::Failed(v, 1) })
 }
 
