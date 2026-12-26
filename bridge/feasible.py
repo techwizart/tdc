@@ -458,17 +458,23 @@ class Check:
     def _what_goes(self):
         """Nothing may stay in a component that goes, or read an operator that goes. The wires that stay form no loop."""
         leaves = [self.view.owned[o["id"]] for o in self.ops if o["kind"] == "DeleteNode"]
+        self._nothing_inside(leaves)
+        # What goes in and out of a component is not connected as a whole. TouchDesigner looks at the operators inside.
+        no_cycles({n: [] if n in self.open or self._class(n) in DELAYS else row for n, row in self.inputs.items()})
+        no_cycles({n: [{"src": self.above[n]}] if n in self.above else [] for n in self.present})
+        self._nothing_reads({x["name"] for x in leaves} | self.emptied)
+
+    def _nothing_inside(self, leaves):
         gone = {x["name"] for x in leaves}
         with_them = {n for x in leaves for n in along(self.view, x) + untouched(self.view, x)} | self.emptied
-        for n in {n for n in self.view.objects if n not in gone and n not in with_them} | {o["name"] for o in self.created.values()}:
+        stay = {n for n in self.view.objects if n not in gone and n not in with_them}
+        for n in stay | {o["name"] for o in self.created.values()}:
             while folder(n):
                 n = folder(n)
                 if n in gone:
                     raise Denied("E731", "%s still has contents that the plan does not remove" % n)
-        # What goes in and out of a component is not connected as a whole. TouchDesigner looks at the operators inside.
-        no_cycles({n: [] if n in self.open or self._class(n) in DELAYS else row for n, row in self.inputs.items()})
-        no_cycles({n: [{"src": self.above[n]}] if n in self.above else [] for n in self.present})
-        gone |= self.emptied
+
+    def _nothing_reads(self, gone):
         for n, up in self.above.items():
             if up in gone and n not in gone:
                 raise Denied("E731", "%s still stands under %s" % (n, up))

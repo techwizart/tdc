@@ -13,7 +13,7 @@ class Execution:
         # Names and handles by logical id, as they are at this moment.
         self.names, self.handles = dict(plan.names), dict(plan.handles)
         self.results, self.made, self.unlocked = [], [], []
-        # What components stood under before `_change` took the wire away, until it leads the new one: drivers by logical id.
+        # What components stood under before `_lift` took the wire away, until `_change` leads the new one: drivers by logical id.
         self.lifted = {}
         # The operation that a failure belongs to. The loops below move it.
         self.index = 0
@@ -54,6 +54,7 @@ class Execution:
         self._fill()
         # Wires at a component come last, when all its connectors are there and in order.
         later = {i for i, fields in self.plan.result.items() if at_component(i, fields)}
+        self._lift()
         self._change(later)
         for i in sorted(later):
             slots = sorted((int(k[3:]), v) for k, v in self.plan.result[i].items() if k.startswith("in."))
@@ -116,15 +117,17 @@ class Execution:
                 if p not in (INITIAL, TOX) and not p.startswith(FLAG):
                     self.host.set_param(self.scope, self.names[i], self.handles[i], p, d)
 
-    def _change(self, later):
-        """Texts, parameters, wires, names and removals, in the order of the plan. Wires of the operators in `later` are left out."""
-        # The plan names one slot at a time. A merge cannot hold the gaps in between, so its last state is written at once.
-        # Two components can change places, so first nothing that moves stands under another one.
+    def _lift(self):
+        """Two components can change places, so first nothing that moves stands under another one."""
         for index, step in enumerate(self.plan.steps):
             self.index, o, i = index, step.op, step.op["id"]
             if o["kind"] == "SetParam" and o["field"] == UNDER:
                 self.lifted[i] = form.physical(form.join(o.get("before_mode", o["mode"]), o["before"]), self.names, self.names[i])
                 self.host.set_param(self.scope, self.names[i], self.handles[i], UNDER, {"mode": "default"})
+
+    def _change(self, later):
+        """Texts, parameters, wires, names and removals, in the order of the plan. Wires of the operators in `later` are left out."""
+        # The plan names one slot at a time. A merge cannot hold the gaps in between, so its last state is written at once.
         rows = {s.op["id"]: s.inputs for s in self.plan.steps if s.op["kind"] == "SetInput" and s.op["id"] not in later}
         for index, step in enumerate(self.plan.steps):
             self.index, o = index, step.op
@@ -137,10 +140,12 @@ class Execution:
                     self.host.set_inputs(*at, step.inputs)
                 self._done(i, name=self.names[i], handle=self.handles[i])
             elif kind == "SetParam":
-                if not o["field"].startswith(FLAG) and not self._replaces(o):
-                    self._done(i, field=o["field"], readback=self.host.set_param(*at, o["field"], step.driver))
-                    if o["field"] == UNDER:
-                        self.lifted.pop(i)
+                # `_switch` and `_replace` do the others.
+                if o["field"].startswith(FLAG) or self._replaces(o):
+                    continue
+                self._done(i, field=o["field"], readback=self.host.set_param(*at, o["field"], step.driver))
+                if o["field"] == UNDER:
+                    self.lifted.pop(i)
             elif kind == "SetInput":
                 if i in rows:
                     self.host.set_inputs(*at, rows.pop(i))
