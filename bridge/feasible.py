@@ -518,8 +518,9 @@ class Check:
         leaves = [self.view.owned[o["id"]] for o in self.ops if o["kind"] == "DeleteNode"]
         self._nothing_inside(leaves)
         # What goes in and out of a component is not connected as a whole. TouchDesigner looks at the operators inside.
-        no_cycles({n: [] if n in self.open or self._class(n) in DELAYS else row for n, row in self.inputs.items()})
-        no_cycles({n: [{"src": self.above[n]}] if n in self.above else [] for n in self.present})
+        mine = set(self.everyone.values())
+        no_cycles({n: [] if n in self.open or self._class(n) in DELAYS else row for n, row in self.inputs.items()}, mine)
+        no_cycles({n: [{"src": self.above[n]}] if n in self.above else [] for n in self.present}, mine)
         self._nothing_reads({x["name"] for x in leaves} | self.emptied)
 
     def _nothing_inside(self, leaves):
@@ -582,7 +583,22 @@ def given(view, obj, asked=False, leaves=False):
             yield n, {"fresh": False, "untouched": made == "untouched", "used": users is None or bool(set(users) - own), "asked": asked, "leaves": leaves}
 
 
-def no_cycles(inputs):
+def no_cycles(inputs, mine):
+    """Refuses a loop through an operator of the program. One only among operators of people is theirs."""
+    if not _has_loop(inputs):
+        return
+    for n in sorted(mine & inputs.keys()):
+        seen, stack = set(), [n]
+        while stack:
+            for m in (w["src"] for w in inputs.get(stack.pop(), []) if w):
+                if m == n:
+                    raise Denied("E410", "the wires would form a loop through %s" % n)
+                if m not in seen:
+                    seen.add(m)
+                    stack.append(m)
+
+
+def _has_loop(inputs):
     state = {}
     for start in inputs:
         stack = [(start, iter([w["src"] for w in inputs[start] if w]))] if start not in state else []
@@ -594,7 +610,8 @@ def no_cycles(inputs):
                 state[n] = 2
                 stack.pop()
             elif state.get(m) == 1:
-                raise Denied("E410", "the wires would form a loop through %s" % m)
+                return True
             elif m not in state:
                 state[m] = 1
                 stack.append((m, iter([w["src"] for w in inputs.get(m, []) if w])))
+    return False

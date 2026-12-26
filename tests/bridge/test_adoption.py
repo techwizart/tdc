@@ -259,6 +259,52 @@ class Adoption(Rig):
         self.assertIn("cycle", json.dumps(c["source"]))
         self.assertIn("tdl sync release main/c", c["help"])
 
+    BACK = '(let [a (td/constantCHOP :id "a") b (td/mathCHOP :id "b" :inputs [a] :gain (channel (external "mine" CHOP) 0))] (outputs :b b))'
+
+    def test_a_loop_through_a_parameter_of_a_person_is_found(self):
+        self.source('(let [a (td/constantCHOP :id "a") b (td/mathCHOP :id "b" :inputs [a])] (outputs :b b))')
+        self.sync()
+        mine = self.op().create("lagCHOP", "mine")
+        mine.par.lag1.expr = "op('b')[0]"
+        self.ok("plan")
+        self.source(self.BACK)
+        c = self.fails(3, "invalid_result", "plan")["conflicts"][0]
+        self.assertIn("main/b.gain", c["source"])
+        self.assertIn("external:mine.lag1", c["source"])
+        self.assertIn("does not manage mine", c["help"])
+        # Another parameter of ours, or a frame later, is no loop. Code that nobody here understands is said and stops nothing.
+        for text, said in (("op('b').par.postoff", False), ("op('b')[0] * 2", True), ("op('b' + '')[0]", True)):
+            mine.par.lag1.expr = text
+            notes = [n for n in self.plan()["notes"] if "cannot be excluded" in n]
+            self.assertEqual(bool(notes), said, (text, notes))
+        self.sync()
+        self.assertEqual((mine.par.lag1.expr, mine.name), ("op('b' + '')[0]", "mine"))
+
+    def test_a_use_deep_inside_a_component_of_a_person_is_said(self):
+        self.source('(let [a (td/constantCHOP :id "a") b (td/mathCHOP :id "b" :inputs [a])] (outputs :b b))')
+        self.sync()
+        box = self.op().create("baseCOMP", "theirs")
+        out, deep = box.create("outCHOP", "out1"), box.create("constantCHOP", "deep")
+        out.inputConnectors[0].connect(deep.outputConnectors[0])
+        self.op("b").inputConnectors[0].connect(box.outputConnectors[0])
+        self.assertFalse([n for n in self.plan()["notes"] if "cannot be excluded" in n])
+        deep.par.const0value.expr = "op('../b')[0]"
+        notes = [n for n in self.plan()["notes"] if "cannot be excluded" in n]
+        self.assertTrue(notes and "external:theirs.contents" in notes[0], notes)
+        self.sync()
+        self.assertTrue(box.valid and deep.valid)
+
+    def test_a_loop_that_only_people_made_stops_nothing(self):
+        self.source('(let [a (td/constantCHOP :id "a" :const0value 1.0) b (td/mathCHOP :id "b" :inputs [a])] (outputs :b b))')
+        self.sync()
+        x, y = self.op().create("mathCHOP", "x"), self.op().create("mathCHOP", "y")
+        x.inputConnectors[0].connect(y.outputConnectors[0])
+        y.inputConnectors[0].connect(x.outputConnectors[0])
+        self.source('(let [a (td/constantCHOP :id "a" :const0value 2.0) b (td/mathCHOP :id "b" :inputs [a])] (outputs :b b))')
+        self.sync()
+        self.assertEqual(self.op("a").par.const0value.val, 2.0)
+        self.assertEqual((x._row()[0][0], y._row()[0][0]), (y, x))
+
     # ---- identities
 
     NAMED = """(module stage)

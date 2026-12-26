@@ -3,7 +3,7 @@
 //! One operator becomes one constructor, one component with its network one `component` form. Original abstractions are not recovered. Everything that the
 //! language cannot state stays in the overlay, which holds the whole snapshot, and is named in the report.
 mod borders;
-mod expression;
+pub(crate) mod expression;
 mod order;
 mod print;
 mod read;

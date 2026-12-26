@@ -257,6 +257,12 @@ impl Graph {
 
     /// Rejects instantaneous cycles through wires and parameter drivers of concrete operators.
     pub fn check_time(&self, t: &Target) -> Res<()> {
+        let Some(path) = self.circle(t, &|_| true) else { return Ok(()) };
+        Err(Diagnostic::error("E410", format!("operators form an instantaneous cycle: {}", way(&path))))
+    }
+
+    /// The shortest instantaneous cycle that leads through one of the operators with such an id: ids, and the parameter where it is only that.
+    pub fn circle(&self, t: &Target, which: &dyn Fn(&str) -> bool) -> Option<Vec<(&str, Option<&str>)>> {
         let index: BTreeMap<&str, usize> = self.nodes.iter().enumerate().map(|(i, n)| (n.id.as_str(), i)).collect();
         let borders = self.borders();
         let mut all: Vec<Uses> = self.nodes.iter().map(|n| Uses { class: &n.class, ..Uses::default() }).collect();
@@ -272,9 +278,15 @@ impl Graph {
             let params = n.params.iter().map(|(p, d)| (p.as_str(), needs(d, t.delays(&n.class, p), &at)));
             all[to].params = params.filter(|p| !p.1.is_empty()).collect();
         }
-        let Some(path) = Flow::of(&all, t).cycle() else { return Ok(()) };
-        let name = |(i, p): &Place| p.map_or(self.nodes[*i].id.clone(), |p| format!("{}.{p}", self.nodes[*i].id));
-        let names: Vec<String> = path.iter().map(name).collect();
-        Err(Diagnostic::error("E410", format!("operators form an instantaneous cycle: {}", names.join(" -> "))))
+        let path: Vec<Place> = Flow::of(&all, t).cycle_through(&|i| which(&self.nodes[i].id))?;
+        // A parameter keeps the name that it has in the node.
+        let own = |i: usize, p: &str| self.nodes[i].params.get_key_value(p).map(|x| x.0.as_str());
+        Some(path.into_iter().map(|(i, p)| (self.nodes[i].id.as_str(), p.and_then(|p| own(i, p)))).collect())
     }
+}
+
+/// A cycle as messages show it.
+pub fn way(path: &[(&str, Option<&str>)]) -> String {
+    let name = |(id, p): &(&str, Option<&str>)| p.map_or(id.to_string(), |p| format!("{id}.{p}"));
+    path.iter().map(name).collect::<Vec<_>>().join(" -> ")
 }

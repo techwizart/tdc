@@ -1,14 +1,15 @@
 //! The walk of a merge over all operators of the program, the base and the network.
 use super::fields::{Merge, Origins, Row, Values};
 use super::names::Names;
+use super::others::flow_with_others;
 use super::overrides::{INPUTS, others};
 use super::sides::Sides;
 use super::{Base, Choice, Decisions, Known, Merged, steady};
 use crate::plan::{default_value, observed, split, switch};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use tdc_backend::snapshot::{Object, Snapshot, local};
-use tdc_ir::graph::{CONTROLS, Driver, EXTERNAL, Fields, Graph, Node, TOX, UNDER, Wire, container, is_custom, is_state, leaf};
+use tdc_backend::snapshot::{Object, Snapshot};
+use tdc_ir::graph::{CONTROLS, Driver, Fields, Graph, Node, TOX, UNDER, container, is_custom, is_state, leaf};
 use tdc_schema::canon::canonical;
 use tdc_schema::schema::Target;
 use tdc_syntax::diag::{Diagnostic, Res};
@@ -41,56 +42,29 @@ pub fn merge(base: &Base, author: &Graph, live: &Snapshot, decisions: &Decisions
     m.notes.extend(lost);
     m.note_wires_of_others();
     let graph = m.overrides.apply_in(&m.program, live, t);
-    if m.conflicts.is_empty()
-        && let Err(e) = graph.check(t).and_then(|()| with_others(&graph, live, t).check_time(t))
-    {
+    if m.conflicts.is_empty() {
         // Independent edits can be valid alone and invalid together.
-        let id = e.logical_path.clone().unwrap_or_default();
-        let manual: Vec<String> = m.overrides.addresses(Some(&id)).or_else(|| m.overrides.addresses(None)).unwrap_or_default();
-        m.conflict(
-            "E510",
-            "invalid_result",
-            &id,
-            None,
-            Values { base: Value::Null, source: json!(e.message), live: json!({"manual": manual}) },
-            &[],
-        );
+        let wrong = match graph.check(t) {
+            Err(e) => Some((e.logical_path.clone().into_iter().collect(), e.message.clone(), vec![])),
+            Ok(()) => match flow_with_others(&graph, live, t) {
+                Ok(notes) => {
+                    m.notes.extend(notes);
+                    None
+                }
+                Err(c) => Some((c.ids, c.message, c.closes)),
+            },
+        };
+        if let Some((ids, message, closes)) = wrong {
+            let ids: Vec<String> = ids;
+            let near: Vec<String> = ids.iter().flat_map(|id| m.overrides.addresses(Some(id)).unwrap_or_default()).collect();
+            // Where a person closes the loop outside of the program, other manual values have nothing to do with it.
+            let manual = if near.is_empty() && closes.is_empty() { m.overrides.addresses(None).unwrap_or_default() } else { near };
+            let id = if closes.is_empty() { ids.first().cloned().unwrap_or_default() } else { String::new() };
+            let live = if closes.is_empty() { json!({"manual": manual}) } else { json!({"manual": manual, "closes": closes}) };
+            m.conflict("E510", "invalid_result", &id, None, Values { base: Value::Null, source: json!(message), live }, &[]);
+        }
     }
     Ok(Merged { graph, author: kept, overrides: m.overrides, conflicts: m.conflicts, deletes: m.deletes, notes: m.notes })
-}
-
-/// The graph with the operators of others through which something flows into it, so that a loop through them is seen as well.
-fn with_others(g: &Graph, live: &Snapshot, t: &Target) -> Graph {
-    let mut g = g.clone();
-    let ids = live.ids();
-    let mut open: Vec<String> = g.externals.keys().cloned().collect();
-    let mut seen: BTreeSet<String> = open.iter().cloned().collect();
-    while let Some(name) = open.pop() {
-        let Some(o) = live.object(&name).filter(|o| live.by_logical(o).is_none()) else { continue };
-        let lead =
-            |w: Wire| Wire { src: ids.get(local(&w.src, &live.root)).cloned().unwrap_or_else(|| format!("{EXTERNAL}{}", w.src)), ..w };
-        let inputs: Vec<Option<Wire>> = o.wires().map(|w| w.map(lead)).collect();
-        for n in inputs.iter().flatten().filter_map(|w| w.src.strip_prefix(EXTERNAL)) {
-            if seen.insert(n.into()) {
-                open.push(n.into());
-            }
-        }
-        let family = t.catalog.classes.get(&o.class).map_or(String::new(), |c| c.family.clone());
-        g.nodes.push(Node {
-            id: format!("{EXTERNAL}{name}"),
-            name,
-            class: o.class.clone(),
-            family,
-            state_id: None,
-            position: [0, 0],
-            inputs,
-            params: BTreeMap::new(),
-            content: None,
-            after: vec![],
-            effects: vec![],
-        });
-    }
-    g
 }
 
 /// An operator that the program, the base and the network have.

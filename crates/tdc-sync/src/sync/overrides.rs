@@ -113,7 +113,7 @@ pub(super) fn others(wires: &Value) -> Vec<String> {
     }
 }
 
-fn family(o: &Object, t: &Target) -> String {
+pub(super) fn family(o: &Object, t: &Target) -> String {
     let known = t.catalog.classes.get(&o.class).map(|c| c.family.clone());
     known.or_else(|| FAMILIES.iter().find(|f| o.class.ends_with(**f)).map(|f: &&str| f.to_string())).unwrap_or_else(|| "OP".into())
 }

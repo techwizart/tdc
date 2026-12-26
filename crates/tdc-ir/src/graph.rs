@@ -5,6 +5,7 @@ mod logical;
 mod names;
 mod rename;
 
+pub use check::way;
 pub use logical::LogicalDriver;
 pub use names::{
     CLONE, CONTROLS, EMPTY, ENTER, EXPORTS, FLAG, INITIAL, INSIDE, LEAVE, NAMED, ROOT_NAME, TOX, UNDER, border, call, called, container,

@@ -300,7 +300,7 @@ queue; the main thread takes it from there, once per frame and from a wall-clock
 
   Delays of wires, switches and parameters that load files are data of `contracts.json`. The bridge runs without the files of the compiler and repeats them; a test compares both.
   These differences are intended:
-  - The compiler finds loops through wires and parameters. The bridge looks at wires only, because it cannot know what code reads.
+  - The compiler finds loops through wires and parameters. The bridge looks at wires only, because it cannot know what code reads. Both leave a loop alone that has only operators of people in it.
   - The compiler knows the inputs, menus and parameters of the catalog. The bridge asks the running TouchDesigner, whose answer counts. An unknown menu item is a warning here and an error there.
   - A TDXN document may write a switch as 0 or 1. A plan has true or false.
   - What is a copy in a clone, what a person changed, and who uses an operator, only the bridge can see. The compiler takes its answer, and the bridge looks again before it deletes.
@@ -324,6 +324,11 @@ queue; the main thread takes it from there, once per frame and from a wall-clock
   nothing is special: the same merge, plan and read-back. The plan begins with one `AdoptNode` for each, and its revision is that of the network without marks. `opened` names the components of people that the
   snapshot shows from inside; the bridge opens no clone, no component from a file and no private one, whatever a plan says.
 - **Operators of others.** A manual wire from one of them makes it an external operator of the merged graph (`Overrides::apply_in`), so families, networks and loops are checked as for `external`.
+  For loops `sync/others.rs` puts every operator of others that the program reads, near or far, into a copy of the graph with its wires, references, binds, exports and expressions. The copy is judged by the same `flow.rs`
+  and thrown away. Only a loop through an operator of the program counts. It is judged twice:
+  - Certain: wires, binds, exports, expressions that the compiler could have printed, code that a person put over a value of the program, and references that take only the family of their own operator or that the contracts describe. A loop is a conflict (E510).
+  - Possible: names in other code, all other references, values that the program leaves to a person, and what only the host saw (`consumers`), such as a use inside a component of a person. A loop is a note, because a guess must not stop a network that works.
+    Code that may reach operators which it does not name is listed in a note of its own.
 - **Journal.** The request is recorded before the first change and every operation after it took effect. A request found `running` after a
   crash is `unknown`. A status question about an unseen request records that it will never run, which makes `not_applied` safe.
 - **Deadlines.** A request that the main thread did not start in time is canceled and cannot start later.

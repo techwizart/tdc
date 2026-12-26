@@ -87,11 +87,17 @@ impl<'a> Flow<'a> {
 
     /// The shortest circle, for the diagnostic.
     pub fn cycle(&self) -> Option<Vec<Place<'a>>> {
+        self.cycle_through(&|_| true)
+    }
+
+    /// The shortest circle that leads through one of these operators. There may be others.
+    pub fn cycle_through(&self, which: &dyn Fn(usize) -> bool) -> Option<Vec<Place<'a>>> {
         // The search looks from every place, so the kernel answers first.
         if accept_temporal(self.places.len(), &self.deps).is_some() {
             return None;
         }
-        Some(find_cycle(self.places.len(), &self.deps)?.into_iter().map(|i| self.places[i]).collect())
+        let starts = (0..self.places.len()).filter(|i| which(self.places[*i].0));
+        Some(find_cycle(self.places.len(), &self.deps, starts)?.into_iter().map(|i| self.places[i]).collect())
     }
 }
 

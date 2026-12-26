@@ -8,10 +8,32 @@ use std::collections::BTreeMap;
 use tdc_backend::lower::{Level, one_expression};
 use tdc_backend::snapshot::{HostDriver, Object, local};
 use tdc_compiler::controls::Named;
+use tdc_ir::contracts::uses;
 use tdc_ir::graph::{CONTROLS, EXTERNAL, LogicalDriver, ROOT_NAME, called, relative};
 use tdc_schema::schema::ParKind;
 use tdc_syntax::syntax::quote;
 use tdc_types::types::PyAst;
+
+/// What an expression in the operator `at` reads, if it is one that the compiler could have printed: the name of every operator, the parameters
+/// that it reads there, and whether it reads what the operator gives.
+pub(crate) fn reads(at: &str, text: &str) -> Option<Vec<(String, Vec<String>, bool)>> {
+    let (body, reads) = parse(text)?;
+    let one = |r: Read| {
+        let (mut params, mut data) = (vec![], false);
+        uses(&body, &r.key, &mut params, &mut data);
+        Some((named(at, &r.path)?, params.into_iter().map(String::from).collect(), data))
+    };
+    reads.into_iter().map(one).collect()
+}
+
+/// The operator that a path means in the operator `at`: a path as in `op('...')`, `^2` for a component around it, `.` for itself.
+fn named(at: &str, path: &str) -> Option<String> {
+    match path.strip_prefix('^') {
+        Some(up) => called(at, &format!("parent({up})")),
+        None if path == "." => Some(at.into()),
+        None => called(at, &format!("op('{path}')")),
+    }
+}
 
 /// The type of the value that a parameter takes from an expression.
 fn result(kind: &ParKind) -> Option<&'static str> {
@@ -95,11 +117,7 @@ impl<'a> Importer<'a> {
     /// Name of the operator that an expression of `o` names by `path`, if the compiler would write the same path for it. Another one would come
     /// out different.
     fn named_by(&self, o: &Object, path: &str) -> Option<String> {
-        let name = match path.strip_prefix('^') {
-            Some(up) => called(&o.name, &format!("parent({up})"))?,
-            None if path == "." => o.name.clone(),
-            None => called(&o.name, &format!("op('{path}')"))?,
-        };
+        let name = named(&o.name, path)?;
         let name = local(&name, &self.snapshot.root).to_string();
         let below = o.name.strip_prefix(name.as_str()).filter(|x| x.starts_with('/'));
         let printed = match below {

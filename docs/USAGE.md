@@ -849,9 +849,13 @@ arithmetic made. You need it when you rewrite such a part and want to keep its o
 ## People in the same network
 
 **An operator between yours.** Somebody puts a Lag between two of your operators. The wire stays, the next plans go on, and a note says `main/out#in.0 reads mine, which somebody put
-there`. What flows there is checked like every other wire, also a loop that leads through it. If you change the same input in the program, that is a conflict with a choice; if the operator is gone
+there`. What flows there is checked like every other wire. If you change the same input in the program, that is a conflict with a choice; if the operator is gone
 after the network was lost, the wire of the program holds again. To name it in the program: `(external "mine" CHOP)`, in one of your components `(external "deck/mine" CHOP)`. That says where it
 stands and claims nothing: it is never changed, renamed or removed, and an operator of yours that it reads cannot go.
+
+**Loops through operators of people.** Their wires, references, binds, exports and simple expressions such as `op('out')[0]` count like yours, parameter by parameter, and a Feedback operator opens the loop there too. A certain loop
+through one of your operators stops the plan, and the message shows the way and what to change. Where nobody can be sure, for example with other Python code, with an operator inside their component that reads yours, or
+with a value that you left to them by `(keep-observed)`, the plan goes on and a note says that a loop `cannot be excluded`. Look at such an operator in TouchDesigner. Loops only among their own operators are not reported.
 
 **Taking over what people built.** With `--adopt NAME` for one operator or component with everything in it, or `--adopt '*'` for all:
 

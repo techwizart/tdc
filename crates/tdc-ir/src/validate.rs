@@ -221,14 +221,14 @@ pub fn dependencies(p: &Program, t: &Target) -> Vec<Dep> {
     d
 }
 
-/// Shortest instantaneous cycle, for the diagnostic.
-pub fn find_cycle(n: usize, deps: &[Dep]) -> Option<Vec<usize>> {
+/// Shortest instantaneous cycle through one of `starts`, for the diagnostic.
+pub fn find_cycle(n: usize, deps: &[Dep], starts: impl Iterator<Item = usize>) -> Option<Vec<usize>> {
     let mut out: Vec<Vec<usize>> = vec![vec![]; n];
     for d in deps.iter().filter(|d| !d.delayed && d.from < n && d.to < n) {
         out[d.from].push(d.to);
     }
     // The first of several that are equally short.
-    (0..n).filter_map(|start| cycle_from(&out, start)).min_by_key(Vec::len)
+    starts.filter_map(|start| cycle_from(&out, start)).min_by_key(Vec::len)
 }
 
 /// Shortest way from a value back to itself. `out` lists what reads each value.

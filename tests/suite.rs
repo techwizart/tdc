@@ -23,6 +23,7 @@ mod language;
 mod learned;
 mod lsp;
 mod macros;
+mod mixed;
 mod optimizer;
 mod panel;
 mod pipeline;

@@ -13,6 +13,7 @@ mod base;
 mod fields;
 mod merge;
 mod names;
+mod others;
 mod overrides;
 mod sides;
 
@@ -164,6 +165,13 @@ impl Conflict {
                     .filter_map(Value::as_str)
                     .map(|x| x.replacen('#', " ", 1))
                     .collect();
+                let closes: Vec<&str> = self.live["closes"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                if all.is_empty() && !closes.is_empty() {
+                    return Some(format!(
+                        "the program does not manage {}: change it in TouchDesigner, or let the program read something else",
+                        closes.join(", ")
+                    ));
+                }
                 if all.is_empty() {
                     return None;
                 }
