@@ -90,6 +90,52 @@ class RoundTrip(Rig):
         self.assertEqual(self.handles(), before)
         self.settled()
 
+    BENDS = """(let [hip (td/boneCOMP :id "hip" :rx (opaque :expression "op('ik')['hip:rx']"))
+      knee (td/boneCOMP :id "knee" :under (ref hip) :rx (opaque :expression "op('ik')['knee:rx']") :ry 5.0)
+      ik (td/inversekinCHOP :id "ik" :solvertype "inverse" :boneroot (ref hip) :boneend (ref knee))]
+  (outputs :o ik))"""
+
+    def above(self, name):
+        up = self.op(name)._above
+        return None if up is None else up.name
+
+    def test_a_component_above_that_no_program_can_say_survives_an_import(self):
+        self.source(self.BENDS)
+        self.yes()
+        self.assertEqual(self.above("knee"), "hip")
+        text, report = self.imported()
+        self.assertIn(":under (keep-observed)", text)
+        # A document of the whole network would say that nothing is above it.
+        self.fails(1, "TDXN has no form for it", "build", "--emit", "tdxn")
+        self.assertTrue([r for r in report if r.startswith("knee.@under") and "(keep-observed) in the source" in r], report)
+        # Import, compile and plan: nothing to do, and nothing that anybody has to approve.
+        for level in ("O0", "O1"):
+            p = self.ok("--opt-level", level, "plan", "--out", self.change)
+            self.assertEqual((p["operations"], p["approvals_missing"]), ([], []), level)
+        # The program goes on without a word about the wire.
+        self.edit_file("src/main.tdl", ":ry 5.0", ":ry 6.0")
+        # A bone keeps state, so every change of it asks. This one is about the angle alone.
+        self.assertEqual([(o["id"], o["field"]) for o in self.yes()], [("main/knee", "ry")])
+        self.edit_file("src/main.tdl", " :under (keep-observed)", "")
+        self.assertEqual(self.ok("plan", "--out", self.change)["operations"], [])
+        self.assertEqual(self.above("knee"), "hip")
+        self.settled()
+
+    def test_a_component_above_goes_only_when_the_program_takes_it_away(self):
+        self.source(self.BENDS)
+        self.yes()
+        self.source(self.BENDS.replace(" :under (ref hip)", ""))
+        p = self.plan()
+        self.assertEqual([(o["id"], o["field"], o["mode"]) for o in p["operations"]], [("main/knee", "@under", "default")])
+        # The plan says what goes and how to keep it, and asks first.
+        self.assertTrue([n for n in p["notes"] if n.startswith("main/knee leaves") and ":under (keep-observed)" in n], p["notes"])
+        self.assertEqual(p["approvals_missing"], ["state:main/knee"])
+        self.fails(3, "state:main/knee", *self.apply_args())
+        self.assertEqual(self.above("knee"), "hip")
+        self.yes()
+        self.assertIsNone(self.above("knee"))
+        self.settled()
+
     def test_an_imported_program_takes_back_only_what_it_sets(self):
         self.deck()
         self.sync()

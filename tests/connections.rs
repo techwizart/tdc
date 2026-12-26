@@ -180,6 +180,154 @@ fn a_component_that_the_program_takes_from_under_another_one_is_free() {
     assert!(m.conflicts.iter().any(|c| c.field.as_deref() == Some("par.@under")), "{:?}", m.conflicts);
 }
 
+/// Bones that turn with what `ik` finds from where they are. A circle, which only opaque values let a program say.
+const BENDS: &str = r#"(let [hip (td/boneCOMP :id "hip" :rx (opaque :expression "op('ik')['hip:rx']"))
+      knee (td/boneCOMP :id "knee" :under (ref hip) :rx (opaque :expression "op('ik')['knee:rx']") :ry 5.0)
+      hand (td/nullCOMP :id "hand" :under (ref knee))
+      ik (td/inversekinCHOP :id "ik" :solvertype "inverse" :boneroot (ref hip) :boneend (ref knee))]
+  (outputs :a hand :b ik))"#;
+
+fn imported(live: &Snapshot) -> tdl::import::Imported {
+    ok(tdl::import::import_for(live, "imported", "main", target(), Level::Open, &Default::default()))
+}
+
+#[test]
+fn an_import_never_drops_the_component_above() {
+    for level in [OptLevel::O0, OptLevel::O1] {
+        let policy = Options { level, ..Options::default() };
+        let mut w = World::new(&ok(at(BENDS, level)));
+        // The bridge lists operators by name, and the order decides which reference of the circle cannot be said.
+        w.live.objects.sort_by(|a, b| a.name.cmp(&b.name));
+        let i = imported(&w.live);
+        // Not every parent can be said in this circle, and one that cannot is kept in so many words.
+        let said = i.source.matches(":under ").count();
+        assert_eq!((said, i.source.contains(":under (keep-observed)")), (2, true), "{}\n{:#?}", i.source, i.report);
+        let same = ok(native_at(&i.source, Level::Open, &policy)).graph;
+        let p = ok(w.sync(&same, &Default::default()));
+        assert!(p.operations.is_empty() && p.approvals_required.is_empty(), "{:#?}\n{}", p.operations, i.source);
+        // A change of something else is only that, and the wire is still there.
+        let next = i.source.replace(":ry 5.0", ":ry 6.0");
+        let p = ok(w.sync(&ok(native_at(&next, Level::Open, &policy)).graph, &Default::default()));
+        assert_eq!(p.operations.len(), 1, "{:#?}", p.operations);
+        assert_eq!((w.object("main/knee").params["@under"]["value"].clone(), w.value("main/knee", "ry")), ("hip".into(), 6.0));
+        // From here on it belongs to the person, also when the program says nothing about it any more.
+        let silent = next.replace(" :under (keep-observed)", "");
+        assert!(ok(w.sync(&ok(native_at(&silent, Level::Open, &policy)).graph, &Default::default())).operations.is_empty());
+        assert_eq!(w.object("main/knee").params["@under"]["value"], "hip");
+    }
+}
+
+#[test]
+fn a_kept_component_above_stays_whatever_a_person_does() {
+    let keep = BODIES.replace(":under (ref arm)", ":under (keep-observed)");
+    let mut w = World::new(&ok(at(BODIES, OptLevel::O0)));
+    let g = ok(at(&keep, OptLevel::O0));
+    let m = w.merge(&g, &Default::default());
+    assert!(m.conflicts.is_empty() && m.notes.iter().any(|n| n.contains("main/hand.par.@under is released")), "{:?}", m.notes);
+    for above in [Some("arm"), Some("root"), None] {
+        match above {
+            Some(n) => drop(w.object("main/hand").params.insert("@under".into(), serde_json::json!({"mode": "constant", "value": n}))),
+            None => drop(w.object("main/hand").params.remove("@under")),
+        }
+        assert!(ok(w.sync(&g, &Default::default())).operations.is_empty(), "{above:?}");
+        assert_eq!(w.object("main/hand").params.get("@under").map(|v| v["value"].clone()), above.map(Into::into));
+    }
+    // Every form of a component takes it, and only where there is a connector at the top.
+    let one = |x: &str| at(&format!("(outputs :x {x})"), OptLevel::O0);
+    assert!(one(r#"(td/cameraCOMP :id "x" :under (keep-observed))"#).is_ok());
+    assert!(
+        at(
+            r#"(let [b (component :class geometryCOMP :under (keep-observed) {:s (td/sphereSOP :id "s")})] (outputs :x (get b :s)))"#,
+            OptLevel::O0
+        )
+        .is_ok()
+    );
+    assert_eq!(code(one(r#"(td/baseCOMP :id "x" :under (keep-observed))"#)), "E302");
+    // The way to take a wire away is to leave it out, which the message says.
+    let d = one(r#"(td/cameraCOMP :id "x" :under (reset-to-default))"#).unwrap_err();
+    assert!(
+        d.code == "E210" && d.fixes[0].message.contains("(keep-observed)") && d.fixes[0].message.contains("leave `:under` out"),
+        "{d:?}"
+    );
+}
+
+#[test]
+fn a_component_does_not_go_while_a_kept_one_hangs_on_it() {
+    let keep = BODIES.replace(":under (ref arm)", ":under (keep-observed)");
+    let start = keep.find("arm (component").unwrap();
+    let end = keep.find("hand (td/cameraCOMP").unwrap();
+    let without = format!("{}{}", &keep[..start], &keep[end..]);
+    let mut w = World::new(&ok(at(&keep, OptLevel::O0)));
+    w.object("main/hand").params.insert("@under".into(), serde_json::json!({"mode": "constant", "value": "arm"}));
+    let d = w.sync(&ok(at(&without, OptLevel::O0)), &Default::default()).unwrap_err();
+    assert!(d.code == "E731" && d.message.contains("hand stands under it"), "{d}");
+}
+
+#[test]
+fn an_operator_does_not_go_while_a_value_of_a_person_names_it() {
+    let body = |a: &str, set: &str, out: &str| {
+        at(&format!(r#"(let [{a} b (td/selectTOP :id "b" {set})] (outputs {out} :b b))"#), OptLevel::O0).map_err(|d| *d).unwrap()
+    };
+    let one = r#"a (td/constantTOP :id "a")"#;
+    let values = [serde_json::json!({"mode": "constant", "value": "a"}), serde_json::json!({"mode": "expression", "expr": "op('a')"})];
+    for set in [":top (keep-observed)", ""] {
+        for v in &values {
+            let mut w = World::new(&body(one, set, ":a a"));
+            w.object("main/b").params.insert("top".into(), v.clone());
+            let d = w.sync(&body("", set, ""), &Default::default()).unwrap_err();
+            assert!(d.code == "E731" && d.message.contains("still used by b.top") && !d.fixes.is_empty(), "{set}: {d:?}");
+        }
+    }
+    // What the program itself had set goes together with the operator that it named.
+    let mut w = World::new(&body(one, ":top (ref a)", ":a a"));
+    let p = ok(w.sync(&body("", "", ""), &Default::default()));
+    assert_eq!(p.removed, ["main/a"]);
+}
+
+#[test]
+fn an_import_says_which_operators_of_the_program_it_would_lose() {
+    let chain =
+        r#"(let [a (td/constantCHOP :id "a") m (td/mathCHOP :id "m" :inputs [a]) n (td/nullCHOP :id "n" :inputs [m])] (outputs :n n))"#;
+    let mut w = World::new(&ok(at(chain, OptLevel::O0)));
+    // Somebody closes a circle, which no program can say.
+    w.object("main/m").inputs = vec![serde_json::json!({"src": "n", "out": 0})];
+    let said = |live: &Snapshot| imported(live).report.iter().filter(|l| l.contains("would remove it from the network")).count();
+    assert_eq!(said(&w.live), 2);
+    // The edit itself is never lost without a decision.
+    let m = w.merge(
+        &ok(at(
+            &chain
+                .replace(" n (td/nullCHOP :id \"n\" :inputs [m])", "")
+                .replace(":n n", ":m a")
+                .replace(" m (td/mathCHOP :id \"m\" :inputs [a])", ""),
+            OptLevel::O0,
+        )),
+        &Default::default(),
+    );
+    assert!(m.conflicts.iter().any(|c| c.id == "main/m" && c.reason == "delete_edit"), "{:?}", m.conflicts);
+    // Operators of a person are not touched by any plan, so there is nothing to warn of.
+    for o in &mut w.live.objects {
+        (o.logical_id, o.owner) = (None, None);
+    }
+    assert_eq!(said(&w.live), 0);
+}
+
+#[test]
+fn a_new_component_has_no_wire_to_keep() {
+    let w = World::new(&ok(at(r#"(outputs :a (td/nullCOMP :id "a"))"#, OptLevel::O0)));
+    let g = ok(at(r#"(let [a (td/nullCOMP :id "a") b (td/cameraCOMP :id "b" :under (keep-observed))] (outputs :a a :b b))"#, OptLevel::O0));
+    let m = w.merge(&g, &Default::default());
+    assert!(m.notes.iter().any(|n| n.starts_with("main/b is new") && n.contains(":under (ref ...)")), "{:?}", m.notes);
+}
+
+#[test]
+fn a_component_that_leaves_its_parent_is_told_how_to_stay() {
+    let w = World::new(&ok(at(BODIES, OptLevel::O0)));
+    let m = w.merge(&ok(at(&BODIES.replace(" :under (ref arm)", ""), OptLevel::O0)), &Default::default());
+    let n = m.notes.iter().find(|n| n.starts_with("main/hand")).expect("a note");
+    assert!(n.contains("arm") && n.contains(":under (keep-observed)"), "{n}");
+}
+
 #[test]
 fn a_group_names_its_parameters() {
     let d = at(r#"(outputs :v (td/geometryCOMP :id "g" :t [1.0 2.0 3.0]))"#, OptLevel::O0).unwrap_err();

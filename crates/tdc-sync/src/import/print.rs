@@ -156,10 +156,9 @@ impl<'a> Importer<'a> {
         let (mut plain, mut reserved) = (String::new(), vec![]);
         for (k, p) in &o.params {
             if k == UNDER {
-                // One that the source cannot say is left alone, like a switch that no program names.
-                if let Par::Ref { ids, .. } = p {
-                    let _ = write!(plain, " :under (ref {})", self.operand(&ids[0], i));
-                }
+                // Always in the source: a wire that the program made and does not name any more is taken away.
+                let above = if let Par::Ref { ids, .. } = p { format!("(ref {})", self.operand(&ids[0], i)) } else { KEEP.into() };
+                let _ = write!(plain, " :under {above}");
                 continue;
             }
             let v = match p {

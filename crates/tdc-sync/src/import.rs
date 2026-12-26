@@ -247,8 +247,12 @@ impl<'a> Importer<'a> {
         self.report.push(m);
     }
 
+    /// The network may have the operator from the program that this source replaces. Then its absence is a request to remove it. A document
+    /// gives every operator an identity, but no program made them.
     fn leave_out(&mut self, name: &str, why: &str) {
-        self.note(format!("{name}: {why}; the operator stays in the overlay"));
+        let managed = !self.snapshot.synthetic_identity && self.snapshot.object(name).is_some_and(|o| o.logical_id.is_some());
+        let so = if managed { "; a program made it, so a plan of this source would remove it from the network" } else { "" };
+        self.note(format!("{name}: {why}; the operator stays in the overlay{so}"));
     }
 
     fn reindex(&mut self) {

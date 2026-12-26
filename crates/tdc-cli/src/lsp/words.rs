@@ -161,7 +161,10 @@ pub const RESERVED: Keywords = &[
     (":after", "Operators that have to be done first."),
     (":resource", "A device or file that only one operator may use."),
     (":content", "Text of a DAT, the rows of a table [[\"a\" \"b\"] [\"1\" \"2\"]], or (asset \"file\")."),
-    (":under", "The 3D object or panel above it: (ref body). A wire leads from its bottom to the top of this one."),
+    (
+        ":under",
+        "The 3D object or panel above it: (ref body). A wire leads from its bottom to the top of this one. (keep-observed) leaves it as it is.",
+    ),
 ];
 
 /// Keywords of components that are not parameters.
@@ -175,7 +178,10 @@ pub const COMPONENT: Keywords = &[
         ":inputs",
         "Connectors in this order, for everything named, also if only code in the component reads it: [clock beat]. Rarely needed.",
     ),
-    (":under", "The 3D object or panel above it: (ref body). A wire leads from its bottom to the top of this one."),
+    (
+        ":under",
+        "The 3D object or panel above it: (ref body). A wire leads from its bottom to the top of this one. (keep-observed) leaves it as it is.",
+    ),
     (":initial", "`:initial :empty` removes what TouchDesigner itself puts into a new component, such as a first shape."),
 ];
 

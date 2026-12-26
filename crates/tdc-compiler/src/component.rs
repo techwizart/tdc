@@ -2,7 +2,7 @@
 use crate::check::Checker;
 use crate::elab::{Elab, Label, Scope, V};
 use std::rc::Rc;
-use tdc_ir::graph::{CONTROLS, EMPTY, INITIAL, INSIDE};
+use tdc_ir::graph::{CONTROLS, EMPTY, INITIAL, INSIDE, UNDER};
 use tdc_ir::ir::*;
 use tdc_schema::resolve::{Contents, Fit};
 use tdc_schema::schema::nearest;
@@ -19,31 +19,49 @@ pub(crate) struct Home {
     pub(crate) origin: Rc<Origin>,
 }
 
+/// How well an operator fits a place, as a number.
+fn rank(f: Fit) -> u8 {
+    match f {
+        Fit::Yes => 2,
+        Fit::Open => 1,
+        Fit::No => 0,
+    }
+}
+
 /// Wires and parameters.
 type Settings = (Option<Expr>, Vec<(String, Expr)>);
 
 impl Checker<'_> {
     /// Decides what a value that comes from a component means. A wire takes what the body gives. `(ref box)` may name the component or the
-    /// operator that it gives: `fit` says which of the two classes the place takes. Components without options always stood for their value.
+    /// operator that it gives: `fit` says which of the two classes the place takes. If it takes both, the program has to say which.
     pub(crate) fn choose(&mut self, mut e: Expr, s: &Syn, fit: &dyn Fn(&str) -> Fit) -> Res<Expr> {
-        let Ty::Comp { class, named, value } = &e.ty else { return Ok(e) };
+        let Ty::Comp { class, value, .. } = &e.ty else { return Ok(e) };
         if let Ty::Ref(inner) = &**value {
-            let rank = |c: &str| match fit(c) {
-                Fit::Yes => 2,
-                Fit::Open => 1,
-                Fit::No => 0,
-            };
-            let (a, b) = (rank(inner), rank(class));
-            if b > a {
-                return Ok(self.component_of(e, s));
-            }
-            if *named && a == b && a > 0 {
-                let m = format!("`{}` may mean the component, a {class}, or the {inner} that it gives; both fit here", s.print());
-                return Err(s.error("E210", m).fix(
-                    "let the component give a record, such as `{:out x}`: then `(ref box)` is the component and `(ref (get box :out))` the operator in it",
-                    None,
-                ));
-            }
+            let fits = (fit(inner), fit(class));
+            return self.decide(e, s, fits);
+        }
+        e.ty = e.ty.plain();
+        Ok(e)
+    }
+
+    /// Takes the operator in a component or the component, by how well each of them fits.
+    fn decide(&mut self, mut e: Expr, s: &Syn, (operator, component): (Fit, Fit)) -> Res<Expr> {
+        let (a, b) = (rank(operator), rank(component));
+        if b > a {
+            return Ok(self.component_of(e, s));
+        }
+        if let Ty::Comp { class, value, .. } = &e.ty
+            && let Ty::Ref(inner) = &**value
+            && a == b
+            && a > 0
+        {
+            let m = format!("`{}` may mean the component, a {class}, or the {inner} that it gives; both fit here", s.print());
+            // The name of the program where there is one, so that the advice can be copied.
+            let of = s.list().and_then(|l| l.get(1)).unwrap_or(s).sym().map_or("box", |n| n.text.as_str());
+            let fix = format!(
+                "let the component give a record, such as `{{:out x}}`: then `(ref {of})` is the component and `(ref (get {of} :out))` the operator in it"
+            );
+            return Err(s.error("E210", m).fix(fix, None));
         }
         e.ty = e.ty.plain();
         Ok(e)
@@ -59,18 +77,22 @@ impl Checker<'_> {
     /// Decides between a component and the operator that it gives by the parameters that are read. `data` is a read of channels or sizes,
     /// which a component does not have. Custom parameters are in no catalog, so every component may have one that the catalog lacks.
     pub(crate) fn reader(&mut self, e: Expr, s: &Syn, params: &[&str], data: bool) -> Res<Expr> {
-        let Ty::Comp { value, .. } = &e.ty else { return Ok(e) };
-        let Ty::Ref(inner) = (**value).clone() else { return self.choose(e, s, &|_| Fit::Yes) };
+        let Ty::Comp { class, custom, value } = e.ty.clone() else { return Ok(e) };
+        let Ty::Ref(inner) = *value else { return self.choose(e, s, &|_| Fit::Yes) };
         let classes = &self.target.catalog.classes;
-        let fit = |c: &str| match classes.get(c) {
-            _ if data && c == inner => Fit::Yes,
-            _ if data => Fit::No,
+        let fit = |c: &str, custom: bool| match classes.get(c) {
             Some(k) if params.iter().all(|p| k.params.contains_key(p)) => Fit::Yes,
-            Some(k) if k.family == "COMP" => Fit::Open,
+            Some(k) if k.family == "COMP" && custom => Fit::Open,
             Some(_) => Fit::No,
             None => Fit::Yes,
         };
-        self.choose(e, s, &fit)
+        let component = match class.as_str() {
+            _ if data => Fit::No,
+            // One of several components, of which nobody knows the class.
+            "COMP" if inner != "COMP" => Fit::Open,
+            c => fit(c, custom),
+        };
+        self.decide(e, s, (if data { Fit::Yes } else { fit(&inner, true) }, component))
     }
 
     /// `(component :class CLASS :id "name" :as name :initial :empty :inputs [...] :flags {...} :tx 0.0 :pars {...} [controls] body)`.
@@ -95,7 +117,7 @@ impl Checker<'_> {
         })?;
         let ty = match body.ty.clone() {
             t if hint == Some(&Ty::Outputs) => t,
-            t => Ty::Comp { class: of, named, value: Box::new(t.plain()) },
+            t => Ty::Comp { class: of, custom: named || !controls.is_empty(), value: Box::new(t.plain()) },
         };
         let c = Component { class, id, bound, inputs, params, controls, named, body };
         Ok(self.expr(s, Kind::Component(Box::new(c)), ty))
@@ -294,6 +316,33 @@ impl Elab<'_> {
             return self.fail("E202", m, &x.origin);
         }
         Ok(all)
+    }
+
+    /// Refuses a reference that means the operator in a component although the component fits as well. The checker asks wherever the type shows
+    /// the component. The result of a function, or of an `if` with an operator in the other branch, has a type that hides it.
+    pub(crate) fn told_apart(&self, class: &str, param: &str, v: &V, x: &Expr) -> Res<()> {
+        let (home, i) = match v {
+            V::List(all) => return all.iter().try_for_each(|v| self.told_apart(class, param, v, x)),
+            V::Comp(home, inner) => match inner.peel() {
+                V::Ref(i) => (home, i),
+                _ => return Ok(()),
+            },
+            _ => return Ok(()),
+        };
+        let Some(Ty::Op(inner) | Ty::Fam(inner)) = self.bindings.iter().find(|b| b.id == *i).map(|b| &b.ty) else { return Ok(()) };
+        let fit = |c: &str| match param {
+            UNDER => rank(self.target.stands_under(class, Some(c))),
+            _ => rank(self.target.fit(class, param, c)),
+        };
+        let component = self.home_class(home)?;
+        if fit(&component) == 0 || fit(&component) < fit(inner) {
+            return Ok(());
+        }
+        let m = format!(
+            "`{param}` may mean the component, a {component}, or the {inner} that it gives; both fit here, and the type of this value hides the component"
+        );
+        let fix = "for the operator, let the component give a record, such as `{:out x}`, and refer to `(get box :out)`; for the component, refer to it where it is made, or make it with `define-syntax` instead of a function";
+        self.fail("E210", m, &x.origin).map_err(|d: Box<Diagnostic>| d.fix(fix, None))
     }
 
     fn home_class(&self, home: &Home) -> Res<String> {

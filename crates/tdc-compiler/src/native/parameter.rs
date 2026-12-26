@@ -234,6 +234,7 @@ impl Elab<'_> {
         let one = |(k, x): &(String, Expr)| {
             let v = self.at(k.clone(), |s| s.eval(x, env))?;
             self.menu(class, k, &v, x)?;
+            self.told_apart(class, k, &v, x)?;
             Ok((k.clone(), self.pval(&v, x)?, x.origin.clone()))
         };
         all.iter().map(one).collect()

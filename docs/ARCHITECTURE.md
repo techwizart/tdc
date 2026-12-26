@@ -234,7 +234,7 @@ not shared. A plan makes components first and removes them last. The bridge sets
 before wires, and connects components at the very end, because a change of the connect order moves connectors.
 
 The component above another one is the field `@under`, a reference whose default is no wire. So the merge, plans, receipts and the check for circles need nothing new; only `merge` takes it back
-like a wire when the program does not name it any more. What a component gives at a connector is not known from its class: `Target::outlet` answers only for components from files, and
+like a wire when the program does not name it any more. So an import always names it, as a reference or as `(keep-observed)`, and `plan/removal.rs` counts a kept value as one of a person. What a component gives at a connector is not known from its class: `Target::outlet` answers only for components from files, and
 the checks of the graph treat every other one as unknown. The kernel numbers the inputs of an operator in one byte, so `graph/check.rs` gives an operator with more than 254 a further row.
 
 `Driver::Opaque` holds a driver in the form of the host. Its logical value is the one with which a snapshot shows a bind that it cannot read, `{"mode": "opaque", "raw": ...}`, and

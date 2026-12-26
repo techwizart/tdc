@@ -60,6 +60,7 @@ impl Checker<'_> {
     }
 
     /// `:under (ref above)`: the component whose bottom connector leads to the top of this one. It becomes a field beside the parameters.
+    /// `:under (keep-observed)` leaves the wire that is there to the person.
     pub(crate) fn under(&mut self, class: &str, v: &Syn) -> Res<(String, Expr)> {
         let target = self.target;
         if target.stands_under(class, None) == Fit::No {
@@ -67,6 +68,9 @@ impl Checker<'_> {
             return Err(v.error("E302", m));
         }
         let e = self.infer_raw(v, None)?;
+        if let Kind::Builtin("keep-observed", ..) = e.kind {
+            return Ok((tdc_ir::graph::UNDER.into(), e));
+        }
         let e = self.choose(e, v, &|c| target.stands_under(class, Some(c)))?;
         let fit = if let Ty::Ref(above) = &e.ty { target.stands_under(class, Some(above)) } else { Fit::No };
         match fit {
@@ -78,7 +82,13 @@ impl Checker<'_> {
             Fit::No => {
                 let m = format!("{class} stands only under a component of its own kind, a 3D object or a panel");
                 let d = Diagnostic::error("E210", m).types("(Ref COMP)", &e.ty);
-                let d = if let Ty::Op(_) = e.ty { d.fix("pass a reference", Some(format!("(ref {})", v.print()))) } else { d };
+                let d = match e.ty {
+                    Ty::Op(_) => d.fix("pass a reference", Some(format!("(ref {})", v.print()))),
+                    Ty::Driver(_) => {
+                        d.fix("write `(keep-observed)` to keep the wire that is there; to take it away, leave `:under` out", None)
+                    }
+                    _ => d,
+                };
                 return Err(v.locate(d));
             }
         }

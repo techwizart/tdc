@@ -81,7 +81,14 @@ fn artifact(x: &Ctx, name: &str, text: &str, emit: Emit) -> Res<String> {
             )))
         }
         Emit::Tdxn | Emit::TdxnJson => {
-            let doc = tdl::tdxn::export(&tdl::tdxn::snapshot_of(&native()?.graph)?, GENERATOR, Some(&x.p.target))?;
+            let g = native()?.graph;
+            // A document describes a whole network, so it would say that nothing is above the component.
+            if let Some(n) = g.nodes.iter().find(|n| n.params.get(tdl::graph::UNDER) == Some(&tdl::graph::Driver::KeepObserved)) {
+                let m = format!("{} has `:under (keep-observed)`, a wire that only the network knows; TDXN has no form for it", n.name);
+                let fix = "name the component above it with `:under (ref ...)`, or send the program through the bridge";
+                return Err(tdl::diag::Diagnostic::error("E460", m).path(&n.id).fix(fix, None));
+            }
+            let doc = tdl::tdxn::export(&tdl::tdxn::snapshot_of(&g)?, GENERATOR, Some(&x.p.target))?;
             tdl::tdxn::check(&doc, &x.p.target)?;
             if emit == Emit::Tdxn { tdl::tdxn::yaml(&doc) } else { pretty(&doc) }
         }

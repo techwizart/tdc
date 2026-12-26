@@ -62,10 +62,11 @@ pub enum Ty {
     Opaque(String),
     /// Parameter driver producing a value of the inner type.
     Driver(Box<Ty>),
-    /// A component with a class, which stands for what its body gives. `named` is one whose options were written out.
+    /// A component with its class, which stands for what its body gives. `custom`: it may have parameters that its class does not have. A plain
+    /// box of the program has none.
     Comp {
         class: String,
-        named: bool,
+        custom: bool,
         value: Box<Ty>,
     },
     /// Explicitly empty input slot.

@@ -192,7 +192,7 @@ impl Graph {
                 || p == TOX && t.tox(&n.class).is_some()
                 || p == UNDER
                     && n.family == "COMP"
-                    && matches!(d, Driver::Reference { .. } | Driver::References { .. } | Driver::ResetToDefault);
+                    && matches!(d, Driver::Reference { .. } | Driver::References { .. } | Driver::ResetToDefault | Driver::KeepObserved);
             if !own && !c.params.contains_key(p) {
                 return fail("E302", n, format!("{} has no parameter `{p}`", n.class));
             }

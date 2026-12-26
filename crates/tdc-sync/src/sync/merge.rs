@@ -137,6 +137,11 @@ impl<'a> Merge<'a> {
     /// The base does not know the operator, so it has to be new in the network as well.
     fn unconfirmed(&mut self, n: &Node, want: &Fields, here: Option<&Object>) {
         let (s, id) = (self.sides, n.id.as_str());
+        if n.params.get(UNDER) == Some(&Driver::KeepObserved) && here.is_none() {
+            self.notes.push(format!(
+                "{id} is new, so `:under (keep-observed)` finds no wire to keep; name the component above it with `:under (ref ...)`"
+            ));
+        }
         if let Some(o) = here {
             let v = Values { base: Value::Null, source: json!(want), live: json!(s.live.fields(o, &s.ids, s.t)) };
             self.conflict("E712", "identity", id, None, v, &[]);
@@ -242,6 +247,13 @@ impl<'a> Merge<'a> {
             if let Some(v) = live.filter(|_| !open && self.overrides.get(x.id, key).is_none()) {
                 let (mode, value) = split(Some(&v));
                 let p = key.trim_start_matches("par.");
+                if p == UNDER {
+                    self.notes.push(format!(
+                        "{} leaves the component above it, {value}, because the program does not set `:under` any more; `:under (keep-observed)` keeps the wire",
+                        x.id
+                    ));
+                    continue;
+                }
                 self.notes.push(format!(
                     "{}.{p} goes back to its default, because the program does not set it any more; it was {mode} {value}",
                     x.id

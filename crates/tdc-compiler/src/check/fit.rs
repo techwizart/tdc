@@ -64,6 +64,9 @@ impl Checker<'_> {
         let family = |c: &str| self.target.catalog.classes.get(c).map(|k| k.family.clone());
         match (a, b) {
             _ if a == b => true,
+            (Ty::Comp { class: c, custom: m, value: x }, Ty::Comp { class: d, custom: n, value: y }) => {
+                m <= n && self.target.catalog.is_a(c, d) && self.fits(x, y)
+            }
             (Ty::Comp { value, .. }, b) => self.fits(value, b),
             (a, Ty::Sig(t, _)) if a == &**t && !matches!(a, Ty::Sig(..)) => true,
             (Ty::Channel(x), Ty::Sig(y, d)) => x == y && d == FRAME,
@@ -82,7 +85,7 @@ impl Checker<'_> {
     /// Whether a list or record that was made earlier holds references to components for which both meanings fit.
     fn undecided(&self, a: &Ty, b: &Ty) -> bool {
         match (a, b) {
-            (Ty::Comp { class, named: true, value }, Ty::Ref(w)) => matches!(&**value, Ty::Ref(_)) && self.target.catalog.is_a(class, w),
+            (Ty::Comp { class, value, .. }, Ty::Ref(w)) => matches!(&**value, Ty::Ref(_)) && self.target.catalog.is_a(class, w),
             (Ty::List(x), Ty::List(y)) | (Ty::Vec(_, x), Ty::Vec(_, y)) => self.undecided(x, y),
             (Ty::Rec(x), Ty::Rec(y)) => y.iter().any(|(k, t)| x.get(k).is_some_and(|u| self.undecided(u, t))),
             _ => false,
@@ -96,7 +99,14 @@ impl Checker<'_> {
         if self.fits(b, a) {
             return Some(a.clone());
         }
-        // Values of different components have only what they give in common.
+        // One of two components is still a component, so a reference to it can still mean either.
+        if let (Ty::Comp { class: c, custom: m, value: x }, Ty::Comp { class: d, custom: n, value: y }) = (a, b)
+            && let Some(value) = self.join(x, y)
+        {
+            let class = if c == d { c.clone() } else { "COMP".into() };
+            return Some(Ty::Comp { class, custom: *m || *n, value: Box::new(value) });
+        }
+        // Other values that hold components have only what those give in common.
         let bare = (a.bare(), b.bare());
         if (&bare.0, &bare.1) != (a, b) {
             return self.join(&bare.0, &bare.1);

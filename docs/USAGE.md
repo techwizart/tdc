@@ -228,7 +228,8 @@ shows the operation with mode `default` and the value that goes, and `notes` say
 
 - It goes back only if the program had set it, as the confirmed base shows, and it still holds what the program had set. What somebody changed by hand stays, also after `sync pull` or as a pin, and
   `notes` call it released: from then on it belongs to the person. Only later blocks of a numbered list and `:under` are always taken back, so there an edit is a conflict.
-- To hand a value over to the person instead, write `(keep-observed)` for one `send`; afterwards the parameter can go.
+- To hand a value over to the person instead, write `(keep-observed)` for one `send`; afterwards the parameter can go. This holds for `:under` too.
+- An operator does not go while a value that belongs to the person, on another operator of the program, still names it (E731).
 - It is the default of the parameter. TouchDesigner gives a few new operators other values, and a `.tox` may hold some: to get such a value back, write it.
 - Flags and `:content` stay as they are when the program stops naming them. Controls have rules of their own, see below.
 
@@ -313,7 +314,9 @@ parameters stand beside it like those of an operator, before the controls and th
 What the body gives decides nothing about the component; its name is its identity. **Two things can be meant by its name:** on a wire it is what the body gives.
 In `(ref ball)` the parameter decides: `:geometry` of a Render TOP takes the component, a SOP parameter the operator that the body gives. Where both fit,
 `check` asks (E210). Then let the body give a record, `{:out x}`: `(ref ball)` is the component, `(ref (get ball :out))` the operator in it. An operator that is
-only needed inside, such as the shape above, needs no wire out. A component without options keeps its earlier meaning, its value.
+only needed inside, such as the shape above, needs no wire out. This holds for every component, also one without options and one of several in an `if` or a list, and one that a function returns.
+The result type of a function names only what the component gives, so make a component that others refer to with `define-syntax`, or return a record for the operator in it.
+Without options and controls it has no parameters besides those of its class, so a read of any other means the operator in it.
 
 Not covered: any of these options on the component of the project, which takes only controls. What TouchDesigner puts into a new
 component, such as the torus of a Geometry COMP, stays there next to your operators and is drawn with them, unless `:initial :empty` removes it. `check` warns (W320) once the program draws something
@@ -323,7 +326,8 @@ never removed. Taking `:initial :empty` out of the program brings nothing back. 
 **Parents.** `:under (ref body)` leads a wire from the bottom of `body` to the top of this component, so that it moves with it (3D objects) or lies in it (panels):
 `(td/cameraCOMP :id "eye" :under (ref arm))`, also on `(component ...)`. Each has one parent, of its own kind and in the same network; a component inside another one has that one as its parent
 already. For a 3D object elsewhere use `:parentxformsrc "specify" :parentobject (ref other)`. Without `:under` in the program a wire that a person made stays, and one that the program made
-goes when you take it out. It needs bridge 2.13.
+goes when you take it out; the plan says so and asks where the component keeps state. `:under (keep-observed)` leaves the wire to the person instead, whatever it leads to. `tdl import` writes it for a parent that
+the program cannot name, for example in a circle. A component does not go while another one hangs on it by such a wire (E731), and TDXN has no form for it (E460). It needs bridge 2.13.
 
 **Content.** Text DAT, Table DAT, Clip DAT and the Execute DATs hold what somebody writes. `:content` writes it: a text, the rows of a table, or a file of the project with either:
 
@@ -653,6 +657,7 @@ send. The original stays beside it in `overlay.json`, and the report names every
   The report names every content, opaque value and operator that may run code: read them before you send a network that somebody else made. "Stay" means `(keep-observed)`, or a line in the report. Always kept: exports, and paths of files that TouchDesigner would load as a component.
 - A component that somebody made by hand is one operator; its contents stay with it untouched. From a TDXN document such a component is taken apart as well,
   if its In and Out operators have the names that the compiler gives, or nothing is connected to them. Otherwise it stays as it is, and the report says why.
+- An operator that no program can say is left out, for example one whose wires form a circle. If a program made it, a plan of the imported source would remove it, and the report says so.
 - Macros, functions and `let` names of the original program are not recovered.
 
 `tdl build --emit tdxn` writes components with their networks, texts, tables and the component above. It refuses controls, `:flags`, `:initial` and components from `.tox` files (E460), because

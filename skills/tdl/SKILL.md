@@ -97,6 +97,7 @@ A `.tox` in the project works the same way after `tdl schema learn FILE.tox`. It
 - `(component expr)` puts what `expr` makes into a box with the `let` name. It gives its last value, or several as a record, `{:a a :b b}`, read with `(get box :a)`.
 - A box of another class holds a network too: `(component :class geometryCOMP :initial :empty :material (ref skin) :ry (channel spin 0) (td/spherePOP :id "shape" :flags {:render true :display true}))`. Its parameters
   stand before the body. On a wire the name means what the body gives; in `(ref ball)` it is the component where one fits, such as `:geometry` of a Render TOP.
+  Where both fit, such as `:master` of a Replicator, `check` asks: give a record, `{:out x}`; then `(ref ball)` is the box and `(ref (get ball :out))` the operator in it.
 - `:flags {:render true :display true}` on the shape makes it visible; without it a Render TOP draws nothing of it. `:initial :empty` removes the torus that TouchDesigner puts in.
   Heed the warning W320. Further flags: `:bypass`, `:lock`, `:viewer`, and `:allow-cooking` on components.
 - Several values in one operator: numbered parameters go on as far as needed, `:const0name "x" :const0value a :const1name "y" :const1value b`. The number of blocks

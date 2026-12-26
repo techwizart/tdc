@@ -3,7 +3,7 @@ use super::{Plan, Request};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use tdc_backend::snapshot::{Ids, Object, Snapshot, owner_tag};
-use tdc_ir::graph::{UNDER, folder_of};
+use tdc_ir::graph::{Driver, Node, UNDER, folder_of};
 use tdc_ir::kernel::own::{Gift, Given, gift};
 use tdc_schema::canon::digest;
 use tdc_schema::schema::Target;
@@ -44,11 +44,16 @@ pub(super) fn given(r: &Request, x: &Object, asked: bool, leaves: bool) -> Given
     let inside = live.objects.iter().any(|y| {
         let Some(id) = y.logical_id.as_ref().filter(|i| !r.deletes.contains(*i)) else { return false };
         let own = r.graph.node(id);
-        let stays = |k: &String| own.is_none_or(|n| !n.params.contains_key(k));
+        let stays = |k: &String| own.is_none_or(|n| of_a_person(n, k));
         y.params.iter().filter(|p| stays(p.0)).any(|p| names(p.1, &x.name, &live.root))
     });
     let used = outside || inside || r.graph.externals.contains_key(&x.name);
     Given { fresh: false, untouched: x.opaque["factory"] == "untouched", used, asked, leaves }
+}
+
+/// Whether a value of an operator of the program belongs to a person: the program does not name it, or says that it stays as it is.
+fn of_a_person(n: &Node, field: &str) -> bool {
+    n.params.get(field).is_none_or(|d| *d == Driver::KeepObserved)
 }
 
 /// Whether the driver of a parameter refers to this operator. Code may spell the path in many ways, so there its last part is enough.
@@ -96,10 +101,23 @@ pub(super) fn authorize_removal(r: &Request, ids: &Ids, o: &Object, id: &str, al
     // A wire that a person led to the top of one of ours, and that the program does not name.
     let hangs = |x: &&Object| {
         let ours = x.logical_id.as_deref().filter(|i| !r.deletes.contains(*i)).and_then(|i| r.graph.node(i));
-        ours.is_some_and(|n| !n.params.contains_key(UNDER)) && x.params.get(UNDER).is_some_and(|v| v["value"] == o.name.as_str())
+        ours.is_some_and(|n| of_a_person(n, UNDER)) && x.params.get(UNDER).is_some_and(|v| v["value"] == o.name.as_str())
     };
     if let Some(x) = live.objects.iter().find(hangs) {
-        return deny(format!("{} cannot go: {} stands under it, by a wire that somebody made", o.name, x.name));
+        let m = format!("{} cannot go: {} stands under it, by a wire that the program leaves to a person", o.name, x.name);
+        let fix = format!("lead {} elsewhere in TouchDesigner, or give it `:under (ref ...)` in the program", x.name);
+        return Err(Diagnostic::error("E731", m).path(id).fix(fix, None));
+    }
+    // The same for a parameter. The program would leave it alone, and it would lead nowhere.
+    let named = live.objects.iter().filter(|x| x.name != o.name).find_map(|x| {
+        let n = x.logical_id.as_deref().filter(|i| !r.deletes.contains(*i)).and_then(|i| r.graph.node(i))?;
+        let (k, _) = x.params.iter().find(|(k, v)| of_a_person(n, k) && names(v, &o.name, &live.root))?;
+        Some(format!("{}.{k}", x.name))
+    });
+    if let Some(at) = named {
+        let m = format!("{} is still used by {at}, a value that the program leaves to a person", o.name);
+        let fix = format!("change {at} in TouchDesigner or set it in the program first");
+        return Err(Diagnostic::error("E731", m).path(id).fix(fix, None));
     }
     let inside = format!("{}/", o.name);
     let stays = |x: &&Object| x.name.starts_with(&inside) && !r.deletes.contains(&ids[&x.name]) && !along.contains(&x.name);

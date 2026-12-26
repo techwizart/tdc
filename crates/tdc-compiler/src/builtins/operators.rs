@@ -50,9 +50,9 @@ pub(super) fn reference(c: &mut Checker, x: &Call) -> Res<Expr> {
     let e = c.infer_raw(x.pos[0], None)?;
     let t = match &e.ty {
         Ty::Op(k) | Ty::Fam(k) => Ty::Ref(k.clone()),
-        Ty::Comp { class, named, value } => match &**value {
+        Ty::Comp { class, custom, value } => match &**value {
             // Both stay possible until the place that uses it is known.
-            Ty::Op(k) | Ty::Fam(k) => Ty::Comp { class: class.clone(), named: *named, value: Box::new(Ty::Ref(k.clone())) },
+            Ty::Op(k) | Ty::Fam(k) => Ty::Comp { class: class.clone(), custom: *custom, value: Box::new(Ty::Ref(k.clone())) },
             Ty::Ref(_) => return Ok(e),
             _ => return Ok(c.component_of(e, x.form)),
         },
