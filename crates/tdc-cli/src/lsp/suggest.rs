@@ -2,7 +2,7 @@
 use super::help::{class_help, flag_help, made_help, param_help, param_line, plain, word_help};
 pub use super::navigate::Signature;
 use super::tree::{Def, Item, Local, Shape, chain, component, defs, keys, locals, option, settle};
-use super::words::{COMPONENT, Keywords, RESERVED, WORDS, keywords, word};
+use super::words::{BETWEEN, COMPONENT, Keywords, RESERVED, WORDS, control_options, keywords, word};
 use crate::resolve::{Contents, Fit, Flag, Proof};
 use crate::schema::{Class, Menu, ParKind, Param, Target};
 use crate::types::FAMILIES;
@@ -188,7 +188,11 @@ impl<'a> World<'a> {
         } else if head == Some("use") && i == 1 {
             self.modules.iter().map(|m| offer(m, Sort::Module, "module", 0)).collect()
         } else if self.wants_type(&s, p, i) {
-            types()
+            let mut all = types();
+            if head == Some("defn") {
+                all.push(offer("component", Sort::Class, "a component with its controls", 0));
+            }
+            all
         } else {
             self.names(&s, p, i, &made, &env)
         };
@@ -333,7 +337,15 @@ impl<'a> World<'a> {
                 let reads = expr.and_then(|e| e.items.iter().position(|x| x.text(text) == ":reads").and_then(|k| e.items.get(k + 1)));
                 reads.map_or(vec![], |r| keys(text, r).into_iter().map(|k| property(k, "read by this expression")).collect())
             }
-            Some(h) => word(h).map_or(vec![], |w| keywords(w).into_iter().map(|k| property(k, h)).collect()),
+            Some(h) => {
+                let options = control_options(h).into_iter().map(|(k, about)| Offer { doc: about.into(), ..property(k, h) });
+                let all: Vec<Offer> = options.collect();
+                if all.is_empty() { word(h).map_or(vec![], |w| keywords(w).into_iter().map(|k| property(k, h)).collect()) } else { all }
+            }
+            // Among the controls of a component.
+            None if p.shape == Shape::Vector && self.holder(s, p).is_some_and(|(f, _)| f.head(text) == Some("component")) => {
+                BETWEEN.iter().map(|(k, about)| Offer { doc: about.to_string(), ..property(k, "between controls") }).collect()
+            }
             None => vec![],
         }
     }
@@ -427,7 +439,9 @@ impl<'a> World<'a> {
             }
             _ => matches!(
                 (head, i),
-                (Some("td-expr" | "Signal" | "List" | "Ref"), 1) | (Some("external" | "deftype" | "state"), 2) | (Some("defn"), 3)
+                (Some("td-expr" | "py-expr" | "Signal" | "List" | "Ref"), 1)
+                    | (Some("external" | "deftype" | "state"), 2)
+                    | (Some("defn"), 3)
             ),
         }
     }

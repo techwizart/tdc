@@ -184,6 +184,10 @@ pub(super) fn explain(c: &Common, a: ExplainArgs) -> Res<Output> {
     if let Some(m) = a.subject.as_deref().and_then(|s| CODES.iter().find(|c| c.0 == s)) {
         return Ok(Output::Json(json!({"ok": true, "code": m.0, "meaning": m.1})));
     }
+    if let Some(mut v) = a.subject.as_deref().and_then(tdl::lsp::words::describe) {
+        v["ok"] = json!(true);
+        return Ok(Output::Json(v));
+    }
     let x = Ctx::new(c, a.file.as_deref())?;
     let origins = x.native(a.file.as_deref())?.origins;
     if let Some(at) = a.at {
@@ -193,7 +197,9 @@ pub(super) fn explain(c: &Common, a: ExplainArgs) -> Res<Output> {
         let rows: Vec<Value> = here.map(|o| origin(&x, o)).collect();
         return Ok(Output::Json(json!({"ok": true, "position": at, "physical": rows})));
     }
-    let id = a.subject.ok_or_else(|| Diagnostic::error("E801", "name a logical id, a diagnostic code or --at"))?;
+    let id = a.subject.ok_or_else(|| {
+        Diagnostic::error("E801", "name a logical id, a diagnostic code, a word of the language such as `component` or `:under`, or --at")
+    })?;
     let rows: Vec<Value> = origins.find(&id, a.field.as_deref()).into_iter().map(|o| origin(&x, o)).collect();
     let gone: Vec<_> = origins.eliminated.iter().filter(|e| e.0 == id).collect();
     if rows.is_empty() && gone.is_empty() {

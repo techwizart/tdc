@@ -14,6 +14,7 @@ mod decisions;
 mod drivers;
 mod extract;
 mod foreign;
+mod guides;
 mod histories;
 mod identity;
 mod instances;

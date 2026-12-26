@@ -216,6 +216,26 @@ fn references_and_reserved_names_are_suggested() {
 }
 
 #[test]
+fn options_are_suggested_where_the_language_has_them() {
+    let text = "(module t)\n(defn box [[x CHOP]] component\n  (component [on (toggle true) gain (slider 1.0 0.0 2.0 :clamp false) look (choice \"a\" [\"a\" \"b\"])] (td/nullCHOP :id \"n\" :inputs [x])))\n(defpatch main [[s (Signal F32)]]\n  (let [b (box (td/constantCHOP :id \"c\")) r (resample s :to :control :policy :hold) e (external \"x\" CHOP :reads :none)] (outputs :b b)))\n";
+    let (mut e, _d) = Editor::open(text, &[]);
+    let v = e.labels(&text.replace(":clamp false", ":|"));
+    assert!(
+        ["clamp", "label", "help", "line", "locked", "enable"].iter().all(|k| v.contains(&format!(":{k}")))
+            && !v.contains(&":labels".into()),
+        "{v:?}"
+    );
+    assert!(e.labels(&text.replace("[\"a\" \"b\"])", "[\"a\" \"b\"] :|)")).contains(&":labels".into()));
+    assert_eq!(e.labels(&text.replace("[on (toggle", "[:| on (toggle")), [":header", ":page"]);
+    // A value is no option, also if it is a keyword.
+    assert_eq!(e.labels(&text.replace(":to :control", ":|")), [":policy", ":to"]);
+    assert_eq!(e.labels(&text.replace(":reads :none", ":|")), [":reads"]);
+    assert!(e.labels(&text.replace("]] component", "]] |")).contains(&"component".into()));
+    // Nothing offers a form that is gone.
+    assert!(!e.labels(&text.replace("(outputs :b b)", "(| )")).contains(&"extern".into()));
+}
+
+#[test]
 fn components_offer_classes_and_their_parameters() {
     let text = "(module t)\n(defpatch main []\n  (let [skin (td/phongMAT :id \"skin\")\n        ball (component :class geometryCOMP :as self :material (ref skin) [size (slider 1.0 0.1 3.0)]\n               (td/sphereSOP :id \"shape\" :radx size))\n        view (td/renderTOP :id \"view\" :geometry (ref ball))]\n    (outputs :v view)))\n";
     let (mut e, _d) = Editor::open(text, &[]);

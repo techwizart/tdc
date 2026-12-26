@@ -9,7 +9,7 @@ A program describes operators, parameters and wires. `tdl` compiles it, compares
 bridge there. TouchDesigner may run on another computer.
 
 This text is complete. All checks are commands of `tdl`, the same on Linux, macOS and Windows; `tdl --help` and `tdl COMMAND --help` have every option. The answers
-are JSON: read them whole. Do not add or search other directories for the compiler or for examples. If something is missing, ask the user.
+are JSON: read them whole. `tdl explain WORD` shows how a word of the language is written, such as `component`, `slider` or `:under`. Do not add or search other directories for the compiler or for examples. If something is missing, ask the user.
 
 ## 1. Understand the task
 

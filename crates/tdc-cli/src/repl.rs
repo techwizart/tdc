@@ -195,7 +195,11 @@ impl<'a> Repl<'a> {
         let words: Vec<&str> = rest.split_whitespace().collect();
         let word = |i: usize| words.get(i).copied().unwrap_or("");
         match name {
-            "help" => Ok(json!({"commands": [
+            "help" if !rest.is_empty() => {
+                crate::lsp::words::describe(rest).map_or_else(|| err("E201", format!("`{rest}` is no word of the language")), Ok)
+            }
+            "help" => Ok(json!({"words": crate::lsp::words::WORDS.iter().map(|w| w.name).collect::<Vec<_>>(), "commands": [
+                ":help WORD",
                 ":show CLASS... [--all]", ":find WORD [FAMILY]", ":type EXPR", ":expand FORM", ":anf [PATCH]", ":graph [PATCH]", ":why ID [FIELD]", ":diff [PATCH]", ":list", ":source",
                 ":trace PATCH FRAMES [JSON inputs or list of inputs]", ":drop-state [PATCH]", ":test PATCH OUTPUT EXPECTED [JSON inputs]", ":undo", ":reset", ":load FILE",
                 ":look OPERATOR... (reads TouchDesigner)", ":attach", ":edit OPERATOR PARAM JSON", ":pull [PATCH]", ":preview [PATCH]", ":apply [PATCH] [ADDRESS=source|live|pin | state:ID | delete:ID]...", ":restart", ":quit"]})),

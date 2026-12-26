@@ -67,7 +67,7 @@ pub(super) enum Cmd {
     Check { file: Option<PathBuf> },
     /// Compile to a native graph or a document. Never connects to a host
     Build(BuildArgs),
-    /// Trace a node or field to its source, a source position to nodes, or explain a diagnostic code
+    /// Trace a node or field to its source, a source position to nodes, or explain a diagnostic code or a word of the language, such as `component`, `slider` or `:under`
     Explain(ExplainArgs),
     /// Evaluate the CPU reference model
     Sim(SimArgs),

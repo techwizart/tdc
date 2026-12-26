@@ -27,8 +27,12 @@ fn common<'x>(a: &'x str, b: &str) -> &'x str {
 
 /// Local name of an operator. `-` never occurs in operator names, so renamed binders stay unique.
 fn binder(name: &str) -> String {
-    let taken = SPECIAL.contains(&name) || NAMES.contains(&name) || ["true", "false"].contains(&name);
-    if taken { format!("{name}-op") } else { name.to_string() }
+    if is_word(name) { format!("{name}-op") } else { name.to_string() }
+}
+
+/// Whether the compiler reads this name as its own, so that a name in the source would hide it.
+fn is_word(name: &str) -> bool {
+    SPECIAL.contains(&name) || NAMES.contains(&name) || ["true", "false"].contains(&name)
 }
 
 /// What the text of every network needs to know about the whole program. Made once, when no operator changes any more.
@@ -295,9 +299,7 @@ impl<'a> Importer<'a> {
 
     /// Whether something else in the source has this name, so that a control needs another one.
     pub(super) fn hides(&self, n: &str) -> bool {
-        SPECIAL.contains(&n)
-            || NAMES.contains(&n)
-            || ["true", "false"].contains(&n)
+        is_word(n)
             || self.ops.iter().any(|o| leaf(&o.object.name) == n)
             // A binder that is not simply the last part of a name has one of these forms.
             || (n.ends_with("-op") || n.contains("--")) && (0..self.ops.len()).any(|i| self.binder(i) == n)

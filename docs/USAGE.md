@@ -55,7 +55,8 @@ TouchDesigner on another computer: [BRIDGE.md](BRIDGE.md) explains the setup, `t
 | `tdl schema learn [PLUGIN...] [--list]` | Ask the running TouchDesigner for custom operators (plugins) and save them in `custom-operators.json`. Without names: those that its project uses. `--list` only reads the names of its classes |
 | `tdl schema learn FILE.tox [--as NAME]` | The same for the component in a `.tox` file of the project. Asks first, because TouchDesigner has to load it |
 | `tdl check [FILE]` | Types, effects, cycles, unresolved knowledge |
-| `tdl build [FILE] [--emit native\|shape\|logical\|anf\|tdxn\|tdxn-json\|origins] [--out PATH]` | Compile. Never connects |
+| `tdl build [FILE] [--emit native\|shape\|logical\|anf\|tdxn\|tdxn-json\|origins\|optimization] [--out PATH]` | Compile. Never connects |
+| `tdl explain component`, `tdl explain :under` | How a word or a keyword of the language is written, and what it does |
 | `tdl explain main/body --field sizey` | Where a field came from. `--at FILE:LINE:COLUMN` answers the reverse question |
 | `tdl sim [FILE] --inputs in.json --frames 60 --fps 60 [--demand OUT]` | CPU reference model |
 | `tdl snapshot --out live.json` | Read the managed root |
@@ -198,7 +199,7 @@ token_env = "TDL_TOKEN"                        # name of a variable, never the t
 timeout_ms = 10000
 
 [policy]
-level = "native"                               # native | references | declared
+level = "native"                               # native | references | declared | open
 strict = false                                 # unknown contracts become errors
 [[policy.assets]]
 path = "assets/shaders/grade.frag"
@@ -218,7 +219,25 @@ sources, assets, overrides, catalog, adapters and contracts, the level and versi
 
 ## Language
 
-One module per file, UTF-8, `;` comments. The specification tables in section 3.3 apply. Additions:
+One module per file, UTF-8, `;` comments. `tdl explain WORD` says how a word of the language is written and what it does, also for a keyword such as `:under` and a control such as
+`slider`; in the REPL `:help WORD`. The editor shows the same.
+
+| For | Words |
+|---|---|
+| Files and definitions | `module` `use` `def` `defn` `defpatch` `deftype` `define-syntax` `begin` `asset` `asset-data` |
+| Names, choices, records | `let` `rec` `->` `if` `get` `fn` `assert` `outputs` `none` |
+| Arithmetic | `+` `-` `*` `/` `min` `max` `mod` `abs` `neg` `floor` `sqrt` `clamp` `f32` `f64` `int` |
+| Angles | `sin-cycle` `cos-cycle` (1.0 is a full turn), `sin-rad` `cos-rad` `sin-deg` `cos-deg` |
+| Comparing | `<` `<=` `>` `>=` `=` `not=` `and` `or` `not` |
+| Quantities | `seconds` `frames` `samples` `hz` `degrees` `radians` `cycles` `to-seconds` `to-radians` `to-degrees` `to-cycles` `magnitude` |
+| Lists and text | `for` `map` `filter` `fold` `zip` `sort-by` `concat` `reverse` `count` `at` `range` `vec` `str` |
+| Signals over time | `select` `lag` `state` `prev` `next` `resample` `reduce` `iterate` `clone` |
+| Images | `cross` `black-like` |
+| Operators and parameters | `ref` `port` `param` `channel` `external` `bind` `export` `td-expr` `py-expr` `opaque` `keep-observed` `reset-to-default` `pulse` `separate-ports` |
+| Components | `component` `with`, and the controls below |
+| Reflection | `op-class` `op-family` `op-id` `class-family` `class-params` |
+
+Some of them in more detail:
 
 | Form | Meaning |
 |---|---|
@@ -269,7 +288,7 @@ reads it in the network of the operator, and `tdl` does not know what it finds. 
 what comes out of a component. The optimizer never merges, removes or moves such an operator, the simulator says that it has no value, and `unresolved` lists what is open. A loop needs
 an operator that waits for the next frame: Feedback TOP (`:top`), Feedback POP (`:targetpop`) or Feedback CHOP, through which a loop of wires may go. Every other loop is an error (E410).
 
-`td/CLASS` reserves `:id :inputs :pars :flags :after :resource :content :under`. Write a parameter with such a name as
+`td/CLASS` reserves `:id :named :inputs :pars :flags :after :resource :content :under`. Write a parameter with such a name as
 `:pars {:id "1"}`, for example the MIDI ID of a MIDI In CHOP. Operator classes and parameter names are exactly those of the catalog.
 
 **Identity.** An operator is addressed by its path, for example `main/h/mul` or `wall/bars/i:3/mesh`. The path
@@ -324,6 +343,7 @@ parameters stand beside it like those of an operator, before the controls and th
 | `:tx 0.0`, `:pars {:tx 0.0}` | Parameters, checked like those of `td/CLASS`. They may use the controls of the component |
 | `:as self` | A name for the component in its own body and parameters: `(ref self)`, `(td-expr F32 :reads {:me self} :body (param :me :tx))` |
 | `:id "name"` | Another name than the one of the `let` |
+| `:named "name"` | Its name in TouchDesigner, where it is to be another one than the identity gives |
 | `:inputs [a b]` | Connectors in this order, see above |
 | `:flags {:render true}` | Switches, see below |
 | `:under (ref other)` | The 3D object or panel above it, see below |

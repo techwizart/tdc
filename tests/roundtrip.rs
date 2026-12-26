@@ -88,6 +88,31 @@ fn nested_components_come_back_as_components() {
     assert!(!i.source.contains("inCHOP") && !i.source.contains("outCHOP"), "{}", i.source);
 }
 
+/// Every word that the compiler reads as its own can be the name of an operator, of a reader and of a control. The import knows the same words.
+#[test]
+fn words_of_the_language_are_names_in_a_network() {
+    let all = tdl::expand::SPECIAL.iter().chain(tdl::builtins::NAMES).chain(&["slider", "color", "text", "file"]).chain(&["true", "false"]);
+    let words: Vec<&str> = all.copied().filter(|w| tdl::graph::valid_name(w)).collect();
+    assert!(words.len() > 50, "{words:?}");
+    let one = |(i, w): (usize, &&str)| {
+        let from = if i == 0 { "start".to_string() } else { format!("n{}", i - 1) };
+        format!("n{i} (td/mathCHOP :id \"{w}\" :inputs [{from}] :gain (channel {from} 0))")
+    };
+    let chain: Vec<String> = words.iter().enumerate().map(one).collect();
+    let controls: Vec<String> = ["min", "let", "ref", "text"].iter().map(|w| format!("{w} (slider 0.5 0.0 1.0)")).collect();
+    let text = format!(
+        "(let [start (td/constantCHOP :id \"start\") {} box (component :id \"box\" [{}] (td/nullCHOP :id \"in_box\" :inputs [n0]))] (outputs :v n{} :box box))",
+        chain.join(" "),
+        controls.join(" "),
+        words.len() - 1
+    );
+    let (i, live) = round(&program(&text));
+    whole(&i, &live);
+    // Parameters that the compiler reserves are written apart, and come back.
+    let (i, _) = round(&program("(outputs :v (td/midiinCHOP :id \"m\" :pars {:id \"3\"}))"));
+    assert!(i.source.contains(":pars {:id \"3\"}"), "{}", i.source);
+}
+
 #[test]
 fn a_control_never_hides_an_operator_that_the_source_had_to_name_anew() {
     // `if` is a word of the language and two operators are called `x`, so the source calls them `if-op`, `x` and `box--x`.

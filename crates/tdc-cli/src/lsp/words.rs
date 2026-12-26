@@ -1,8 +1,11 @@
-//! Short help for the forms and functions of the language.
+//! Short help for the forms and functions of the language. Which words there are, and what they take, the compiler decides; tests compare both.
+use super::help::call;
+use super::tree::{Item, Shape, read};
+use serde_json::{Value, json};
 
 pub struct Word {
     pub name: &'static str,
-    /// Ways to write it, without brackets and without the name.
+    /// Ways to write it, without brackets and without the name. A keyword in capitals stands for one that the program chooses.
     pub calls: &'static [&'static str],
     pub about: &'static str,
 }
@@ -15,11 +18,11 @@ pub const WORDS: &[Word] = &[
     w("let", &["[name value ...] body"], "Names values for the body. Every name can use the ones before it."),
     w("->", &["x (f a) ..."], "Puts x in as the first argument of the first form, the result into the next one."),
     w("if", &["condition then else"], "Chooses while compiling. The condition is static; use `select` for a signal."),
-    w("for", &["[x list :key key] body"], "One value per item of a static list. The key keeps operators apart when the list changes."),
-    w("outputs", &[":name value ..."], "Last form of a patch: its results by name."),
-    w("get", &["record :field"], "One field of a record."),
+    w("for", &["[x list :key value] body"], "One value per item of a static list. The key keeps operators apart when the list changes."),
+    w("outputs", &[":NAME value ..."], "Last form of a patch: its results by name."),
+    w("get", &["record :FIELD"], "One field of a record."),
     w("fn", &["[x ...] body"], "A function without a name, for map, filter, fold and sort-by."),
-    w("state", &["name T :init value :clock :frame :key \"key\""], "A value that is kept from frame to frame."),
+    w("state", &["name T :init value :clock :frame :key \"text\""], "A value that is kept from frame to frame."),
     w("next", &["state value"], "Value of a state in the next frame."),
     w("prev", &["state"], "Value of a state in the previous frame."),
     w(
@@ -31,15 +34,19 @@ pub const WORDS: &[Word] = &[
     w("clone", &["\"key\" value"], "Copies a value with state on purpose."),
     w(
         "component",
-        &["value", "[name (slider start min max) ...] value", ":class CLASS :initial :empty :flags {} :parameter 1.0 [controls] value"],
+        &["value", "[name (slider start min max) ...] value", ":class CLASS :initial :empty :flags {} :PARAMETER 1.0 [controls] value"],
         "Puts all operators of the value into a component of its own, named by its `let` name. Controls in brackets become custom parameters. `:class` chooses another class of component, whose parameters are written like those of an operator. A wire takes what the value gives; `(ref name)` means the component where a component fits.",
     ),
-    w("slider", &["start min max :clamp true"], "Control of a component: a number that a person moves. Whole numbers make steps."),
+    w(
+        "slider",
+        &["start min max :clamp false"],
+        "Control of a component: a number that a person moves. Whole numbers make steps. With `:clamp false` it may leave its range.",
+    ),
     w("toggle", &["true"], "Control of a component: on or off."),
     w("button", &[""], "Control of a component: a pulse. It is on for one frame."),
     w("hold", &[""], "Control of a component: on as long as it is pressed."),
-    w("choice", &["\"a\" [\"a\" \"b\"]"], "Control of a component: one of several words."),
-    w("combo", &["\"a\" [\"a\" \"b\"]"], "Control of a component: a text with proposals."),
+    w("choice", &["\"a\" [\"a\" \"b\"] :labels [\"A\" \"B\"]"], "Control of a component: one of several words."),
+    w("combo", &["\"a\" [\"a\" \"b\"] :labels [\"A\" \"B\"]"], "Control of a component: a text with proposals."),
     w("text", &["\"start\""], "Control of a component: a text."),
     w("file", &["\"path\""], "Control of a component: a file to open."),
     w("save-file", &["\"path\""], "Control of a component: a file to write."),
@@ -51,18 +58,18 @@ pub const WORDS: &[Word] = &[
         &["blocks [name control ...]"],
         "Control of a component: equal blocks of controls, to which a person can add more. Read them with (get (at name 0) :field).",
     ),
-    w("color", &["r g b"], "Control of a component: a color. Read it with (get name :r), :g and :b."),
-    w("rgba", &["r g b a"], "Control of a component: a color with alpha."),
-    w("xy", &["x y"], "Control of a component: two numbers, read with (get name :x)."),
-    w("xyz", &["x y z :min low :max high"], "Control of a component: three numbers, read with (get name :x)."),
-    w("xyzw", &["x y z w"], "Control of a component: four numbers."),
-    w("uv", &["u v"], "Control of a component: a place on a picture."),
-    w("uvw", &["u v w"], "Control of a component: a place on a surface."),
-    w("wh", &["w h"], "Control of a component: width and height."),
+    w("color", &["r g b :min low :max high :clamp false"], "Control of a component: a color. Read it with (get name :r), :g and :b."),
+    w("rgba", &["r g b a :min low :max high :clamp false"], "Control of a component: a color with alpha."),
+    w("xy", &["x y :min low :max high :clamp false"], "Control of a component: two numbers, read with (get name :x)."),
+    w("xyz", &["x y z :min low :max high :clamp false"], "Control of a component: three numbers, read with (get name :x)."),
+    w("xyzw", &["x y z w :min low :max high :clamp false"], "Control of a component: four numbers."),
+    w("uv", &["u v :min low :max high :clamp false"], "Control of a component: a place on a picture."),
+    w("uvw", &["u v w :min low :max high :clamp false"], "Control of a component: a place on a surface."),
+    w("wh", &["w h :min low :max high :clamp false"], "Control of a component: width and height."),
     w("module", &["name"], "First form of a file."),
-    w("use", &["module :as short"], "Makes the definitions of another file available as short/name."),
-    w("def", &["name T value"], "A constant."),
-    w("defn", &["name [[x T] ...] T body"], "A function."),
+    w("use", &["module :as name"], "Makes the definitions of another file available as name/definition."),
+    w("def", &["name value", "name T value"], "A constant."),
+    w("defn", &["name [[x T] ...] T body"], "A function. The result type `component` gives a component with its controls."),
     w("defpatch", &["name [[input T] ...] body"], "A network. It ends with `outputs`."),
     w("deftype", &["name T"], "Another name for a type."),
     w("define-syntax", &["name (syntax-rules () ((_ x ...) template) ...)"], "A macro."),
@@ -70,9 +77,13 @@ pub const WORDS: &[Word] = &[
     w(
         "td-expr",
         &["T :reads {:x (ref op)} :body expression"],
-        "A live expression on a parameter. The body takes numbers, (channel :x 0), + - * /, abs, min and max.",
+        "A live expression on a parameter. The body takes numbers, (channel :x 0), (param :x :Name), (property :x :width), names of controls, + - * /, abs, min and max.",
     ),
-    w("py-expr", &["(asset \"file\") :reads [...] :reason \"why\""], "A Python expression from a file."),
+    w(
+        "py-expr",
+        &["T :source (asset \"file.py\") :reads [(ref operator)] :reason \"why\""],
+        "A Python expression from a file of the project, with its result type. `opaque` takes the text itself.",
+    ),
     w("asset", &["\"file\""], "A file of the project."),
     w(
         "asset-data",
@@ -107,8 +118,8 @@ pub const WORDS: &[Word] = &[
     w("or", &["a b ..."], "At least one is true."),
     w("not", &["a"], "The opposite."),
     w("select", &["condition then else"], "Chooses between two signals in every frame."),
-    w("lag", &["signal :attack (seconds a) :release (seconds r) :key \"key\""], "Follows a signal slowly. Keeps state."),
-    w("resample", &["signal :to :domain :policy :hold"], "Moves a signal to another clock. Policy: :hold, :mean or :last."),
+    w("lag", &["signal :attack (seconds a) :release (seconds r) :key \"text\""], "Follows a signal slowly. Keeps state."),
+    w("resample", &["signal :to :DOMAIN :policy :hold"], "Moves a signal to another clock. Policy: :hold, :mean or :last."),
     w("f32", &["a"], "Converts to F32."),
     w("f64", &["a"], "Converts to F64."),
     w("int", &["a"], "Converts to Int."),
@@ -139,11 +150,15 @@ pub const WORDS: &[Word] = &[
     w("ref", &["operator"], "Names an operator for a parameter or an expression, without a wire."),
     w(
         "with",
-        &["component :control value ... :flags {} :under (ref other)"],
+        &["component :CONTROL value ... :flags {} :under (ref other) :named \"name\" :pars {}"],
         "Gives one instance of a component its own values and drivers: `[b (with (voice source) :gain 0.5)]`.",
     ),
-    w("param", &["(ref operator) :Name"], "A parameter of another operator."),
-    w("channel", &["operator index", ":name index"], "One channel, by number or name."),
+    w("param", &["(ref operator) :NAME"], "A parameter of another operator."),
+    w(
+        "channel",
+        &["operator index", "operator \"name\""],
+        "One channel, by number or name. In a `td-expr` the operator is a key of `:reads`: (channel :x 0).",
+    ),
     w("reduce", &["stream :policy :mean"], "One value per frame from a stream. Policy: :mean, :last, :max or :rms."),
     w("cross", &["a b :amount k"], "Blends two images."),
     w("black-like", &["image"], "A black image of the same kind, to start a state."),
@@ -151,7 +166,7 @@ pub const WORDS: &[Word] = &[
     w("none", &[""], "An empty input."),
     w("keep-observed", &[""], "Leaves a parameter as it is in TouchDesigner."),
     w("reset-to-default", &[""], "Sets a parameter back."),
-    w("bind", &["(param (ref operator) :Name)"], "Binds a parameter to another one."),
+    w("bind", &["(param (ref operator) :NAME)", "control"], "Binds a parameter to another one, or to a control: moving one moves both."),
     w(
         "opaque",
         &[":expression \"text\"", ":expression \"{src}[0] % 2\" :reads {:src (ref operator)}", ":bind \"text\""],
@@ -213,16 +228,66 @@ pub const COMPONENT: Keywords = &[
     (":initial", "`:initial :empty` removes what TouchDesigner itself puts into a new component, such as a first shape."),
 ];
 
+/// Options that every control takes, beside those that its own help names.
+const CONTROL: Keywords = &[
+    (":label", "Text beside the control, instead of its name."),
+    (":help", "Text that TouchDesigner shows while the mouse rests on it."),
+    (":line", "`true` draws a line above it."),
+    (":locked", "`true`: only code can change it."),
+    (":enable", "Name of a toggle or hold that stands before it: active only while that one is on."),
+];
+
+/// What stands between controls, and counts for those that follow.
+pub const BETWEEN: Keywords = &[(":page", "Starts a page with this name."), (":header", "Writes this title.")];
+
+/// The options of a control with their help, or nothing if this is no kind of control.
+pub fn control_options(kind: &str) -> Vec<(&'static str, &'static str)> {
+    let Some(w) = word(kind).filter(|_| tdc_compiler::controls::NAMES.contains(&kind)) else { return vec![] };
+    // The compiler looks for the toggle of a sequence nowhere.
+    let common = CONTROL.iter().filter(|k| kind != "sequence" || k.0 != ":enable").copied();
+    keywords(w).into_iter().map(|k| (k, w.about)).chain(common).collect()
+}
+
+/// The help for a word of the language or for a keyword such as `:under`, for the command line.
+pub fn describe(name: &str) -> Option<Value> {
+    let rows = |k: &[(&str, &str)]| k.iter().map(|(k, about)| json!({"write": k, "about": about})).collect::<Vec<_>>();
+    if let Some(w) = word(name) {
+        let options = if name == "component" { rows(COMPONENT) } else { rows(&control_options(name)) };
+        let mut v = json!({"word": name, "write": w.calls.iter().map(|c| call(name, c)).collect::<Vec<_>>(), "about": w.about});
+        if !options.is_empty() {
+            v["options"] = json!(options);
+        }
+        return Some(v);
+    }
+    let places = [("operator", RESERVED), ("component", COMPONENT), ("control", CONTROL), ("between controls", BETWEEN)];
+    let found = places.iter().flat_map(|(at, all)| all.iter().filter(|k| k.0 == name).map(move |k| json!({"in": at, "about": k.1})));
+    let found: Vec<Value> = found.collect();
+    (!found.is_empty()).then(|| json!({"word": name, "options": found}))
+}
+
 pub fn word(name: &str) -> Option<&'static Word> {
     WORDS.iter().find(|w| w.name == name)
 }
 
-/// Keyword arguments that the help of a word mentions.
+/// Keyword arguments that the help of a word mentions. What stands behind one is its value, also if that is a keyword: `:policy :hold`.
 pub fn keywords(w: &Word) -> Vec<&'static str> {
-    let mut v: Vec<&str> =
-        w.calls.iter().flat_map(|c| c.split([' ', '[', ']', '(', ')', '{', '}'])).filter(|x| x.len() > 1 && x.starts_with(':')).collect();
-    v.dedup();
-    v
+    fn collect(text: &'static str, items: &[Item], out: &mut Vec<&'static str>) {
+        let mut rest = items.iter();
+        while let Some(x) = rest.next() {
+            let t = x.text(text);
+            if x.shape == Shape::Vector {
+                collect(text, &x.items, out);
+            } else if x.shape == Shape::Atom && t.starts_with(':') {
+                rest.next();
+                if t[1..].starts_with(|c: char| c.is_ascii_lowercase()) && !out.contains(&t) {
+                    out.push(t);
+                }
+            }
+        }
+    }
+    let mut out = vec![];
+    w.calls.iter().for_each(|c| collect(c, &read(c), &mut out));
+    out
 }
 
 #[cfg(test)]
@@ -236,5 +301,36 @@ mod tests {
             assert!(word(n).is_some(), "{n}");
         }
         assert_eq!(WORDS.len(), crate::expand::SPECIAL.len() + crate::builtins::NAMES.len() + controls.len());
+    }
+
+    /// The table of the compiler knows how many arguments a function has and which keywords.
+    #[test]
+    fn the_help_shows_calls_that_the_compiler_takes() {
+        for (w, (least, most)) in WORDS.iter().filter_map(|w| Some((w, crate::builtins::arity(w.name)?))) {
+            for c in w.calls {
+                let items = read(c);
+                let mut n = 0;
+                let mut rest = items.iter();
+                while let Some(x) = rest.next() {
+                    match x.text(c) {
+                        "..." => n = n.max(least),
+                        // One without a value behind it is an argument itself: `(param op :NAME)`.
+                        t if t.starts_with(':') => n += usize::from(rest.next().is_none()),
+                        _ => n += 1,
+                    }
+                }
+                assert!((least..=most).contains(&n), "({} {c}) shows {n} arguments, the function takes {least} to {most}", w.name);
+            }
+            let mut said: Vec<&str> = keywords(w).iter().map(|k| &k[1..]).collect();
+            said.sort_unstable();
+            if let Some(keys) = crate::builtins::keywords(w.name) {
+                let mut keys = keys.to_vec();
+                keys.sort_unstable();
+                assert_eq!(said, keys, "{}", w.name);
+            }
+        }
+        let names: Vec<&str> = RESERVED.iter().map(|k| &k.0[1..]).collect();
+        let all = tdc_compiler::native::RESERVED;
+        assert!(names.len() == all.len() && names.iter().all(|n| all.contains(n)), "{names:?}, the compiler has {all:?}");
     }
 }

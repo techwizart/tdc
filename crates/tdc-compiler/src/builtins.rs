@@ -133,6 +133,16 @@ pub const NAMES: &[&str] = &{
     names
 };
 
+/// Least and greatest number of positional arguments.
+pub fn arity(name: &str) -> Option<(usize, usize)> {
+    find(name).map(|b| b.arity)
+}
+
+/// The keywords of a function, or nothing where it checks them itself.
+pub fn keywords(name: &str) -> Option<&'static [&'static str]> {
+    find(name).map(|b| b.keywords).filter(|k| *k != ANY)
+}
+
 pub(crate) fn find(name: &str) -> Option<&'static Builtin> {
     TABLE.iter().find(|b| b.name == name)
 }
