@@ -1,0 +1,72 @@
+# Changelog
+
+## 0.2.0, early preview (2026-12-26)
+
+Every TouchDesigner operator can be used, networks that you built by hand can be taken over, and `tdl` is much more careful with your work.
+Compared with 0.1.0-alpha.4.
+
+### After the update
+
+1. **Bridge.** 0.2.0 needs bridge 3.0.2, and an older one is refused. Save, start TouchDesigner again, then install the new bridge (README, "Use it with TouchDesigner"). If you drag in the `.tox`, delete the old `/tdl_bridge` first.
+2. **Each project.** `tdl` does not read the confirmed state of older versions:
+   - Delete `.tdl/sessions/TARGET/base.json`.
+   - `tdl plan --adopt '*'` lists where the network differs from the program, also what you changed by hand. Bring what should stay into the program, because sending replaces it.
+   - `tdl send --adopt '*'` with the approvals that it names. No operator is made again.
+3. `tdl lock`, if the project has a `tdl.lock`. For plugins and `.tox` files delete `custom-operators.json` and run `tdl schema learn` again.
+4. `tdl new .` brings the skill for coding agents up to date. Your files stay as they are.
+
+### Changed: please read
+
+- **A value that you delete from the program goes back to its default in TouchDesigner.** Before, it stayed. What you changed by hand stays; `tdl plan` names each value.
+- **`extern` is gone.** Code is the content of an ordinary DAT: `:content (asset "shaders/shade.frag")`, and the operator names that DAT. [How to rewrite it](https://github.com/techwizart/tdc/blob/f1ac4cd/docs/USAGE.md#language), under "`extern` is gone".
+- **A component is deleted only if nothing in it can be yours.** After a project was opened again this includes what TouchDesigner put there first, such as the torus of a Geometry COMP: delete it by hand, then send again.
+- `tdl.lock` has to be complete for every target that it names.
+- `tdl sync adopt --existing` and `install.adopt` are gone; use `tdl send --adopt NAME`. `tools/schema/from_install.py` is gone; use `tdl schema generate`.
+
+### New
+
+- **All operators** of the catalog work, also those that `tdl` knows little about: any output, more than 254 inputs, texts and tables with `:content`, 3D and panel parents with `:under`, loops through Feedback CHOP and POP.
+- **Take over what you built by hand:** `tdl snapshot --adopt`, `tdl import`, `tdl send --adopt NAME`. Only the mark of ownership is new; values, wires and places stay.
+- **Reusable components:** a function can return a component, `with` gives each one its own values and drivers. Also sequences, Python parameters, menu labels, and clones with values of their own.
+- **Work beside each other:** operators that people put between those of the program stay, and loops through them are found.
+- **Python expressions** with declared inputs, `(opaque :expression "..." :reads {...})`; **channel exports**, `(export (channel lfo "tx"))`; **pulses**, pressed by `tdl pulse` and never twice.
+- **Data files:** `(asset-data "data/lamps.json")`. **Comments and colors** of operators, texts of annotations, keyframes.
+- **Other TouchDesigner builds:** `tdl schema generate --install DIR` makes the declarations from the files of an installation. `tdl schema learn` asks your running TouchDesigner for defaults, limits and menus.
+- Declarations for 2025.33230 on Windows, with answers from a real one: `catalog = "2025.33230-windows"`.
+- `tdl explain WORD` explains words of the language, such as `component` or `:under`.
+- The skill for coding agents has three files; the agent reads the second and third only when it needs them.
+
+### Fixed
+
+- After a request that stopped in the middle, first values of TouchDesigner, such as the 1280x720 of a Render TOP, no longer count as your edits.
+- An operator that you deleted and made again inside a component counts as yours, also after the project was opened again.
+- References to operators elsewhere in the project, `(external "/project1/other" TOP)`, and paths with `.`, `..` and `//` are read as TouchDesigner reads them.
+- Many fewer wrong warnings about menus, inputs and loops.
+
+### Faster
+
+- With 5,000 operators an import takes about 1 second instead of 129, and planning a large deletion 2 instead of 50.
+
+### Please know
+
+- Tried live with one setup: `tdl` on Linux, TouchDesigner 2025.33230 on Windows. **`tdl.exe` is built, but was never started on Windows.** It is not signed, so Windows may warn. macOS was not tried.
+- **Whoever reaches the port of the bridge can run code on that computer**, and there is no password by default. Use it only in a network that you trust, see `docs/BRIDGE.md`.
+- Descriptions of operators come from TouchDesigner's own help and are not in the packages. `tdl schema generate` makes them from your installation.
+- The language and the files may still change.
+
+### Files
+
+| File | For |
+|---|---|
+| `tdl-0.2.0-linux-x86_64.tar.gz` | any 64-bit Linux |
+| `tdl-0.2.0-windows-x86_64.zip` | 64-bit Windows |
+| `tdl-bridge-3.0.2.tox` | the bridge, to drag into TouchDesigner |
+| `tdl-bridge-3.0.2.zip` | the same as Python files, for `install.install()`; also in both packages |
+| `tdl-0.2.0-schemas.zip` | the declarations of TouchDesigner alone; also in both packages |
+| `SHA256SUMS` | checksums |
+
+Unpack a package, keep `schemas` beside `tdl`, and put the folder on your `PATH`. Then follow "Use it with TouchDesigner" in the README.
+
+## Before
+
+0.1.0-alpha.1 to alpha.4: see the [releases](https://github.com/techwizart/tdc/releases).
