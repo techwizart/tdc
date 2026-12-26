@@ -1,0 +1,6 @@
+# The same bytes on every system: programs and tests compare digests of these files.
+* text=auto eol=lf
+# Written by generators. Folded in reviews.
+/schemas/td-*.json linguist-generated
+/schemas/cook/*.json linguist-generated
+/verification/results/** linguist-generated
