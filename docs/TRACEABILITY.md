@@ -372,6 +372,12 @@ The host is the model of `tests/common`, the simulated host or the stand-in of `
 | Expressions, binds and controls come back typed, the rest as text | `import/expression.rs` | **T** `drivers::expressions_binds_and_controls_come_back_in_their_typed_form`, `drivers::drivers_that_nobody_can_read_stay_as_text_where_the_policy_is_open` | none |
 | An opaque value passes policy, approvals, merge and bridge | `lower/operators.rs` `opaque`, `plan/approvals.rs`, `sync/fields.rs`, `form.py` `writable` | **T** `drivers::an_opaque_value_says_what_it_is_and_passes_every_check`, `drivers::an_opaque_value_merges_like_any_other`; `test_connections.py` | none |
 | Any channel of an operator on a parameter | `lower/values.rs` `channel`, `lower/operators.rs` `signal` | **T** `drivers::a_parameter_reads_any_channel_of_an_operator` | none |
+| Python as text with declared reads; its contents stay as they are | `builtins/operators.rs` `opaque`, `lower/operators.rs` `opaque`, `validate.rs` `needs` | **T** `drivers::python_text_keeps_every_letter_and_names_the_operators_that_it_declares`; `test_exports.py` | none |
+| Nothing goes that an opaque text may name | `compiler.rs` `cautious` | **T** `drivers::the_optimizer_leaves_alone_what_a_text_may_name` | names that a text puts together |
+| Exports are made, changed, read back and removed | `lower/operators.rs` `export`, `rename.rs` `follow_exports`, `execute.py` `_exports`, `feasible.py` `_export` | **T** `drivers::an_export_is_an_operator_beside_its_target`; `test_exports.py` | L: when the mode of the target changes |
+| Numbers keep the digits of the parameter | `native/parameter.rs` `wide` | **T** `drivers::a_number_keeps_the_digits_that_the_parameter_holds`; `test_exports.py` | L: which parameters store single precision |
+| A pulse is pressed on request only, once for each request | `apply.py` `pulse`, `journal.py` `anywhere`, `command/send.rs` `pulse` | `test_exports.py` | a live run |
+| Messages name a way out that works | `check/forms.rs` `defined_later`, `lower/values.rs` `no_operator`, `readiness.rs` `unsendable` | **T** `drivers::advice_says_what_to_write`; `test_exports.py` | none |
 | Documents hold tables and the component above | `tdxn.rs`, `tdxn/read.rs` | **T** `drivers::a_document_holds_tables_and_the_component_above` | another importer of TDXN |
 
 ## Contents, binds and imports after the review of stage F1

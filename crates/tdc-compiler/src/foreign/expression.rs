@@ -107,7 +107,8 @@ struct Body<'b, 'a> {
 }
 
 fn deny<T>(s: &Syn, m: &str) -> Res<T> {
-    Err(s.error("E610", format!("{m} in a generated expression: `{}`", s.print())))
+    let d = Diagnostic::error("E610", format!("{m} in a generated expression: `{}`", s.print()));
+    Err(s.locate(d.fix("write other Python as text: `(opaque :expression \"{src}[0] % 2\" :reads {:src (ref op)})`", None)))
 }
 
 impl Body<'_, '_> {

@@ -31,6 +31,9 @@ pub struct Tools {
     pub snapshot: Option<String>,
     pub apply: Option<String>,
     pub status: Option<String>,
+    /// Presses one pulse parameter, for each request at most once.
+    #[serde(default)]
+    pub pulse: Option<String>,
     /// Read-only look at a few operators.
     #[serde(default)]
     pub observe: Option<String>,
@@ -112,6 +115,9 @@ pub struct Caps {
     /// Marks operators of people as ones of a program, as a step of a plan.
     #[serde(default)]
     pub adopt: bool,
+    /// Makes and checks channel exports.
+    #[serde(default)]
+    pub exports: bool,
     /// Content of tables and of all operators for text, not only of the Text DATs that the compiler makes.
     #[serde(default)]
     pub texts: bool,

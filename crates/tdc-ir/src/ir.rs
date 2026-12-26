@@ -44,11 +44,15 @@ pub enum PVal {
         target: VId,
         param: String,
     },
-    /// An expression, or with `bind` a bind, as the host writes it. The compiler passes it on and knows nothing about it.
+    /// An expression, or with `bind` a bind, as the host writes it. The compiler passes it on and knows nothing about it but the operators that
+    /// `reads` declares: `{key}` in the text stands for one of them.
     Opaque {
         bind: bool,
         text: String,
+        reads: Vec<(String, VId)>,
     },
+    /// A channel that the host exports to the parameter.
+    Export(VId),
     Pulse,
 }
 
@@ -196,11 +200,11 @@ impl PVal {
         use UseKind::*;
         match self {
             PVal::Set(a) => f(Driver, Slot::Atom(a)),
-            PVal::Ref(v) | PVal::Bind { target: v, .. } => f(Operator, Slot::Id(v)),
+            PVal::Ref(v) | PVal::Bind { target: v, .. } | PVal::Export(v) => f(Operator, Slot::Id(v)),
             PVal::Refs(v) => v.iter_mut().for_each(|v| f(Operator, Slot::Id(v))),
-            PVal::TdExpr { reads, .. } => reads.iter_mut().for_each(|r| f(Operator, Slot::Id(&mut r.1))),
+            PVal::TdExpr { reads, .. } | PVal::Opaque { reads, .. } => reads.iter_mut().for_each(|r| f(Operator, Slot::Id(&mut r.1))),
             PVal::PyExpr { reads, .. } => reads.iter_mut().for_each(|r| f(Operator, Slot::Id(&mut r.0))),
-            PVal::Opaque { .. } | PVal::KeepObserved | PVal::ResetToDefault | PVal::Pulse => {}
+            PVal::KeepObserved | PVal::ResetToDefault | PVal::Pulse => {}
         }
     }
 }
@@ -390,7 +394,14 @@ impl Program {
                 json!({"py-expr": asset, "reason": reason, "reads": reads.iter().map(|(v, p)| json!([self.path(*v), p])).collect::<Vec<_>>()})
             }
             PVal::Bind { target, param } => json!({"bind": [self.path(*target), param]}),
-            PVal::Opaque { bind, text } => json!({"opaque": if *bind { "bind" } else { "expression" }, "text": text}),
+            PVal::Opaque { bind, text, reads } => {
+                let mut v = json!({"opaque": if *bind { "bind" } else { "expression" }, "text": text});
+                if !reads.is_empty() {
+                    v["reads"] = reads.iter().map(|(k, v)| json!([k, self.path(*v)])).collect();
+                }
+                v
+            }
+            PVal::Export(v) => json!({"export": self.path(*v)}),
             PVal::Pulse => json!("pulse"),
         }
     }

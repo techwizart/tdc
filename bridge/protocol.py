@@ -21,6 +21,11 @@ TOOLS = {
         },
         ["protocol", "request_id", "session", "project", "root", "target", "base_revision", "plan_hash", "plan"],
     ),
+    "tdl_pulse": (
+        "Presses one pulse parameter of an operator of the project. The same request id never presses twice, also after a restart.",
+        {"request_id": TEXT, "session": TEXT, "project": TEXT, "root": TEXT, "name": TEXT, "handle": TEXT, "param": TEXT},
+        ["request_id", "session", "project", "root", "name", "handle", "param"],
+    ),
     "tdl_status": (
         "Recorded outcome of a request. Never executes it.",
         {"request_id": TEXT, "session": TEXT, "plan_hash": TEXT},

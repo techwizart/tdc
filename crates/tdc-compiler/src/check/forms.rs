@@ -9,6 +9,16 @@ use tdc_syntax::expand::SPECIAL;
 use tdc_syntax::syntax::{Name, Node, Syn};
 use tdc_types::types::*;
 
+/// Better advice than a similar name, where a `let` binds the unknown one further down.
+fn defined_later(mut d: Box<Diagnostic>, bindings: &[Syn]) -> Box<Diagnostic> {
+    let later = |b: &Syn| b.sym().is_some_and(|n| d.message == format!("unknown name `{}`", n.text));
+    if d.code == "E201" && bindings.iter().step_by(2).any(later) {
+        d.fixes.clear();
+        return d.fix("the same `let` binds it further down; a value stands after everything that it uses, and a loop needs `rec`", None);
+    }
+    d
+}
+
 impl Checker<'_> {
     /// Infers a type. The hint only guides literals and empty collections. A component counts as what its body gives.
     pub(crate) fn infer(&mut self, s: &Syn, hint: Option<&Ty>) -> Res<Expr> {
@@ -49,7 +59,11 @@ impl Checker<'_> {
             return Err(s.error("E212", format!("{d} is out of range for F32")));
         }
         if f.to_string().parse() != Ok(d) {
-            self.warnings.push(*s.locate(Diagnostic::warning("W212", format!("the literal is rounded to {f} for F32")).types(d, f)));
+            let w = Diagnostic::warning("W212", format!("the literal is rounded to {f} for F32"));
+            let w = w
+                .types(d, f)
+                .fix("calculations have single precision; give the number to the parameter itself, or write `(f64 ...)`", None);
+            self.warnings.push(*s.locate(w));
         }
         Ok(self.expr(s, Kind::F32(f), Ty::F32))
     }
@@ -331,7 +345,7 @@ impl Checker<'_> {
                 if c.scope[depth..].iter().any(|x| x.0 == *n) {
                     return Err(b[0].error("E202", format!("`{}` is bound twice in one `let`", n.text)));
                 }
-                let e = c.infer_raw(&b[1], None)?;
+                let e = c.infer_raw(&b[1], None).map_err(|d| defined_later(d, bs))?;
                 c.scope.push((n.clone(), e.ty.clone()));
                 out.push((n.text.clone(), e));
             }

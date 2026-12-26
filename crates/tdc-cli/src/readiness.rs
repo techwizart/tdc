@@ -1,8 +1,9 @@
 //! What a successful compilation does and does not show. Each status answers one question.
 use crate::client::Info;
 use crate::compiler::Native;
+use crate::graph::{Driver, EXPORTS, Graph};
 use crate::plan::Plan;
-use crate::schema::Target;
+use crate::schema::{Params, Target};
 use crate::snapshot::Snapshot;
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -28,6 +29,28 @@ pub struct Readiness {
     pub reasons: Vec<String>,
     #[serde(skip)]
     pub unresolved: Vec<String>,
+}
+
+/// Why a program that compiles cannot be sent, as far as that is known without a host.
+pub fn unsendable(g: &Graph, t: &Target) -> Vec<String> {
+    let mut out: Vec<String> = g.blockers.iter().map(|b| b.message.clone()).collect();
+    for n in &g.nodes {
+        for (k, d) in &n.params {
+            if let Driver::Export { source, .. } = d
+                && g.node(source).is_some_and(|s| !s.params.contains_key(EXPORTS))
+            {
+                out.push(format!(
+                    "{}.{k}: a signal needs an expression here, which policy `{}` does not permit; write `(export ...)`",
+                    n.id, g.policy
+                ));
+            }
+            let counts = t.catalog.classes.get(&n.class).and_then(|c| c.params.get(k)).is_some_and(|p| p.ty == Params::SEQUENCE);
+            if counts && !matches!(d, Driver::KeepObserved | Driver::ResetToDefault) {
+                out.push(format!("{}.{k}: the host counts the numbered blocks itself; write only the blocks", n.id));
+            }
+        }
+    }
+    out
 }
 
 impl Readiness {

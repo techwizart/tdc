@@ -50,7 +50,8 @@ fn drives(add: &mut impl FnMut(VId, bool), v: &PVal, late: bool) {
         PVal::Ref(v) => add(*v, late),
         PVal::Refs(v) => v.iter().for_each(|v| add(*v, late)),
         PVal::Bind { target, .. } => add(*target, false),
-        PVal::TdExpr { reads, .. } => reads.iter().for_each(|r| add(r.1, false)),
+        PVal::Export(v) => add(*v, false),
+        PVal::TdExpr { reads, .. } | PVal::Opaque { reads, .. } => reads.iter().for_each(|r| add(r.1, false)),
         PVal::PyExpr { reads, .. } => reads.iter().for_each(|r| add(r.0, false)),
         _ => {}
     }
@@ -94,7 +95,7 @@ fn native_reads(p: &Program, t: &Target, b: &Binding, x: &Native, add: &mut impl
 fn needs(v: &PVal, late: bool) -> Vec<Need<'_>> {
     let data = |from: &VId| Need::Data { from: *from, late: false };
     match v {
-        PVal::Set(Atom::Val(v)) => vec![data(v)],
+        PVal::Set(Atom::Val(v)) | PVal::Export(v) => vec![data(v)],
         PVal::Ref(v) => vec![Need::Named { it: *v, late }],
         PVal::Refs(v) => v.iter().map(|v| Need::Named { it: *v, late }).collect(),
         PVal::Bind { target, param } => vec![Need::Value { of: *target, param }],
@@ -109,6 +110,7 @@ fn needs(v: &PVal, late: bool) -> Vec<Need<'_>> {
         }
         // Nobody knows what a file reads of the operators that it declares.
         PVal::PyExpr { reads, .. } => reads.iter().map(|r| data(&r.0)).collect(),
+        PVal::Opaque { reads, .. } => reads.iter().map(|r| data(&r.1)).collect(),
         _ => vec![],
     }
 }
@@ -317,7 +319,7 @@ fn unknown_facts(p: &Program, t: &Target, b: &Binding, out: &mut BTreeSet<String
             for (k, ..) in x.params.iter().filter(|q| matches!(&q.1, PVal::PyExpr { reads, .. } if reads.is_empty())) {
                 out.insert(format!("{}: the expression on `{k}` declares no `:reads`, so a cycle through it cannot be excluded", b.path));
             }
-            for (k, ..) in x.params.iter().filter(|q| matches!(q.1, PVal::Opaque { .. })) {
+            for (k, ..) in x.params.iter().filter(|q| matches!(&q.1, PVal::Opaque { reads, .. } if reads.is_empty())) {
                 out.insert(format!("{}: the opaque value of `{k}` is not interpreted, so nobody knows what it reads", b.path));
             }
             if !t.adapters.classes.contains_key(&x.class) {

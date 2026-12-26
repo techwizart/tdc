@@ -459,3 +459,139 @@ fn a_content_that_nobody_could_read_is_not_unchanged() {
     let (source, report, _) = back(&w.live, Level::Open);
     assert!(!source.contains(":content") && report.iter().any(|l| l.contains("neither in the source nor in the overlay")), "{report:#?}");
 }
+
+/// Text of the expression on a parameter, and what the graph knows that it reads.
+fn expr<'a>(g: &'a Graph, name: &str, param: &str) -> (&'a str, Vec<&'a str>) {
+    let d = &named(g, name).params[param];
+    let Driver::Expression { expr, .. } = d else { panic!("{d:?}") };
+    (expr, d.sources())
+}
+
+#[test]
+fn python_text_keeps_every_letter_and_names_the_operators_that_it_declares() {
+    let body = |v: &str| {
+        format!(
+            r#"(let [a (td/constantCHOP :id "a")
+              c (component [speed (slider 0.5 0 1)] (let [m (td/mathCHOP :id "m" :inputs [a] :gain {v})] m))] (outputs :v c))"#
+        )
+    };
+    let g = open(&body(
+        r#"(opaque :expression "{'x': 1}['x'] + sin({src}['tx']) if {src}.numChans else {other}[0]" :reads {:src (ref a) :other (ref (external "/far" CHOP))})"#,
+    ));
+    let (text, reads) = expr(&g, "c/m", "gain");
+    assert_eq!(text, "{'x': 1}['x'] + sin(op('../a')['tx']) if op('../a').numChans else op('/far')[0]");
+    assert_eq!(reads, ["main/a", "external:/far"]);
+    // Declared reads are known dependencies, so nothing is unresolved but the declaration itself, and a circle is found.
+    let n = ok(at(&body(r#"(opaque :expression "{a}[0]" :reads {:a (ref a)})"#), Level::Open));
+    assert!(n.logical.certificate.unresolved.iter().all(|u| !u.contains("opaque")), "{:?}", n.logical.certificate.unresolved);
+    let circle = r#"(let [r (rec [[a CHOP] (td/constantCHOP :id "a" :const0value (opaque :expression "{b}[0]" :reads {:b (ref b)}))
+      [b CHOP] (td/mathCHOP :id "b" :inputs [a])] b)] (outputs :v r))"#;
+    assert_eq!(code(at(circle, Level::Open)), "E410");
+    for (v, want) in [
+        (r#"(opaque :expression "op('{a}')[0]" :reads {:a (ref a)})"#, "E622"),
+        (r#"(opaque :bind "x.par.Y" :reads {:a (ref a)})"#, "E211"),
+        (r#"(opaque :expression "1" :reads [(ref a)])"#, "E103"),
+        (r#"(opaque :reads {:a (ref a)})"#, "E211"),
+        (r#"(opaque :expression "1" :reads {:a 1.0})"#, "E210"),
+    ] {
+        assert_eq!(code(at(&body(v), Level::Open)), want, "{v}");
+    }
+    // Another name of the operator reaches what is declared, and only that.
+    let g = open(
+        r#"(let [a (td/constantCHOP :id "a" :named "b") m (td/mathCHOP :id "m" :inputs [a] :gain (opaque :expression "{a}[0] + op('z')[0]" :reads {:a (ref a)}))] (outputs :v m :a a))"#,
+    );
+    assert_eq!(expr(&g, "m", "gain").0, "op('b')[0] + op('z')[0]");
+    // An event holds no expression.
+    let d = at(r#"(outputs :v (td/timerCHOP :id "t" :start (opaque :expression "1")))"#, Level::Open).err().expect("refused");
+    assert!(d.code == "E610" && format!("{d:?}").contains("tdl pulse"), "{d:?}");
+}
+
+#[test]
+fn the_optimizer_leaves_alone_what_a_text_may_name() {
+    let o1 = tdl::optimizer::Options { level: tdl::optimizer::OptLevel::O1, ..Default::default() };
+    let build = |text: &str| {
+        let t = format!(
+            r#"(module t)
+(defpatch main [[x (Signal F32)]]
+  (let [half (* x 0.5) same (* x 0.5) m (td/mathCHOP :id "m" :inputs [(td/constantCHOP :id "k")] :gain half :preoff same :postoff (opaque :expression "{text}"))] (outputs :v m)))"#
+        );
+        ok(native_at(&t, Level::Open, &o1)).graph
+    };
+    let names = |g: &Graph| g.nodes.iter().filter(|n| ["half_mul", "same_mul"].contains(&n.name.as_str())).count();
+    assert_eq!(names(&build("absTime.frame")), 1);
+    assert_eq!(names(&build("op('same_mul')[0] + op('half_mul')[0]")), 2);
+}
+
+#[test]
+fn an_export_is_an_operator_beside_its_target() {
+    let body = |more: &str, v: &str| {
+        format!(
+            r#"(let [a (td/constantCHOP :id "a") c (component (let [m (td/mathCHOP :id "m" {more} :inputs [a] :gain {v})] m))] (outputs :v c))"#
+        )
+    };
+    let export = "(export (channel a \"tx\"))";
+    // It is no code, so every policy takes it.
+    for level in LEVELS {
+        let g = ok(at(&body("", export), level)).graph;
+        assert_eq!(named(&g, "c/m").params["gain"], Driver::Export { source: "main/c/@/m/export/gain".into(), channel: 0 });
+        let p = &named(&g, "c/m_export_gain").params;
+        assert_eq!(
+            (&p["renameto"], &p["channames"]),
+            (&Driver::Constant { value: json!("m:gain") }, &Driver::Constant { value: json!("tx") })
+        );
+        assert_eq!(p["chops"], Driver::Reference { target: "main/c/@/in/a".into() });
+    }
+    // The channel follows the name of the target.
+    let g = open(&body(":named \"other\"", export));
+    assert_eq!(named(&g, "c/m_export_gain").params["renameto"], Driver::Constant { value: json!("other:gain") });
+    for (v, want) in [("(export a)", "E210"), ("(export 1.0)", "E210"), ("(export (channel a 3))", "E460")] {
+        let r = at(&body("", v), Level::Open).and_then(|n| n.graph.require_applicable());
+        assert_eq!(code(r), want, "{v}");
+    }
+    let text = r#"(let [a (td/constantCHOP :id "a")] (outputs :v (td/textTOP :id "t" :text (export (channel a 0)))))"#;
+    assert_eq!(code(at(text, Level::Open)), "E210");
+    let circle = r#"(let [r (rec [[a CHOP] (td/constantCHOP :id "a" :const0value (export (channel b "x"))) [b CHOP] (td/mathCHOP :id "b" :inputs [a])] b)] (outputs :v r))"#;
+    assert_eq!(code(at(circle, Level::Open)), "E410");
+}
+
+#[test]
+fn a_number_keeps_the_digits_that_the_parameter_holds() {
+    let value = |v: &str| {
+        let n = ok(at(&format!(r#"(let [n 2.0] (outputs :v (td/constantCHOP :id "c" :const0value {v})))"#), Level::Open));
+        let Driver::Constant { value } = named(&n.graph, "c").params["const0value"].clone() else { panic!() };
+        (value, n.logical.warnings.iter().any(|w| w.code == "W212"))
+    };
+    for (v, want) in [
+        ("16777217.0", 16777217.0),
+        ("16777217", 16777217.0),
+        ("-1700000000.123", -1700000000.123),
+        ("(f64 16777217.0)", 16777217.0),
+        ("0.1234567890123", 0.1234567890123),
+        ("0.1", 0.1),
+        ("2.2", 2.2),
+    ] {
+        assert_eq!(value(v), (json!(want), false), "{v}");
+    }
+    // A calculation has single precision and says so.
+    assert_eq!(value("(* n 16777217.0)"), (json!(33554432.0), true));
+}
+
+#[test]
+fn advice_says_what_to_write() {
+    let told = |body: &str| format!("{:?}", at(body, Level::Open).err().expect("refused"));
+    let d = told(r#"(let [a (td/nullTOP :id "a" :inputs [sky]) sky (td/noiseTOP :id "sky")] (outputs :o a))"#);
+    assert!(d.contains("further down") && !d.contains("did you mean"), "{d}");
+    let d = told(r#"(outputs :v (td/constantCHOP :id "x" :const0value (td-expr F32 :reads {} :body (sin 1.0))))"#);
+    assert!(d.contains("(opaque :expression"), "{d}");
+    // The way out that a missing calculation names works.
+    let calculated = |v: &str| {
+        let t = format!(
+            "(module t)\n(defpatch main [[k (Signal F32)]] (let [x (* k 2.0)] (outputs :v (td/constantCHOP :id \"c\" :const0value {v}))))"
+        );
+        ok(native_with(&t, Level::Open, &[], BTreeMap::new())).graph
+    };
+    let g = calculated("(sqrt x)");
+    assert!(format!("{:?}", g.blockers).contains("opaque :expression"), "{:?}", g.blockers);
+    let g = calculated(r#"(opaque :expression "math.sqrt({x})" :reads {:x x})"#);
+    assert!(g.blockers.is_empty() && expr(&g, "c", "const0value").0.starts_with("math.sqrt(op('"), "{g:?}");
+}

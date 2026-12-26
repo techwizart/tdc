@@ -7,7 +7,7 @@ use tdc_ir::ir::*;
 use tdc_schema::resolve::{Fit, Item, Proof, any_of};
 use tdc_schema::schema::{Class, ParKind, Param, nearest};
 use tdc_syntax::diag::{Diagnostic, Res};
-use tdc_syntax::syntax::{Origin, Syn};
+use tdc_syntax::syntax::{Node, Origin, Syn};
 use tdc_types::scalar::Lit;
 use tdc_types::types::*;
 
@@ -21,6 +21,15 @@ struct Given<'a> {
     /// Type of the value, and the value in the source.
     found: &'a Ty,
     v: &'a Syn,
+}
+
+/// Whether a number in the source has more digits, or is larger, than single precision holds.
+fn wide(v: &Syn) -> bool {
+    match &v.node {
+        Node::Dec(d, _) => (*d as f32).to_string().parse() != Ok(*d),
+        Node::Int(i) => (*i as f32) as i128 != *i as i128,
+        _ => false,
+    }
 }
 
 impl Checker<'_> {
@@ -135,11 +144,17 @@ impl Checker<'_> {
             return self.references(class, name, p, v, items);
         }
         let hint = match self.target.catalog.likely(p).as_ref().unwrap_or(&kind) {
+            // The host holds more digits than a calculation of the language, so a number that needs them keeps them.
+            ParKind::Float if wide(v) => Some(Ty::F64),
             ParKind::Float => Some(Ty::F32),
             ParKind::Int => Some(Ty::Int),
             _ => None,
         };
         let e = self.infer_raw(v, hint.as_ref())?;
+        if kind == ParKind::Pulse && matches!(&e.kind, Kind::Builtin("opaque" | "bind", ..)) {
+            let d = Diagnostic::error("E610", format!("{class}.{name} is an event, which no expression or bind can hold"));
+            return Err(v.locate(d.fix("declare it with `(pulse)` and send it with `tdl pulse`", None)));
+        }
         let this: &Self = self;
         let known: Vec<(String, Fit)> =
             this.classes_in(&e.ty).into_iter().map(|c| (c.clone(), this.fit_of(class, name, &kind, &c))).collect();
@@ -177,6 +192,10 @@ impl Checker<'_> {
         };
         if live && *t == Ty::Opaque("any".into()) {
             return Ok(true);
+        }
+        if live && *t == Ty::Opaque("export".into()) {
+            use ParKind::*;
+            return Ok(matches!(kind, Float | Int | Bool | Menu | OpenMenu | Unknown));
         }
         Ok(match kind {
             ParKind::Float => match t {

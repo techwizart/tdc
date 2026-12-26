@@ -315,7 +315,7 @@ class Http(Rig):
         for a in ({}, {"protocol": 1}, {"protocol": "tdl.host/1", "x": 1}, []):
             self.assertTrue(reply(dict(base, method="tools/call", params={"name": "tdl_hello", "arguments": a}))["result"]["isError"])
         names = {t["name"] for t in reply(dict(base, method="tools/list"))["result"]["tools"]}
-        self.assertEqual(names, {"tdl_hello", "tdl_snapshot", "tdl_apply", "tdl_status", "tdl_observe", "tdl_layout", "tdl_classes", "tdl_ownership", "tdl_asset", "tdl_component"})
+        self.assertEqual(names, {"tdl_hello", "tdl_snapshot", "tdl_apply", "tdl_pulse", "tdl_status", "tdl_observe", "tdl_layout", "tdl_classes", "tdl_ownership", "tdl_asset", "tdl_component"})
         self.assertEqual(self.runtime.dispatcher.health()["executed"], self.before)
 
     def test_slow_and_excess_connections_do_not_block_the_host(self):

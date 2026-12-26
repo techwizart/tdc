@@ -22,6 +22,9 @@ pub fn is_custom(param: &str) -> bool {
 /// Beginning of the field for a switch of an operator, followed by its name in the host. A switch that the program does not name has no field.
 pub const FLAG: &str = "@flag.";
 
+/// The switch with which an operator drives the parameters that the names of its channels say.
+pub const EXPORTS: &str = "@flag.export";
+
 /// Field of a component that holds nothing of what the host puts into a new one. Its only value is `EMPTY`.
 pub const INITIAL: &str = "@initial";
 pub const EMPTY: &str = "empty";

@@ -148,7 +148,8 @@ class Par:
             del self.owner._pars[p.name]
 
     def pulse(self, *a, **k):
-        raise AssertionError("the bridge must not send pulses")
+        assert self.isPulse and td.hooks.get("pulse"), "the bridge must not send pulses"
+        td.hooks["pulse"](self)
 
     def reset(self):
         touch()
@@ -407,6 +408,8 @@ class OP:
         self.nodeWidth, self.nodeHeight, self.utility = 130, 90, False
         # As the help describes them: which operators have which flag, and that only components can stop cooking.
         self._flags = dict.fromkeys(("render", "display", "viewer", "bypass", "lock", "activeViewer"), False)
+        if self.family in ("CHOP", "DAT"):
+            self._flags["export"] = False
         self._flags["allowCooking"], self._kept, self.isPrivate = True, None, False
         self.replicator, self.docked, self.customPars = None, [], []
         self.customPages = []
@@ -431,7 +434,7 @@ class OP:
             if hook:
                 hook(self, name, v)
             thing = "material" in self._pars or self.OPType in ("cameraCOMP", "lightCOMP")
-            has = {"render": self.isSOP or self.isPOP or thing, "display": self.family in ("CHOP", "TOP", "SOP", "POP") or thing}
+            has = {"export": name in self._flags, "render": self.isSOP or self.isPOP or thing, "display": self.family in ("CHOP", "TOP", "SOP", "POP") or thing}
             if not has.get(name, True):
                 raise td.tdError("%s has no %s flag" % (self.OPType, name))
             if name == "allowCooking" and not self.isCOMP and not v:
@@ -440,11 +443,26 @@ class OP:
             if name == "lock":
                 self._kept = self._value() if v and self._valid and not self.isCOMP else None
             self._flags[name] = bool(v)
+            if name == "export":
+                self._export()
 
         return property(lambda self: self._flags[name], write)
 
     render, display, viewer = _flag("render"), _flag("display"), _flag("viewer")
     bypass, lock, allowCooking, activeViewer = _flag("bypass"), _flag("lock"), _flag("allowCooking"), _flag("activeViewer")
+    export = _flag("export")
+
+    def _export(self):
+        """As the help describes the method by name: each channel called `path:parameter` drives that parameter, found from the parent."""
+        for p in [p for o in td.everything() for p in o._pars.values() if p.__dict__["exportOP"] is self]:
+            p.__dict__.update(exportOP=None, exportSource=None, _mode=ParMode.CONSTANT if p.__dict__["_mode"] == ParMode.EXPORT else p.__dict__["_mode"])
+        if not self._valid or not self._flags.get("export") or not self.isCHOP or self._pars["exportmethod"].__dict__["_val"] != "autoname":
+            return
+        for i, name in enumerate(str(self._pars["renameto"].__dict__["_val"]).split() if "renameto" in self._pars else []):
+            path, _, par = name.rpartition(":")
+            o = self._parent.op(path) if path else None
+            if o is not None and par in o._pars:
+                o._pars[par].__dict__.update(exportOP=self, exportSource=types.SimpleNamespace(index=i, name=name), _mode=ParMode.EXPORT)
 
     def _kind(self):
         """Whether it is a 3D object or a panel, or None."""
@@ -660,6 +678,8 @@ class OP:
             o._trim()
         self._parent._kids.remove(self)
         self._valid = False
+        if self._flags.get("export"):
+            self._export()
 
     def setInputs(self, ops):
         if self.isCOMP:
@@ -691,6 +711,8 @@ class OP:
     # A deliberately tiny evaluation for the smoke test: constant, gain, null and lag at rest.
     def cook(self, force=False):
         self.totalCooks += 1
+        if self._flags.get("export"):
+            self._export()
 
     def _value(self):
         if self._kept is not None:

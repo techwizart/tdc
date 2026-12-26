@@ -193,6 +193,8 @@ def _reset(host, o, name, param):
         host.assign(o, param, None)
         return
     p = _need(o, name, param)
+    if p.mode == host.modes().EXPORT:
+        p.mode = host.modes().CONSTANT
     p.reset()
     host.assign(o, param, None)
     if not p.isDefault and not reading.rests(host, p):
@@ -211,6 +213,11 @@ def _set_driver(host, root, o, name, param, driver):
     elif driver["mode"] == "bind":
         p.bindExpr = driver["expr"]
         p.mode = mode.BIND
+    elif driver["mode"] == "export":
+        # The help: the mode follows by itself once the export exists, and can only be chosen then.
+        root.op(driver["source"]).cook(force=True)
+        if p.exportOP is not None and p.mode != mode.EXPORT:
+            p.mode = mode.EXPORT
     elif driver["mode"] == "constant":
         want = driver["value"]
         p.val = reading.outward(root, o, want) if p.isOP and isinstance(want, str) else want

@@ -10,7 +10,7 @@ use tdl::files::write_atomic;
 use tdl::graph::{Graph, Origin, OriginMap};
 use tdl::optimizer::{Report, is_report};
 use tdl::project::{GENERATOR, Options, Project, read_file};
-use tdl::readiness::Readiness;
+use tdl::readiness::{Readiness, unsendable};
 
 pub(super) fn check(c: &Common, file: Option<&Path>) -> Res<Output> {
     let x = Ctx::new(c, file)?;
@@ -20,8 +20,9 @@ pub(super) fn check(c: &Common, file: Option<&Path>) -> Res<Output> {
     let mut diags = n.graph.blockers.clone();
     diags.extend(l.warnings.iter().cloned());
     let r = Readiness::of(&n, &x.p.target);
+    let not_sendable = unsendable(&n.graph, &x.p.target);
     Ok(Output::Json(
-        json!({"ok": true, "can_be_sent": n.graph.blockers.is_empty(), "module": l.program.module, "patch": l.program.patch, "bindings": l.program.bindings.len(), "states": l.program.states.len(),
+        json!({"ok": true, "can_be_sent": not_sendable.is_empty(), "not_sendable": not_sendable, "pulses": n.graph.pulses, "module": l.program.module, "patch": l.program.patch, "bindings": l.program.bindings.len(), "states": l.program.states.len(),
             "readiness": r, "unresolved": r.unresolved, "diagnostics": diags, "runtime_facts": l.notes, "inputs": x.p.inputs(&x.patch, &n)?}),
     ))
 }

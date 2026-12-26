@@ -204,6 +204,14 @@ impl Client {
         answer(self.mcp.read(&tool, args))
     }
 
+    /// Presses one pulse parameter. Asked once and never repeated; the host refuses to press again for the same `request_id`.
+    pub fn pulse(&mut self, project: &str, root: &str, request_id: &str, at: &Object, param: &str) -> Res<Value> {
+        let missing = "this host sends no pulses; the bridge needs version 2.18: run install.install()";
+        let tool = self.offered(&self.profile.tools.pulse, missing)?;
+        let args = json!({"session": self.info.session, "project": project, "root": root, "request_id": request_id, "name": at.name, "handle": at.handle, "param": param});
+        answer(self.mcp.call(&tool, args))
+    }
+
     /// Operator classes of the host by family, and the plugins in its project. Makes no operator.
     pub fn classes(&mut self) -> Res<Value> {
         let tool = self.describing()?;

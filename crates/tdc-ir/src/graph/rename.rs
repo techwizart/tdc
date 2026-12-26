@@ -26,6 +26,11 @@ pub fn readdress(code: &str, from: &str, to: &str, new: &dyn Fn(&str) -> Option<
     out + rest
 }
 
+/// Name of a channel that the host exports to a parameter of the operator beside it.
+pub fn exported(operator: &str, param: &str) -> String {
+    format!("{}:{param}", leaf(operator))
+}
+
 impl Graph {
     /// After some operators got other names than in `before`: what stands in a renamed component goes along, and generated expressions are printed
     /// again. `texts` says that this holds for opaque code as well, of which nobody knows what it reads.
@@ -35,19 +40,41 @@ impl Graph {
         if !old.iter().any(|(id, a)| new.get(*id).is_some_and(|b| a != b)) {
             return;
         }
+        self.follow_exports(&old);
         for n in &mut self.nodes {
             let (from, to) = (old[n.id.as_str()], n.name.as_str());
             for d in n.params.values_mut() {
                 let Driver::Expression { expr, reads, source, .. } = d else { continue };
-                // An opaque one does not say what it reads, so every name in it may be meant.
-                let any = |x: &str| old.iter().filter(|_| source == "opaque").find(|o| *o.1 == x).map(|o| o.0.to_string());
-                if source == "opaque" && !texts {
+                // An opaque one does not say everything that it reads, so every name in it may be meant.
+                let any = |x: &str| old.iter().filter(|_| source == "opaque" && texts).find(|o| *o.1 == x).map(|o| o.0.to_string());
+                if source == "opaque" && !texts && reads.is_empty() {
                     continue;
                 }
                 let at = |x: &str| {
                     reads.iter().find(|r| old.get(r.as_str()) == Some(&x)).cloned().or_else(|| any(x)).and_then(|r| new.get(&r)).cloned()
                 };
                 *expr = readdress(expr, from, to, &at);
+            }
+        }
+    }
+
+    /// Channels that are exported by name get the new name of their target.
+    fn follow_exports(&mut self, old: &BTreeMap<&str, &str>) {
+        let mut names: BTreeMap<(String, String), String> = BTreeMap::new();
+        for n in &self.nodes {
+            for (k, d) in &n.params {
+                if let Driver::Export { source, .. } = d {
+                    names.insert((source.clone(), exported(old[n.id.as_str()], k)), exported(&n.name, k));
+                }
+            }
+        }
+        for n in &mut self.nodes {
+            for d in n.params.values_mut() {
+                if let Driver::Constant { value: serde_json::Value::String(s) } = d
+                    && let Some(new) = names.get(&(n.id.clone(), s.clone()))
+                {
+                    *s = new.clone();
+                }
             }
         }
     }

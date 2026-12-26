@@ -64,6 +64,7 @@ class Execution:
             self._follow()
         # Switches come last of all: a locked or stopped operator would not take the rest.
         self._switch()
+        self._exports()
         for i, fields in self.plan.result.items():
             if self.names[i] != ROOT:
                 self.host.manage(self.scope, self.names[i], self.handles[i], {k[4 + len(FLAG):] for k in fields if k.startswith("par." + FLAG)})
@@ -123,7 +124,7 @@ class Execution:
         for index, step in self._new():
             self.index, i = index, step.op["id"]
             for p, d in step.params.items():
-                if p not in (INITIAL, TOX) and not p.startswith(FLAG):
+                if p not in (INITIAL, TOX) and not p.startswith(FLAG) and d["mode"] != "export":
                     self.host.set_param(self.scope, self.names[i], self.handles[i], p, d)
 
     def _lift(self):
@@ -149,8 +150,8 @@ class Execution:
                     self.host.set_inputs(*at, step.inputs)
                 self._done(i, name=self.names[i], handle=self.handles[i])
             elif kind == "SetParam":
-                # `_switch` and `_replace` do the others.
-                if o["field"].startswith(FLAG) or self._replaces(o):
+                # `_switch`, `_exports` and `_replace` do the others.
+                if o["field"].startswith(FLAG) or o["mode"] == "export" or self._replaces(o):
                     continue
                 self._done(i, field=o["field"], readback=self.host.set_param(*at, o["field"], step.driver))
                 if o["field"] == UNDER:
@@ -180,7 +181,7 @@ class Execution:
             obj = view.owned.get(i)
             for key, want in fields.items() if obj else ():
                 # Switches have their turn after this.
-                if key.startswith("par.") and not key[4:].startswith(FLAG) and not form.holds(self.scope, obj, key, want, self.names):
+                if key.startswith("par.") and not key[4:].startswith(FLAG) and want.get("mode") != "export" and not form.holds(self.scope, obj, key, want, self.names):
                     self.host.set_param(self.scope, self.names[i], self.handles[i], key[4:], form.physical(want, self.names, self.names[i]))
 
     def _switch(self):
@@ -195,6 +196,17 @@ class Execution:
             self.host.switch(self.scope, self.names[i], self.handles[i], flag, value)
             if self.plan.steps[index].op["kind"] == "SetParam":
                 self._done(i, field=FLAG + flag, readback={"mode": "constant", "value": value})
+
+    def _exports(self):
+        """Parameters that follow a channel, once the operator that exports it has its name and its switch."""
+        for index, step in enumerate(self.plan.steps):
+            o, self.index = step.op, index
+            drivers = {o["field"]: step.driver} if o["kind"] == "SetParam" else step.params
+            for p, d in drivers.items():
+                if d["mode"] == "export":
+                    got = self.host.set_param(self.scope, self.names[o["id"]], self.handles[o["id"]], p, d)
+                    if o["kind"] == "SetParam":
+                        self._done(o["id"], field=p, readback=got)
 
     # ---- after the steps
 

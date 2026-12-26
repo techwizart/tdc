@@ -244,6 +244,10 @@ def _opaque_component(host, o, r, listed):
             x["private"] = True
     made = file["names"] if file else ours(o, r.get("controls") or {})
     extra = [p for p in o.customPars if p.name not in made]
+    if extra and r and not file and not r.get("adopted"):
+        # A few classes come with custom parameters. Those are no work of a person.
+        usual = shapes.probe(host, o.OPType)["params"]
+        extra = [p for p in extra if p.name not in usual]
     if extra:
         x["custom_parameters"] = len(extra)
     # One is a field of the operator. What stands under it says so itself.

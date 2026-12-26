@@ -60,6 +60,7 @@ class Runtime:
             "tdl_hello": self._hello,
             "tdl_snapshot": self._snapshot,
             "tdl_apply": self._apply,
+            "tdl_pulse": self._pulse,
             "tdl_status": self._status,
             "tdl_classes": self._classes,
             "tdl_asset": self._asset,
@@ -120,7 +121,7 @@ class Runtime:
             "platform": facts["platform"],
             "modeled": facts["modeled"],
             "capabilities": {"conditional_write": True, "object_identity": True, "status": True, "components": True, "component_wires": True, "blocks": True, "ownership": True,
-                             "flags": True, "lists": True, "personal": True, "tox": True, "under": True, "texts": True, "detail": True, "driven": True, "adopt": True},  # fmt: skip
+                             "flags": True, "lists": True, "personal": True, "tox": True, "under": True, "texts": True, "detail": True, "driven": True, "adopt": True, "exports": True},  # fmt: skip
             "bridge": {
                 "version": VERSION, "authentication": "token" if self.settings.token_env else "none", "listen": self.listener.authority,
                 "dispatcher": self.dispatcher.health(), "limits": self.settings.limits,
@@ -151,6 +152,19 @@ class Runtime:
         try:
             return self._on_main(work)
         except apply.Unresolved as e:
+            raise protocol.ToolError(str(e)) from None
+
+    def _pulse(self, a):
+        s = self._scope(a)
+
+        def work():
+            r = self.applier.pulse(s, a)
+            self.log("request %s: pulse %s.%s%s" % (a["request_id"], a["name"], a["param"], ", known already" if r.get("repeated") else ""))
+            return r
+
+        try:
+            return self._on_main(work)
+        except (apply.Unresolved, apply.Denied) as e:
             raise protocol.ToolError(str(e)) from None
 
     def _status(self, a):

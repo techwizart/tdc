@@ -680,6 +680,20 @@
    },
    "values": {}
   },
+  "export": {
+   "class": "selectCHOP",
+   "evidence": "offline help, CHOP Export: with this method a channel is exported if its name resolves to path:parameter; live conformance pending",
+   "notes": [],
+   "operands": {
+    "channel": "channames",
+    "name": "renameto",
+    "source": "chops"
+   },
+   "values": {
+    "exportmethod": "autoname",
+    "renamefrom": "*"
+   }
+  },
   "frame-delay": {
    "class": "feedbackTOP",
    "evidence": "model hypothesis from the offline help; live conformance pending",

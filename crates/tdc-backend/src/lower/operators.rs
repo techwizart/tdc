@@ -13,7 +13,7 @@ use tdc_schema::schema::{ParKind, UniformBinding};
 use tdc_syntax::diag::{Diagnostic, Res, Span};
 use tdc_syntax::syntax::Origin;
 use tdc_types::scalar::Lit;
-use tdc_types::types::{Extern, PyAst};
+use tdc_types::types::{Extern, PyAst, Ty};
 
 impl<'a> Lower<'a> {
     /// Connects a dynamic scalar to a parameter: an export, or a channel expression when references are permitted.
@@ -166,8 +166,30 @@ impl<'a> Lower<'a> {
         }
     }
 
+    /// An export: an operator beside the target takes the one channel and names it after the parameter, which is how the host finds it.
+    fn export(&mut self, b: &Binding, n: usize, k: &str, v: VId, at: &Origin) -> Res<Driver> {
+        let (id, name, src) = (self.g.nodes[n].id.clone(), self.g.nodes[n].name.clone(), self.wire(v).src);
+        let channel = self.picked.get(&v).cloned().unwrap_or("*".into());
+        if channel.chars().all(|c| c.is_ascii_digit()) {
+            let d = Diagnostic::error(
+                "E460",
+                format!("the export to `{k}` takes channel {channel} by its number, and the host selects channels by name"),
+            );
+            return Err(d.at(&at.span).path(&b.path).fix("name the channel: `(channel op \"tx\")`", None));
+        }
+        let pass = "lower.driver.export";
+        let helper = format!("{}/export/{k}", id.strip_suffix("/@").unwrap_or(&id));
+        let (h, rule) = self.operation(b, helper.clone(), "export", vec![], pass)?;
+        self.g.nodes[h].effects = vec![];
+        self.g.nodes[h].params.insert(rule.operands["source"].clone(), Driver::Reference { target: src });
+        self.derived(b, h, tdc_ir::graph::EXPORTS, json!(true), pass);
+        self.derived(b, h, &rule.operands["channel"], json!(channel), pass);
+        self.derived(b, h, &rule.operands["name"], json!(tdc_ir::graph::exported(&name, k)), pass);
+        Ok(Driver::Export { source: helper, channel: 0 })
+    }
+
     /// A driver that the compiler cannot interpret. Nobody reviewed it, so only the policy without limits takes it.
-    fn opaque(&self, b: &Binding, n: usize, k: &str, bind: bool, text: &str, at: &Origin) -> Res<Driver> {
+    fn opaque(&mut self, b: &Binding, n: usize, k: &str, (bind, text): (bool, &str), reads: &[(String, VId)], at: &Origin) -> Res<Driver> {
         let bad = |code: &str, m: String| Diagnostic::error(code, m).at(&at.span).path(&b.path);
         if self.policy.level < Level::Open {
             let m = format!(
@@ -181,7 +203,32 @@ impl<'a> Lower<'a> {
             return Err(bad("E622", format!("the opaque value of `{k}` must be exactly one Python expression")));
         }
         if !bind {
-            return Ok(Driver::Expression { expr: text.into(), reads: vec![], values: BTreeMap::new(), source: "opaque".into() });
+            let (mut expr, mut ids) = (text.to_string(), vec![]);
+            for (key, v) in reads {
+                let (hole, id) = (format!("{{{key}}}"), self.wire(*v).src);
+                if ['\'', '"'].iter().any(|q| text.contains(&format!("{q}{hole}{q}"))) {
+                    return Err(bad("E622", format!("`{hole}` in quotes would stay a text"))
+                        .fix(format!("write `{hole}`, which stands for the whole `op('...')`"), None));
+                }
+                let from = &self.g.nodes[n].name;
+                let call = if matches!(self.p.bindings[*v].ty, Ty::Sig(..) | Ty::Channel(_)) {
+                    let read = PyAst::Channel(String::new(), self.picked.get(v).cloned().unwrap_or("0".into()));
+                    tdc_ir::contracts::render(&read, &|_| self.src_name(from, &id))
+                } else {
+                    let name = if is_root(&id) {
+                        ROOT_NAME.into()
+                    } else {
+                        id.strip_prefix(EXTERNAL).map_or_else(|| node_name(&id), str::to_string)
+                    };
+                    tdc_ir::graph::call(from, &name)
+                };
+                expr = expr.replace(&hole, &call);
+                ids.push(id);
+            }
+            if !reads.is_empty() {
+                self.note(format!("{}: what the opaque value of `{k}` reads is declared, not proven", b.path));
+            }
+            return Ok(Driver::Expression { expr, reads: ids, values: BTreeMap::new(), source: "opaque".into() });
         }
         let raw = crate::snapshot::HostDriver::Bind { expr: text.into() }.json();
         let whole = self.p.bindings.iter().any(|b| is_root(&b.path));
@@ -221,7 +268,8 @@ impl<'a> Lower<'a> {
                 }
                 Driver::Bind { target, param: param.clone() }
             }
-            PVal::Opaque { bind, text } => self.opaque(b, n, k, *bind, text, at)?,
+            PVal::Opaque { bind, text, reads } => self.opaque(b, n, k, (*bind, text), reads, at)?,
+            PVal::Export(v) => self.export(b, n, k, *v, at)?,
             PVal::Pulse => {
                 self.g.pulses.push((b.path.clone(), k.into()));
                 return Ok(());

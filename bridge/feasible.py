@@ -340,12 +340,24 @@ class Check:
         if info is None:
             raise Denied("E302", "%s has no parameter %s in this TouchDesigner" % (name, field))
         v = form.physical(logical, self.everyone, name)
-        form.writable(field, info["style"], v)
+        if v["mode"] == "export":
+            self._export(name, field, info, logical)
+        else:
+            form.writable(field, info["style"], v)
         if info["read_only"]:
             raise Denied("E731", "%s.%s is read-only" % (name, field))
         if v["mode"] == "constant":
             self._constant(i, field, info, v.get("value"), logical.get("mode") in ("reference", "references"))
         return v
+
+    def _export(self, name, field, info, logical):
+        """TouchDesigner makes the export itself, from the name of a channel. So the plan has to bring an operator that exports in that way."""
+        by = self.plan["result"].get(logical.get("source")) or {}
+        ready = {"par." + FLAG + "export": True, "par.exportmethod": "autoname"}
+        if any((by.get(k) or {}).get("value") != v for k, v in ready.items()):
+            raise Denied("E702", "`%s.%s` follows a channel of an operator that exports nothing; write `(export ...)`, or read the channel in an expression" % (name, field))
+        if info["style"] in ("Pulse", "Header", "Sequence") or info["kind"] not in ("number", "int", "bool", "menu"):
+            raise Denied("E302", "%s.%s takes no channel export" % (name, field))
 
     def _control(self, i, field):
         """What a custom parameter takes that the program itself gives the component, as in `shapes.param_shape`."""

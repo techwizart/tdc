@@ -126,6 +126,39 @@ pub(super) fn layout(c: &Common, dry_run: bool) -> Res<Output> {
     Ok(Output::Json(json!({"ok": true, "moved": v["moved"], "notes": v["notes"], "not_there": l.positions.len() - at.len()})))
 }
 
+/// Presses one pulse that the program declares. Never a part of a plan, because a plan may be sent again.
+pub(super) fn pulse(c: &Common, operator: &str, param: &str, earlier: Option<String>) -> Res<Output> {
+    let x = Ctx::new(c, None)?;
+    let i = x.p.info();
+    if !i.mutations {
+        return err("E703", "writes are disabled for this target; set `mutations = true`");
+    }
+    let g = x.native_for_network(None, &x.decisions(&[])?)?.graph;
+    let named = |id: &str| id == operator || g.node(id).is_some_and(|n| n.name == operator);
+    let Some((id, param)) = g.pulses.iter().find(|p| named(&p.0) && p.1 == param) else {
+        let all: Vec<String> = g.pulses.iter().map(|(id, k)| format!("{id} {k}")).collect();
+        let known = if all.is_empty() { "it declares none".into() } else { format!("it declares: {}", all.join(", ")) };
+        let d = Diagnostic::error("E201", format!("the program declares no pulse {operator} {param}; {known}"));
+        return Err(d.fix(format!("write `:{param} (pulse)` at the operator"), None));
+    };
+    let mut client = x.p.connect()?;
+    client.compatible(&x.p.target)?;
+    let live = client.snapshot(&x.p.manifest.project.id, &i.root, &x.p.target)?;
+    let at = live.by_id(id).ok_or_else(|| Diagnostic::error("E201", format!("{id} is not in TouchDesigner yet; run `tdl send` first")))?;
+    let request = earlier.unwrap_or_else(request_id);
+    let r = client.pulse(&x.p.manifest.project.id, &i.root, &request, at, param).map_err(|d| {
+        d.fix(
+            format!(
+                "whether it was pressed is not certain; `tdl pulse {id} {param} --request-id {request}` asks again and never presses twice"
+            ),
+            None,
+        )
+    })?;
+    Ok(Output::Json(
+        json!({"ok": true, "operator": id, "param": param, "request_id": request, "pressed": r["repeated"] != json!(true), "outcome": r["outcome"]}),
+    ))
+}
+
 /// The usual way from an edited program to the host. Every step is the command of the same name.
 pub(super) fn send(c: &Common, approve: Vec<String>, adopt: Vec<String>, dry_run: bool) -> Res<Output> {
     let x = Ctx::new(c, None)?;
@@ -148,6 +181,9 @@ pub(super) fn send(c: &Common, approve: Vec<String>, adopt: Vec<String>, dry_run
     let p = &planned.plan;
     let changes = p.changes();
     let mut v = json!({"ok": true, "sent": false, "changes": changes, "notes": report["notes"]});
+    if !p.pulses.is_empty() {
+        v["pulses"] = json!(p.pulses.iter().map(|(id, k)| format!("not pressed: tdl pulse {id} {k}")).collect::<Vec<_>>());
+    }
     let missing = p.missing_approvals();
     if !missing.is_empty() {
         v["ok"] = json!(false);

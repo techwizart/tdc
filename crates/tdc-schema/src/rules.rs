@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// Operations that lowering may ask for, with the operands a rule has to place.
-pub const OPERATIONS: [(&str, &[&str]); 29] = [
+pub const OPERATIONS: [(&str, &[&str]); 30] = [
     ("constant", &["value"]),
     ("scale", &["factor"]),
     ("offset", &["amount"]),
@@ -22,6 +22,7 @@ pub const OPERATIONS: [(&str, &[&str]); 29] = [
     ("lag", &["attack", "release"]),
     ("blend", &["amount"]),
     ("frame-delay", &["source"]),
+    ("export", &["channel", "name", "source"]),
     ("text", &[]),
     ("component", &[]),
     ("enter CHOP", &["order"]),

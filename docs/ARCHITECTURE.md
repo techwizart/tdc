@@ -121,14 +121,14 @@ test enforces this. Files are read at run time, so a new catalog or a renamed op
 |---|---|---|
 | Fractional numbers | Every F32 operation rounds to F32. The linear part of one arithmetic operator rounds once, as measured; literals take the expected type | Section 4.1 asks for a fixed rounding point |
 | Tick loops | `iterate` with a static bound is simulated and has no native lowering (E451) | No confirmed target strategy |
-| Signals on parameters | CHOP export in `native`, an expression in `references`; TDXN cannot carry an export (E460) | TDXN 2.2 has no export form |
+| Signals on parameters | An expression in `references`; in `native` a driver that the bridge refuses, so write `(export ...)` there; TDXN cannot carry an export (E460) | TDXN 2.2 has no export form |
 | Strings with a leading `=` or `~` | Refused with E610 | TDXN reads them as code |
 | Trailing empty inputs | Equal to absent inputs | Hosts do not report them |
 | Numbers in comparisons | Compared as canonical JSON, so 2 equals 2.0 | A type change in transport is not an edit |
 | Variadic inputs | Lists of different length merge as a whole; operators with a known input count merge per slot | An insertion shifts positions (section 12.2) |
 | Handles | Valid for one session. After a restart a person adopts the new session | Section 11 |
 | Parameter that leaves the program | Back to its default, while it holds what the program had set. `(keep-observed)`, flags, contents and what a person changed are released: they keep the current value, no override, no write | Section 6 released all of them, but then a network kept values that no program explains, and `verify` was content |
-| Pulses | Listed in plans, never sent | Section 12.5 |
+| Pulses | Declared in the program, never part of a plan; `tdl pulse` presses one, with a request id that the journal of the bridge knows for good | Section 12.5 |
 | Unknown result | The journal blocks further writes until status, read-back or a person settles it | Section 12.5 |
 
 `E521` reports a manual edit of an operator that computes several values. The graph lists those values, and the merge refuses to guess ([OPTIMIZER.md](OPTIMIZER.md)).
@@ -245,7 +245,7 @@ like a wire when the program does not name it any more. So an import always name
 the checks of the graph treat every other one as unknown. The kernel numbers the inputs of an operator in one byte, so `graph/check.rs` gives an operator with more than 254 a further row.
 
 `Driver::Opaque` holds a driver in the form of the host. Its logical value is the one with which a snapshot shows a bind that it cannot read, `{"mode": "opaque", "raw": ...}`, and
-the bridge checks `raw` like every other driver. An opaque expression is an ordinary one that names no reads. An override never becomes an opaque driver: what a person set and nobody
+the bridge checks `raw` like every other driver. An opaque expression is an ordinary one, whose reads are those that the program declares. An override never becomes an opaque driver: what a person set and nobody
 can read stays with the host.
 
 ### Components from files
@@ -309,5 +309,7 @@ queue; the main thread takes it from there, once per frame and from a wall-clock
 - **Journal.** The request is recorded before the first change and every operation after it took effect. A request found `running` after a
   crash is `unknown`. A status question about an unseen request records that it will never run, which makes `not_applied` safe.
 - **Deadlines.** A request that the main thread did not start in time is canceled and cannot start later.
-- **Exports.** The host does not write CHOP exports: TouchDesigner has no parameter assignment for them. A signal drives a parameter through a
-  generated expression.
+- **Exports.** TouchDesigner has no parameter assignment for a CHOP export; it finds one by the name of a channel. `(export ...)` lowers to an operator beside the target that
+  selects the channel, renames it to `target:parameter` and has the export flag (`lowering.export` in the adapter file). The target holds `Driver::Export`. The bridge writes it last, after names and
+  switches, by letting the exporting operator cook, and reads the mode back. The import prints that operator as it is and leaves the target alone.
+- **Pulses.** `tdl_pulse` notes the request in the journal before it presses. The lookup ignores the session, so an old request stays old after a restart.

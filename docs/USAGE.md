@@ -228,9 +228,10 @@ One module per file, UTF-8, `;` comments. The specification tables in section 3.
 | `(ref op)`, `(port op i)`, `(none)` | Reference, output connector (the first is 0), empty input slot |
 | `(param (ref op) :Name)`, `(channel chop i)`, `(channel chop "tx")` | Typed parameter and channel references. A parameter takes any channel; a calculation and a wire only the first |
 | `(bind (param (ref op) :Name))`, `(bind speed)` | Binds a parameter to another one, or to a control: moving one moves both |
-| `(opaque :expression "text")`, `(opaque :bind "text")` | A driver as TouchDesigner writes it, see Opaque values below |
+| `(opaque :expression "text" [:reads {:src (ref op)}])`, `(opaque :bind "text")` | A driver as TouchDesigner writes it, with the operators that it reads, see Python expressions below |
+| `(export (channel op "tx"))`, `(export signal)` | Exports a channel to the parameter, without an expression in it. See Exports below |
 | `(separate-ports xs)` | Export strategy for a list output |
-| `(keep-observed)`, `(reset-to-default)`, `(pulse)` | Parameter states: the value belongs to the person, it always is the default, an event. Plans list pulses and never send them |
+| `(keep-observed)`, `(reset-to-default)`, `(pulse)` | Parameter states: the value belongs to the person, it always is the default, an event. No plan presses a pulse; `tdl pulse main/timer1 start` does, see Pulses below |
 | `(clone "key" e)` | Deliberate duplication of a stateful expression inside a macro |
 | `(assert c "message" e)` | Static check |
 | `map filter fold zip range sort-by concat` | Finite static collections. Functions are named or `(fn [x] ...)` |
@@ -679,10 +680,38 @@ void main()
   They compile, but have not been tried in TouchDesigner. `:python-events` is checked only and cannot be sent yet.
 - One Python expression for a parameter: `(py-expr F32 :source (asset "py/value.py") :reads [(ref op)] :reason "...")`. The file holds exactly one expression.
 
-**Opaque values.** An expression belongs into `td-expr`, whose parts are checked and follow the operators that they name, or with `py-expr` into a file that is declared. `(opaque :expression "absTime.seconds % 4")` and
-`(opaque :bind "ipar.Settings.Gain")` hold what neither can say, exactly as TouchDesigner writes it. It exists so that an imported network loses nothing. `tdl` checks only that it is one
-expression; `unresolved` says that nobody knows what it reads, and strict mode refuses it. Only the policy `open` takes it, and everything else counts as for other values: ownership, approvals, the
-checks of the bridge. A bind to one parameter of an operator has a typed form and is refused here (E210).
+**Python expressions.** `td-expr` is a small typed form for arithmetic with channels, parameters and controls. Everything else is Python, which TouchDesigner has already, so `tdl` takes it as text
+and does not read it: conditions, `math`, `absTime`, table cells, texts.
+
+```lisp
+:rotate (opaque :expression "absTime.seconds * 10")
+:gain   (opaque :expression "math.sin({lfo}['tx']) if {box}.par.Speed > 0 else {level}"
+                :reads {:lfo (ref lfo) :box (ref box) :level level})
+```
+
+- `:reads` is optional and names what the text reads. `{lfo}` then stands for the call of that operator, `op('../lfo')` or `parent()`, wherever it is and whatever it is called later. A signal or a
+  `(channel ...)` stands for its value. Only the declared names are replaced; every other letter, also other braces, reaches TouchDesigner as you wrote it. A read that the text does not name counts as well.
+- Declared reads are dependencies like any other: they order the network and a circle through them is found (E410). `tdl` cannot know whether the list is complete.
+- Without `:reads`, `unresolved` says that nobody knows what the text reads, and strict mode refuses it. The optimizer keeps every value whose operator the text may name. It cannot see a name that the
+  text puts together, such as `op('a' + str(i))`: declare that one.
+- `tdl` checks that the text is one expression and that the parameter can have one; the bridge lets Python parse it before anything is written. Type and result are up to TouchDesigner: look with `tdl verify`.
+- Only the policy `open` takes such a text. In a stricter project use `td-expr`, or put the expression into a listed file with `py-expr`.
+- An import repeats an expression that `td-expr` cannot say letter by letter, without `:reads`.
+- `(opaque :bind "ipar.Settings.Gain")` does the same for a bind. A bind to one parameter of an operator has a typed form and is refused here (E210).
+
+**Exports.** `:tx (export (channel lfo "tx"))` lets TouchDesigner write a channel into the parameter. `tdl` puts a Select CHOP beside the target that takes this one channel, calls it `ball:tx` and has the
+export flag on, with the method "Channel Name is Path:Parameter"; name and channel follow later changes. It fits numbers, toggles and menus and is no code, so every policy takes it. Without a channel name,
+`(export signal)`, the source should have one channel. For many parameters at once write the exporting operator yourself, `:exportmethod "autoname" :flags {:export true}`, and `(keep-observed)` at the targets;
+an import shows every export of the program in this form. It needs version 2.18 of the bridge. `tdl send` fails if TouchDesigner does not show the export afterwards.
+
+**Numbers.** A number that stands at a parameter keeps all digits that the parameter can hold: `:const0value 16777217.0`. Calculations of the language have single precision; W212 says where a number loses digits, and
+`(f64 16777217.0)` keeps them.
+
+**Pulses.** `:start (pulse)` declares that the program uses this event. Sending never presses it, because a program is sent again and again. `tdl pulse main/timer1 start` presses it once. If the answer is lost, the
+message names the request: the same command with `--request-id` asks again and never presses twice, also after a restart of TouchDesigner. A new command is a new press.
+
+**Compiled and sendable.** `tdl check` says `"ok": true` for a program without errors and `"can_be_sent"` for one that has a form in TouchDesigner; `not_sendable` gives the reasons, for example a calculation for
+which no operator is known. What only the running TouchDesigner knows, such as the items of a menu, shows when you send.
 
 **Macros.** `define-syntax` with `syntax-rules`: literals, `_`, nested `...`. Names introduced by a template never
 capture names of the caller. A template that repeats a stateful argument is rejected (E122); bind it with `let`.
@@ -731,7 +760,7 @@ nobody has checked how a TDXN importer treats them; the bridge sends all of them
 
 | | Why |
 |---|---|
-| A channel export | TouchDesigner has no parameter assignment for it. `(channel op i)` does the same with an expression |
+| A channel export | Write `(export (channel op "tx"))`, see Exports. An export that a person made stays as it is |
 | Custom parameters that a person made, blocks that a person added to a sequence | kept and never touched |
 | What is in a component that a person made or that comes from a file | it stays theirs; from a live network such a component is one operator |
 | Storage, comments, colors, tags, places in the editor | kept in `overlay.json`; `tdl layout` sorts the network |

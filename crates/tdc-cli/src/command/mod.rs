@@ -39,6 +39,7 @@ pub(crate) fn run(cli: Cli) -> Res<Output> {
         Cmd::Plan(a) => plan::plan(c, a),
         Cmd::Apply(a) => send::apply(c, a),
         Cmd::Send { approve, adopt, dry_run } => send::send(c, approve, adopt, dry_run),
+        Cmd::Pulse { operator, param, request_id } => send::pulse(c, &operator, &param, request_id),
         Cmd::Verify { outputs } => host::verify(c, &outputs),
         Cmd::Status => sync::status(c),
         Cmd::Recover { dismiss, reason } => sync::recover(c, dismiss, reason),

@@ -9,7 +9,7 @@ use tdl::client::{Change, Info, Store, embody_calls, plan_change, ruleset};
 use tdl::compiler::Native;
 use tdl::diag::{Res, err};
 use tdl::files::write_atomic;
-use tdl::graph::{CLONE, CONTROLS, Driver, Graph, Node, TOX, UNDER, container, is_custom, is_state};
+use tdl::graph::{CLONE, CONTROLS, Driver, EXPORTS, Graph, Node, TOX, UNDER, container, is_custom, is_state};
 use tdl::optimizer::Options;
 use tdl::project::GENERATOR;
 use tdl::readiness::Readiness;
@@ -157,6 +157,8 @@ fn require_bridge(h: &Info, g: &Graph, t: &Target) -> Res<()> {
         first(&driven),
         "has custom parameters that the program sets, or a sequence among them; the bridge needs version 2.16 for it",
     )?;
+    let exports = |n: &Node| n.params.values().any(|d| matches!(d, Driver::Export { .. })) || n.params.contains_key(EXPORTS);
+    needs(k.exports, first(&exports), "exports a channel or follows an export; the bridge needs version 2.18 for it")?;
     let plain = t.adapters.lowering.get("text").map(|r| r.class.as_str());
     let text = first(&|n| n.content.is_some() && Some(n.class.as_str()) != plain);
     needs(k.texts, text, "has `:content`; the bridge needs version 2.13 for it")

@@ -13,7 +13,7 @@ INSIDE = "/@"
 CONTROLS = "@controls"
 # Beginning of the field for a switch of an operator, such as `@flag.render`, and the switches that a plan may move.
 FLAG = "@flag."
-SWITCHES = ("render", "display", "viewer", "bypass", "lock", "allowCooking", "activeViewer")
+SWITCHES = ("render", "display", "viewer", "bypass", "lock", "allowCooking", "activeViewer", "export")
 # Switches that people move while they work. A plan sets them on new operators only, and nothing remembers them.
 PERSONAL = ("activeViewer",)
 # Field of a component that holds nothing of what TouchDesigner puts into a new one, and its only value.

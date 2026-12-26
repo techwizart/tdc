@@ -81,6 +81,31 @@ class Applier:
         finally:
             self.busy = False
 
+    def pulse(self, scope, a):
+        """Presses one pulse parameter of an operator of the program, for each request at most once."""
+        rid, name, param, session = a["request_id"], a["name"], a["param"], self.host.session
+        if not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", rid):
+            raise Denied("E701", "malformed request id")
+        digest = canon.digest([scope.project, scope.root, name, a["handle"], param])
+        row = self.journal.anywhere(rid)
+        if row is not None:
+            return dict(self._repeated(row, rid, digest), repeated=True)
+        if self.busy:
+            raise Denied("E720", "a plan is being applied")
+        o = self.host.child(scope, name, a["handle"])
+        if (self.host.record(o) or {}).get("project") != scope.project:
+            raise Denied("E731", "%s does not belong to this program" % name)
+        p = o.par[param]
+        if p is None or not p.isPulse:
+            raise Denied("E302", "%s has no pulse %s" % (name, param))
+        # Known before it happens: whatever goes wrong now, this request never presses again.
+        if not self.journal.begin(session, rid, digest, scope.project, scope.root, 1)[0]:
+            raise Unresolved("request %s has no final result" % rid)
+        p.pulse()
+        r = {"request_id": rid, "plan_hash": digest, "outcome": "applied", "results": [{"index": 0, "ok": True, "name": name, "param": param}]}
+        self.journal.finish(session, rid, "applied", r)
+        return r
+
     # ---- requests that came before
 
     def _known(self, a):

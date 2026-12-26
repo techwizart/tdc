@@ -107,6 +107,16 @@ pub(super) enum Cmd {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Press a pulse that the program declares with `(pulse)`, once
+    Pulse {
+        /// Logical id or name of the operator, such as main/timer1
+        operator: String,
+        /// The parameter, such as start
+        param: String,
+        /// Ask again for an earlier request whose answer was lost. It is never pressed twice
+        #[arg(long)]
+        request_id: Option<String>,
+    },
     /// Ask the host about every operator: errors, warnings, images without a source, and what moves. Takes a few seconds and cooks the operators
     Verify {
         /// Images to compare at two moments. Default: the outputs of the program

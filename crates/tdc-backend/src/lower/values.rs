@@ -57,8 +57,14 @@ impl<'a> Lower<'a> {
             }
             "channel" => self.channel(b, args),
             _ if is_scalar(&b.ty) => self.scalar(b, op, args),
-            _ => Err(self.unsupported(b, &format!("`{op}` of type {}", b.ty))),
+            _ => Err(self.no_operator(b, &format!("`{op}` of type {}", b.ty))),
         }
+    }
+
+    /// No operator of the adapter calculates this, but the host has Python.
+    fn no_operator(&self, b: &Binding, what: &str) -> Box<tdc_syntax::diag::Diagnostic> {
+        let fix = "let TouchDesigner calculate it where it is used, `:param (opaque :expression \"math.sqrt({x})\" :reads {:x x})`, or name an operator with `td/CLASS` that does it";
+        self.unsupported(b, what).fix(fix, None)
     }
 
     fn cross(&mut self, b: &Binding, args: &[Atom]) -> Res<()> {
@@ -201,7 +207,7 @@ impl<'a> Lower<'a> {
                     ("max", 2) => ("maximum", "lower.scalar.extremum"),
                     ("abs", 1) => ("absolute", "lower.scalar.abs"),
                     ("neg", 1) => ("negate", "lower.scalar.neg"),
-                    _ => return Err(self.unsupported(b, &format!("`{op}` with these operands"))),
+                    _ => return Err(self.no_operator(b, &format!("`{op}` with these operands"))),
                 };
                 self.math(b, &args.iter().collect::<Vec<_>>(), operation, pass).map(|_| ())
             }

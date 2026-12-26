@@ -179,7 +179,7 @@ In the Textport, after the two import lines of section 1.
 | `421` | `url` is another address than the bridge listens on |
 | `did not take the request in time` | TouchDesigner is blocked by a dialog or a long cook |
 | `E401` | The build differs from the catalog. Make the catalog of your build: `tdl schema generate --install DIR`, see [USAGE.md](USAGE.md#a-new-touchdesigner-build) |
-| `E702` with `channel export` | TouchDesigner cannot assign CHOP exports. Read the channel in an expression |
+| `E702` with `exports nothing` | A signal at policy `native` has no operator that exports it. Write `(export ...)`, or read the channel in an expression |
 | `E731` without a base | The component already has content that is not from this project. Empty it, choose another `root`, or take it over with `tdl plan --adopt '*'`, see section 4 |
 | `401`, `authentication is off` | Token on one side only. Appendix A |
 
@@ -188,7 +188,7 @@ The log is `%LOCALAPPDATA%\tdl-bridge\bridge.log`, the request record is `journa
 ## 7. What it does and does not do
 
 - **Operations.** Create, rename, set a parameter (constant, default, any expression or bind), wire, set the text of Text DATs, delete with an
-  approval. Pulses are never sent.
+  approval. A plan never presses a pulse; `tdl_pulse` does, for each request at most once.
 - **Your work.** Before the first change the bridge checks, in one step on the main thread, that the network is the one the plan was made for:
   same session, same objects, same old values. What a DAT holds counts only where the program writes it, or where the DAT goes; so a script may go on filling a table. Operators that you made are not touched. A component is deleted only if it holds nothing
   but what TouchDesigner put there itself.

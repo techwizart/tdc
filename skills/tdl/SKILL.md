@@ -170,7 +170,7 @@ redesign before sending. Do not restructure an existing network without asking; 
 ## 6. Code: shaders and scripts
 
 Text and tables that are no code go in with `:content`: `(td/tableDAT :id "steps" :content [["name" "value"] ["a" "1"]])`. Callbacks of an Execute DAT the same way, from a
-file: `(td/chopexecuteDAT ... :content (asset "py/watch.py"))`. `(opaque :expression "...")` holds an expression that `td-expr` cannot say; nothing checks what it reads, so use it last.
+file: `(td/chopexecuteDAT ... :content (asset "py/watch.py"))`. `(opaque :expression "math.sin({a}[0])" :reads {:a (ref a)})` holds any Python that `td-expr` cannot say; `{a}` becomes the operator. `(export (channel a "tx"))` exports a channel. `(pulse)` only declares an event; `tdl pulse OPERATOR PARAMETER` presses it.
 
 The exception, after the order in section 2. Code stays in a file of the project and is declared; the compiler makes the operator and
 its Text DAT. That a Text DAT has no text parameter does not mean that code cannot be sent.

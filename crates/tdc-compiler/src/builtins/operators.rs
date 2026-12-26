@@ -221,20 +221,70 @@ pub(super) fn eval_bind(e: &mut Elab, x: Use, _: &mut Vec<V>) -> Res<V> {
     }
 }
 
-/// `(opaque :expression "text")` or `(opaque :bind "text")`: a driver as TouchDesigner writes it.
+/// `(opaque :expression "text" :reads {:src (ref op)})` or `(opaque :bind "text")`: a driver as TouchDesigner writes it. `{src}` in the text is
+/// the operator that the read names, or the value of the channel.
 pub(super) fn opaque(c: &mut Checker, x: &Call) -> Res<Expr> {
-    let [(k, _, v)] = x.kw[..] else {
+    let (reads, text): (Vec<_>, Vec<_>) = x.kw.iter().partition(|o| o.0 == "reads");
+    let [(k, _, v)] = text[..] else {
         return Err(x.form.error("E211", "expected `(opaque :expression \"text\")` or `(opaque :bind \"text\")`"));
     };
     let e = c.want_static(v, &Ty::Str, "the text of an opaque value")?;
-    x.with_options(c, vec![], vec![(k.to_string(), e)], any_driver())
+    let mut options = vec![(k.to_string(), e)];
+    if let Some((_, at, r)) = reads.first() {
+        if k == "bind" {
+            return Err(at.error("E211", "`:reads` belongs to an expression; a bind to an operator is `(bind (param (ref op) :Name))`"));
+        }
+        let tdc_syntax::syntax::Node::Record(v) = &r.node else {
+            return Err(r.error("E103", "`:reads` names its dependencies: `{:src (ref op)}`"));
+        };
+        for (key, _, op) in v {
+            let e = c.infer_raw(op, None)?;
+            // A channel stands for its value.
+            if matches!(&e.ty, Ty::Channel(_)) || matches!(&e.ty, Ty::Sig(_, d) if d == FRAME) {
+                options.push((key.to_string(), e));
+                continue;
+            }
+            let e = c.reader(e, op, &[], false)?;
+            options.push((key.to_string(), c.coerce(e, &Ty::Ref("OP".into()), op)?));
+        }
+    }
+    x.with_options(c, vec![], options, any_driver())
 }
 
 pub(super) fn eval_opaque(e: &mut Elab, x: Use, env: &mut Vec<V>) -> Res<V> {
     let (k, text) = &x.kw[0];
     let v = e.eval(text, env)?;
     let text = e.text(&v, text)?;
-    Ok(V::Driver(PVal::Opaque { bind: k == "bind", text }))
+    let mut reads = vec![];
+    for (key, op) in &x.kw[1..] {
+        let v = e.eval(op, env)?;
+        let id = match op.ty {
+            Ty::Channel(_) | Ty::Sig(..) => match e.atom(&v, op)? {
+                Atom::Val(v) => v,
+                Atom::Lit(..) => return e.fail("E210", "this value never changes; write it into the text", &op.origin),
+            },
+            _ => e.op_of(&v, op)?,
+        };
+        reads.push((key.clone(), id));
+    }
+    Ok(V::Driver(PVal::Opaque { bind: k == "bind", text, reads }))
+}
+
+/// `(export signal)`: TouchDesigner writes the channel into the parameter, without an expression in it.
+pub(super) fn export(c: &mut Checker, x: &Call) -> Res<Expr> {
+    let e = c.infer(x.pos[0], None)?;
+    if !matches!(&e.ty, Ty::Channel(_)) && !matches!(&e.ty, Ty::Sig(_, d) if d == FRAME) {
+        let d = Diagnostic::error("E210", "`export` takes a channel").types("a channel or a signal", &e.ty);
+        return Err(x.pos[0].locate(d.fix("write `(export (channel op \"name\"))`", None)));
+    }
+    x.done(c, vec![e], Ty::Driver(Box::new(Ty::Opaque("export".into()))))
+}
+
+pub(super) fn eval_export(e: &mut Elab, x: Use, _: &mut Vec<V>) -> Res<V> {
+    match e.atom(&x.v[0], &x.args[0])? {
+        Atom::Val(v) => Ok(V::Driver(PVal::Export(v))),
+        Atom::Lit(..) => e.fail("E210", "`export` takes a channel, and this value never changes; give it to the parameter", &x.form.origin),
+    }
 }
 
 pub(super) fn pulse(c: &mut Checker, x: &Call) -> Res<Expr> {
