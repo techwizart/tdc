@@ -139,7 +139,7 @@ class Selection(unittest.TestCase):
 
     def test_the_script_runs_what_is_selected(self):
         text = pathlib.Path(ROOT, "scripts", "bridge-test.sh").read_text("utf-8")
-        self.assertEqual(re.findall(r"-m unittest (\S+)", text), ["$all", '$both"'])
+        self.assertEqual(re.findall(r"run (?:loopback|private) (\$\S+)", text), ["$all", '$both"'])
         self.assertNotIn("test_", re.sub(r"test_\*", "", text))
 
 

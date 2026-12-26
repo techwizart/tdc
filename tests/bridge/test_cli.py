@@ -202,6 +202,8 @@ class Everyday(Rig):
 
 class Visual(Rig):
     example = "audio-visual"
+    # One everyday test with the catalog as it is.
+    full_catalog = True
 
     def test_a_channel_drives_an_image(self):
         self.sync()
@@ -363,6 +365,8 @@ class Adoption(Rig):
 
 
 class Plugins(Rig):
+    # What the bridge has and the catalog lacks is a plugin.
+    full_catalog = True
     PROGRAM = """  (let [clock (td/constantCHOP :id "clock" :const0value 0.5)
         beat (td/beatfinderCHOP :id "beat" :inputs [clock] :Method "flux" :Threshold 0.25 :Hold true)
         out (td/nullCHOP :id "out" :inputs [beat])]

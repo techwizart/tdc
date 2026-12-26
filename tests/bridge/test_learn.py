@@ -15,6 +15,8 @@ PROBE = "/tdl_bridge/probe"
 
 
 class Learning(Rig):
+    full_catalog = True
+
     def prepare(self):
         super().prepare()
         # What is accepted stands beside the catalog, so every test has a schema directory of its own.

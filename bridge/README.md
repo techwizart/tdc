@@ -34,4 +34,4 @@ Every module becomes a DAT `src_NAME` in the component. A new one goes into `MOD
 finds one that is missing or too early. `tools/bridge/check_api.py` compares the calls in all files with the interface of TouchDesigner; its few exceptions stand
 at its top.
 
-Tests: `scripts/bridge-test.sh`. It runs every `tests/bridge/test_*.py`, and on a private address all but those that `LOOPBACK` in `check_package.py` names.
+Tests: `scripts/bridge-test.sh`. It runs every `tests/bridge/test_*.py`, each test in a process of its own, and on a private address all but those that `LOOPBACK` in `check_package.py` names.

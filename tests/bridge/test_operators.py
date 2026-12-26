@@ -8,6 +8,8 @@ from rig import Rig, approving, td
 
 
 class Components(Rig):
+    full_catalog = True
+
     def test_an_operator_without_the_wire_it_needs_is_found(self):
         loop = """(let [p (td/constantTOP :id "p") r (rec [[t TOP] (td/feedbackTOP :id "t" %s :top (ref m)) [m TOP] (td/compositeTOP :id "m" :inputs [p t] :operand "add")] m)]
                   (outputs :r r))"""
