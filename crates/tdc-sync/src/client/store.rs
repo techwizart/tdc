@@ -6,7 +6,6 @@ use crate::journal::Journal;
 use crate::plan::Plan;
 use crate::sync::{Base, Known};
 use serde::Deserialize;
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use tdc_backend::snapshot::Snapshot;
 use tdc_ir::kernel::journal::Phase;
@@ -50,6 +49,9 @@ impl Store {
 
     /// The base for the next plan, if requests of this session stopped after the host had made operators for them. The receipts say which
     /// objects those are. The confirmed base itself does not move.
+    ///
+    /// If the network still has the revision with which one of them stopped, nobody has touched it since. Then that request knows best: its program and
+    /// overrides hold for all these operators, also for those that an earlier one had made, and what stands there is no edit.
     pub fn resumed(&self, live: &Snapshot, t: &Target) -> Option<Base> {
         let mut stopped = vec![];
         for (key, item) in &self.journal.items {
@@ -58,14 +60,22 @@ impl Store {
                 continue;
             }
             let Ok(c) = Change::deserialize(&item.pending) else { continue };
-            let made = Written::read(&item.receipt).created(&c.plan);
-            stopped.push((c, made));
+            let written = Written::read(&item.receipt);
+            let made = written.created(&c.plan);
+            stopped.push((c, made, written.revision));
+        }
+        let now = live.revision();
+        let last = stopped.iter().position(|s| s.2.as_ref() == Some(&now));
+        if let Some(i) = last {
+            stopped.swap(0, i);
+            let there = |(id, h): &(&String, &String)| live.by_id(id).is_some_and(|o| o.handle.as_ref() == Some(*h));
+            stopped[0].1 = stopped.iter().flat_map(|s| &s.1).filter(there).map(|(id, h)| (id.clone(), h.clone())).collect();
         }
         let base = self.base.as_ref().filter(|b| !replaced(b, live, stopped.iter().map(|s| &s.0.plan)));
-        let resume = |b: Option<Base>, (c, made): &(Change, BTreeMap<String, String>)| {
-            Base::resume(b.as_ref().or(base), (&c.author, &c.overrides), &c.plan.result, made, live, t).or(b)
-        };
-        stopped.iter().fold(None, resume)
+        stopped.iter().enumerate().fold(None, |b: Option<Base>, (i, (c, made, _))| {
+            let untouched = i == 0 && last.is_some();
+            Base::resume(b.as_ref().or(base), (&c.author, &c.overrides), &c.plan.result, made, live, untouched, t).or(b)
+        })
     }
 
     pub fn save_base(&mut self, b: Base) -> Res<()> {

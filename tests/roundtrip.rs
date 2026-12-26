@@ -475,8 +475,9 @@ fn a_stopped_request_goes_on_only_with_what_it_made() {
     let none = BTreeSet::new();
     let p = ok(build(&Request { graph: &g, live: &empty, target: target(), deletes: &none, approvals: &none }));
     let made: BTreeMap<String, String> = done.objects.iter().map(|o| (o.logical_id.clone().unwrap(), o.handle.clone().unwrap())).collect();
-    let resume =
-        |live: &Snapshot, made: &BTreeMap<String, String>| Base::resume(None, (&g, &Default::default()), &p.result, made, live, target());
+    let resume = |live: &Snapshot, made: &BTreeMap<String, String>| {
+        Base::resume(None, (&g, &Default::default()), &p.result, made, live, false, target())
+    };
     // Everything exists, but one wire and one value did not get there, and a person changed another value.
     let mut live = done.clone();
     let m = live.objects.iter_mut().find(|o| o.name == "box/m").unwrap();

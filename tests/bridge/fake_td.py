@@ -686,7 +686,9 @@ class OP:
                     if p.isOP and p.__dict__["_val"] and os.path.normpath(os.path.join(o._parent.path if o._parent else "/", str(p.__dict__["_val"]))) == self.path:
                         p.__dict__["_val"] = ""
         for o in list(self._kids):
-            o.destroy()
+            # One may have gone with another one that it was docked at.
+            if o._valid:
+                o.destroy()
         for d in list(self.docked):
             d.destroy()
         for o in self._parent._kids:

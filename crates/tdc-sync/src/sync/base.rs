@@ -1,6 +1,6 @@
 //! The last confirmed state: how it is made after a read-back, and how it moves to another session.
 use super::Overrides;
-use super::overrides::set_field;
+use super::overrides::{INPUTS, set_field};
 use crate::plan::{default_value, observed};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -116,13 +116,16 @@ impl Base {
 
     /// The base for the plan that follows an interrupted request. `made` are the handles of the operators that the host created for it, `author` and
     /// `result` its program and what it promised. Such an operator counts as ours as far as it got: what still rests is set by the next plan, and
-    /// a value that is neither at rest nor promised is somebody's edit. `None` if nothing of the request is there. Never saved as it is.
+    /// a value that is neither at rest nor promised is somebody's edit. `untouched` says that the network is as the request left it: then such a value
+    /// is one that TouchDesigner gave to the new operator, and the program still has to replace it. `None` if nothing of the request is there. Never
+    /// saved as it is.
     pub fn resume(
         base: Option<&Base>,
         (author, overrides): (&Graph, &Overrides),
         result: &BTreeMap<String, Fields>,
         made: &BTreeMap<String, String>,
         live: &Snapshot,
+        untouched: bool,
         t: &Target,
     ) -> Option<Base> {
         let ids = live.ids();
@@ -141,8 +144,16 @@ impl Base {
         for n in &author.nodes {
             let Some(o) = live.by_id(&n.id).filter(|o| o.handle.is_some() && o.handle.as_ref() == made.get(&n.id)) else { continue };
             let Some(want) = result.get(&n.id).filter(|_| !b.objects.contains_key(&n.id)) else { continue };
-            let (node, mut seen) = as_far_as_set(n, o, want, live.fields(o, &ids, t));
-            let name = want.get("name").and_then(Value::as_str).unwrap_or(&o.name).to_string();
+            let (mut node, mut seen) = as_far_as_set(n, o, want, live.fields(o, &ids, t), overrides, untouched);
+            let promised = want.get("name").and_then(Value::as_str).filter(|_| !untouched);
+            let name = promised.unwrap_or(&o.name).to_string();
+            if untouched && overrides.get(&n.id, "name").is_none() {
+                node.name.clone_from(&name);
+            }
+            // Those of an operator that the base does not know are known to the request alone.
+            if let Some(manual) = overrides.fields.get(&n.id) {
+                b.overrides.fields.insert(n.id.clone(), manual.clone());
+            }
             seen.insert("name".into(), json!(name));
             seen.insert("defaults_observed".into(), json!(o.defaults_observed));
             b.confirmed.insert(n.id.clone(), seen);
@@ -225,7 +236,9 @@ impl Base {
 }
 
 /// How far an interrupted request got with a new operator: the program with what still rests, and the observation with what somebody edited since.
-fn as_far_as_set(n: &Node, o: &Object, want: &Fields, have: Fields) -> (Node, Fields) {
+/// If it is `untouched`, nobody edited anything, and every field that the revision covers rests as it stands.
+fn as_far_as_set(n: &Node, o: &Object, want: &Fields, have: Fields, overrides: &Overrides, untouched: bool) -> (Node, Fields) {
+    let manual = |k: &str| overrides.get(&n.id, k).is_some() || k.starts_with("in.") && overrides.get(&n.id, INPUTS).is_some();
     let same = |a: Option<&Value>, b: &Value| a.is_some_and(|a| canonical(a) == canonical(b));
     let (mut node, mut seen) = (n.clone(), have.clone());
     for (k, w) in want.iter().filter(|x| x.0 != "class" && x.0 != "name") {
@@ -236,6 +249,7 @@ fn as_far_as_set(n: &Node, o: &Object, want: &Fields, have: Fields) -> (Node, Fi
         let rest = match k.split_once('.') {
             // Nobody knows how the switches of a new operator stood, so the program decides.
             Some(("par", p)) if p.starts_with(FLAG) => now.clone().unwrap_or_default(),
+            Some(_) if untouched => now.clone().unwrap_or_default(),
             Some(("par", _)) => default_value(),
             Some(_) => Value::Null,
             // Some operators come with a text of TouchDesigner. Nobody can tell that from an edit, and the program was to replace it anyway.
@@ -243,6 +257,8 @@ fn as_far_as_set(n: &Node, o: &Object, want: &Fields, have: Fields) -> (Node, Fi
         };
         if now.is_some() && !same(now.as_ref(), &rest) {
             seen.insert(k.clone(), w.clone());
+        } else if manual(k) {
+            // The program says what it said before. The manual value still waits to be written, see `Merge::field`.
         } else if let Some(p) = k.strip_prefix("par.") {
             node.params.remove(p);
         } else {

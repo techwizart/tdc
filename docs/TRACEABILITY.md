@@ -352,6 +352,7 @@ The host is the model of `tests/common` or the stand-in of `tests/bridge`; no li
 | Documents hold components | `tdxn.rs` `export`, `tdxn/read.rs` `read_network` | **T** `roundtrip::a_document_holds_components_and_gives_them_back`, `roundtrip::a_document_says_what_it_cannot_hold`; `test_round.py` | another importer of TDXN |
 | Both levels, any shape of program | all of these | **T** `tests/roundtrip.rs` (random programs with components), `tests/tdxn.rs` (random networks) | none |
 | A stopped request goes on with what it made; edits in between stay | `sync/base.rs` `Base::resume`, `client/store.rs` `Store::resumed` | **T** `roundtrip::a_stopped_request_goes_on_only_with_what_it_made`; `test_round.py` | none |
+| First values of new operators are no edits while the network has the revision of the last receipt; without that evidence they may be. Edits, overrides and the base stay | `client/store.rs` `resumed`, `sync/base.rs` `as_far_as_set`, `sync/fields.rs` `field` | `test_recovery.py` Stopped; live with a value that TouchDesigner clamps | an edit after the stop: then other first values become overrides |
 
 ## Every native operator (stage F1)
 

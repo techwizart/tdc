@@ -8,6 +8,8 @@ pub(super) struct Written {
     results: Vec<Done>,
     /// Name and handle of every operator that the host made, also when it stopped later.
     made: Vec<(String, String)>,
+    /// Revision of the network when the host was done with the request, also when it stopped in the middle.
+    pub(super) revision: Option<String>,
 }
 
 /// Outcome of one operation of the plan.
@@ -26,6 +28,7 @@ impl Written {
         Written {
             results: rows("results").into_iter().map(done).collect(),
             made: rows("created").into_iter().filter_map(|x| Some((text(&x["name"])?, text(&x["handle"])?))).collect(),
+            revision: text(&receipt["revision"]).or_else(|| text(&receipt["receipt"]["revision"])),
         }
     }
 

@@ -205,6 +205,8 @@ The log is `%LOCALAPPDATA%\tdl-bridge\bridge.log`, the request record is `journa
 - **No rollback.** When TouchDesigner refuses an operation in the middle, the bridge stops and reports `partial` with the operations
   that took effect. The confirmed base on Linux stays as it was. Run `tdl send` again: within the same session the next plan goes on with the operators
   that the stopped request had made, and shows what you changed in the meantime as your edits.
+  As long as nobody touches the network after the stop, the first values that TouchDesigner gave to new operators, such as the 1280x720 of a Render TOP, are not taken for edits, and the program's values are
+  still sent. After any change in between `tdl` cannot tell the two apart any more: it keeps such values as overrides, and the plan shows them. Nothing is sent again by itself.
   Some edits of these new operators cannot be told from an unfinished request, so the program's value wins: a value set back to its default, a changed flag, and a changed text.
   Wires from top to bottom are taken away before new ones are led. After a stop they are led back; one that cannot be is named in the message.
 - **Internal state.** An object that keeps its identity can still lose internal state, for example the memory of a feedback or lag operator.

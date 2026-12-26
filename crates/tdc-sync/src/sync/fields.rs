@@ -8,7 +8,7 @@ use tdc_backend::snapshot::opaque_bind;
 use tdc_ir::graph::{Graph, LogicalDriver, Place};
 use tdc_ir::kernel::merge::{FieldFacts, Resolution, resolve_field};
 use tdc_ir::kernel::share::ambiguous_edit;
-use tdc_schema::canon::Interner;
+use tdc_schema::canon::{Interner, canonical};
 
 pub(super) struct Merge<'a> {
     pub(super) sides: &'a Sides<'a>,
@@ -173,6 +173,12 @@ impl<'a> Merge<'a> {
                 self.overrides.set(id, key, value, pin);
             }
         };
+        // A confirmed override is what the base holds. Another one was promised by a request that stopped before it wrote it, so it is still to come.
+        let waits = previous.filter(|o| f.writable && f.live == f.base && canonical(&o.value) != canonical(base.unwrap_or(&null)));
+        if let Some(o) = waits.filter(|_| pinned || f.author == f.author_base) {
+            keep(o.value.clone(), pinned);
+            return;
+        }
         let (reason, choices): (&str, &[Choice]) = match resolve_field(&f) {
             Resolution::Value(v) => {
                 if v != f.author {
