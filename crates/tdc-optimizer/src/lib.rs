@@ -15,7 +15,7 @@ mod report;
 mod rules;
 
 pub use physical::finish;
-pub use report::{Applied, Eliminated, Metrics, Report, Skipped};
+pub use report::{Applied, Eliminated, Metrics, Report, Skipped, is_report};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

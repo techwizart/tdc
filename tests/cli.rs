@@ -817,3 +817,48 @@ fn a_lost_network_is_not_recorded_as_deleted_by_hand() {
     assert_eq!(base(), before);
     assert!(!creates(&planned(dir, &[])).is_empty());
 }
+
+// ---------------------------------------------------------------- files of a build
+
+#[test]
+fn a_build_removes_only_its_own_report() {
+    let d = optimized(ONE);
+    let dir = d.path();
+    let build = |level: &str| tdl(dir, &["--opt-level", level, "build", "--out", "mine"]);
+    let file = dir.join("mine/optimization.json");
+    for other in ["{\"format\": \"webpack/5\", \"level\": \"O1\"}", "not JSON at all", "[]", ""] {
+        put(dir, "mine/optimization.json", other);
+        assert_eq!(build("O0").code, 0);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), other);
+    }
+    // One of this compiler describes a network that is not beside it any more, also if an earlier version wrote it.
+    assert_eq!(build("O1").code, 0);
+    assert!(std::fs::read_to_string(&file).unwrap().contains("tdl.optimization/"));
+    assert_eq!(build("O0").code, 0);
+    assert!(!file.exists());
+    put(dir, "mine/optimization.json", "{\"format\": \"tdl.optimization/1\"}");
+    assert_eq!(build("O0").code, 0);
+    assert!(!file.exists());
+    // Nothing there is no error, and neither is a directory of that name.
+    assert_eq!(build("O0").code, 0);
+    std::fs::create_dir(&file).unwrap();
+    assert_eq!(build("O0").code, 0);
+    assert!(file.is_dir());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_report_that_nobody_can_read_stops_the_build_before_it_writes() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = optimized(ONE);
+    let dir = d.path();
+    put(dir, "mine/optimization.json", "{}");
+    let file = dir.join("mine/optimization.json");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&file).is_ok() {
+        return; // Nothing is closed to root.
+    }
+    let r = tdl(dir, &["--opt-level", "O0", "build", "--out", "mine"]);
+    assert_eq!((r.code, &r.json()["diagnostics"][0]["code"]), (2, &json!("E801")), "{}", r.out);
+    assert!(!dir.join("mine/native.json").exists());
+}

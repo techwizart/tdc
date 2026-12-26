@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use tdl::diag::{CODES, Diagnostic, Res, Span, err};
 use tdl::files::write_atomic;
 use tdl::graph::{Origin, OriginMap};
-use tdl::optimizer::Report;
+use tdl::optimizer::{Report, is_report};
 use tdl::project::{GENERATOR, Options, Project, read_file};
 use tdl::readiness::Readiness;
 
@@ -102,6 +102,22 @@ fn portable_report(x: &Ctx, mut r: Report) -> Report {
     r
 }
 
+const REPORT: &str = "optimization.json";
+
+/// Removes the report of an earlier build. The directory may be any one of a person, so a file or directory of that name that is something else
+/// stays.
+fn remove_report(p: &Path) -> Res<()> {
+    let failed = |what: &str, e: std::io::Error| Diagnostic::error("E801", format!("cannot {what} {}: {e}", p.display()));
+    if !p.is_file() {
+        return Ok(());
+    }
+    let text = std::fs::read(p).map_err(|e| failed("tell whether an earlier build wrote", e))?;
+    if is_report(&text) {
+        std::fs::remove_file(p).map_err(|e| failed("remove", e))?;
+    }
+    Ok(())
+}
+
 /// Writes every result into the build directory and prints a summary.
 fn build_all(x: &Ctx, name: &str, text: &str, out: Option<PathBuf>) -> Res<Output> {
     let start = std::time::Instant::now();
@@ -114,13 +130,13 @@ fn build_all(x: &Ctx, name: &str, text: &str, out: Option<PathBuf>) -> Res<Outpu
         ("logical.json", n.logical.program.canonical()),
     ];
     let report = n.logical.optimization.take().map(|r| portable_report(x, r));
-    files.extend(report.as_ref().map(|r| ("optimization.json", json!(r))));
+    match &report {
+        Some(r) => files.push((REPORT, json!(r))),
+        // One of an earlier build at another level would describe a network that is not beside it.
+        None => remove_report(&dir.join(REPORT))?,
+    }
     for (f, v) in &files {
         write_atomic(&dir.join(f), pretty(v).as_bytes())?;
-    }
-    // One of an earlier build at another level would describe a network that is not beside it.
-    if report.is_none() {
-        let _ = std::fs::remove_file(dir.join("optimization.json"));
     }
     let (readiness, inputs) = (Readiness::of(&n, &x.p.target), x.p.inputs(&x.patch, &n)?);
     let mut diags = n.graph.blockers.clone();

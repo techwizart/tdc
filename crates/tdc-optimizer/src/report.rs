@@ -60,6 +60,16 @@ pub(crate) enum Moved {
     Literal(String),
 }
 
+/// Name of the format without its version.
+const NAME: &str = "tdl.optimization/";
+const FORMAT: &str = "tdl.optimization/2";
+
+/// Whether this is the text of a report, of this version or an earlier one.
+pub fn is_report(text: &[u8]) -> bool {
+    let v: Option<serde_json::Value> = serde_json::from_slice(text).ok();
+    v.is_some_and(|v| v["format"].as_str().is_some_and(|f| f.starts_with(NAME)))
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Report {
     pub format: &'static str,
@@ -93,7 +103,7 @@ impl Report {
     pub(crate) fn new(level: OptLevel, p: &Program) -> Report {
         let m = Metrics { values: p.bindings.len(), ..Metrics::default() };
         Report {
-            format: "tdl.optimization/2",
+            format: FORMAT,
             level,
             rounds: 0,
             converged: true,
