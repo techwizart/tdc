@@ -102,7 +102,7 @@ fn give_files(x: &Ctx, client: &mut Client, p: &Plan) -> Res<()> {
 
 pub(super) fn layout(c: &Common, dry_run: bool) -> Res<Output> {
     let x = Ctx::new(c, None)?;
-    let n = x.native(None)?;
+    let n = x.native_for_network(None, &x.decisions(&[])?)?;
     let l = x
         .layout(&n, None)?
         .unwrap_or_else(|| Layout { positions: n.graph.nodes.iter().map(|n| (n.id.clone(), n.position)).collect(), notes: vec![] });
@@ -127,12 +127,12 @@ pub(super) fn layout(c: &Common, dry_run: bool) -> Res<Output> {
 
 /// The usual way from an edited program to the host. Every step is the command of the same name.
 pub(super) fn send(c: &Common, approve: Vec<String>, dry_run: bool) -> Res<Output> {
-    let mut x = Ctx::new(c, None)?;
+    let x = Ctx::new(c, None)?;
     let dir = x.p.session_dir();
     std::fs::create_dir_all(&dir).map_err(|e| Diagnostic::error("E801", format!("cannot write to {}: {e}", dir.display())))?;
     let change = dir.join("send.json");
     let _ = std::fs::remove_file(&change);
-    let p = match plan_in(&mut x, PlanArgs { out: Some(change.clone()), approve, ..Default::default() })? {
+    let p = match plan_in(&x, PlanArgs { out: Some(change.clone()), approve, ..Default::default() })? {
         Output::Json(v) => v,
         Output::Failed(mut v, code) => {
             v["sent"] = json!(false);

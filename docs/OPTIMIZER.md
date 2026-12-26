@@ -78,6 +78,10 @@ The build was measured on one computer; run the script for another one.
 
 ## Living with a network
 
+`tdl check`, `build`, `explain`, `sim`, `cook` and the editor give an ordinary build: it depends on the files of the project and nothing else, so it is the same on every computer.
+`plan`, `send`, `layout`, `verify` and `sync` compile for the network that this computer confirmed. Then the optimizer also keeps what is there and what somebody decided, so another one
+of several equal operators may be the shared one. Both graphs compute the same.
+
 | Situation | What happens |
 |---|---|
 | Somebody changes a shared operator | `plan` stops with E521 and names the other values. `tdl sync resolve ID#FIELD live` gives the edit to that value; the others get an operator of their own. `source` restores the program |

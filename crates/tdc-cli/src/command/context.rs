@@ -50,14 +50,19 @@ impl Ctx {
             p.manifest.optimization.level = level;
         }
         let patch = c.patch.clone().unwrap_or_else(|| p.manifest.project.patch.clone());
-        let mut x = Ctx { p, patch };
-        x.p.decisions = x.decisions(&[])?;
-        Ok(x)
+        Ok(Ctx { p, patch })
     }
 
+    /// The program as an ordinary build gives it.
     pub(super) fn native(&self, file: Option<&Path>) -> Res<Native> {
         let (name, text) = self.p.source(file)?;
         self.p.native_without_baseline(&name, &text, &self.patch)
+    }
+
+    /// The program for the confirmed network, with the decisions that a person made about it.
+    pub(super) fn native_for_network(&self, file: Option<&Path>, decisions: &Decisions) -> Res<Native> {
+        let (name, text) = self.p.source(file)?;
+        self.p.native_for_network(&name, &text, &self.patch, decisions)
     }
 
     pub(super) fn layout(&self, n: &Native, file: Option<&Path>) -> Res<Option<tdl::layout::Layout>> {
@@ -98,6 +103,7 @@ impl Ctx {
         self.p.session_dir().join("decisions.json")
     }
 
+    /// Decisions of this computer about conflicts, and those of the command line.
     pub(super) fn decisions(&self, extra: &[String]) -> Res<Decisions> {
         let path = self.decisions_path();
         let mut d: Decisions = if path.is_file() {

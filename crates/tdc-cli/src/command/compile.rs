@@ -6,8 +6,9 @@ use clap::{Args, ValueEnum};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use tdl::diag::{CODES, Diagnostic, Res, Span, err};
-use tdl::graph::Origin;
+use tdl::graph::{Origin, OriginMap};
 use tdl::journal::write_atomic;
+use tdl::optimizer::Report;
 use tdl::project::{GENERATOR, Options, Project, read_file};
 use tdl::readiness::Readiness;
 
@@ -21,7 +22,7 @@ pub(super) fn check(c: &Common, file: Option<&Path>) -> Res<Output> {
     let r = Readiness::of(&n, &x.p.target);
     Ok(Output::Json(
         json!({"ok": true, "can_be_sent": n.graph.blockers.is_empty(), "module": l.program.module, "patch": l.program.patch, "bindings": l.program.bindings.len(), "states": l.program.states.len(),
-            "readiness": r, "unresolved": r.unresolved, "diagnostics": diags, "runtime_facts": l.notes, "inputs": x.p.inputs(&l.files)}),
+            "readiness": r, "unresolved": r.unresolved, "diagnostics": diags, "runtime_facts": l.notes, "inputs": x.p.inputs(&x.patch, &n)?}),
     ))
 }
 
@@ -71,10 +72,13 @@ fn artifact(x: &Ctx, name: &str, text: &str, emit: Emit) -> Res<String> {
         Emit::Anf => logical()?.program.listing() + "\n",
         Emit::Native => pretty(&json!(native()?.graph)),
         Emit::Shape => pretty(&tdl::verify::shape(&native()?.graph)),
-        Emit::Origins => pretty(&json!(native()?.origins)),
+        Emit::Origins => pretty(&json!(portable(x, native()?.origins))),
         Emit::Optimization => {
             let r = x.p.native(name, text, &x.patch)?.logical.optimization;
-            pretty(&json!(r.ok_or_else(|| Diagnostic::error("E801", "there is no optimization report at O0; use --opt-level O1"))?))
+            pretty(&json!(portable_report(
+                x,
+                r.ok_or_else(|| Diagnostic::error("E801", "there is no optimization report at O0; use --opt-level O1"))?
+            )))
         }
         Emit::Tdxn | Emit::TdxnJson => {
             let doc = tdl::tdxn::export(&tdl::tdxn::snapshot_of(&native()?.graph)?, GENERATOR, Some(&x.p.target))?;
@@ -84,27 +88,48 @@ fn artifact(x: &Ctx, name: &str, text: &str, emit: Emit) -> Res<String> {
     })
 }
 
+/// The provenance map with the names of files as every computer has them.
+fn portable(x: &Ctx, mut m: OriginMap) -> OriginMap {
+    let spans = m.entries.iter_mut().flat_map(|o| o.spans.iter_mut().chain(&mut o.calls).chain(&mut o.macros));
+    spans.for_each(|s| s.file = x.p.inside(&s.file));
+    m.files = m.files.into_iter().map(|(f, h)| (x.p.inside(&f), h)).collect();
+    m
+}
+
+/// The same for the report of the optimizer.
+fn portable_report(x: &Ctx, mut r: Report) -> Report {
+    r.eliminated.iter_mut().for_each(|e| e.span.file = x.p.inside(&e.span.file));
+    r
+}
+
 /// Writes every result into the build directory and prints a summary.
 fn build_all(x: &Ctx, name: &str, text: &str, out: Option<PathBuf>) -> Res<Output> {
     let start = std::time::Instant::now();
     let mut n = x.p.native(name, text, &x.patch)?;
     let total = start.elapsed();
     let dir = out.unwrap_or_else(|| x.p.dir.join(".tdl/build").join(&x.p.name));
-    let mut files =
-        vec![("native.json", json!(n.graph)), ("origins.json", json!(n.origins)), ("logical.json", n.logical.program.canonical())];
-    let report = n.logical.optimization.take();
+    let mut files = vec![
+        ("native.json", json!(n.graph)),
+        ("origins.json", json!(portable(x, std::mem::take(&mut n.origins)))),
+        ("logical.json", n.logical.program.canonical()),
+    ];
+    let report = n.logical.optimization.take().map(|r| portable_report(x, r));
     files.extend(report.as_ref().map(|r| ("optimization.json", json!(r))));
     for (f, v) in &files {
         write_atomic(&dir.join(f), pretty(v).as_bytes())?;
     }
-    let readiness = Readiness::of(&n, &x.p.target);
+    // One of an earlier build at another level would describe a network that is not beside it.
+    if report.is_none() {
+        let _ = std::fs::remove_file(dir.join("optimization.json"));
+    }
+    let (readiness, inputs) = (Readiness::of(&n, &x.p.target), x.p.inputs(&x.patch, &n)?);
     let mut diags = n.graph.blockers.clone();
     diags.extend(n.logical.warnings);
     let mut v = json!({"ok": true, "fingerprint": n.graph.fingerprint(), "operators": n.graph.nodes.len(), "readiness": readiness, "unresolved": readiness.unresolved,
-        "written": files.iter().map(|f| f.0).collect::<Vec<_>>(), "directory": dir, "diagnostics": diags, "runtime_facts": n.logical.notes, "inputs": x.p.inputs(&n.logical.files)});
+        "written": files.iter().map(|f| f.0).collect::<Vec<_>>(), "directory": dir, "diagnostics": diags, "runtime_facts": n.logical.notes, "inputs": inputs});
     if let Some(r) = report {
-        v["optimization"] = json!({"level": r.level, "before": r.before, "after": r.after, "applied": r.applied.len(), "statistics": r.statistics, "skipped": r.skipped.len(), "converged": r.converged,
-            "build_ms": total.as_secs_f64() * 1e3, "optimizer_ms": r.elapsed.as_secs_f64() * 1e3});
+        v["optimization"] = json!({"level": r.level, "before": r.before, "after": r.after, "applied": r.applied.len(), "statistics": r.statistics, "skipped": r.skipped.len(), "converged": r.converged});
+        v["timing"] = json!({"build_ms": total.as_secs_f64() * 1e3, "optimizer_ms": r.elapsed.as_secs_f64() * 1e3});
     }
     Ok(Output::Json(v))
 }

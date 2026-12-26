@@ -2,6 +2,7 @@
 use crate::common;
 use crate::common::{copy_dir, read, root, tdl_command, workspace};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
 use std::process::Stdio;
@@ -525,4 +526,144 @@ fn an_override_brings_no_code_that_the_project_does_not_list() {
     // The policy without limits takes it as it is.
     put(dir, "tdl.toml", &toml);
     assert_eq!(plan().code, 0);
+}
+
+/// A project at O1 with this body of its program.
+fn optimized(body: &str) -> tempfile::TempDir {
+    let d = demo();
+    let m = std::fs::read_to_string(d.path().join("tdl.toml")).unwrap();
+    put(d.path(), "tdl.toml", &format!("{m}\n[optimization]\nlevel = \"O1\"\n"));
+    program(d.path(), body);
+    d
+}
+
+fn program(dir: &Path, body: &str) {
+    put(dir, "src/main.tdl", &format!("(module main)\n(defpatch main [[x (Signal F32)] [y (Signal F32)]]\n  {body})\n"));
+}
+
+const ONE: &str = "(let [b (* x 2.0) q (+ b y)] (outputs :q q))";
+/// `a` and `b` compute the same, so one operator is enough. Which one depends on what a network has already.
+const TWINS: &str = "(let [a (* x 2.0) b (* x 2.0) p (* a y) q (+ b y)] (outputs :p p :q q))";
+
+/// What `check` says, what `build` prints apart from times, and every file that it writes.
+fn built(dir: &Path) -> (Value, Value, BTreeMap<String, Vec<u8>>) {
+    let run = |args: &[&str]| {
+        let r = tdl(dir, args);
+        assert_eq!(r.code, 0, "{args:?}: {} {}", r.out, r.err);
+        r.json()
+    };
+    let _ = std::fs::remove_dir_all(dir.join("built"));
+    let (check, mut build) = (run(&["check"]), run(&["build", "--out", "built"]));
+    build.as_object_mut().unwrap().remove("timing");
+    let files = std::fs::read_dir(dir.join("built")).unwrap().map(|f| f.unwrap().path());
+    (check, build, files.map(|f| (f.file_name().unwrap().to_str().unwrap().to_string(), std::fs::read(f).unwrap())).collect())
+}
+
+/// Sends the program to the simulated host.
+fn sent(dir: &Path, more: &[&str]) -> Value {
+    let p = tdl(dir, &[&["plan", "--out", "c.json"], more].concat());
+    assert_eq!(p.code, 0, "{} {}", p.out, p.err);
+    let r = tdl(dir, &["apply", "c.json", "--expect-revision", p.json()["base_revision"].as_str().unwrap()]);
+    assert_eq!(r.code, 0, "{} {}", r.out, r.err);
+    p.json()
+}
+
+fn object(dir: &Path, id: &str) -> Value {
+    let all = tdl(dir, &["snapshot"]).json();
+    all["objects"].as_array().unwrap().iter().find(|o| o["logical_id"] == id).cloned().unwrap_or(Value::Null)
+}
+
+#[test]
+fn an_ordinary_build_knows_nothing_of_a_session() {
+    let fresh = optimized(TWINS);
+    let want = built(fresh.path());
+    assert!(want.2.contains_key("optimization.json"));
+    assert_eq!(built(fresh.path()), want, "twice the same");
+
+    // Here a network has `b` already, so for it the shared operator is `b` and not `a`.
+    let d = optimized(ONE);
+    let dir = d.path();
+    assert_eq!(tdl(dir, &["mock", "init"]).code, 0);
+    sent(dir, &[]);
+    program(dir, TWINS);
+    assert_eq!(built(dir), want, "a confirmed base");
+    let kept = tdl(dir, &["plan"]).json();
+    let gone = |v: &Value| v["operations"].as_array().unwrap().iter().any(|o| o["kind"] == "DeleteNode");
+    assert!(!gone(&kept), "{kept}");
+    let network = |v: &Value| v["operations"].as_array().unwrap().iter().map(|o| o["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert!(!network(&kept).iter().any(|i| i.starts_with("main/a")), "the plan keeps `b`: {kept}");
+    let native: Value = serde_json::from_slice(&want.2["native.json"]).unwrap();
+    assert!(native["nodes"].as_array().unwrap().iter().any(|n| n["id"].as_str().unwrap().starts_with("main/a")), "the build has `a`");
+
+    // A decision about a conflict, and files that nobody can read.
+    let session = dir.join(".tdl/sessions/stage");
+    put(&session, "decisions.json", "{\"main/b/mul#par.gain\": \"live\"}");
+    assert_eq!(built(dir), want, "a decision");
+    put(&session, "decisions.json", "broken");
+    put(&session, "base.json", "broken");
+    assert_eq!(built(dir), want, "a session that nobody can read");
+    for args in [&["explain", "main/q"][..], &["build", "--emit", "optimization"], &["cook", "analyze"]] {
+        // For a person they name the file with its directory.
+        let out = |d: &Path| tdl(d, args).out.replace(d.canonicalize().unwrap().to_str().unwrap(), "HERE");
+        assert_eq!(out(dir), out(fresh.path()), "{args:?}");
+    }
+    assert_eq!(tdl(dir, &["plan"]).code, 2, "a plan needs it");
+}
+
+#[test]
+fn a_manual_value_of_a_shared_operator_survives_while_builds_stay_the_same() {
+    let d = optimized(TWINS);
+    let dir = d.path();
+    let want = built(dir);
+    assert_eq!(tdl(dir, &["mock", "init"]).code, 0);
+    sent(dir, &[]);
+    let shared = ["main/a/mul", "main/a"].into_iter().find(|i| !object(dir, i).is_null()).unwrap().to_string();
+    let name = object(dir, &shared)["name"].as_str().unwrap().to_string();
+    assert_eq!(tdl(dir, &["mock", "edit", &name, "gain", "5.0"]).code, 0);
+    let r = tdl(dir, &["plan"]);
+    assert_eq!((r.code, r.json()["conflicts"][0]["code"].as_str()), (3, Some("E521")), "{}", r.out);
+    assert_eq!(built(dir), want, "an edit that waits for a decision");
+    // The edit belongs to this value alone, so the other one gets an operator of its own.
+    let address = r.json()["conflicts"][0]["address"].as_str().unwrap().to_string();
+    assert_eq!(tdl(dir, &["sync", "resolve", &address, "live"]).code, 0);
+    assert_eq!(built(dir), want, "a decision that waits for a plan");
+    sent(dir, &[]);
+    assert_eq!(object(dir, &shared)["params"]["gain"]["value"], 5.0);
+    let twin = object(dir, &shared.replace("main/a", "main/b"));
+    assert_eq!(twin["params"]["gain"]["value"], 2.0, "{twin}");
+    assert_eq!(tdl(dir, &["plan"]).json()["operations"], json!([]));
+
+    // The file of overrides belongs to the project. With it every computer builds the same, and the report names it.
+    let now = built(dir);
+    assert!(want.1["inputs"]["overrides"].is_null() && now.1["inputs"]["overrides"].is_string());
+    let other = optimized(TWINS);
+    put(other.path(), "overrides/stage.json", &std::fs::read_to_string(dir.join("overrides/stage.json")).unwrap());
+    assert_eq!(built(other.path()), now);
+}
+
+#[test]
+fn the_report_of_a_build_names_every_input() {
+    let d = optimized("(let [t (td/textDAT :id \"t\" :content (asset \"note.txt\"))] (outputs :t t))");
+    let dir = d.path();
+    let m = std::fs::read_to_string(dir.join("tdl.toml")).unwrap();
+    put(dir, "tdl.toml", &format!("{m}\n[policy]\nlevel = \"open\"\n"));
+    put(dir, "note.txt", "one");
+    let inputs = |args: &[&str]| {
+        let r = tdl(dir, &[args, &["build"]].concat());
+        assert_eq!(r.code, 0, "{} {}", r.out, r.err);
+        r.json()["inputs"].clone()
+    };
+    let first = inputs(&[]);
+    assert_eq!(first, inputs(&[]));
+    assert_eq!(first, tdl(dir, &["check"]).json()["inputs"]);
+    assert_eq!(first["assets"]["note.txt"], tdl::canon::sha256_hex(b"one"));
+    let differ = |a: &Value, b: &Value| a.as_object().unwrap().keys().filter(|k| a[*k] != b[*k]).cloned().collect::<Vec<_>>();
+    put(dir, "note.txt", "two");
+    assert_eq!(differ(&first, &inputs(&[])), ["assets"]);
+    put(dir, "note.txt", "one");
+    assert!(dir.join(".tdl/build/stage/optimization.json").exists());
+    assert_eq!(differ(&first, &inputs(&["--opt-level", "O0"])), ["optimizer"]);
+    assert!(!dir.join(".tdl/build/stage/optimization.json").exists(), "it belongs to another build");
+    put(dir, "tdl.toml", &format!("{m}\n[policy]\nlevel = \"open\"\n[budget]\nnodes = 90000\n"));
+    assert_eq!(differ(&first, &inputs(&[])), ["budget"]);
 }

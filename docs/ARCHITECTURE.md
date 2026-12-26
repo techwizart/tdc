@@ -30,6 +30,9 @@ What a crate depends on, without what follows from the others: `schema` → `syn
 `simulator` → `ir`; `cook` → `simulator`; `compiler` → `backend`, `optimizer`; `sync` → `compiler`; `cli` → `sync`, `cook`. So simulation and cook
 analysis know nothing of synchronization, and the compiler needs no library for documents. `cargo tree -p CRATE -e normal` shows the whole of it.
 
+A build has explicit inputs (`Project::inputs`). `Project::optimizer` takes the level and `overrides/` of the project; only `Project::network_optimizer`, for the commands that
+plan or read back a network, adds the confirmed base and the decisions in `.tdl/`.
+
 ## Where to change what
 
 Paths leave out `crates/` and `src/`. Where a module has a directory of the same name, the file holds its types and entry points.

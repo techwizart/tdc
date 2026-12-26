@@ -1,5 +1,5 @@
 //! Project manifest, lock file, module roots and local session state.
-use crate::canon::sha256_hex;
+use crate::canon::{digest, sha256_hex};
 use crate::client::{Client, PROFILES, Profile, Store};
 use crate::compiler::{Job, Logical, Native};
 use crate::diag::{Diagnostic, Res, err};
@@ -10,7 +10,7 @@ use crate::mcp::{Endpoint, Http, Mcp, Process};
 use crate::optimizer::{self, OptLevel};
 use crate::registry::{Registry, is_path};
 use crate::schema::{Adapters, Catalog, Target, Texts};
-use crate::sync::{Decisions, Overrides, optimizer_options};
+use crate::sync::{Base, Decisions, Overrides, optimizer_options};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -206,8 +206,6 @@ pub struct Project {
     pub catalog: PathBuf,
     pub roots: Roots,
     schemas: Option<PathBuf>,
-    /// Decisions about conflicts. The optimizer keeps an operator apart that a person gave a value of its own.
-    pub decisions: Decisions,
 }
 
 fn config(m: impl Into<String>) -> Box<Diagnostic> {
@@ -377,7 +375,7 @@ impl Project {
         let target = with_facts(o.schemas.as_deref(), &dir, target)?;
         let catalog = catalog_file(o.schemas.as_deref(), &dir, catalog.as_deref())?;
         let roots = Roots { base: dir.clone(), dirs: manifest.project.modules.clone() };
-        let p = Project { dir, manifest, name, target, catalog, roots, schemas: o.schemas.clone(), decisions: Decisions::new() };
+        let p = Project { dir, manifest, name, target, catalog, roots, schemas: o.schemas.clone() };
         if !o.ignore_lock {
             p.check_lock()?;
         }
@@ -478,6 +476,11 @@ impl Project {
         Ok((p.display().to_string(), text))
     }
 
+    /// Name of a source file in what a build writes: from the project on, like the names of modules, so that it is the same on every computer.
+    pub fn inside(&self, file: &str) -> String {
+        Path::new(file).strip_prefix(&self.dir).map_or_else(|_| file.into(), |p| p.display().to_string())
+    }
+
     pub fn budget(&self) -> Budget {
         let b = &self.manifest.budget;
         Budget { depth: b.depth, nodes: b.nodes, steps: b.steps }
@@ -487,7 +490,7 @@ impl Project {
         Job { file, text, sources: &self.roots, patch, target: &self.target, budget: self.budget(), strict: self.manifest.policy.strict }
     }
 
-    /// Compiles to the logical program at the level of the project.
+    /// Compiles to the logical program at the level of the project. Like every build that is not for a network it depends on `inputs` alone.
     pub fn logical(&self, file: &str, text: &str, patch: &str) -> Res<Logical> {
         self.job(file, text, patch).logical_with(&self.optimizer()?)
     }
@@ -499,6 +502,13 @@ impl Project {
     /// Like `native`, for a caller that does not show the numbers of the reference build. The report of the optimizer lacks them.
     pub fn native_without_baseline(&self, file: &str, text: &str, patch: &str) -> Res<Native> {
         let o = optimizer::Options { skip_baseline: true, ..self.optimizer()? };
+        self.native_job(&self.job(file, text, patch), &o)
+    }
+
+    /// The program as it goes into the network that this computer confirmed. The optimizer then keeps what is there and what a person changed, so the
+    /// graph may differ from an ordinary build. It computes the same.
+    pub fn native_for_network(&self, file: &str, text: &str, patch: &str, decisions: &Decisions) -> Res<Native> {
+        let o = optimizer::Options { skip_baseline: true, ..self.network_optimizer(decisions)? };
         self.native_job(&self.job(file, text, patch), &o)
     }
 
@@ -515,14 +525,22 @@ impl Project {
         self.manifest.policy.assets.iter().filter_map(|r| r.sha256.clone().or_else(|| now(&r.path))).collect()
     }
 
-    /// Level of the project, and every operator that a person changed by hand.
+    /// Level of the project, and the operators with a manual value in its file of overrides. Nothing that only this computer knows.
     pub fn optimizer(&self) -> Res<optimizer::Options> {
+        self.optimizer_with(|| Ok(None), &Decisions::new())
+    }
+
+    /// Also what the confirmed network has, and what a person decided about conflicts.
+    pub fn network_optimizer(&self, decisions: &Decisions) -> Res<optimizer::Options> {
+        self.optimizer_with(|| Store::read_base(&self.session_dir()), decisions)
+    }
+
+    fn optimizer_with(&self, base: impl Fn() -> Res<Option<Base>>, decisions: &Decisions) -> Res<optimizer::Options> {
         let level = self.manifest.optimization.level;
         if level == OptLevel::O0 {
             return Ok(Default::default());
         }
-        let base = Store::read_base(&self.session_dir())?;
-        Ok(optimizer_options(level, self.overrides_file()?.as_ref(), base.as_ref(), &self.decisions))
+        Ok(optimizer_options(level, self.overrides_file()?.as_ref(), base()?.as_ref(), decisions))
     }
 
     pub fn session_dir(&self) -> PathBuf {
@@ -546,7 +564,7 @@ impl Project {
     }
 
     /// Overrides kept in Git. They must agree with the confirmed base when there is one.
-    pub fn overrides(&self, base: Option<&crate::sync::Base>) -> Res<Overrides> {
+    pub fn overrides(&self, base: Option<&Base>) -> Res<Overrides> {
         let o = self.overrides_file()?;
         let p = self.overrides_path();
         match (o, base) {
@@ -632,10 +650,17 @@ impl Project {
         Client::connect(mcp, profile)
     }
 
-    /// Everything that decides the output of a build, for reproducibility reports.
-    pub fn inputs(&self, files: &BTreeMap<String, String>) -> Value {
-        json!({"abi": ABI, "target": self.target.fingerprint(), "catalog": self.target.catalog.key(), "adapters": self.target.adapters.name,
-            "live_status": self.target.adapters.live_status, "policy": self.manifest.policy.level.name(), "files": files})
+    /// Everything that decides the output of an ordinary build, for reproducibility reports. Two builds with equal inputs give the same files.
+    pub fn inputs(&self, patch: &str, n: &Native) -> Res<Value> {
+        let (m, level) = (&self.manifest, self.manifest.optimization.level);
+        // At O0 nobody asks for them.
+        let overrides = if level == OptLevel::O0 { None } else { self.overrides_file()? };
+        let files: BTreeMap<String, &String> = n.logical.files.iter().map(|(f, h)| (self.inside(f), h)).collect();
+        Ok(json!({"abi": ABI, "target": self.target.fingerprint(), "facts": self.target.facts(), "catalog": self.target.catalog.key(),
+            "adapters": self.target.adapters.name, "live_status": self.target.adapters.live_status, "root": self.info().root, "patch": patch,
+            "policy": m.policy.level.name(), "strict": m.policy.strict, "listed_assets": m.policy.assets, "budget": m.budget,
+            "optimizer": optimizer::ruleset(level).unwrap_or_else(|| level.name().into()), "overrides": overrides.map(|o| digest(&json!(o))),
+            "files": files, "assets": n.assets}))
     }
 }
 

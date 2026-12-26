@@ -119,7 +119,14 @@ fn check_describes_the_program_of_its_level() {
     let values = |o: &Options| json!(build(o).0.logical.program.bindings.len());
     assert_eq!((&plain["bindings"], &best["bindings"]), (&values(&Options::default()), &values(&o1())));
     assert_ne!(plain["bindings"], best["bindings"]);
-    assert_eq!((&best["states"], &best["inputs"]), (&plain["states"], &plain["inputs"]));
+    assert_eq!(best["states"], plain["states"]);
+    // The level and its rules are an input. Everything else is the same.
+    assert_eq!(
+        (&plain["inputs"]["optimizer"], &best["inputs"]["optimizer"]),
+        (&json!("O0"), &json!(tdl::optimizer::ruleset(OptLevel::O1)))
+    );
+    let others = |v: &Value| v["inputs"].as_object().unwrap().iter().filter(|x| x.0 != "optimizer").map(|x| json!(x)).collect::<Vec<_>>();
+    assert_eq!(others(&best), others(&plain));
 }
 
 /// Every key that any operator has, and keys that only look like one.

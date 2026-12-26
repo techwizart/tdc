@@ -194,6 +194,10 @@ steps = 1000000
 Commit `tdl.toml`, `tdl.lock`, sources, assets and `overrides/`. Do not commit `.tdl/`: it holds builds,
 snapshots, the request journal and the confirmed base.
 
+**The same everywhere.** `check` and `build` depend only on what you commit, the schemas and the options of the command, never on `.tdl/`. `inputs` in their answer lists all of it: digests of the
+sources, assets, overrides, catalog, adapters and contracts, the level and version of the optimizer, policy, limits, patch and root. Builds with equal `inputs` write the same bytes.
+`timing` is the only thing in the answer of `build` that changes from run to run. Commands that talk to TouchDesigner also look at `.tdl/`, see [OPTIMIZER.md](OPTIMIZER.md#living-with-a-network).
+
 ## Language
 
 One module per file, UTF-8, `;` comments. The specification tables in section 3.3 apply. Additions:

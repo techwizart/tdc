@@ -128,7 +128,9 @@ def workflow(tdl, work, sync):
             raise RuntimeError("workflow: " + what)
 
     def outputs():
-        g = json.loads(json.dumps(tdl("build", "--emit", "native")))
+        # Not from `tdl build`, which does not know the network: another one of several equal operators may be the one that is there.
+        tdl("plan", "--out", str(work / "seen.json"))
+        g = json.loads((work / "seen.json").read_text())["author"]
         names = {n["id"]: n["name"] for n in g["nodes"]}
         out = {k: names[w[0]["src"]] for k, w in g["outputs"]}
         seen = {o["name"]: o for o in tdl("observe", *out.values(), "--samples", "64", "--cook")["operators"]}

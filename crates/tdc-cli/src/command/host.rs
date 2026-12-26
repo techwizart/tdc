@@ -96,9 +96,9 @@ pub(super) fn observe(c: &Common, a: ObserveArgs) -> Res<Output> {
 }
 
 pub(super) fn verify(c: &Common, outputs: &[String]) -> Res<Output> {
-    let mut x = Ctx::new(c, None)?;
-    let same = matches!(plan_in(&mut x, PlanArgs::default())?, Output::Json(v) if v["operations"] == json!([]));
-    let v = tdl::verify::verify(&x.p, &x.native(None)?, outputs, same)?;
+    let x = Ctx::new(c, None)?;
+    let same = matches!(plan_in(&x, PlanArgs::default())?, Output::Json(v) if v["operations"] == json!([]));
+    let v = tdl::verify::verify(&x.p, &x.native_for_network(None, &x.decisions(&[])?)?, outputs, same)?;
     Ok(if v["ok"] == json!(true) { Output::Json(v) } else { Output::Failed(v, 1) })
 }
 

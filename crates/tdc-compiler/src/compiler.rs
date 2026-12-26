@@ -3,7 +3,7 @@ use crate::check::check;
 use crate::elab::elaborate;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use tdc_backend::lower::{Policy, components, lower};
+use tdc_backend::lower::{Assets, Policy, components, lower};
 use tdc_ir::graph::{Graph, OriginMap};
 use tdc_ir::ir::Program;
 use tdc_ir::validate::{Certificate, doubtful_ports, drawn, settings, validate};
@@ -42,6 +42,8 @@ pub struct Native {
     pub logical: Logical,
     pub graph: Graph,
     pub origins: OriginMap,
+    /// SHA-256 of every other file whose content is part of the graph.
+    pub assets: BTreeMap<String, String>,
 }
 
 struct Recorder<'a> {
@@ -54,6 +56,32 @@ impl Sources for Recorder<'_> {
         let (file, text) = self.inner.module(name)?;
         self.files.borrow_mut().insert(file.clone(), sha256_hex(text.as_bytes()));
         Some((file, text))
+    }
+}
+
+/// The same for the files that the policy permits.
+struct Reader<'a> {
+    inner: &'a dyn Assets,
+    files: RefCell<BTreeMap<String, String>>,
+}
+
+impl Reader<'_> {
+    fn note(&self, path: &str, content: &[u8]) {
+        self.files.borrow_mut().insert(path.into(), sha256_hex(content));
+    }
+}
+
+impl Assets for Reader<'_> {
+    fn read(&self, path: &str) -> Res<String> {
+        let text = self.inner.read(path)?;
+        self.note(path, text.as_bytes());
+        Ok(text)
+    }
+
+    fn bytes(&self, path: &str) -> Res<Option<Vec<u8>>> {
+        let found = self.inner.bytes(path)?;
+        found.iter().for_each(|b| self.note(path, b));
+        Ok(found)
     }
 }
 
@@ -109,7 +137,9 @@ impl Job<'_> {
         let measured = o.level > OptLevel::O0 && !o.skip_baseline;
         let baseline = measured.then(|| lower(&logical.program, self.target, policy, root, BTreeMap::new()).ok()).flatten();
         self.optimize(&mut logical, o)?;
-        let (mut graph, mut origins) = lower(&logical.program, self.target, policy, root, logical.files.clone())?;
+        let read = Reader { inner: policy.assets, files: Default::default() };
+        let policy = Policy { level: policy.level, rules: policy.rules.clone(), assets: &read };
+        let (mut graph, mut origins) = lower(&logical.program, self.target, &policy, root, logical.files.clone())?;
         if let Some(r) = &mut logical.optimization {
             if let Some((g, _)) = baseline {
                 r.before.count(&g);
@@ -117,6 +147,6 @@ impl Job<'_> {
             finish(&logical.program, &mut graph, &mut origins, self.target, o, r)?;
         }
         components(&mut graph, &mut origins, self.target)?;
-        Ok(Native { logical, graph, origins })
+        Ok(Native { logical, graph, origins, assets: read.files.into_inner() })
     }
 }

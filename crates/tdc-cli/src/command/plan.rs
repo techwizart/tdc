@@ -14,7 +14,7 @@ use tdl::project::GENERATOR;
 use tdl::readiness::Readiness;
 use tdl::schema::Target;
 use tdl::snapshot::Snapshot;
-use tdl::sync::{Base, Overrides};
+use tdl::sync::{Base, Decisions, Overrides};
 
 #[derive(Args, Default)]
 pub(super) struct PlanArgs {
@@ -36,20 +36,20 @@ pub(super) struct PlanArgs {
 }
 
 pub(super) fn plan(c: &Common, a: PlanArgs) -> Res<Output> {
-    plan_in(&mut Ctx::new(c, a.file.as_deref())?, a)
+    plan_in(&Ctx::new(c, a.file.as_deref())?, a)
 }
 
 /// Plans in a project that is open already. `x` belongs to the file of `a`.
-pub(super) fn plan_in(x: &mut Ctx, a: PlanArgs) -> Res<Output> {
-    x.p.decisions = x.decisions(&a.decide)?;
-    let n = placed(x, a.file.as_deref())?;
+pub(super) fn plan_in(x: &Ctx, a: PlanArgs) -> Res<Output> {
+    let decisions = x.decisions(&a.decide)?;
+    let n = placed(x, a.file.as_deref(), &decisions)?;
     let (live, host) = x.observe(a.against.as_deref(), Some(&n.graph))?;
     if let Some(h) = &host {
         require_bridge(h, &n.graph, &x.p.target)?;
     }
     let start = Start::find(x, &live, host.is_some())?;
     let approved = a.approve.into_iter().collect();
-    let p = plan_change(&n.graph, start.base.as_ref(), &live, &start.overrides, &x.p.decisions, &approved, &x.p.listed(), &x.p.target)?;
+    let p = plan_change(&n.graph, start.base.as_ref(), &live, &start.overrides, &decisions, &approved, &x.p.listed(), &x.p.target)?;
     let Some(mut ch) = p.change else {
         return Ok(Output::Failed(json!({"ok": false, "conflicts": conflicts(p.merged.as_ref())}), 3));
     };
@@ -82,8 +82,8 @@ pub(super) fn plan_in(x: &mut Ctx, a: PlanArgs) -> Res<Output> {
 }
 
 /// The compiled program. New operators get their place in the sorted network at once.
-fn placed(x: &Ctx, file: Option<&Path>) -> Res<Native> {
-    let mut n = x.native(file)?;
+fn placed(x: &Ctx, file: Option<&Path>, decisions: &Decisions) -> Res<Native> {
+    let mut n = x.native_for_network(file, decisions)?;
     if let Some(l) = x.layout(&n, file)? {
         for node in &mut n.graph.nodes {
             node.position = l.positions.get(&node.id).copied().unwrap_or(node.position);

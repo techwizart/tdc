@@ -94,9 +94,10 @@ fn save(x: &Ctx, s: &mut Store, base: Base) -> Res<()> {
 }
 
 fn pull(x: &Ctx, s: &mut Store, base: &Base, a: &PullArgs) -> Res<Output> {
-    let n = x.native(a.file.as_deref())?;
+    let decisions = x.decisions(&[])?;
+    let n = x.native_for_network(a.file.as_deref(), &decisions)?;
     let live = x.live(a.against.as_deref(), None)?;
-    let m = tdl::sync::merge(base, &n.graph, &live, &x.decisions(&[])?, &x.p.target)?;
+    let m = tdl::sync::merge(base, &n.graph, &live, &decisions, &x.p.target)?;
     let report = json!({"ok": m.conflicts.is_empty(), "overrides": m.overrides, "conflicts": conflicts(Some(&m)), "deletes": m.deletes, "notes": m.notes, "dry_run": a.dry_run});
     if !m.conflicts.is_empty() {
         return Ok(Output::Failed(report, 3));
@@ -154,7 +155,7 @@ fn write_back(x: &Ctx, s: &mut Store, mut base: Base, id: &str, field: &str) -> 
     let v = base.overrides.get(id, &k).map(|o| o.value.clone());
     let v = v.ok_or_else(|| Diagnostic::error("E201", format!("{id}#{k} has no override")))?;
     let (name, text) = x.p.source(None)?;
-    let now = x.p.native_without_baseline(&name, &text, &x.patch)?;
+    let now = x.p.native_for_network(&name, &text, &x.patch, &x.decisions(&[])?)?;
     let place = |f: &str| if f == name { PathBuf::from(f) } else { x.p.dir.join(f) };
     // The value is about to live in the source alone. If its operator then disappears, the write is refused.
     let mut after = base.clone();
@@ -205,7 +206,7 @@ fn adopt_existing(x: &Ctx, s: &mut Store, session: &str) -> Res<Output> {
         return err("E801", "there is a confirmed base already; `tdl sync adopt` without --existing carries it over");
     }
     settled(s)?;
-    let n = x.native(None)?;
+    let n = x.native_for_network(None, &x.decisions(&[])?)?;
     let live = x.live(None, None)?;
     if live.session != session {
         return err("E712", format!("the host session is {}, not {session}", live.session));
