@@ -217,13 +217,15 @@ sources, assets, overrides, catalog, adapters and contracts, the level and versi
 
 ### The lock file
 
-A project works without `tdl.lock`. With one, every command refuses declarations other than the pinned ones (E401), so the same program means the same on every computer.
+A project works without `tdl.lock`. For **every target that it names**, commands refuse declarations other than the pinned ones (E401), so the same program means the same on every computer.
 
-- It pins, for **every target** in `tdl.toml`, the fingerprint of catalog and adapters **and** the reviewed facts: contracts, numbers of inputs, learned components. Besides that the version of the language and the
+- `tdl lock` pins, for every target that `tdl.toml` has at that moment, the fingerprint of catalog and adapters **and** the reviewed facts: contracts, numbers of inputs, learned components. Besides that the version of the language and the
   level of the optimizer.
 - A file that lacks a part for one of its targets is refused as a whole. `tdl lock` always writes a complete one; do not edit it by hand.
+- **A target that you add later is not pinned until you run `tdl lock` again.** Commands accept it with whatever declarations are there and do not warn; only the version of the language and the level of the
+  optimizer count for it as well. `tdl schema audit` says under `lock` whether the target in use is pinned.
+  With several targets every command needs `--target NAME`; `tdl lock --target NAME` still pins all of them.
 - Run `tdl lock` after a new target, another catalog or optimizer level, `tdl schema learn --write`, and an update of `tdl`. Then `tdl plan` shows whether the network changes. Neither sends anything.
-- `tdl schema audit` says under `lock` what is pinned. A target that is not in the file yet is not pinned.
 
 ## Language
 

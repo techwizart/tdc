@@ -217,10 +217,11 @@ def _opaque_component(host, o, r, listed):
     x, file = {}, r.get("tox")
     # What is inside a component from a file belongs to the file, whatever happened there.
     if not file:
-        left = [] if listed else strangers(host, o)
+        found = {} if listed else factory(host, o)
+        left = [] if listed else strangers(host, o, found)
         if left and not _copied(host, o):
             x["children"] = len(everything(o))
-            if {factory(host, o).get(n) for n in left} == {"unknown"}:
+            if {found.get(n) for n in left} == {"unknown"}:
                 x["reopened"] = True
         if o.isPrivate:
             x["private"] = True
@@ -239,10 +240,10 @@ def _opaque_component(host, o, r, listed):
     return x
 
 
-def strangers(host, o):
+def strangers(host, o, found=None):
     """Names in a component that may be the work of a person: everything but what TouchDesigner surely put there and nobody changed, and the notes of
-    this project. Names, types and equal content prove nothing, and neither does `unknown`."""
-    found, project = factory(host, o), (host.record(o) or {}).get("project")
+    this project. Names, types and equal content prove nothing, and neither does `unknown`. `found` is what `factory` says, if the caller has it."""
+    found, project = factory(host, o) if found is None else found, (host.record(o) or {}).get("project")
     note = lambda c: "note" in (host.record(c) or {}) and host.record(c)["project"] == project  # noqa: E731
     return sorted(c.name for c in everything(o) if found.get(c.name) != "untouched" and not note(c))
 

@@ -116,19 +116,22 @@ fn every_example_of_the_guides_compiles() {
 #[test]
 fn every_file_among_the_examples_compiles() {
     let schemas = root().join("schemas");
-    let (mut open, mut n, mut blocked) = (vec![root().join("examples")], 0, vec![]);
+    let examples = root().join("examples");
+    let at = |parts: &[&str]| parts.iter().collect::<std::path::PathBuf>();
+    let (mut open, mut seen, mut blocked) = (vec![examples.clone()], BTreeSet::new(), vec![]);
     while let Some(dir) = open.pop() {
         for p in std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()) {
-            let name = p.strip_prefix(root().join("examples")).unwrap().to_str().unwrap().to_string();
-            if p.is_dir() && !name.ends_with(".tdl") {
-                open.push(p);
+            let (path, name) = (p.strip_prefix(&examples).unwrap().to_path_buf(), p.file_name().unwrap().to_str().unwrap().to_string());
+            if p.is_dir() {
+                // `.tdl` holds the local state of a project.
+                open.extend((name != ".tdl").then_some(p));
                 continue;
             }
             // `tox::the_example_compiles_without_touchdesigner` learns the file that this one needs.
-            if !name.ends_with(".tdl") || name == "tox/src/main.tdl" {
+            if !name.ends_with(".tdl") || path == at(&["tox", "src", "main.tdl"]) {
                 continue;
             }
-            n += 1;
+            seen.insert(path.clone());
             let text = std::fs::read_to_string(&p).unwrap();
             if name.ends_with(".fragment.tdl") {
                 let frame = match name.as_str() {
@@ -160,15 +163,17 @@ fn every_file_among_the_examples_compiles() {
             for level in ["O0", "O1"] {
                 let args = ["--schemas", schemas.to_str().unwrap(), "--opt-level", level, "--patch", patch, "check", p.to_str().unwrap()];
                 let (code, said) = run_tdl(home, &args);
-                assert_eq!(code, 0, "{name} {level}\n{said}");
+                assert_eq!(code, 0, "{} {level}\n{said}", path.display());
                 if serde_json::from_str::<serde_json::Value>(&said).unwrap()["can_be_sent"] != true && level == "O0" {
-                    blocked.push(name.clone());
+                    blocked.push(path.clone());
                 }
             }
         }
     }
     // It says so itself.
-    assert_eq!((blocked, n), (vec!["wall.tdl".to_string()], 20));
+    assert_eq!(blocked, [at(&["wall.tdl"])]);
+    // The search went into the projects, also to a file that is not the main one.
+    assert!(seen.contains(&at(&["instances", "src", "pixels.tdl"])), "{seen:?}");
 }
 
 /// Every special form once, with every keyword that its help shows.
