@@ -1,7 +1,8 @@
 {
   "format": "tdl.ports/1",
   "build": "2025.33230",
-  "evidence": "smallest and largest number of inputs, asked from a running TouchDesigner with tools/schema/ports.py",
+  "platform": "Windows",
+  "evidence": "smallest and largest number of inputs, asked from a running TouchDesigner with a script of this repository that `tdl schema learn` replaced",
   "classes": {
     "accumulatePOP": [1, 1],
     "addSOP": [0, 1],

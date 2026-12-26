@@ -4,7 +4,7 @@ use crate::ir::*;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use tdc_schema::resolve::{Proof, Setting, When};
-use tdc_schema::schema::Target;
+use tdc_schema::schema::{Evidence, Target};
 use tdc_syntax::diag::{Diagnostic, Res, Severity, Span};
 use tdc_types::scalar::Lit;
 
@@ -82,6 +82,9 @@ impl<'a> Operator<'a> {
         // In another mode a value does no harm, whatever it is.
         let asleep: BTreeSet<&str> = idle.iter().flat_map(|i| i.names.iter().copied()).collect();
         for (k, v, at) in self.n.params.iter().filter(|q| !off.contains(q.0.as_str())) {
+            if !asleep.contains(k.as_str()) {
+                self.told(k, v, &at.span, r);
+            }
             for s in self.rows(k, v) {
                 if !asleep.contains(k.as_str()) {
                     self.limit(k, v, &at.span, s, r)?;
@@ -158,6 +161,23 @@ impl<'a> Operator<'a> {
         let is = either(&w.is);
         let m = format!("`{k}` of {} counts only while `{}` is {is}, and the program leaves that to TouchDesigner", self.n.class, w.param);
         self.at(Diagnostic::note("N330", m), at).fix(format!("set `:{} {is}` if that is meant", w.param), None)
+    }
+
+    /// What a running TouchDesigner told about the parameter. Reviewed rows know more, so where one gives a range this is silent.
+    fn told(&self, k: &str, v: &PVal, at: &Span, r: &mut Report) {
+        let class = &self.n.class;
+        let Some(p) = self.t.catalog.classes.get(class).and_then(|c| c.params.get(k)) else { return };
+        if p.read_only {
+            let m = format!("{class}.{k} is read-only in TouchDesigner, which refuses the value");
+            r.out.push(*self.at(Diagnostic::warning("W326", m), at));
+        }
+        let Some(f) = p.range.as_ref().filter(|f| f.evidence == Evidence::Observed) else { return };
+        let end = |i: usize| f.value.get(i).and_then(Value::as_f64);
+        let Some(x) = number(v).filter(|x| end(0).is_some_and(|e| *x < e) || end(1).is_some_and(|e| *x > e)) else { return };
+        if self.rows(k, v).all(|s| !s.ranged()) {
+            let m = format!("{class}.{k} is {x}, but TouchDesigner keeps it {}", ends(end(0), end(1)));
+            r.out.push(*self.at(Diagnostic::warning("W324", m), at).contract(&f.source));
+        }
     }
 
     /// The range of a number. A range may hold in one mode only, and then the program has to say that this is the mode.
@@ -279,8 +299,12 @@ fn outside(s: &Setting, x: f64) -> bool {
 }
 
 fn range(s: &Setting) -> String {
+    ends(s.min, s.max)
+}
+
+fn ends(min: Option<f64>, max: Option<f64>) -> String {
     let end = |m: Option<f64>, word: &str| m.map(|m| format!("{word} {m}"));
-    [end(s.min, "at least"), end(s.max, "at most")].into_iter().flatten().collect::<Vec<_>>().join(" and ")
+    [end(min, "at least"), end(max, "at most")].into_iter().flatten().collect::<Vec<_>>().join(" and ")
 }
 
 /// Values in words: `"a" or "b"`.

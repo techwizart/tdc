@@ -42,8 +42,8 @@ pub struct Base {
 }
 
 impl Base {
-    /// Earlier versions kept a list or a pattern as one reference to an operator with that strange name. Read again today, the same text has
-    /// another form, which must not look like an edit.
+    /// Earlier versions kept a list or a pattern as one reference to an operator with that strange name, and a bind to an operator outside as
+    /// something that nobody understands. Read again today, the same text has another form, which must not look like an edit.
     pub(super) fn modern(&self, t: &Target) -> Option<Base> {
         let ids: BTreeMap<&str, &str> = self.objects.iter().map(|(id, k)| (k.name.as_str(), id.as_str())).collect();
         let seen = self.confirmed.iter().flat_map(|(id, f)| f.iter().map(move |(k, v)| (id, k, v)));
@@ -66,6 +66,12 @@ impl Base {
 
     /// The present form of such a value, if it is one. `ids` are the operators by name.
     fn modern_value(&self, ids: &BTreeMap<&str, &str>, id: &str, key: &str, v: &Value, t: &Target) -> Option<Value> {
+        if v["mode"] == "opaque" && v["raw"]["mode"] == "bind" {
+            let local = |n: &str| tdc_backend::snapshot::local(n, &self.root).to_string();
+            let now =
+                tdc_backend::snapshot::bind(&self.objects.get(id)?.name, &v["raw"], &|n| ids.get(local(n).as_str()).map(|i| i.to_string()));
+            return (now != *v).then_some(now);
+        }
         let text = v["target"].as_str().filter(|_| v["mode"] == "reference")?.strip_prefix(EXTERNAL)?;
         let class = &self.objects.get(id)?.class;
         if !t.several(class, key.strip_prefix("par.")?) {
@@ -252,7 +258,8 @@ fn as_far_as_set(n: &Node, o: &Object, want: &Fields, have: Fields) -> (Node, Fi
             Some(("par", p)) if p.starts_with(FLAG) => now.clone().unwrap_or_default(),
             Some(("par", _)) => default_value(),
             Some(_) => Value::Null,
-            None => json!(""),
+            // Some operators come with a text of TouchDesigner. Nobody can tell that from an edit, and the program was to replace it anyway.
+            None => now.clone().unwrap_or_else(|| json!("")),
         };
         if now.is_some() && !same(now.as_ref(), &rest) {
             seen.insert(k.clone(), w.clone());

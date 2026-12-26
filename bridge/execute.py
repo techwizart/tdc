@@ -1,7 +1,7 @@
 """The only place that changes the project for a plan: writes a `PreparedPlan`, reads it back and says exactly what happened."""
 from . import form, snapshot
 from .form import Denied
-from .rules import FLAG, INITIAL, INSIDE, ROOT, TOX
+from .rules import FLAG, INITIAL, INSIDE, ROOT, TOX, UNDER
 
 
 class Execution:
@@ -13,6 +13,8 @@ class Execution:
         # Names and handles by logical id, as they are at this moment.
         self.names, self.handles = dict(plan.names), dict(plan.handles)
         self.results, self.made, self.unlocked = [], [], []
+        # What components stood under before `_change` took the wire away, until it leads the new one: drivers by logical id.
+        self.lifted = {}
         # The operation that a failure belongs to. The loops below move it.
         self.index = 0
 
@@ -21,9 +23,10 @@ class Execution:
             self._write()
         except Exception as e:  # noqa: BLE001 - reported as a partial result, never as success or as no effect
             self.results.append({"index": self.index, "ok": False, "error": "%s: %s" % (type(e).__name__, str(e)[:500])})
-            shut = self._relock()
-            if shut:
-                self.results[-1]["error"] += "; and not locked again: %s" % "; ".join(shut)
+            # A locked operator would not take the wire.
+            for what, bad in (("not under its component again", self._rehang()), ("not locked again", self._relock())):
+                if bad:
+                    self.results[-1]["error"] += "; and %s: %s" % (what, "; ".join(bad))
             return self._partial()
         try:
             after = snapshot.build(self.host, self.scope, self.limits)
@@ -116,6 +119,12 @@ class Execution:
     def _change(self, later):
         """Texts, parameters, wires, names and removals, in the order of the plan. Wires of the operators in `later` are left out."""
         # The plan names one slot at a time. A merge cannot hold the gaps in between, so its last state is written at once.
+        # Two components can change places, so first nothing that moves stands under another one.
+        for index, step in enumerate(self.plan.steps):
+            self.index, o, i = index, step.op, step.op["id"]
+            if o["kind"] == "SetParam" and o["field"] == UNDER:
+                self.lifted[i] = form.physical(form.join(o.get("before_mode", o["mode"]), o["before"]), self.names, self.names[i])
+                self.host.set_param(self.scope, self.names[i], self.handles[i], UNDER, {"mode": "default"})
         rows = {s.op["id"]: s.inputs for s in self.plan.steps if s.op["kind"] == "SetInput" and s.op["id"] not in later}
         for index, step in enumerate(self.plan.steps):
             self.index, o = index, step.op
@@ -130,6 +139,8 @@ class Execution:
             elif kind == "SetParam":
                 if not o["field"].startswith(FLAG) and not self._replaces(o):
                     self._done(i, field=o["field"], readback=self.host.set_param(*at, o["field"], step.driver))
+                    if o["field"] == UNDER:
+                        self.lifted.pop(i)
             elif kind == "SetInput":
                 if i in rows:
                     self.host.set_inputs(*at, rows.pop(i))
@@ -170,6 +181,16 @@ class Execution:
                 self._done(i, field=FLAG + flag, readback={"mode": "constant", "value": value})
 
     # ---- after the steps
+
+    def _rehang(self):
+        """After a failure: leads the wires that were only taken away so far to where they came from. Returns what did not work."""
+        bad = []
+        for i, before in self.lifted.items():
+            try:
+                self.host.set_param(self.scope, self.names[i], self.handles[i], UNDER, before)
+            except Exception as e:  # noqa: BLE001 - the others still have to be tried
+                bad.append("%s: %s" % (self.names[i], str(e)[:100]))
+        return bad
 
     def _relock(self):
         """After a failure: locks them again, the inner ones first. Returns what did not work."""

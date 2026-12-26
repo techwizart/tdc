@@ -4,11 +4,11 @@ use super::names::Names;
 use super::overrides::INPUTS;
 use super::sides::Sides;
 use super::{Base, Choice, Decisions, Known, Merged, steady};
-use crate::plan::{default_value, observed, switch};
+use crate::plan::{default_value, observed, split, switch};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_backend::snapshot::{Object, Snapshot};
-use tdc_ir::graph::{Driver, Fields, Graph, Node, TOX, container, is_state};
+use tdc_ir::graph::{Driver, Fields, Graph, Node, TOX, UNDER, container, is_state};
 use tdc_schema::canon::canonical;
 use tdc_schema::schema::Target;
 use tdc_syntax::diag::{Diagnostic, Res};
@@ -182,31 +182,72 @@ impl<'a> Merge<'a> {
         for key in x.want.keys().filter(|k| !k.starts_with("in.") && !settled.contains(*k)) {
             self.single(&x, key, returned.contains(key));
         }
-        let left = |k: &&String| !x.want.contains_key(*k) && !k.starts_with("in.") && !self.sides.t.is_personal(k);
+        self.note_resets(&x, &returned);
+        let reset = |k: &str| k.strip_prefix("par.").is_some_and(|p| matches!(x.node.params.get(p), Some(Driver::ResetToDefault)));
+        let left = |k: &&String| !x.want.contains_key(*k) && !k.starts_with("in.") && !self.sides.t.is_personal(k) && !reset(k);
         for key in x.was.into_iter().flat_map(Fields::keys).filter(left) {
             self.notes.push(format!("{}.{key} is released: the current value stays and may differ from a clean build", x.id));
         }
     }
 
-    /// The operator belongs to the compiler, so a parameter that it set once and does not need now goes back.
-    /// Left alone, the old value would still take part in the result. So would a later block of a numbered list, such as one more channel.
+    /// What the confirmed program set and the new one does not name goes back to its default, or the network would differ from one that is built
+    /// anew. A parameter of an operator that the compiler made, a later block of a numbered list, such as one more channel, and the component above
+    /// are always taken back, so an edit of them is a conflict or an override. Every other parameter goes back only while nobody touched it.
     fn take_back(&mut self, x: &mut Present) -> BTreeSet<String> {
         let s = self.sides;
         let class = s.t.catalog.classes.get(&x.node.class);
         let all = s.author.generated.contains(x.id);
-        let ours = |p: &str| !is_state(p) && (all || class.is_some_and(|c| c.params.block(p).is_some()));
+        // A wire from top to bottom goes like every other wire.
+        let ours = |p: &str| p == UNDER || !is_state(p) && (all || class.is_some_and(|c| c.params.block(p).is_some()));
         // The same holds for a manual value of such a parameter: it stays a visible override.
         let manual = self.previous.fields.get(x.id).into_iter().flat_map(BTreeMap::keys);
         let mut returned = BTreeSet::new();
         for k in x.was.into_iter().flat_map(Fields::keys).chain(manual) {
-            let Some(p) = k.strip_prefix("par.").filter(|p| ours(p)) else { continue };
-            if !x.want.contains_key(k) {
+            let Some(p) = k.strip_prefix("par.").filter(|_| !x.want.contains_key(k)) else { continue };
+            let goes = match x.node.params.get(p) {
+                Some(Driver::KeepObserved) => false,
+                _ if ours(p) => true,
+                Some(_) => false,
+                None => class.is_some_and(|c| c.params.contains_key(p)) && self.untouched(x, k),
+            };
+            if goes {
                 x.want.insert(k.clone(), default_value());
                 returned.insert(k.clone());
                 self.program.nodes[x.at].params.insert(p.into(), Driver::ResetToDefault);
             }
         }
         returned
+    }
+
+    /// Whether a field still holds what the confirmed program had set there, and a read-back could show that it went back to the default.
+    fn untouched(&self, x: &Present, key: &str) -> bool {
+        let names = &self.sides.names;
+        let set = x.was.and_then(|w| w.get(key)).map(|v| names.confirmed(x.id, v, &names.before));
+        let (Some(set), Some(base), Some(live)) = (set, x.in_base(key), observed(x.object, &x.have, key)) else { return false };
+        let same = |a: &Value, b: &Value| canonical(a) == canonical(b);
+        x.object.defaults_observed
+            && self.previous.get(x.id, key).is_none()
+            && same(&set, &base)
+            && (same(&base, &live) || names.follows(x.id, &base, &live))
+    }
+
+    /// Says which parameters of an operator of the program go back to their defaults, and from which value.
+    fn note_resets(&mut self, x: &Present, returned: &BTreeSet<String>) {
+        if self.sides.author.generated.contains(x.id) {
+            return;
+        }
+        for key in returned {
+            let open = self.conflicts.iter().any(|c| c.id == x.id && c.field.as_ref() == Some(key));
+            let live = observed(x.object, &x.have, key).filter(|v| *v != default_value());
+            if let Some(v) = live.filter(|_| !open && self.overrides.get(x.id, key).is_none()) {
+                let (mode, value) = split(Some(&v));
+                let p = key.trim_start_matches("par.");
+                self.notes.push(format!(
+                    "{}.{p} goes back to its default, because the program does not set it any more; it was {mode} {value}",
+                    x.id
+                ));
+            }
+        }
     }
 
     /// Fields that need no decision of their own any more: they left the operator, or belong to an edit of a shared one.
@@ -261,6 +302,12 @@ impl<'a> Merge<'a> {
     /// A field with one value. `returned` says that the compiler does not need it any more.
     fn single(&mut self, x: &Present, key: &str, returned: bool) {
         let (names, id) = (&self.sides.names, x.id);
+        if let Some(why) = x.object.unread().filter(|_| key == "content") {
+            // Not the same as unchanged: somebody put more there than a snapshot holds, and nobody can say what would be lost.
+            let v = Values { base: x.in_base(key).unwrap_or_default(), source: x.want[key].clone(), live: json!({"unread": why}) };
+            self.conflict("E510", "unreadable", id, Some(key), v, &[]);
+            return;
+        }
         let old = x.was.and_then(|w| w.get(key).cloned().or_else(|| returned.then(default_value)));
         let mut live = observed(x.object, &x.have, key);
         // Only a request replaces the file of a component, so another one is no edit of a person. The program decides.
@@ -314,7 +361,9 @@ fn differ(confirmed: &Fields, have: &Fields) -> bool {
     // A host does not report trailing empty slots, so an absent slot equals an empty one.
     // Canonical text makes 2 and 2.0 equal, as everywhere else.
     let at = |f: &Fields, k: &str| f.get(k).filter(|v| !(k.starts_with("in.") && v.is_null())).map(canonical);
-    confirmed.keys().chain(have.keys()).any(|k| k != "defaults_observed" && at(confirmed, k) != at(have, k))
+    // An older bridge told the content of few operators, so nobody knows what stood there.
+    let told = |k: &str| k != "defaults_observed" && (k != "content" || confirmed.contains_key(k));
+    confirmed.keys().chain(have.keys()).any(|k| told(k) && at(confirmed, k) != at(have, k))
 }
 
 /// Input slots without trailing empty ones, which hosts do not report.

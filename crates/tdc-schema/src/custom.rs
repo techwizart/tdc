@@ -84,6 +84,21 @@ pub struct Learned {
     pub max_inputs: u32,
     pub outputs: u32,
     pub params: BTreeMap<String, Told>,
+    // The rest only stands in answers about built-in operators, see `learned.rs`.
+    /// Parameters that TouchDesigner shows in one line.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub groups: BTreeMap<String, Vec<String>>,
+    /// `text` or `table` where a person writes the content.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hangs: bool,
+    /// Its lists may grow with a device, a file or something else outside, so none of them is complete.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lists_open: bool,
+    /// What two new operators do not agree about.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub varies: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -101,6 +116,20 @@ pub struct Told {
     /// Lowest and highest value that the parameter accepts, `null` where it has no limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<[Value; 2]>,
+    // As in `Learned`, the rest belongs to built-in operators.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub menu_labels: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
+    /// Kept for old projects and not shown.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+    /// Numbered list that it belongs to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sequence: Option<String>,
+    /// Facts that belong to one operator or one computer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub varies: Vec<String>,
 }
 
 /// Whether a project with this catalog can open what was learned from the same build. The rest waits to be learned again. `t` may hold an
@@ -132,6 +161,7 @@ impl Custom {
 
     /// The target with these classes. A class of the catalog keeps its entry.
     pub fn extend(&self, t: Target) -> Res<Target> {
+        let help = t.help();
         let (mut catalog, mut adapters) = t.into_parts();
         if self.build != catalog.build {
             let m = format!("the custom operators were learned from build {}, the catalog describes {}", self.build, catalog.build);
@@ -189,7 +219,8 @@ impl Custom {
             catalog.classes.insert(name.clone(), k.class(&source));
             adapters.classes.entry(name.clone()).or_insert_with(|| k.contract(&source));
         }
-        Ok(Target::new(catalog, adapters)?.with_tox(tox))
+        // The learned contracts come from this very build.
+        Ok(Target::joined(catalog, adapters)?.with_tox(tox).with_texts(help))
     }
 }
 
@@ -220,6 +251,13 @@ impl Learned {
     fn class(&self, source: &str) -> Class {
         let fact =
             |v: &Value| Some(Fact { value: v.clone(), evidence: Evidence::Observed, source: source.into() }).filter(|f| !f.value.is_null());
+        let menu = |values: &Vec<String>| Menu {
+            values: values.clone(),
+            closed: false,
+            evidence: Evidence::Observed,
+            source: source.into(),
+            labels: BTreeMap::new(),
+        };
         let param = |p: &Told| Param {
             ty: p.ty.clone(),
             page: p.page.clone(),
@@ -228,11 +266,13 @@ impl Learned {
             help_style: None,
             group: None,
             // A plugin may change its menus while it runs, so an unknown word is only a warning.
-            menu: p.menu.as_ref().map(|m| Menu { values: m.clone(), closed: false, evidence: Evidence::Observed, source: source.into() }),
+            menu: p.menu.as_ref().map(menu),
             default: fact(&p.default),
             range: p.range.as_ref().filter(|r| r.iter().any(|x| !x.is_null())).and_then(|r| fact(&serde_json::json!(r))),
             unit: None,
             conflicts: vec![],
+            read_only: false,
+            dynamic: vec![],
         };
         Class {
             family: self.family.clone(),
@@ -243,6 +283,7 @@ impl Learned {
             max_inputs_hint: Some(self.max_inputs),
             params: self.params.iter().map(|(k, p)| (k.clone(), param(p))).collect(),
             groups: BTreeMap::new(),
+            observed: None,
         }
     }
 }

@@ -443,9 +443,18 @@ fn changing_the_level_is_a_reviewed_migration() {
     let mut w = World::start(&a.graph, true);
     let none = Default::default();
     let n = at(&w, OptLevel::O1, body, &Decisions::new());
-    let c = ok(tdl::client::plan_change(&n.graph, Some(&w.base), &w.live, &none, &Decisions::new(), &BTreeSet::new(), target()))
-        .change
-        .unwrap();
+    let c = ok(tdl::client::plan_change(
+        &n.graph,
+        Some(&w.base),
+        &w.live,
+        &none,
+        &Decisions::new(),
+        &BTreeSet::new(),
+        &Default::default(),
+        target(),
+    ))
+    .change
+    .unwrap();
     assert!(c.plan.missing_approvals().iter().any(|x| *x == "optimizer:O1/2"), "{:?}", c.plan.approvals_required);
     assert!(c.plan.missing_approvals().iter().any(|x| x.starts_with("delete:")));
     assert!(c.plan.notes.iter().any(|x| x.contains("from O0") || x.contains("optimizer O0")));
@@ -463,12 +472,30 @@ fn changing_the_level_is_a_reviewed_migration() {
     }
     // Neither does an empty network, where nothing can change its shape.
     let empty = World::start(&Graph { nodes: vec![], outputs: vec![], ..a.graph.clone() }, true);
-    let c = ok(tdl::client::plan_change(&b.graph, Some(&empty.base), &empty.live, &none, &Decisions::new(), &BTreeSet::new(), target()));
+    let c = ok(tdl::client::plan_change(
+        &b.graph,
+        Some(&empty.base),
+        &empty.live,
+        &none,
+        &Decisions::new(),
+        &BTreeSet::new(),
+        &Default::default(),
+        target(),
+    ));
     assert!(c.change.unwrap().plan.approvals_required.is_empty());
     // The same level needs no such approval.
-    let c = ok(tdl::client::plan_change(&n.graph, Some(&w.base), &w.live, &none, &Decisions::new(), &BTreeSet::new(), target()))
-        .change
-        .unwrap();
+    let c = ok(tdl::client::plan_change(
+        &n.graph,
+        Some(&w.base),
+        &w.live,
+        &none,
+        &Decisions::new(),
+        &BTreeSet::new(),
+        &Default::default(),
+        target(),
+    ))
+    .change
+    .unwrap();
     assert!(c.plan.operations.is_empty() && c.plan.approvals_required.is_empty());
 }
 

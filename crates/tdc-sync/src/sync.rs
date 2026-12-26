@@ -97,7 +97,7 @@ pub enum Choice {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Conflict {
     pub code: String,
-    /// divergent, source_masked, pin_edited, protected, delete_edit, shared, identity or invalid_result.
+    /// divergent, source_masked, pin_edited, protected, unreadable, delete_edit, shared, identity or invalid_result.
     pub reason: String,
     pub id: String,
     pub field: Option<String>,
@@ -122,6 +122,12 @@ impl Conflict {
             return Diagnostic::error(&self.code, m)
                 .path(&self.id)
                 .fix("choose `live` to give the edit to this value alone, or `source` to discard it", None);
+        }
+        if self.reason == "unreadable" {
+            let m = format!("{} holds more than a snapshot can show, so nobody can say what the program would replace", self.address());
+            return Diagnostic::error(&self.code, m)
+                .path(&self.id)
+                .fix("make the table smaller by hand, or take `:content` out of the program", None);
         }
         Diagnostic::error(
             &self.code,

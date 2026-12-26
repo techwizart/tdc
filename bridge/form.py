@@ -3,10 +3,11 @@
 import ast
 import dataclasses
 import posixpath
+import re
 
 from . import canon
 from .rules import FLAG, ROOT
-from .settings import Scope, folder
+from .settings import Scope, folder, valid_path
 
 PLAN = "tdl.plan/1"
 EXTERNAL = "external:"
@@ -105,6 +106,39 @@ def call(at, name):
     """How code in the operator named `at` calls another one. A component around it is its parent. The same as `graph::call`."""
     up = at.count("/") + 1 if name == ROOT else at.count("/") - name.count("/") if at.startswith(name + "/") else 0
     return "op('%s')" % relative(at, name) if not up else "parent()" if up == 1 else "parent(%d)" % up
+
+
+def bound(root, at, text):
+    """The operator, named from the root, and the parameter that the text of a bind names. None for a text that does not name one parameter of an
+    operator. The same as `snapshot::bind`; tests/fixtures/bridge/binds.json holds cases for both."""
+    op, dot, param = str(text).partition(".par.")
+    if not dot or not re.fullmatch(r"[A-Za-z0-9]+", param):
+        return None
+    up = re.fullmatch(r"parent\((?:\+?0*([0-9]{1,9}))?\)", op)
+    if up:
+        parts, n = at.split("/"), int(up[1] or 1)
+        return ("/".join(parts[:-n]) or ROOT, param) if 0 < n <= len(parts) else None
+    if not (op.startswith("op('") and op.endswith("')") and len(op) > 5):
+        return None
+    name = _called(at, op[4:-2])
+    if name.startswith(root + "/"):
+        name = name[len(root) + 1:]
+    return (name, param) if valid_path(name[1:] if name.startswith("/") else name) else None
+
+
+def _called(at, text):
+    """Inverse of `relative`. A name that leaves the root stays as it is."""
+    if text.startswith("/"):
+        return text
+    parts = [p for p in folder(at).split("/") if p]
+    for p in text.split("/"):
+        if p != "..":
+            parts.append(p)
+        elif parts:
+            parts.pop()
+        else:
+            return text
+    return "/".join(parts)
 
 
 class Denied(Exception):
@@ -229,6 +263,11 @@ def holds(scope, obj, key, want, names):
     planned = physical(want, names, obj["name"])
     if isinstance(want, dict) and want.get("mode") == "references":
         return _words(scope, have) == _words(scope, planned)
+    if isinstance(have, dict) and isinstance(planned, dict) and have.get("mode") == planned.get("mode") == "bind":
+        # A person or TouchDesigner may call the same operator in another way.
+        one, other = (bound(scope.root, obj["name"], v.get("expr")) for v in (have, planned))
+        if one is not None or other is not None:
+            return one == other
     return canon.same(_plain(scope, have), _plain(scope, planned))
 
 

@@ -18,6 +18,8 @@ CLASSES["beatfinderCHOP"] = {"family": "CHOP", "custom": True, "params": {
     "Threshold": {"type": "ParFloat", "style": "Float", "page": "Beat"}, "Source": {"type": "ParCHOP", "style": "CHOP", "page": "Beat"},
     "Reset": {"type": "ParPulse", "style": "Pulse", "page": "Beat"}, "Hold": {"type": "ParToggle", "style": "Toggle", "page": "Beat"},
 }}  # fmt: skip
+# Classes with a connector at the top and one at the bottom, as the help describes them, by the class that they are made of.
+ABOVE = ("ObjectCOMP", "PanelCOMP")
 MAIN = threading.get_ident()
 VIOLATIONS = []
 # Inputs and defaults that the catalog leaves unknown. Invented for the tests.
@@ -63,6 +65,7 @@ class Par:
         d["default"] = DEFAULTS.get((owner.OPType, name), zero)
         d.update(label=name.capitalize(), page=types.SimpleNamespace(name=info.get("page", "")), min=0.0, max=1.0, clampMin=True, clampMax=False)
         d.update(normMin=0.0, normMax=1.0, menuLabels=None, help="", enableExpr="", startSection=False)
+        d.update(hidden=False, menuSource="", defaultExpr="", defaultMode=ParMode.CONSTANT)
         d.update(_val=d["default"], _expr="", _bind="", _mode=ParMode.CONSTANT, exportOP=None, exportSource=None)
 
     def __getattribute__(self, k):
@@ -124,6 +127,17 @@ class Par:
     def valid(self):
         return self.owner._pars.get(self.name) is self
 
+    @property
+    def parGroup(self):
+        """The parameters of one line."""
+        groups = CLASSES[self.owner.OPType].get("groups") or {}
+        name, names = next((g for g in groups.items() if self.name in g[1]), (self.name, [self.name]))
+        return ParGroup(name, [self.owner._pars[n] for n in names if n in self.owner._pars])
+
+    @property
+    def sequence(self):
+        return next((s for n, s in vars(self.owner.seq).items() if re.match(re.escape(n) + "[0-9]", self.name) or n == self.name), None)
+
     def destroy(self):
         touch()
         # The parts of a color go together.
@@ -136,13 +150,22 @@ class Par:
 
     def reset(self):
         touch()
-        self.__dict__.update(_val=self.default, _expr="", _bind="", _mode=ParMode.CONSTANT)
+        self.__dict__.update(_val=self.default, _expr=self.defaultExpr, _bind="", _mode=self.defaultMode)
         self.owner._changed()
         return True
 
 
+class ParGroup(tuple):
+    def __new__(cls, name, pars):
+        g = super().__new__(cls, pars)
+        g.name = name
+        return g
+
+
 class Sequence:
     """As observed in build 2025.33230: only `numBlocks` changes the number of blocks. Setting the parameter does nothing."""
+
+    maxBlocks = None
 
     def __init__(self, owner, name):
         self.owner, self.name, self._n = owner, name, 1
@@ -225,6 +248,35 @@ class Connector:
             self.owner._trim()
 
 
+class Hanger:
+    """The connector at the top or at the bottom of a component."""
+
+    def __init__(self, owner, is_input):
+        self.owner, self.index, self.isInput, self.inOP, self.outOP = owner, 0, is_input, None, None
+
+    @property
+    def connections(self):
+        touch()
+        if self.isInput:
+            return [] if self.owner._above is None else [Hanger(self.owner._above, False)]
+        return [Hanger(o, True) for o in td.everything() if o._above is self.owner]
+
+    def connect(self, target):
+        touch()
+        assert self.isInput and not target.isInput and target.owner.parent() is self.owner.parent()
+        assert self.owner._kind() == target.owner._kind()
+        up = target.owner
+        while up is not None:
+            if up is self.owner:
+                raise td.tdError("a component cannot stand under itself")
+            up = up._above
+        self.owner._above = target.owner
+
+    def disconnect(self):
+        touch()
+        self.owner._above = None
+
+
 class Page:
     def __init__(self, owner, name):
         self.owner, self.name = owner, name
@@ -279,7 +331,7 @@ class OP:
         c = CLASSES[kind]
         self.id, self._name, self._parent, self.OPType, self.family = next(ids), name, parent, kind, c["family"]
         self._valid, self._kids, self._wires, self.storage, self._tags = True, [], [], {}, set()
-        self._text, self.nodeX, self.nodeY, self.comment, self.color = "", 0, 0, "", (0.5, 0.5, 0.5)
+        self.nodeX, self.nodeY, self.comment, self.color = 0, 0, "", (0.5, 0.5, 0.5)
         self._outer = None
         self.isCustom, self.label, self.minInputs = bool(c.get("custom")), kind, {"feedbackTOP": 1, "crossTOP": 2}.get(kind, 0)
         self.nodeWidth, self.nodeHeight, self.utility = 130, 90, False
@@ -289,7 +341,9 @@ class OP:
         self.replicator, self.docked, self.customPars = None, [], []
         self.customPages = []
         self.supported, self.totalCooks, self.cookAbsFrame, self.cpuCookTime = True, 0, 0, 0.0
-        self.inputCOMPConnectors, self.outputCOMPConnectors = [], []
+        self._above = None
+        # A new one of these has a text to begin with.
+        self._text = "# me - this DAT\n" if "execute" in kind else ""
         for f in ("CHOP", "TOP", "SOP", "POP", "DAT", "COMP", "MAT"):
             setattr(self, "is" + f, self.family == f)
         self._pars = {}
@@ -321,6 +375,36 @@ class OP:
 
     render, display, viewer = _flag("render"), _flag("display"), _flag("viewer")
     bypass, lock, allowCooking, activeViewer = _flag("bypass"), _flag("lock"), _flag("allowCooking"), _flag("activeViewer")
+
+    def _kind(self):
+        """Whether it is a 3D object or a panel, or None."""
+        k = self.OPType
+        while k in CLASSES and k not in ABOVE:
+            k = CLASSES[k].get("parent")
+        return k if k in ABOVE else None
+
+    @property
+    def inputCOMPConnectors(self):
+        return [Hanger(self, True)] if self._kind() else []
+
+    @property
+    def outputCOMPConnectors(self):
+        return [Hanger(self, False)] if self._kind() else []
+
+    isTable = property(lambda self: self.OPType == "tableDAT")
+    numRows = property(lambda self: len(self.rows(val=True)))
+    numCols = property(lambda self: max(map(len, self.rows(val=True)), default=0))
+
+    def rows(self, *names, val=False):
+        assert val and not names
+        return [r.split("\t") for r in self._text.split("\n")[:-1]]
+
+    def clear(self):
+        self._text = ""
+
+    def appendRow(self, vals):
+        assert self.isTable
+        self._text += "\t".join(vals) + "\n"
 
     @property
     def closes_gaps(self):
@@ -416,7 +500,8 @@ class OP:
 
     @text.setter
     def text(self, v):
-        self._text = v
+        # Every line is a row of a table.
+        self._text = "".join(r + "\n" for r in v.splitlines()) if self.isTable else v
 
     @property
     def module(self):
@@ -458,6 +543,8 @@ class OP:
         return list(self._kids)
 
     def create(self, kind, name=None, initialize=True):
+        if not self._valid:
+            raise td.tdError("the component was deleted")
         hook = td.hooks.get("create")
         if hook:
             hook(self, kind, name)
@@ -465,6 +552,8 @@ class OP:
         self._kids.append(o)
         # Observed in build 2025.33230.
         o.name = name + "1" if kind == "buttonCOMP" else name
+        if td.hooks.get("made"):
+            td.hooks["made"](o)
         if kind == "annotateCOMP":
             page = o.appendCustomPage("Text")
             [page.appendStr(k) for k in ("Titletext", "Bodytext", "Mode")]
@@ -496,6 +585,7 @@ class OP:
         for d in list(self.docked):
             d.destroy()
         for o in self._parent._kids:
+            o._above = None if o._above is self else o._above
             o._wires[:] = [None if w and w[0] is self else w for w in o._wires]
             o._trim()
         self._parent._kids.remove(self)
@@ -682,6 +772,7 @@ class TD(types.ModuleType):
 
             for x, y in zip(o._kids, n._kids):
                 y._wires = [moved(w) for w in x._wires]
+                y._above = n._kids[o._kids.index(x._above)] if x._above else None
                 for a, b in zip(x._kids, y._kids):
                     b._outer = moved(a._outer)
             return n

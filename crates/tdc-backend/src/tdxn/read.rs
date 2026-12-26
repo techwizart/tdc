@@ -3,7 +3,7 @@ use super::{MAX_SLOTS, SYNTHETIC, check_schema, each, paths, whole};
 use crate::snapshot::{Object, Snapshot};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
-use tdc_ir::graph::{resolve, valid_name};
+use tdc_ir::graph::{UNDER, resolve, valid_name};
 use tdc_schema::schema::{ParKind, Target};
 use tdc_syntax::diag::{Diagnostic, Res};
 
@@ -81,8 +81,16 @@ fn object(op: &Value, defaults: &Value, (home, patch): (&str, &str), t: &Target)
         o.params.insert(k.clone(), d);
     }
     o.inputs = inputs(name, merged.get("inputs"), &full)?;
-    o.content = content(&merged);
-    let known = |k: &str| KNOWN.contains(&k) || (o.content.is_some() && k.starts_with("dat_content"));
+    let table = t.text(class).is_some_and(|k| k.table);
+    o.content = if table { cells(&merged) } else { content(&merged) };
+    // One component above is what the language can say. Everything else stays as it is.
+    let above = inputs(name, merged.get("comp_inputs"), &full)?;
+    let above = if let [w] = &above[..] { w["src"].as_str().filter(|_| w["out"] == 0) } else { None };
+    if let Some(name) = above {
+        o.params.insert(UNDER.into(), json!({"mode": "constant", "value": name}));
+    }
+    let known =
+        |k: &str| KNOWN.contains(&k) || o.content.is_some() && k.starts_with("dat_content") || above.is_some() && k == "comp_inputs";
     let rest: Map<String, Value> = merged.into_iter().filter(|(k, _)| !known(k)).collect();
     if !rest.is_empty() {
         o.opaque = json!({"tdxn": rest});
@@ -142,7 +150,19 @@ fn inputs(name: &str, list: Option<&Value>, full: &dyn Fn(&str) -> String) -> Re
     Ok((0..width).map(|i| slots.remove(&i).unwrap_or(Value::Null)).collect())
 }
 
-/// Tables and unlabelled content stay opaque. Plain text is comparable.
+/// The rows of a table as one text, unless a cell holds what separates them.
+fn cells(op: &Map<String, Value>) -> Option<String> {
+    let rows = op.get("dat_content").filter(|_| op.get("dat_content_format").is_some_and(|f| f == "table"))?.as_array()?;
+    let row = |r: &Value| {
+        let cells = r.as_array()?.iter().map(Value::as_str).collect::<Option<Vec<_>>>()?;
+        (!cells.is_empty() && !cells.iter().any(|c| c.contains(['\t', '\n', '\r']))).then(|| cells.join("\t"))
+    };
+    let rows = rows.iter().map(row).collect::<Option<Vec<_>>>()?;
+    // One row with one empty cell would read back as an empty table.
+    (rows != [""]).then(|| rows.join("\n"))
+}
+
+/// Tables and unlabelled content of other operators stay opaque. Plain text is comparable.
 fn content(op: &Map<String, Value>) -> Option<String> {
     if op.get("dat_content_format").is_some_and(|f| f != "text") {
         return None;

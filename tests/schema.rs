@@ -167,8 +167,27 @@ fn an_unknown_default_is_neither_a_value_nor_a_reset() {
 fn fingerprints_survive_reload_and_key_order() {
     let c = &target().catalog;
     // Written in parts, but still the digest of the whole.
-    assert_eq!(c.fingerprint(), tdl::canon::digest(&serde_json::to_value(c).unwrap()));
-    assert_eq!(ok(parse(&v2())).fingerprint(), tdl::canon::digest(&serde_json::to_value(ok(parse(&v2()))).unwrap()));
+    let facts = |c: &Catalog| {
+        let mut v = serde_json::to_value(c).unwrap();
+        for p in v["classes"].as_object_mut().unwrap().values_mut().flat_map(|k| k["params"].as_object_mut().unwrap().values_mut()) {
+            if let Some(m) = p.get_mut("menu").and_then(Value::as_object_mut) {
+                m.remove("labels");
+            }
+            // A conflict that quotes the help is made of labels.
+            let conflicts = p.get("conflicts").and_then(Value::as_array).cloned().unwrap_or_default();
+            let kept: Vec<Value> = conflicts.into_iter().filter(|c| !c.as_str().unwrap().starts_with(tdl::schema::QUOTES)).collect();
+            p.as_object_mut().unwrap().remove("conflicts");
+            if !kept.is_empty() {
+                p["conflicts"] = json!(kept);
+            }
+        }
+        v
+    };
+    let bare = facts(c);
+    assert_eq!(c.fingerprint(), tdl::canon::digest(&bare));
+    // Without these texts it is the digest of everything, as before there were any: catalogs of earlier versions keep their fingerprint.
+    assert_eq!(ok(parse(&bare)).fingerprint(), c.fingerprint());
+    assert_eq!(ok(parse(&v2())).fingerprint(), tdl::canon::digest(&facts(&ok(parse(&v2())))));
     let again = ok(Catalog::parse(c.to_json().as_bytes()));
     assert_eq!((&again, again.fingerprint()), (c, c.fingerprint()));
     assert_eq!(ok(Catalog::load(&root().join(V1))).fingerprint(), c.fingerprint());
@@ -295,4 +314,205 @@ fn a_graph_for_another_target_cannot_be_planned() {
     let a = ok(Adapters::parse(&adapters(|a| a["classes"]["mathCHOP"]["min_inputs"] = json!(0))));
     let t3 = ok(Target::new(target().catalog.clone(), a));
     assert_eq!(code(plan(&t3, &live("2025.33550"))), "E401");
+}
+
+/// Warnings and errors of one operator with these arguments, and with the wires that its contract asks for.
+fn says(t: &Target, class: &str, args: &str) -> Vec<Diagnostic> {
+    let need = t.adapters.classes.get(class).filter(|k| k.min_inputs > 0);
+    let source = need.map(|k| {
+        let fits = |(n, s): &(&String, &tdl::schema::Contract)| {
+            s.min_inputs == 0 && Some(&t.catalog.classes[*n].family) == k.input_family.as_ref()
+        };
+        t.adapters.classes.iter().find(fits).expect("a source").0
+    });
+    let wires = source.map_or(String::new(), |_| format!(":inputs [{}]", "s ".repeat(need.unwrap().min_inputs.into())));
+    let made = source.map_or(String::new(), |s| format!("s (td/{s} :id \"s\")"));
+    match job(t, &format!("(let [{made} x (td/{class} :id \"x\" {wires} {args})] (outputs :v x))"), false) {
+        Ok(l) => l.warnings,
+        Err(d) => vec![*d],
+    }
+}
+
+#[test]
+fn menus_that_the_help_lists_twice_or_unclearly_are_known() {
+    let menu = |c: &str, p: &str| target().catalog.classes[c].params.get(p).unwrap().menu.clone().unwrap_or_else(|| panic!("{c}.{p}"));
+    let conflicts = |c: &str, p: &str| target().catalog.classes[c].params[p].conflicts.join("; ");
+    // Several blocks of a sequence share the menu of the first.
+    for p in ["comb0oper", "comb7oper"] {
+        for c in ["mathmixPOP", "mathcombinePOP"] {
+            let m = menu(c, p);
+            assert!(["loop", "zigzag", "amultbaddc", "bltaltec"].iter().all(|v| m.values.iter().any(|x| x == v)) && !m.closed, "{c}.{p}");
+            assert_eq!(m.labels["amultbaddc"], "A * B + C");
+            assert!(says(target(), c, &format!(":{p} \"loop\"")).is_empty());
+        }
+    }
+    // One name stands for three items there, so two names are missing in the help.
+    assert!(conflicts("mathmixPOP", "comb0oper").contains("\"bltaltec\""));
+    let trig = menu("trigPOP", "operation");
+    assert_eq!((trig.values.len(), trig.values[0].as_str(), trig.labels["cos"].as_str()), (11, "none", "cos(A)"));
+    assert_eq!(conflicts("trigPOP", "operation"), tdl::schema::REPEATED);
+    // The names are the ones of the interface for programs; what a person sees is the label.
+    let aa = menu("renderTOP", "antialias");
+    assert_eq!((aa.values[0].as_str(), aa.labels["aa1"].as_str(), aa.labels["aa8high"].as_str()), ("aa1", "1x (Off)", "8x (High)"));
+    let w = says(target(), "renderTOP", ":antialias \"8x (High)\"");
+    assert_eq!((codes(&w), w[0].fixes[0].replacement.as_deref()), (vec!["W311"], Some("\"aa8high\"")));
+    // Parameters of the same line are no items.
+    let name = menu("attributePOP", "attr0name");
+    assert!(name.values.contains(&"custom".into()) && !name.values.iter().any(|v| v.starts_with("attr0")), "{:?}", name.values);
+}
+
+/// Every text with a menu in the catalog, whatever it is called and whether suggestions are known.
+#[test]
+fn a_text_with_a_menu_takes_every_text() {
+    let mut tried = 0;
+    for (class, k) in &target().catalog.classes {
+        let open: Vec<&String> = k.params.iter().filter(|(_, p)| target().catalog.kind(p) == ParKind::OpenMenu).map(|x| x.0).collect();
+        // A parameter that needs no other one and is not among those with a rule of their own.
+        let free = open.into_iter().filter(|p| target().settings(class, p).count() == 0);
+        let args: String = free.map(|p| format!(":{p} \"any text (1-3) *\" ")).collect();
+        if !args.is_empty() {
+            let bad: Vec<String> = says(target(), class, &format!(":pars {{{args}}}")).iter().map(|d| d.to_string()).collect();
+            assert!(bad.is_empty(), "{class}: {bad:?}");
+            tried += 1;
+        }
+    }
+    assert!(tried > 0);
+    // The attribute that an operator makes has the name that the author chooses.
+    for (class, args) in [("mathPOP", ":outputattrscope \"Fresh\""), ("mathmixPOP", ":comb0scopea \"Fat\" :comb0result \"Fat\"")] {
+        assert_eq!(codes(&says(target(), class, args)), Vec::<&str>::new());
+    }
+}
+
+/// Every menu: its items stay silent, another word is a warning, and only an unknown menu leaves a question.
+#[test]
+fn an_open_menu_never_refuses() {
+    let c = &target().catalog;
+    for (class, k) in c.classes.iter().filter(|(n, _)| !target().adapters.code.runs_code(n)) {
+        let menus = || k.params.iter().filter(|(p, x)| c.kind(x) == ParKind::Menu && target().settings(class, p).count() == 0);
+        let pars = |v: &dyn Fn(&tdl::schema::Param) -> String| {
+            let all: String = menus().map(|(p, x)| format!(":{p} {} ", tdl::syntax::quote(&v(x)))).collect();
+            // Another parameter of the operator may ask for something; here only the menus count.
+            says(target(), class, &format!(":pars {{{all}}}")).into_iter().filter(|d| !d.code.starts_with("W32")).collect::<Vec<_>>()
+        };
+        let known = |x: &tdl::schema::Param| x.menu.as_ref().map(|m| m.values[0].clone());
+        let good = pars(&|x| known(x).unwrap_or("x".into()));
+        assert!(good.iter().all(|d| d.code == "W312" && d.message.contains("menu items")), "{class}: {good:?}");
+        assert_eq!(good.len(), menus().filter(|(_, x)| x.menu.is_none()).count(), "{class}");
+        let odd = pars(&|_| "no such item".into());
+        assert_eq!(odd.len(), menus().count(), "{class}");
+        assert!(odd.iter().all(|d| !d.is_error()), "{class}: {odd:?}");
+    }
+}
+
+#[test]
+fn a_wire_from_an_operator_needs_no_adapter() {
+    // The help says that operators give data to others. How many outputs a component has depends on what is in it.
+    let wire = |class: &str, reader: &str| {
+        ok(job(target(), &format!("(let [s (td/{class} :id \"s\") r (td/{reader} :id \"r\" :inputs [s])] (outputs :r r))"), false)).warnings
+    };
+    for (class, reader) in [("waveCHOP", "mergeCHOP"), ("spherePOP", "transformPOP"), ("rampTOP", "blurTOP"), ("tableDAT", "mergeDAT")] {
+        assert!(!target().adapters.classes.contains_key(class));
+        assert_eq!(codes(&wire(class, reader)), Vec::<&str>::new(), "{class}");
+        assert!(target().gives(class).is_some());
+    }
+    assert!(target().gives("nullCOMP").is_none());
+    let w = wire("nullCOMP", "geometryCOMP");
+    assert!(w.iter().any(|d| d.code == "W312" && d.message.contains("whether nullCOMP has an output")), "{w:?}");
+    // What the class does with the data stays open.
+    let l = ok(job(target(), "(outputs :v (td/waveCHOP :id \"w\"))", false));
+    assert!(l.certificate.unresolved.iter().any(|u| u.contains("effects and state of waveCHOP")), "{:?}", l.certificate.unresolved);
+}
+
+fn ports(build: &str, platform: Option<&str>) -> tdl::schema::Ports {
+    let mut v = json!({"format": "tdl.ports/1", "build": build, "evidence": "asked", "classes": {"blurTOP": [1, 1]}});
+    if let Some(p) = platform {
+        v["platform"] = json!(p);
+    }
+    ok(tdl::schema::Ports::parse(&v.to_string()))
+}
+
+#[test]
+fn ports_of_another_build_or_platform_only_warn() {
+    let two = "(let [r (td/rampTOP :id \"r\") b (td/blurTOP :id \"b\" :inputs [r r])] (outputs :b b))";
+    let c = &target().catalog;
+    let own = target().clone().with_ports(ports(&c.build, Some(&c.platform)));
+    assert_eq!(code(job(&own, two, false)), "E320");
+    assert!(own.takes("blurTOP").unwrap().elsewhere.is_none());
+    for (build, platform, names) in
+        [("2024.1", Some(c.platform.as_str()), "2024.1"), (&c.build, Some("Test Bed"), "Test Bed"), (&c.build, None, "unknown platform")]
+    {
+        let t = target().clone().with_ports(ports(build, platform));
+        let w = ok(job(&t, two, false)).warnings;
+        assert_eq!(codes(&w), ["W312"], "{build} {platform:?}");
+        // Never silently: the message names both builds.
+        assert!(w[0].message.contains(names) && w[0].message.contains(&c.target()), "{}", w[0].message);
+        assert_eq!(code(job(&t, two, true)), "W312");
+        assert_eq!(t.fingerprint(), own.fingerprint());
+        // A program that keeps within the numbers is not affected.
+        ok(job(&t, "(let [r (td/rampTOP :id \"r\") b (td/blurTOP :id \"b\" :inputs [r])] (outputs :b b))", false));
+    }
+}
+
+/// The rules of the adapter for a build that nobody compared with them.
+fn assumed() -> Target {
+    let mut c = v1();
+    c["build"] = json!("2099.1");
+    let a = ok(Adapters::parse(&adapters(|a| a["assumed"] = json!(["2099.1"]))));
+    ok(Target::new(ok(parse(&c)), a))
+}
+
+#[test]
+fn an_adapter_supports_no_build_because_its_number_was_added() {
+    let t = assumed();
+    let gap = &t.gaps()[0];
+    assert!(gap.contains("2025.33550") && gap.contains("2099.1"), "{gap}");
+    assert!(target().gaps().is_empty());
+    // No limit, no model and no harmless change come from the other build.
+    for (n, k) in &t.adapters.classes {
+        assert!(
+            k.model.is_none() && k.max_inputs.is_none() && k.min_inputs == 0 && k.input_family.is_none() && k.state_safe_params.is_empty()
+        );
+        assert!(k.evidence.contains("assumed for 2099.1"), "{n}");
+    }
+    let three = "(outputs :v (td/lagCHOP :id \"l\" :inputs [a a a]))";
+    assert_eq!(code(job(target(), three, false)), "E320");
+    let l = ok(job(&t, three, false));
+    assert!(l.certificate.unresolved.contains(gap));
+    assert_eq!(code(job(&t, "(outputs :v (td/mathCHOP :id \"m\" :inputs [a]))", true)), "W312");
+    // Rules that say which operator does what still build a network, so a program needs no change.
+    ok(job(&t, "(outputs :v (td/lagCHOP :id \"l\" :inputs [a] :lag1 (seconds 1.0)))", false));
+    // Taking a target apart and joining it again changes nothing.
+    let (c, a) = t.clone().into_parts();
+    assert_eq!(ok(Target::new(c, a)).fingerprint(), t.fingerprint());
+    // A build that the file does not name at all is refused as before.
+    let mut c = v1();
+    c["build"] = json!("2099.2");
+    assert_eq!(code(Target::new(ok(parse(&c)), t.adapters.clone()).map(|_| ())), "E401");
+}
+
+#[test]
+fn a_better_text_is_no_other_fact() {
+    let mut v = v1();
+    let menu = &mut v["classes"]["renderTOP"]["params"]["antialias"]["menu"];
+    menu["labels"]["aa1"] = json!("none");
+    // Written by an earlier version. The descriptions stand in a file of their own now.
+    menu["about"] = json!({"aa1": "One sample"});
+    let c = ok(parse(&v));
+    assert_eq!(c.fingerprint(), target().catalog.fingerprint());
+    assert_eq!(diff(&target().catalog, &c)["changes"], json!([]));
+    v["classes"]["renderTOP"]["params"]["antialias"]["menu"]["values"][0] = json!("aa0");
+    assert_ne!(ok(parse(&v)).fingerprint(), c.fingerprint());
+}
+
+#[test]
+fn coverage_counts_every_parameter_and_class_once() {
+    for t in [target(), &assumed(), &target_v2()] {
+        let v = t.coverage();
+        let sum = |k: &str| v[k].as_object().unwrap().values().map(|n| n.as_u64().unwrap()).sum::<u64>();
+        let kinds =
+            |k: ParKind| t.catalog.classes.values().flat_map(|c| c.params.values()).filter(|p| t.catalog.kind(p) == k).count() as u64;
+        assert_eq!((sum("types"), sum("defaults")), (v["parameters"].as_u64().unwrap(), v["parameters"].as_u64().unwrap()));
+        assert_eq!((sum("menus"), sum("texts_with_a_menu")), (kinds(ParKind::Menu), kinds(ParKind::OpenMenu)));
+        assert_eq!((sum("inputs"), sum("outputs")), (t.catalog.classes.len() as u64, t.catalog.classes.len() as u64));
+    }
 }

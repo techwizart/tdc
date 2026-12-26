@@ -39,16 +39,29 @@ fn schema_show_is_short_and_takes_several_classes() {
     assert_eq!((r.code, r.err.as_str()), (0, ""));
     for want in [
         "lagCHOP  1 to ",
-        "  lag1 lag2          float  unit: lagunit\n",
+        "  lag1 lag2          float  unit: lagunit",
         "numbered: const0..., const1..., as many as needed",
-        "glslTOP  0 to 3 inputs\n",
+        // The numbers come from another build than the catalog, and the text says so.
+        "glslTOP  0 to 3 inputs (in 2025.33230 Windows)\n",
         "  + common (described with --all): autoexportroot ",
     ] {
         assert!(r.out.contains(want), "{want:?} is missing in\n{}", r.out);
     }
     assert!(!r.out.contains("  timeslice "));
-    assert!(tdl(d.path(), &["schema", "show", "lagCHOP", "--all"]).out.contains("  timeslice          true/false\n"));
+    assert!(tdl(d.path(), &["schema", "show", "lagCHOP", "--all"]).out.contains("  timeslice          true/false"));
     // One wrong name does not hide the others.
+    // What a program writes beside the parameters.
+    let r = tdl(d.path(), &["schema", "show", "tableDAT", "executeDAT", "cameraCOMP", "nullTOP"]);
+    let of = |n: &str| r.out.split("\n\n").find(|b| b.starts_with(n)).unwrap().to_string();
+    assert!(of("tableDAT").contains("  :content           rows of cells"), "{}", r.out);
+    assert!(of("executeDAT").contains("  :content           text\n") && !of("executeDAT").contains(":under"), "{}", r.out);
+    assert!(of("cameraCOMP").contains("  :under             (ref ...)") && !of("cameraCOMP").contains(":content"), "{}", r.out);
+    assert!(![":content", ":under"].iter().any(|w| of("nullTOP").contains(w)), "{}", r.out);
+    let features = tdl(d.path(), &["schema", "audit"]).json()["features"].clone();
+    for row in ["components: hierarchy", "operators: content", "operators: loops"] {
+        assert!(features[row]["supported"].as_u64().unwrap() > 1, "{row}: {features}");
+    }
+
     let r = tdl(d.path(), &["schema", "show", "noizeTOP", "nullTOP"]);
     assert_eq!(r.code, 0);
     assert!(r.out.contains("noizeTOP  is not in the catalog; did you mean noiseTOP?") && r.out.contains("\nnullTOP"), "{}", r.out);
@@ -157,9 +170,16 @@ fn explain_works_in_both_directions() {
 fn schema_commands() {
     let r = tdl(workspace(), &["schema", "inspect", "mathCHOP", "gain", "--json"]).json();
     assert_eq!((r["kind"].as_str(), r["about"]["capability"].as_str()), (Some("Float"), Some("modeled_semantics")));
+    // An unknown default is a word, a known one a fact with its evidence.
+    assert_eq!((r["default"].clone(), r["declared"].get("default")), (json!("unknown"), None));
+    let r = tdl(workspace(), &["schema", "inspect", "audiooscillatorCHOP", "octave"]).json();
+    assert_eq!((&r["default"]["value"], &r["default"]["evidence"]), (&json!(1.0), &json!("Hint")));
+    assert!(tdl(workspace(), &["schema", "show", "audiooscillatorCHOP"]).out.contains("  octave             float  default 1.0"));
     let r = tdl(workspace(), &["schema", "inspect", "mathCHOPS"]);
     assert!(r.code == 1 && r.out.contains("mathCHOP?"));
-    assert_eq!(tdl(workspace(), &["schema", "counts"]).json()["counts"]["fields"], 20704);
+    let counts = tdl(workspace(), &["schema", "counts"]).json();
+    assert_eq!(counts["counts"]["fields"], 20704);
+    assert_eq!((&counts["coverage"]["parameters"], &counts["coverage"]["gaps"]), (&json!(20704), &json!([])));
     let cat = "schemas/td-2025.33550-windows.json";
     assert_eq!(tdl(workspace(), &["schema", "diff", cat, cat]).json()["diff"]["changes"], json!([]));
 }
@@ -174,6 +194,14 @@ fn a_changed_catalog_is_caught_by_the_lock() {
     put(d.path(), "other.json", &c.to_string());
     let r = tdl(d.path(), &["--catalog", "other.json", "check"]);
     assert_eq!((r.code, r.json()["diagnostics"][0]["code"].clone()), (4, json!("E401")));
+    // The message says how to go on, and that way works.
+    assert!(r.out.contains("run `tdl lock`") && r.out.contains("`tdl plan` shows"), "{}", r.out);
+    assert_eq!(tdl(d.path(), &["--catalog", "other.json", "check"]).code, 4);
+    let text = std::fs::read_to_string(d.path().join("tdl.toml"))
+        .unwrap()
+        .replace("[target.stage]\n", "[target.stage]\ncatalog = \"other.json\"\n");
+    put(d.path(), "tdl.toml", &text);
+    assert_eq!((tdl(d.path(), &["check"]).code, tdl(d.path(), &["lock"]).code, tdl(d.path(), &["check"]).code), (4, 0, 0));
 }
 
 #[test]
@@ -188,11 +216,16 @@ fn corrections_reach_every_command_and_keep_old_locks() {
     put(d.path(), "src/main.tdl", text);
     // A lock from a time without corrections stays valid, and the program that was refused then is accepted now.
     assert_eq!(tdl(d.path(), &["--schemas", schemas, "lock"]).code, 0);
+    let lock = std::fs::read_to_string(d.path().join("tdl.lock")).unwrap();
+    put(d.path(), "tdl.lock", lock.split("[facts").next().unwrap());
     assert_eq!(tdl(d.path(), &["--schemas", schemas, "check"]).json()["diagnostics"][0]["code"], "E210");
     let r = tdl(d.path(), &["check"]);
     assert_eq!(r.code, 0, "{}{}", r.out, r.err);
     let r = tdl(d.path(), &["schema", "conflicts"]).json();
-    assert_eq!((r["ok"].clone(), r["discrepancies"].clone()), (json!(true), json!(646)));
+    let raw: Value = serde_json::from_str(&common::read("schemas/td-2025.33550-windows.json")).unwrap();
+    let params = raw["classes"].as_object().unwrap().values().flat_map(|k| k["params"].as_object().unwrap().values());
+    let recorded: usize = params.filter_map(|p| p["conflicts"].as_array()).map(Vec::len).sum();
+    assert_eq!((r["ok"].clone(), r["discrepancies"].clone()), (json!(true), json!(recorded)));
     assert!(r["references"].as_array().unwrap().iter().any(|g| g["parameters"].to_string().contains("geometryCOMP.instanceop")));
     let r = tdl(d.path(), &["schema", "inspect", "geometryCOMP", "instanceop"]).json();
     assert_eq!(
@@ -201,6 +234,57 @@ fn corrections_reach_every_command_and_keep_old_locks() {
     );
     let r = tdl(d.path(), &["schema", "show", "geometryCOMP"]);
     assert!(r.out.contains("(ref CHOP, DAT, POP, SOP or TOP)"), "{}", r.out);
+}
+
+#[test]
+fn the_lock_pins_every_fact_that_decides_what_is_accepted() {
+    let d = demo();
+    let own = tempfile::tempdir().unwrap();
+    for f in ["default.json", "td-2025.33550-windows.json", "adapters/stage-a.json", "contracts.json", "ports.json"] {
+        put(own.path(), f, &read(&format!("schemas/{f}")));
+    }
+    let run = |args: &[&str]| tdl(d.path(), &[&["--schemas", own.path().to_str().unwrap()], args].concat());
+    let edit = |file: &str, f: &dyn Fn(&mut Value)| {
+        let mut v: Value = serde_json::from_str(&read(&format!("schemas/{file}"))).unwrap();
+        f(&mut v);
+        put(own.path(), file, &v.to_string());
+    };
+    let reset = |file: &str| put(own.path(), file, &read(&format!("schemas/{file}")));
+    assert!(run(&["schema", "audit"]).json()["lock"].as_str().unwrap().contains("there is no tdl.lock"));
+    assert_eq!(run(&["lock"]).code, 0);
+    assert!(run(&["schema", "audit"]).json()["lock"].as_str().unwrap().contains("pins catalog, adapters, contracts and ports"));
+    // Better words are no other fact.
+    edit("contracts.json", &|v| v["references"][0]["source"] = json!("said in another way"));
+    edit("ports.json", &|v| v["evidence"] = json!("said in another way"));
+    assert_eq!(run(&["check"]).code, 0);
+    reset("ports.json");
+    type Edit = fn(&mut Value);
+    let edits: [(&str, &str, Edit); 8] = [
+        ("contracts.json", "contracts", |v| v["references"][0]["accepts"] = json!(["TOP"])),
+        ("contracts.json", "contracts", |v| v["outputs"] = json!([])),
+        ("contracts.json", "contracts", |v| v["delays"] = json!([])),
+        ("contracts.json", "contracts", |v| v["hierarchy"] = json!([])),
+        ("contracts.json", "contracts", |v| v["texts"][0]["classes"] = json!(["textDAT"])),
+        ("contracts.json", "contracts", |v| v["builds"] = json!(["2099.1"])),
+        ("ports.json", "ports", |v| v["classes"]["mathCHOP"] = json!([3, 3])),
+        ("ports.json", "ports", |v| v["build"] = json!("2025.33550")),
+    ];
+    for (file, what, f) in edits {
+        edit(file, &f);
+        let r = run(&["check"]);
+        let said = r.json()["diagnostics"][0].clone();
+        assert_eq!((r.code, &said["code"]), (4, &json!("E401")), "{file}");
+        assert!(said["message"].as_str().unwrap().contains(&format!("tdl.lock: {what}.")), "{said}");
+        assert!(said["fixes"][0]["message"].as_str().unwrap().contains("run `tdl lock`"), "{said}");
+        reset(file);
+        assert_eq!(run(&["check"]).code, 0);
+    }
+    // Without what earlier versions did not know a lock pins what they pinned.
+    let lock = std::fs::read_to_string(d.path().join("tdl.lock")).unwrap();
+    put(d.path(), "tdl.lock", lock.split("[facts").next().unwrap());
+    edit("ports.json", &|v| v["build"] = json!("2025.33550"));
+    assert_eq!(run(&["check"]).code, 0);
+    assert!(run(&["schema", "audit"]).json()["lock"].as_str().unwrap().contains("pins only catalog and adapters"));
 }
 
 #[test]
@@ -411,4 +495,34 @@ fn cook_commands() {
     ] {
         assert_eq!(tdl(&root(), bad).code, 2, "{bad:?}");
     }
+}
+
+#[test]
+fn an_override_brings_no_code_that_the_project_does_not_list() {
+    let d = demo();
+    let dir = d.path();
+    let code = "def onStart():\n    return\n";
+    let toml = std::fs::read_to_string(dir.join("tdl.toml")).unwrap();
+    let source = r#"(module stage) (defpatch main [] (outputs :x (td/executeDAT :id "x")))"#;
+    put(dir, "src/main.tdl", source);
+    put(dir, "start.py", code);
+    put(dir, "overrides/stage.json", &json!({"fields": {"main/x": {"content": {"value": code}}}}).to_string());
+    let policy = |rules: &str| put(dir, "tdl.toml", &format!("{toml}\n[policy]\nlevel = \"declared\"\n{rules}"));
+    let plan = || tdl(dir, &["plan"]);
+    policy("");
+    assert_eq!(tdl(dir, &["mock", "init"]).code, 0);
+    let r = plan();
+    assert_eq!((r.code, &r.json()["diagnostics"][0]["code"]), (1, &json!("E610")), "{}", r.out);
+    let pinned = |sha: &str| format!("[[policy.assets]]\npath = \"start.py\"\nsha256 = \"{sha}\"\n");
+    policy(&pinned(&"0".repeat(64)));
+    assert_eq!(plan().json()["diagnostics"][0]["code"], "E610");
+    // Listed, with the hash of the file or without one.
+    for rules in [pinned(&tdl::canon::sha256_hex(code.as_bytes())), "[[policy.assets]]\npath = \"start.py\"\n".into()] {
+        policy(&rules);
+        let r = plan();
+        assert_eq!((r.code, &r.json()["operations"][0]["content"]), (0, &json!(code)), "{}", r.out);
+    }
+    // The policy without limits takes it as it is.
+    put(dir, "tdl.toml", &toml);
+    assert_eq!(plan().code, 0);
 }

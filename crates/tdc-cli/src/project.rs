@@ -1,18 +1,19 @@
 //! Project manifest, lock file, module roots and local session state.
+use crate::canon::sha256_hex;
 use crate::client::{Client, PROFILES, Profile, Store};
 use crate::compiler::{Job, Logical, Native};
 use crate::diag::{Diagnostic, Res, err};
 use crate::expand::{Budget, Sources};
 use crate::journal::write_atomic;
-use crate::lower::{AssetRule, Dir, Level, Policy};
+use crate::lower::{AssetRule, Assets, Dir, Level, Policy};
 use crate::mcp::{Endpoint, Http, Mcp, Process};
 use crate::optimizer::{self, OptLevel};
 use crate::registry::{Registry, is_path};
-use crate::schema::{Adapters, Catalog, Target};
+use crate::schema::{Adapters, Catalog, Target, Texts};
 use crate::sync::{Decisions, Overrides, optimizer_options};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
@@ -159,6 +160,10 @@ pub struct Lock {
     pub abi: String,
     /// Fingerprint of catalog and adapters per target.
     pub targets: BTreeMap<String, String>,
+    /// Digests of what decides beside them which programs are accepted: contracts of parameters, numbers of inputs, components from files. Lock
+    /// files of earlier versions lack them and pin only `targets`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub facts: BTreeMap<String, BTreeMap<String, String>>,
     /// Level and version of the optimizer rules, if the optimizer is on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub optimizer: Option<String>,
@@ -197,6 +202,8 @@ pub struct Project {
     pub manifest: Manifest,
     pub name: String,
     pub target: Target,
+    /// File of the declarations in use.
+    pub catalog: PathBuf,
     pub roots: Roots,
     schemas: Option<PathBuf>,
     /// Decisions about conflicts. The optimizer keeps an operator apart that a person gave a value of its own.
@@ -236,21 +243,34 @@ pub fn registry(schemas: Option<&Path>, dir: &Path) -> Res<Registry> {
     Registry::search(&starts.into_iter().flatten().collect::<Vec<_>>())
 }
 
-/// Loads a catalog and an adapter file. Each is a key of the schema directory or a path.
+/// File of a catalog, given as a key of the schema directory or as a path.
+fn catalog_file(schemas: Option<&Path>, dir: &Path, catalog: Option<&Path>) -> Res<PathBuf> {
+    let name = catalog.map(|p| p.to_string_lossy());
+    match (catalog, &name) {
+        (Some(p), Some(n)) if is_path(n) => Ok(p.into()),
+        _ => Ok(registry(schemas, dir)?.file(name.as_deref())),
+    }
+}
+
+/// Loads a catalog and an adapter file. Each is a key of the schema directory or a path. Without adapters those of the directory are taken that
+/// belong to the catalog.
 pub fn load_target(schemas: Option<&Path>, dir: &Path, catalog: Option<&Path>, adapters: Option<&Path>) -> Res<Target> {
-    let file = |p: Option<&Path>| p.is_some_and(|p| is_path(&p.to_string_lossy()));
-    // Two files need no schema directory.
-    let known = if file(catalog) && file(adapters) { None } else { Some(registry(schemas, dir)?) };
+    let file = |p: Option<&Path>| p.filter(|p| is_path(&p.to_string_lossy())).map(Path::to_path_buf);
     let name = |p: Option<&Path>| p.map(|p| p.to_string_lossy().into_owned());
-    let c = match (&known, catalog) {
-        (Some(r), c) if !file(c) => r.catalog(name(c).as_deref())?,
-        (_, c) => Catalog::load(c.expect("a file"))?,
+    let known = || registry(schemas, dir);
+    let from = catalog_file(schemas, dir, catalog)?;
+    let c = match file(catalog) {
+        Some(p) => Catalog::load(&p)?,
+        None => known()?.catalog(name(catalog).as_deref())?,
     };
-    let a = match (&known, adapters) {
-        (Some(r), a) if !file(a) => r.adapters(name(a).as_deref())?,
-        (_, a) => Adapters::load(a.expect("a file"))?,
+    let a = match (file(adapters), name(adapters)) {
+        (Some(p), _) => Adapters::load(&p)?,
+        (None, Some(n)) => known()?.adapters(Some(&n))?,
+        (None, None) => known()?.adapters_for(&c)?,
     };
-    Target::new(c, a)
+    // A catalog of a project may be older than the files with texts. Those of the default catalog explain nearly all of it.
+    let usual = known().ok().map(|r| Texts::beside(&r.file(None)));
+    Ok(Target::new(c, a)?.with_texts([Texts::beside(&from)].into_iter().chain(usual).collect()))
 }
 
 /// File beside `tdl.toml` with the operators that `tdl schema learn` found.
@@ -269,11 +289,14 @@ fn with_custom(dir: &Path, t: Target, learning: bool) -> Res<Target> {
     c.extend(t)
 }
 
+/// File in the schema directory with the numbers of inputs that a running TouchDesigner stated.
+pub const PORTS: &str = "ports.json";
+
 /// Adds what is known about inputs and references beyond the catalog, if the schema directory has it. Projects with their own catalog files
-/// use it too. None of it is part of the fingerprint, so lock files stay valid.
-fn with_facts(schemas: Option<&Path>, dir: &Path, mut t: Target) -> Res<Target> {
+/// use it too. None of it is part of the fingerprint, which says what an accepted program becomes; `tdl lock` pins it separately.
+pub fn with_facts(schemas: Option<&Path>, dir: &Path, mut t: Target) -> Res<Target> {
     let Ok(r) = registry(schemas, dir) else { return Ok(t) };
-    let ports = r.dir.join("ports.json");
+    let ports = r.dir.join(PORTS);
     if ports.is_file() {
         t = t.with_ports(tdc_schema::schema::Ports::parse(&read_file(&ports)?)?);
     }
@@ -344,10 +367,17 @@ impl Project {
         }
         let pick = |flag: &Option<PathBuf>, v: &Option<PathBuf>| flag.clone().or_else(|| own(&dir, v));
         let (catalog, adapters) = (pick(&o.catalog, &info.catalog), pick(&o.adapters, &info.adapters));
-        let target = with_custom(&dir, load_target(o.schemas.as_deref(), &dir, catalog.as_deref(), adapters.as_deref())?, o.learning)?;
+        let load = |adapters: Option<&Path>| load_target(o.schemas.as_deref(), &dir, catalog.as_deref(), adapters);
+        let target = load(adapters.as_deref()).or_else(|d| {
+            // The adapters of tdl.toml belong to its catalog. Another one on the command line may be for a build that they do not cover.
+            let only_catalog = o.catalog.is_some() && o.adapters.is_none() && adapters.is_some();
+            only_catalog.then(|| load(None).ok()).flatten().ok_or(d)
+        })?;
+        let target = with_custom(&dir, target, o.learning)?;
         let target = with_facts(o.schemas.as_deref(), &dir, target)?;
+        let catalog = catalog_file(o.schemas.as_deref(), &dir, catalog.as_deref())?;
         let roots = Roots { base: dir.clone(), dirs: manifest.project.modules.clone() };
-        let p = Project { dir, manifest, name, target, roots, schemas: o.schemas.clone(), decisions: Decisions::new() };
+        let p = Project { dir, manifest, name, target, catalog, roots, schemas: o.schemas.clone(), decisions: Decisions::new() };
         if !o.ignore_lock {
             p.check_lock()?;
         }
@@ -380,17 +410,62 @@ impl Project {
                 "E401",
                 "the catalog or the adapters differ from tdl.lock; compare them with `tdl schema diff` and run `tdl lock`",
             )
-            .types(f, now)),
-            _ => Ok(()),
+            .types(f, now)
+            .fix("a newer `tdl` may know more about the same operators: after `tdl lock`, `tdl plan` shows whether the network changes; neither sends anything", None)),
+            _ => self.check_facts(l.facts.get(&self.name)),
         }
     }
 
+    /// Compares what a lock file says about contracts, inputs and components. One without them says nothing.
+    fn check_facts(&self, locked: Option<&BTreeMap<String, String>>) -> Res<()> {
+        let Some(locked) = locked else { return Ok(()) };
+        let now = self.target.facts();
+        let other: Vec<&str> = locked
+            .keys()
+            .chain(now.keys().filter(|k| !locked.contains_key(*k)))
+            .filter(|k| locked.get(*k) != now.get(*k))
+            .map(String::as_str)
+            .collect();
+        if other.is_empty() {
+            return Ok(());
+        }
+        let m = format!(
+            "the reviewed facts differ from tdl.lock: {}. The same program may now give other errors and warnings",
+            other.join(", ")
+        );
+        let fix = "run `tdl lock`, then `tdl check`. The network stays the same: these facts only decide what is accepted";
+        Err(Diagnostic::error("E401", m).fix(fix, None))
+    }
+
+    /// What the lock file of the project covers, for a person who wants to know whether a build is reproducible.
+    pub fn locked(&self) -> Res<&'static str> {
+        let path = self.dir.join("tdl.lock");
+        if !path.is_file() {
+            return Ok("there is no tdl.lock; `tdl lock` pins the declarations");
+        }
+        if let Err(d) = self.check_lock() {
+            return if d.code == "E401" { Ok("tdl.lock pins other declarations; `tdl lock` pins these") } else { Err(d) };
+        }
+        let l: Lock = toml::from_str(&read_file(&path)?).map_err(|e| config(format!("tdl.lock: {e}")))?;
+        Ok(match (l.targets.contains_key(&self.name), l.facts.contains_key(&self.name)) {
+            (true, true) => "tdl.lock pins catalog, adapters, contracts and ports",
+            (true, false) => "tdl.lock pins only catalog and adapters; `tdl lock` adds contracts and ports",
+            (false, _) => "tdl.lock does not name this target; `tdl lock` adds it",
+        })
+    }
+
     pub fn write_lock(&self) -> Res<Lock> {
-        let mut l = Lock { abi: ABI.into(), targets: BTreeMap::new(), optimizer: optimizer::ruleset(self.manifest.optimization.level) };
+        let mut l = Lock {
+            abi: ABI.into(),
+            targets: BTreeMap::new(),
+            facts: BTreeMap::new(),
+            optimizer: optimizer::ruleset(self.manifest.optimization.level),
+        };
         for (n, i) in &self.manifest.target {
             let (c, a) = (own(&self.dir, &i.catalog), own(&self.dir, &i.adapters));
             let t = with_custom(&self.dir, load_target(self.schemas.as_deref(), &self.dir, c.as_deref(), a.as_deref())?, false)?;
             l.targets.insert(n.clone(), t.fingerprint());
+            l.facts.insert(n.clone(), with_facts(self.schemas.as_deref(), &self.dir, t)?.facts());
         }
         write_atomic(&self.dir.join("tdl.lock"), toml::to_string(&l).expect("serializable").as_bytes())?;
         Ok(l)
@@ -403,10 +478,13 @@ impl Project {
         Ok((p.display().to_string(), text))
     }
 
-    pub fn job<'a>(&'a self, file: &'a str, text: &'a str, patch: &'a str) -> Job<'a> {
+    pub fn budget(&self) -> Budget {
         let b = &self.manifest.budget;
-        let budget = Budget { depth: b.depth, nodes: b.nodes, steps: b.steps };
-        Job { file, text, sources: &self.roots, patch, target: &self.target, budget, strict: self.manifest.policy.strict }
+        Budget { depth: b.depth, nodes: b.nodes, steps: b.steps }
+    }
+
+    pub fn job<'a>(&'a self, file: &'a str, text: &'a str, patch: &'a str) -> Job<'a> {
+        Job { file, text, sources: &self.roots, patch, target: &self.target, budget: self.budget(), strict: self.manifest.policy.strict }
     }
 
     /// Compiles to the logical program at the level of the project.
@@ -429,6 +507,12 @@ impl Project {
         let assets = Dir(self.dir.clone());
         let p = &self.manifest.policy;
         job.native_with(&Policy { level: p.level, rules: p.assets.clone(), assets: &assets }, &self.info().root, o)
+    }
+
+    /// Hashes of the files that the policy lists: the pinned one, or that of the file as it is.
+    pub fn listed(&self) -> BTreeSet<String> {
+        let now = |path: &str| Some(sha256_hex(Dir(self.dir.clone()).read(path).ok()?.as_bytes()));
+        self.manifest.policy.assets.iter().filter_map(|r| r.sha256.clone().or_else(|| now(&r.path))).collect()
     }
 
     /// Level of the project, and every operator that a person changed by hand.

@@ -2,7 +2,7 @@
 import re
 
 from . import panel, reading, shapes, toxfile
-from .rules import CONTROLS, FLAG, INITIAL, INSIDE, KEY, PERSONAL, ROOT, SWITCHES, TOX, HostError, block, same_float, tox
+from .rules import CONTROLS, FLAG, INITIAL, INSIDE, KEY, PERSONAL, ROOT, SWITCHES, TOX, UNDER, HostError, block, same_float, tox
 
 
 def create(host, scope, kind, name, logical, position, empty=False, file=None):
@@ -121,11 +121,30 @@ def set_param(host, scope, name, handle, param, driver):
         _set_file(host, o, name, driver["value"])
     elif param.startswith(FLAG):
         switch(host, scope, name, handle, param[len(FLAG):], driver["value"])
+    elif param == UNDER:
+        _hang(host, scope, o, name, driver.get("value"))
     elif driver["mode"] == "default":
         _reset(host, o, name, param)
     else:
         return _set_driver(host, host.root(scope), o, name, param, driver)
     return driver
+
+
+def _hang(host, scope, o, name, up):
+    """Leads the wire at the top of a component to the bottom of the one named `up`, or takes it away."""
+    root, top = host.root(scope), o.inputCOMPConnectors
+    if not top:
+        raise HostError("%s has no connector at the top" % name)
+    if [reading.local(root, x) for x in reading.above(o)] != ([] if up is None else [up]):
+        for c in top:
+            if c.connections:
+                c.disconnect()
+        if up is not None:
+            top[0].connect(host.child(scope, up).outputCOMPConnectors[0])
+    got = [reading.local(root, x) for x in reading.above(o)]
+    if got != ([] if up is None else [up]):
+        raise HostError("%s stands under %s instead of %s" % (name, ", ".join(got) or "nothing", up or "nothing"))
+    host.assign(o, UNDER, None if up is None else True)
 
 
 def _set_file(host, o, name, text):
@@ -242,8 +261,14 @@ def _connect(host, scope, o, want, read):
 
 def set_text(host, scope, name, handle, text):
     o = host.child(scope, name, handle)
-    o.text = text
-    if host.td.passive(o).text != text:
+    if o.isTable:
+        # Row by row, because nobody documents what an empty last line of a text becomes.
+        o.clear()
+        for row in text.split("\n") if text else ():
+            o.appendRow(row.split("\t"))
+    else:
+        o.text = text
+    if reading.content(host, o)[0] != text:
         raise HostError("the text of %s reads back differently" % name)
 
 

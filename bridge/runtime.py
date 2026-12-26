@@ -119,7 +119,7 @@ class Runtime:
             "platform": facts["platform"],
             "modeled": facts["modeled"],
             "capabilities": {"conditional_write": True, "object_identity": True, "status": True, "components": True, "component_wires": True, "blocks": True, "ownership": True,
-                             "flags": True, "lists": True, "personal": True, "tox": True},  # fmt: skip
+                             "flags": True, "lists": True, "personal": True, "tox": True, "under": True, "texts": True, "detail": True},  # fmt: skip
             "bridge": {
                 "version": VERSION, "authentication": "token" if self.settings.token_env else "none", "listen": self.listener.authority,
                 "dispatcher": self.dispatcher.health(), "limits": self.settings.limits,
@@ -181,14 +181,25 @@ class Runtime:
         if not 1 <= len(names) <= 16 or not all(isinstance(n, str) and settings.valid_name(n) for n in names):
             raise protocol.ToolError("name 1 to 16 classes")
 
+        # `tdl` says yes for what its rules call harmless, and otherwise only if a person did.
+        missing = [t for t in map(introspect.make_token, names) if t not in a.get("approvals", [])]
+        if missing:
+            raise protocol.ToolError("making an operator to describe it needs an approval, here %s; an older tdl sends none, so bring it up to date" % ", ".join(missing))
+        detail = bool(a.get("detail"))
+        look = self.host.detail if detail else self.host.describe
+
         def work():
-            found, failed = {}, {}
-            for n in names:
+            found, failed, end = {}, {}, time.monotonic() + self.settings.limits["detail_ms"] / 1000
+            for i, n in enumerate(names):
+                # The first one is always described, so whoever asks again for the rest comes to an end.
+                if detail and i and time.monotonic() >= end:
+                    return {"classes": found, "failed": failed, "left": names[i:]}
+                self.log("makes %s to describe it" % n)
                 try:
-                    found[n] = self.host.describe(n)
+                    found[n] = look(n)
                 except introspect.HostError as e:
                     failed[n] = str(e)
-            return {"classes": found, "failed": failed}
+            return dict({"classes": found, "failed": failed}, **({"left": []} if detail else {}))
 
         return self._on_main(work)
 

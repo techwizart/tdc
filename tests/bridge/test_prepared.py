@@ -141,6 +141,8 @@ class Prepared(Rig):
             ("E731", lambda p: p["approvals"].clear()), ("E731", lambda p: p["operations"][0].update(name="a")), ("E701", lambda p: p["operations"].reverse()),
             ("E710", lambda p: next(o for o in p["operations"] if o["kind"] == "SetParam").update(before=9.0)), ("E731", lambda p: p["operations"][last].update(name="b")),
             ("E701", lambda p: p["result"].update({"main/zz": {}})), ("E302", lambda p: p["operations"][0]["params"].update(zz={"mode": "constant", "value": 1})),
+            # One operator goes twice, or the plan promises something of one that goes.
+            ("E701", lambda p: p["operations"].append(dict(p["operations"][last]))), ("E701", lambda p: p["result"].update({"main/old": {}})),
         ]  # fmt: skip
         self.prepare_(plan)
         before = look()

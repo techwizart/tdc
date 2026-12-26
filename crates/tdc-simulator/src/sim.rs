@@ -359,14 +359,19 @@ impl<'a> Sim<'a> {
                     None => atom(&self.p.states[*s].init, &env),
                 },
                 Rhs::Native(n) => {
-                    let ins: Vec<Val> =
-                        n.inputs
-                            .iter()
-                            .flatten()
-                            .map(|p| {
-                                if p.out == 0 { env[&p.node].clone() } else { Val::Unsupported("secondary outputs are not modeled".into()) }
-                            })
-                            .collect();
+                    let ins: Vec<Val> = n
+                        .inputs
+                        .iter()
+                        .flatten()
+                        .map(|p| {
+                            match env.get(&p.node) {
+                                _ if p.out > 0 => Val::Unsupported("secondary outputs are not modeled".into()),
+                                Some(v) => v.clone(),
+                                // Only a wire that brings the last frame leads to a value that is not there yet.
+                                None => Val::Unsupported("a loop of wires is not modeled".into()),
+                            }
+                        })
+                        .collect();
                     let mut par = BTreeMap::new();
                     let mut bad = None;
                     for (k, v, _) in &n.params {

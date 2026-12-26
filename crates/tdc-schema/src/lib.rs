@@ -2,6 +2,7 @@
 #![allow(clippy::result_large_err)]
 pub mod canon;
 pub mod custom;
+pub mod learned;
 pub mod registry;
 pub mod resolve;
 pub mod rules;

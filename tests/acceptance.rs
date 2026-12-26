@@ -381,7 +381,7 @@ fn check(id: &str, e: &Value) -> Evidence {
             Offline
         }
         "F33" => {
-            let free = graph("(module t)\n(defpatch main [] (outputs :s (td/boxSOP :id \"col\")))");
+            let free = graph("(module t)\n(defpatch main [] (outputs :s (td/boxSOP :id \"col\" :sizez (keep-observed))))");
             let mut w = World::new(&depth(2.0));
             assert!(ok(w.sync(&free, &Default::default())).operations.is_empty());
             w.edit("main/col", "sizez", 5.0);
@@ -531,10 +531,11 @@ fn changes_from_the_document_need_a_real_snapshot() {
     let doc: Value = serde_json::from_str(&read("tests/fixtures/stage.json")).unwrap();
     let live = ok(tdl::tdxn::read(&doc, "main", target()));
     let mut r = Rig::ready();
-    let c = plan_change(&stage(3.0), None, &live, &Default::default(), &Default::default(), &BTreeSet::new(), target())
-        .unwrap()
-        .change
-        .unwrap();
+    let c =
+        plan_change(&stage(3.0), None, &live, &Default::default(), &Default::default(), &BTreeSet::new(), &Default::default(), target())
+            .unwrap()
+            .change
+            .unwrap();
     assert_eq!(code(r.apply(&c)), "E712");
 }
 

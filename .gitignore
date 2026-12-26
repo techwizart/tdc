@@ -13,6 +13,11 @@ __pycache__/
 /TDL_Stage_A_*.zip
 # Personal projects and plans
 /local/
+# Made with `tdl schema generate` for a build of your own. A catalog that belongs to the repository is added with `git add -f`.
+/schemas/td-*
+!/schemas/td-2025.33230-windows.json
+!/schemas/td-2025.33230-windows.learned.json
+/schemas/adapters/20*.json
 change.json
 # Local link to skills/tdl, for agents that work in this repository
 /.agents/

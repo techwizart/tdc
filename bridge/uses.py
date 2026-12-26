@@ -52,7 +52,7 @@ def consumers(host, scope, owned, limit):
             if me is None or not (me + "/").startswith(n + "/"):
                 refs[n].add(o.path)
         if me in wires:
-            sources = {reading.local(root, w.owner) for c in o.inputConnectors for w in c.connections}
+            sources = {reading.local(root, w.owner) for c in o.inputConnectors for w in c.connections} | {reading.local(root, x) for x in reading.above(o)}
             for n in sources & wires.keys():
                 wires[n].add(o.path)
     for c in root.outputConnectors:

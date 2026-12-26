@@ -99,6 +99,23 @@ fn the_table_of_gifts_agrees_with_the_python_host() {
     assert_eq!(seen.len(), 32);
 }
 
+/// What a bind names, however it is written. Both sides compare binds in this form.
+#[test]
+fn the_table_of_binds_agrees_with_the_python_host() {
+    use tdl::graph::{EXTERNAL, ROOT_NAME, valid_path};
+    let rows: Vec<Value> = serde_json::from_str(&common::read("tests/fixtures/bridge/binds.json")).unwrap();
+    assert!(rows.len() > 30);
+    let known = |n: &str| Some(tdl::snapshot::local(n, common::ROOT)).filter(|l| *l == ROOT_NAME || valid_path(l)).map(String::from);
+    for r in &rows {
+        let raw = serde_json::json!({"mode": "bind", "expr": r[1]});
+        let v = tdl::snapshot::bind(r[0].as_str().unwrap(), &raw, &known);
+        let name = v["target"].as_str().map(|t| t.strip_prefix(EXTERNAL).unwrap_or(t));
+        let got = name.map_or(Value::Null, |n| serde_json::json!([n, v["param"]]));
+        assert_eq!(got, r[2], "{r}");
+        assert!(v["mode"] == "bind" || v["raw"] == raw, "{r}");
+    }
+}
+
 /// Whether a parameter of a component goes over to another version of its file. Asked by the program and again by the bridge.
 #[test]
 fn the_table_of_new_versions_agrees_with_the_python_host() {

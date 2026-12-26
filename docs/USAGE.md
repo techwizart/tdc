@@ -43,12 +43,16 @@ TouchDesigner on another computer: [BRIDGE.md](BRIDGE.md) explains the setup, `t
 
 | Command | Purpose |
 |---|---|
-| `tdl schema show mathCHOP nullTOP ... [--all]` | Parameters, menus and inputs of several classes, short and as text |
-| `tdl schema inspect mathCHOP [gain]` | Class or parameter with evidence. `counts`, `diff A B`, `import RAW --out FILE` |
-| `tdl new DIR [URL]` | A project directory with a first program, instructions for agents and their skill. In an existing project it brings the skill up to date |
+| `tdl schema show mathCHOP nullTOP ... [--all]` | Parameters, labels, menus and inputs of several classes, short and as text. `--all` also says what every parameter and menu item does |
+| `tdl schema inspect mathCHOP [gain]` | Class or parameter with evidence and description |
+| `tdl new DIR [URL] [--catalog KEY]` | A project directory with a first program, instructions for agents and their skill. With a key it gets its own copy of that catalog. In an existing project it brings the skill up to date |
 | `tdl schema conflicts [--all]` | Where the sources of the catalog disagree about a parameter, how that is resolved, and what stays open |
-| `tdl schema find WORD [FAMILY]` | Classes by a part of their name, or by a parameter |
-| `tdl schema learn [CLASS...] [--list]` | Ask the running TouchDesigner for custom operators (plugins) and save them in `custom-operators.json` |
+| `tdl schema find WORD [FAMILY] [--all]` | Classes by a part of their name, by a parameter, or by what the help says. Several words in quotes have to stand together |
+| `tdl schema generate --install DIR` | Declarations of an installation, from its files alone, see [A new TouchDesigner build](#a-new-touchdesigner-build) |
+| `tdl schema diff [OLD] NEW [--brief]` | Two catalogs, or the one in use and another. In a project also what that means for its program |
+| `tdl schema audit [--all]` | By feature: supported, partly known, conflicting, unsupported; the open conflicts; what the lock file pins |
+| `tdl schema learn CLASS...`, `--missing`, `--project-used`, `--all` | Ask the running TouchDesigner what the catalog leaves open about built-in operators. Shows it; `--write` takes it, see [Ask TouchDesigner](#ask-touchdesigner) |
+| `tdl schema learn [PLUGIN...] [--list]` | Ask the running TouchDesigner for custom operators (plugins) and save them in `custom-operators.json`. Without names: those that its project uses. `--list` only reads the names of its classes |
 | `tdl schema learn FILE.tox [--as NAME]` | The same for the component in a `.tox` file of the project. Asks first, because TouchDesigner has to load it |
 | `tdl check [FILE]` | Types, effects, cycles, unresolved knowledge |
 | `tdl build [FILE] [--emit native\|shape\|logical\|anf\|tdxn\|tdxn-json\|origins] [--out PATH]` | Compile. Never connects |
@@ -66,9 +70,10 @@ TouchDesigner on another computer: [BRIDGE.md](BRIDGE.md) explains the setup, `t
 | `tdl layout [--dry-run]` | Sort the network and write notes from the comments; `send` does it when operators or wires changed |
 | `tdl status`, `tdl recover [--dismiss ID --reason TEXT]` | Requests and unknown outcomes. Neither sends writes |
 | `tdl sync pull [--dry-run]`, `resolve`, `pin`, `release`, `write-back`, `adopt` | Manual changes |
-| `tdl lock` | Record compiler and catalog fingerprints in `tdl.lock` |
+| `tdl lock` | Record in `tdl.lock` the fingerprints of compiler, catalog and adapters, and of the contracts, numbers of inputs and components from files. After an update with better catalogs every other command stops with E401: run `tdl lock`, then `tdl plan` shows whether the network changes. Neither sends anything |
+| `tdl schema counts` | How much is known: types, menus, defaults, ports and outputs, and what comes from another build |
 | `tdl test --suite regression` | Cases in `tests/suites/NAME.json` |
-| `tdl repl [--offline]` | Interactive session. `:look clock l1/femur` reads operators in TouchDesigner |
+| `tdl repl [--offline]` | Interactive session. `:show mathCHOP` and `:find blur` read the catalog, `:look clock l1/femur` reads operators in TouchDesigner |
 | `tdl lsp` | Language server for editors. Neovim: [editors/nvim](../editors/nvim/README.md) |
 | `tdl mock init\|serve\|edit\|substitute\|restart\|fault\|show` | Simulated host |
 
@@ -76,6 +81,79 @@ TouchDesigner on another computer: [BRIDGE.md](BRIDGE.md) explains the setup, `t
 
 Global options: `--schemas DIR`, `--project DIR`, `--target NAME`, `--patch NAME`, `--catalog FILE`, `--adapters FILE`.
 A second catalog is loaded as data; Rust is not rebuilt.
+
+### Catalogs that come with `tdl`
+
+| Key | Declarations read from | Answers of a running TouchDesigner |
+|---|---|---|
+| `2025.33550-windows`, the default | the files of 2025.33550 for Windows | none |
+| `2025.33550-macos-arm64` | the files of 2025.33550 for macOS | none |
+| `2025.33230-windows` | **the files of 2025.33550 for Windows**, only labelled 2025.33230: the files of 2025.33230 were not at hand | 354 operators, asked from a real 2025.33230 on Windows |
+
+So the declarations of `2025.33230-windows` may name something that build does not have yet, or miss something that it had. Its answers are right for that build: they fill defaults,
+limits and numbers of inputs, and where they contradict a declaration, `tdl schema conflicts` lists both. For the other 338 operators only the declarations are known. The file itself
+says this under `provenance`, and `tdl schema list` and `audit` repeat it as `label`. Descriptions are borrowed from the default catalog if that has its file `.help.json`. If you have the files of 2025.33230, `tdl schema generate`
+makes the real one. Select it with `catalog = "2025.33230-windows"` in `tdl.toml`, or `tdl new DIR URL --catalog 2025.33230-windows`.
+
+### A new TouchDesigner build
+
+`tdl` itself stays the same, and so does the program. TouchDesigner does not have to run, nothing uses the network, and the computer may be another one than that with
+TouchDesigner. `generate` alone needs Python, 3.9 or newer: it looks for `python3`, `python` and `py`, then for the interpreter in the installation, or takes
+`--python PATH`.
+
+```sh
+tdl schema generate --install "/path/to/TouchDesigner"   # prints the KEY, such as 2099.10002-windows
+tdl schema diff KEY                                      # in the project: all changes, and under `program` those that concern it
+tdl schema audit --catalog KEY                           # what is known about the new build, and what is only assumed
+```
+
+Then write `catalog = "KEY"` into the target of `tdl.toml`, remove its line `adapters` if there is one, and run `tdl lock` and `tdl check`. `tdl plan` shows what would change
+in TouchDesigner, and sends nothing. The way back is the old line and `tdl lock`. Both catalogs stay side by side.
+
+- **Files.** An installation, or a copy with `bin/lib/tdi`, `Config/TDParameterHelp.json` and the folder `https.docs.derivative.ca`. They may lie anywhere below `DIR`.
+  Nothing in them is executed. Build and platform come from the name of the folder and from the program file; where these say nothing, `tdl` asks for
+  `--build 2099.10002` and `--platform Windows` or `--platform "macOS arm64"`. That is the platform of TouchDesigner, not of this computer. An option that contradicts the files
+  is taken, but `notes` and the `provenance` of the catalog say so. A copy without the program file cannot tell its platform; `notes` then only warns if a catalog of another platform has the very same declarations.
+- **Result.** `td-KEY.json` with the facts and `td-KEY.help.json` with descriptions, by default first sentences, with `--texts full` everything. For a build that
+  nobody reviewed also `adapters/KEY.json`: the rules for lowering, without those that name something the build lacks (`rules_left_out`). They count as assumed, so
+  they refuse and simplify nothing. The same files always give the same bytes.
+- **Place.** The schema directory in use, or `--out DIR`. A new directory becomes complete, with contracts and numbers of inputs. As a folder `schemas` beside
+  `tdl.toml` it is used by itself, without `catalog` and `adapters` in `tdl.toml`, and the project carries everything it needs. Such a folder keeps its reviewed facts;
+  delete it and generate again to take those of a newer `tdl`.
+- **Texts.** Only `show`, `inspect`, `find`, the editor, the REPL and messages about unknown parameters read `td-KEY.help.json`. No fingerprint covers it. Without the file
+  everything else works, and a catalog without own texts borrows those of the default catalog and says so.
+- **Locks.** A `tdl.lock` of an earlier version stays valid and pins catalog and adapters. After the next `tdl lock` it also pins the facts that decide what is accepted.
+  If they change later, for example with a newer `tdl`, E401 names them; `tdl lock` accepts them.
+- **Old projects.** Catalog files in the project and lists of custom operators work as before. Custom operators belong to one build: `tdl schema learn` again.
+
+### Ask TouchDesigner
+
+The files of an installation do not say everything: most defaults, limits and numbers of inputs are missing, and no menu is known to be complete. `tdl schema audit` shows this by
+feature, and under `learning` what a running TouchDesigner could add. Asking is optional, and `tdl schema learn` is the only command about declarations that
+connects to TouchDesigner. It needs bridge 2.15 and the build and platform of the catalog.
+
+```sh
+tdl schema learn --missing --list        # for which operators; asks nobody
+tdl schema learn mathmixPOP fieldPOP     # or --project-used, --missing, --all: asks, and shows the difference
+tdl schema learn --missing --write       # takes the answers into use; asks nothing again
+tdl lock
+```
+
+- **What is asked.** Types, names and labels of parameters, items of menus, defaults, limits, groups, numbered lists, what is read-only, the number of inputs and outputs, and whether somebody
+  writes the content. The bridge makes two throw-away operators of each class, one after the other, in its own component, where nothing cooks, and removes them.
+- **What becomes a fact.** What both operators and the interface agree about. A default that is an expression, a path or the name of a device, a menu that follows another one, and
+  everything that differs between the two is listed as `dynamic` and stays unknown. A limit counts only where TouchDesigner clamps the value; `[null, null]` means that there is none.
+- **Menus.** A menu is closed, so that another word is an error, only if TouchDesigner lists exactly the items that the help of this build lists, and only for operators that are made
+  without a question. Of a camera or a file importer both may list the one item of a new operator, and a camera or a file adds more. Any doubt leaves a menu open.
+- **Conflicts.** Where TouchDesigner contradicts a declaration, the declaration stays and `conflicts` names both. `contradicts_reviewed` does the same for adapters and contracts.
+  Correct the source that is wrong; no option overwrites it.
+- **Operators that are not made.** What may open a device, use the network, read files or run code is left out, with the parameter that shows it (`creation` in `contracts.json`). So
+  is an operator that nobody ever made this way, or whose declaration shows no parameter of its own. An approved or named one shares no request with others. Name such an operator to ask for it: `tdl schema learn renderTOP`. Where something speaks against it, the message has the approval,
+  `--approve create:CLASS`.
+- **Files.** Answers wait in `.tdl/learned/KEY.json`. If the connection breaks, the same command goes on. It asks one by one
+  for the operators that got no answer, and leaves out one that costs the connection twice, until somebody names it. `--again` asks once more; a failure never replaces an earlier answer. `--write` puts them beside
+  the catalog, `td-KEY.learned.json`. Commit that file with the catalog; delete it to go back. It belongs to the fingerprint, so `tdl lock` pins it, and
+  `schema diff`, `show`, `inspect` and the editor use it. A file with answers of another build is refused.
 
 `tdl cook analyze|simulate|explain|compare|coverage` predicts offline which operators cook and why ([COOK.md](COOK.md)).
 
@@ -92,7 +170,7 @@ modules = ["src"]                              # local module roots
 [target.stage]
 root = "/project1/tdl_sandbox"
 mutations = false                              # default: no writes
-# catalog = "2025.33550-macos-arm64"           # key or file; default: schemas/default.json (Windows)
+# catalog = "2025.33230-windows"               # key or file; default: schemas/default.json (Windows)
 # adapters = "stage-a"
 
 [target.stage.host]
@@ -126,10 +204,12 @@ One module per file, UTF-8, `;` comments. The specification tables in section 3.
 | `(rec [[a TOP] e ...] body)` | Operators that refer to each other. Every cycle needs a certified delay |
 | `(iterate [x init ...] :max N :while c body)` | Bounded loop inside one tick. Simulated; no native lowering (E451) |
 | `(external "name" td/CLASS [:reads :none])` | Existing operator outside the program. Never written. `:reads :none` declares that it reads nothing from this program; without it strict mode refuses, because a cycle cannot be excluded |
-| `(ref op)`, `(port op i)`, `(none)` | Reference, output connector, empty input slot |
-| `(param (ref op) :Name)`, `(channel chop i)`, `(bind ...)` | Typed parameter and channel references |
+| `(ref op)`, `(port op i)`, `(none)` | Reference, output connector (the first is 0), empty input slot |
+| `(param (ref op) :Name)`, `(channel chop i)`, `(channel chop "tx")` | Typed parameter and channel references. A parameter takes any channel; a calculation and a wire only the first |
+| `(bind (param (ref op) :Name))`, `(bind speed)` | Binds a parameter to another one, or to a control: moving one moves both |
+| `(opaque :expression "text")`, `(opaque :bind "text")` | A driver as TouchDesigner writes it, see Opaque values below |
 | `(separate-ports xs)` | Export strategy for a list output |
-| `(keep-observed)`, `(reset-to-default)`, `(pulse)` | Parameter states. Plans list pulses and never send them |
+| `(keep-observed)`, `(reset-to-default)`, `(pulse)` | Parameter states: the value belongs to the person, it always is the default, an event. Plans list pulses and never send them |
 | `(clone "key" e)` | Deliberate duplication of a stateful expression inside a macro |
 | `(assert c "message" e)` | Static check |
 | `map filter fold zip range sort-by concat` | Finite static collections. Functions are named or `(fn [x] ...)` |
@@ -139,15 +219,33 @@ One module per file, UTF-8, `;` comments. The specification tables in section 3.
 `:const1name "b" :const1value 2.0`. The number of blocks follows from the program; the list itself (`:const`) cannot be set. Blocks that leave the
 program are removed, blocks that a person added stay.
 
+**A parameter that you take out of the program** goes back to its default with the next `send`, whether it was a value, an expression, a bind or a reference. The plan
+shows the operation with mode `default` and the value that goes, and `notes` say it in words; where a change of the parameter asks for an approval, this does too.
+
+- It goes back only if the program had set it, as the confirmed base shows, and it still holds what the program had set. What somebody changed by hand stays, also after `sync pull` or as a pin, and
+  `notes` call it released: from then on it belongs to the person. Only later blocks of a numbered list and `:under` are always taken back, so there an edit is a conflict.
+- To hand a value over to the person instead, write `(keep-observed)` for one `send`; afterwards the parameter can go.
+- It is the default of the parameter. TouchDesigner gives a few new operators other values, and a `.tox` may hold some: to get such a value back, write it.
+- Flags and `:content` stay as they are when the program stops naming them. Controls have rules of their own, see below.
+
+**Groups.** What TouchDesigner shows as one line, such as Translate, is a group of parameters: write `:tx`, `:ty` and `:tz`. For the name of a group `check` lists them.
+
 **References.** `(ref x)` fits a parameter that takes the family or class of `x`. Some take several: `:instanceop` of a Geometry COMP takes a CHOP, DAT, POP,
 SOP or TOP. Some take less than the catalog declares: `:camera` of a Render TOP takes a camera, not any 3D object. `tdl schema show CLASS` names what fits. If
 nobody knows whether an operator fits, `check` warns with W312 and goes on.
+
+**Menus.** Write the name of an item, `:antialias "aa4"`, not what the interface shows; for a label `check` names the item. A word that the help does not list is a warning
+(W311), because the help is not complete. Texts with a menu, such as the attribute scopes of POPs, take every text; `tdl schema show` lists them as `text or ...`.
 
 Parameters such as `:camera`, `:geometry` and `:lights` of a Render TOP, `:tops` of a Composite TOP or `:lightmask` take **several operators**, `[(ref a) (ref b)]`, in this order,
 or the result of a `for`. Each is checked, follows a new name and reaches through components. They also take a **pattern** as text, `"geo* ^geo7"`; TouchDesigner
 reads it in the network of the operator, and `tdl` does not know what it finds. `tdl schema show CLASS` names these parameters. Lists need bridge 2.10.
 
-`td/CLASS` reserves `:id :inputs :pars :after :resource`. Write a parameter with such a name as
+**Operators that nobody described.** Every class of the catalog works, also where `tdl` knows nothing but its parameters: any output with `port`, any number of inputs with gaps,
+what comes out of a component. The optimizer never merges, removes or moves such an operator, the simulator says that it has no value, and `unresolved` lists what is open. A loop needs
+an operator that waits for the next frame: Feedback TOP (`:top`), Feedback POP (`:targetpop`) or Feedback CHOP, through which a loop of wires may go. Every other loop is an error (E410).
+
+`td/CLASS` reserves `:id :inputs :pars :flags :after :resource :content :under`. Write a parameter with such a name as
 `:pars {:id "1"}`, for example the MIDI ID of a MIDI In CHOP. Operator classes and parameter names are exactly those of the catalog.
 
 **Identity.** An operator is addressed by its path, for example `main/h/mul` or `wall/bars/i:3/mesh`. The path
@@ -204,6 +302,7 @@ parameters stand beside it like those of an operator, before the controls and th
 | `:id "name"` | Another name than the one of the `let` |
 | `:inputs [a b]` | Connectors in this order, see above |
 | `:flags {:render true}` | Switches, see below |
+| `:under (ref other)` | The 3D object or panel above it, see below |
 | `:initial :empty` | Without what TouchDesigner itself puts into a new component, such as the torus of a Geometry COMP |
 | `[name control ...]` | Controls, see below |
 
@@ -212,10 +311,30 @@ In `(ref ball)` the parameter decides: `:geometry` of a Render TOP takes the com
 `check` asks (E210). Then let the body give a record, `{:out x}`: `(ref ball)` is the component, `(ref (get ball :out))` the operator in it. An operator that is
 only needed inside, such as the shape above, needs no wire out. A component without options keeps its earlier meaning, its value.
 
-Not covered: wires between 3D objects from top to bottom (use `:parentxformsrc "specify" :parentobject (ref other)`), and any of these options on the component of the project, which takes only controls. What TouchDesigner puts into a new
+Not covered: any of these options on the component of the project, which takes only controls. What TouchDesigner puts into a new
 component, such as the torus of a Geometry COMP, stays there next to your operators and is drawn with them, unless `:initial :empty` removes it. `check` warns (W320) once the program draws something
 there itself, and `tdl verify` lists it under `not_in_the_program`. In a component that exists already, removing it needs `--approve delete:main/ball/@/torus1`; one that somebody changed or uses is
 never removed. Taking `:initial :empty` out of the program brings nothing back. What stays goes with its component as long as nobody changed or replaced it and the project was not opened again since; then nobody can tell any more who made it, and you delete it by hand first. In these cases `tdl` refuses to remove the component until you decide about it. The class of a component cannot change in place; give it another name.
+
+**Parents.** `:under (ref body)` leads a wire from the bottom of `body` to the top of this component, so that it moves with it (3D objects) or lies in it (panels):
+`(td/cameraCOMP :id "eye" :under (ref arm))`, also on `(component ...)`. Each has one parent, of its own kind and in the same network; a component inside another one has that one as its parent
+already. For a 3D object elsewhere use `:parentxformsrc "specify" :parentobject (ref other)`. Without `:under` in the program a wire that a person made stays, and one that the program made
+goes when you take it out. It needs bridge 2.13.
+
+**Content.** Text DAT, Table DAT, Clip DAT and the Execute DATs hold what somebody writes. `:content` writes it: a text, the rows of a table, or a file of the project with either:
+
+```lisp
+(td/textDAT :id "note" :content "first line\nsecond line\n")
+(td/tableDAT :id "steps" :content [["name" "value"] ["a" "1"]])
+(td/tableDAT :id "scale" :content (for [i (range 8) :key i] [(str i) (str (* i i))]))
+(td/chopexecuteDAT :id "watch" :chop (ref beat) :content (asset "py/watch.py"))
+```
+
+The rows of a table are equally long, and a file for one has a tab between cells and a line for each row. No cell holds a tab or a new line (E313). Anything in the project may run such a
+text as code, therefore below the policy `declared` there is no `:content`, at `declared` only a listed file, and with `open` everything; a text that an override brings needs a listed file as well.
+Changed by hand it is an edit like that of a parameter. A table with more than 20000 cells is not read back. If somebody fills a table of the program with more, `plan` stops at `ID#content` with the reason
+`unreadable` and no choices, because nobody can say what would be lost: make it smaller, or take `:content` out. Contents that the program does not write may change at any time, for example a table that a script
+fills; that makes no plan stale. Other DATs have no content of their own (E302). It needs bridge 2.13, apart from the Text DATs that `extern` makes.
 
 **Flags.** `:flags {...}` sets the switches of an operator or a component, which are not parameters:
 
@@ -233,7 +352,7 @@ The values are `true` and `false`. They may be calculated while the program is b
 
 **A flag that you do not name belongs to the person** and is never changed or compared. Only bypass and lock that somebody switched on by hand also protect their operator:
 `tdl` does not remove it. A flag that you name behaves like a parameter: moved by hand it is an edit, `tdl sync` can keep it or give it back
-(`tdl sync release main/box flags.bypass`), and one that you take out of the program keeps its present value. Flags need bridge 2.9.
+(`tdl sync release main/box flags.bypass`), and one that you take out of the program keeps its present value, because nobody knows a default for it. Flags need bridge 2.9.
 
 **Locks.** Where the program itself says `:lock true`, a change opens the operator and locks it again; the plan shows this as a step. Data that a person froze by hand is never
 replaced: the change is written behind the lock, and the plan notes that it shows only after unlocking.
@@ -277,7 +396,7 @@ keeps the object and everything in it. [examples/instances](../examples/instance
 | Level | Where | Examples |
 |---|---|---|
 | Error, nothing is sent | exit code, `E313` | a value outside a range that has to be kept, a first step after the last one, a channel that certainly is not there |
-| Warning | `diagnostics` | W321 a parameter of another mode, such as `:resolutionw` while `:outputresolution` is `"half"`; W322 a channel that is probably missing; W323 sources of different length; W324 outside the range that the help describes; W325 a mode that needs a parameter which the program does not set |
+| Warning | `diagnostics` | W321 a parameter of another mode, such as `:resolutionw` while `:outputresolution` is `"half"`; W322 a channel that is probably missing; W323 sources of different length; W324 outside the range that the help or TouchDesigner gives; W326 a parameter that TouchDesigner lets nobody set; W325 a mode that needs a parameter which the program does not set |
 | Question | `runtime_facts`, `N330` | the mode is not set in the program and the start value is not known; the names or the length come from an operator that only TouchDesigner can read; an image larger than the 1280x1280 of a Non-Commercial license |
 
 A question is no mistake: it does not count in `readiness`, and strict mode accepts it. Editors show it as information. Similar questions are one entry with a number. A value that
@@ -401,7 +520,8 @@ never a conflict and never overwritten; only a control that still rests at its s
 its kind makes a new one. The source does not hold the positions, so a copy made from it starts at the start values; `tdl observe .` shows where they stand now. A parameter that you add by
 hand is kept.
 
-**Custom operators.** `tdl schema learn` asks the running TouchDesigner for all plugins that are installed there, and writes their parameters, menus,
+**Custom operators.** `tdl schema learn --list` shows the plugins that are installed in the running TouchDesigner, by their names alone. `tdl schema learn` learns those that its project uses
+and those learned before, `tdl schema learn wave2CHOP` any other one: a plugin may do anything as soon as it exists, so its name is the yes to that. The command writes their parameters, menus,
 defaults and inputs to `custom-operators.json` beside `tdl.toml`. From then on `(td/theirCHOP :id "x" :inputs [a] :Theirparam 1.0)` works like a
 built-in operator, with checks and suggestions. The file belongs to the project; commit it. Run the command again after an update of a plugin or of
 TouchDesigner. The bridge learns from a throw-away operator that does not cook. The plugin has to be installed wherever the project runs. Whether a
@@ -488,6 +608,11 @@ void main()
   They compile, but have not been tried in TouchDesigner. `:python-events` is checked only and cannot be sent yet.
 - One Python expression for a parameter: `(py-expr F32 :source (asset "py/value.py") :reads [(ref op)] :reason "...")`. The file holds exactly one expression.
 
+**Opaque values.** An expression belongs into `td-expr`, whose parts are checked and follow the operators that they name, or with `py-expr` into a file that is declared. `(opaque :expression "absTime.seconds % 4")` and
+`(opaque :bind "ipar.Settings.Gain")` hold what neither can say, exactly as TouchDesigner writes it. It exists so that an imported network loses nothing. `tdl` checks only that it is one
+expression; `unresolved` says that nobody knows what it reads, and strict mode refuses it. Only the policy `open` takes it, and everything else counts as for other values: ownership, approvals, the
+checks of the bridge. A bind to one parameter of an operator has a typed form and is refused here (E210).
+
 **Macros.** `define-syntax` with `syntax-rules`: literals, `_`, nested `...`. Names introduced by a template never
 capture names of the caller. A template that repeats a stateful argument is rejected (E122); bind it with `let`.
 
@@ -510,13 +635,37 @@ with `=` or `~` is refused, because TDXN would read it as an expression or a bin
 component that a program made. The names and identities are those of the network, so a project whose source is replaced by its import has nothing to
 send. The original stays beside it in `overlay.json`, and the report names everything that the program does not say:
 
-- Expressions, binds, exports and paths of files stay as they are, as `(keep-observed)`. Text content and operators that run code stay outside the program.
+- The policy of the project decides how much comes in, so that the source compiles there:
+
+| | `native` | `references` | `declared` | `open` |
+|---|---|---|---|---|
+| Expressions of the kind that `tdl` prints, binds, controls | stay | `td-expr`, `bind`, the name of the control | the same | the same |
+| Other expressions and binds | stay | stay | stay | `(opaque ...)` |
+| Operators that run code | outside | outside | in | in |
+| Content; parameters that select code | stay | stay | stay | `:content`; `(ref ...)` |
+
+  An expression on a parameter with a unit menu that nobody set, such as `tx` of a Transform TOP, counts as one of the other expressions. An Execute DAT without a text gets `:content ""`, because a new one has a
+  text of its own. If the compiler still refuses the source, for example because it is larger than `[budget]` allows, the last line of the report says why.
+  The report names every content, opaque value and operator that may run code: read them before you send a network that somebody else made. "Stay" means `(keep-observed)`, or a line in the report. Always kept: exports, and paths of files that TouchDesigner would load as a component.
 - A component that somebody made by hand is one operator; its contents stay with it untouched. From a TDXN document such a component is taken apart as well,
   if its In and Out operators have the names that the compiler gives, or nothing is connected to them. Otherwise it stays as it is, and the report says why.
 - Macros, functions and `let` names of the original program are not recovered.
 
-`tdl build --emit tdxn` writes components with their networks. It refuses controls, `:flags`, `:initial` and components from `.tox` files (E460), because
+`tdl build --emit tdxn` writes components with their networks, texts, tables and the component above. It refuses controls, `:flags`, `:initial` and components from `.tox` files (E460), because
 nobody has checked how a TDXN importer treats them; the bridge sends all of them.
+
+### What no program can say
+
+| | Why |
+|---|---|
+| A channel export | TouchDesigner has no parameter assignment for it. `(channel op i)` does the same with an expression |
+| Sequence and Python parameters among the controls, custom parameters that a person made | kept and never touched |
+| What is in a component that a person made or that comes from a file | it stays theirs; from a live network such a component is one operator |
+| Storage, comments, colors, tags, places in the editor | kept in `overlay.json`; `tdl layout` sorts the network |
+| A constant text that begins with `=` or `~` | a TDXN document would read it as code (E610) |
+| A relative path that leads out of the project component | write an absolute one, `(ref (external "/project1/other" TOP))` |
+| Wires across the border of a component from top to bottom | TouchDesigner has no connector for them there |
+| A new class of a newer TouchDesigner | it needs a catalog of that build, or `tdl schema learn` for plugins |
 
 ## Optimization
 

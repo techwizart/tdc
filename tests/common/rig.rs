@@ -76,10 +76,27 @@ impl Rig {
 
     pub fn try_change(&mut self, g: &Graph) -> Res<Change> {
         let live = self.live();
-        let first =
-            plan_change(g, self.store().base.as_ref(), &live, &Default::default(), &Default::default(), &BTreeSet::new(), target())?;
+        let first = plan_change(
+            g,
+            self.store().base.as_ref(),
+            &live,
+            &Default::default(),
+            &Default::default(),
+            &BTreeSet::new(),
+            &Default::default(),
+            target(),
+        )?;
         let approvals = first.change.as_ref().map(|c| c.plan.approvals_required.clone()).unwrap_or_default();
-        let p = plan_change(g, self.store().base.as_ref(), &live, &Default::default(), &Default::default(), &approvals, target())?;
+        let p = plan_change(
+            g,
+            self.store().base.as_ref(),
+            &live,
+            &Default::default(),
+            &Default::default(),
+            &approvals,
+            &Default::default(),
+            target(),
+        )?;
         match (p.change, p.merged) {
             (Some(c), _) => Ok(c),
             (None, m) => Err(m.unwrap().conflicts[0].diagnostic()),

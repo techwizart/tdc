@@ -53,6 +53,10 @@ pub fn check_policy(p: &Plan) -> Res<()> {
             Operation::SetContent { .. } => text = true,
             _ => {}
         }
+        if p.policy != "open" && modes.contains(&"opaque") {
+            let m = format!("policy `{}` does not allow a value in {} that nobody can interpret", p.policy, op.id());
+            return Err(Diagnostic::error("E610", m).path(op.id()));
+        }
         let code = modes.iter().any(|m| ["expression", "bind", "opaque"].contains(m));
         if (code && p.policy == "native") || (text && !["declared", "open"].contains(&p.policy.as_str())) {
             return Err(Diagnostic::error("E610", format!("policy `{}` does not allow new code in {}", p.policy, op.id())).path(op.id()));

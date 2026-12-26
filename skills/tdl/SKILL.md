@@ -37,15 +37,18 @@ Go through this order and stop at the first that reaches the points of section 1
    change them; code is a closed box to most.
 
 These mix: also beside code, color, mixing, glow, trails and everything that follows a signal stay operators. `tdl schema find WORD [FAMILY]` searches
-names of operators and parameters, `tdl schema show CLASS CLASS ...` describes them. If the first means does
+names and descriptions of operators and parameters, `tdl schema show CLASS CLASS ...` describes them. If the first means does
 not reach the points of section 1, change the means instead of adding corrections. A plugin is an operator too: `tdl schema learn --list` shows what is installed,
-`tdl schema learn` makes it usable; keep `custom-operators.json` with the project.
+`tdl schema learn NAME` makes it usable; keep `custom-operators.json` with the project.
+If a menu, default or limit of a built-in operator matters and `show` does not know it, `tdl schema learn CLASS` asks the running TouchDesigner and shows the answer;
+`--write` keeps it for everybody who uses this catalog, so ask the person first, and before you approve `create:`.
 A `.tox` in the project works the same way after `tdl schema learn FILE.tox`. It may run code: ask the person before you approve `load:`.
 
 ## 3. Work in small steps
 
 1. Look up every class, parameter and menu before you write it, never from memory. All that you expect to need in one call: `tdl schema show noiseTOP levelTOP lagCHOP`.
-   `tdl schema inspect CLASS PARAMETER` has more about a single one.
+   `tdl schema inspect CLASS PARAMETER` has more about a single one, `show CLASS --all` says what every parameter and menu item does. These local descriptions
+   are those of the right build; you need no other documentation.
 2. Build the core first until it is right, then add the next part. What the user named in the request is part of the core: connect the real source (a file, a
    device, a signal) early. A fixed value in its place is only for a first try. Never finish with one without saying so.
    **What follows a signal must be right without the signal first.** Then let each signal move it within limits: a base plus an amount, with `min` and `max`. Before
@@ -153,10 +156,15 @@ redesign before sending. Do not restructure an existing network without asking; 
 - One family only (E320); use a converting operator otherwise. An operator may need a number of inputs (E320 says how many).
 - A loop needs a delay (E410) made for it, such as a Feedback TOP. It takes the start as a wire **and** the end of the loop as a parameter:
   `(rec [[last TOP] (td/feedbackTOP :id "last" :inputs [start] :top (ref mixed)) [mixed TOP] (td/compositeTOP :id "mixed" :operand "over" :inputs [start last])] mixed)`
+- 3D objects and panels hang under each other by `:under (ref body)`, one parent each, in the same network.
+- Another output of an operator: `(port op 1)`. Another channel on a parameter: `(channel chop 1)` or `(channel chop "tx")`.
 - Made by hand in the same component: `(external "name" TOP)` as an input. Elsewhere in the TouchDesigner project: not by wire, but by path in a Select operator,
   `:top (ref (external "/project1/other" TOP))`. `tdl` never changes the inputs of operators outside the program; give the component an output, `(td/outTOP ...)`.
 
 ## 6. Code: shaders and scripts
+
+Text and tables that are no code go in with `:content`: `(td/tableDAT :id "steps" :content [["name" "value"] ["a" "1"]])`. Callbacks of an Execute DAT the same way, from a
+file: `(td/chopexecuteDAT ... :content (asset "py/watch.py"))`. `(opaque :expression "...")` holds an expression that `td-expr` cannot say; nothing checks what it reads, so use it last.
 
 The exception, after the order in section 2. Code stays in a file of the project and is declared; the compiler makes the operator and
 its Text DAT. That a Text DAT has no text parameter does not mean that code cannot be sent.
@@ -181,7 +189,7 @@ control or a `td-expr`, so knobs and channels go in directly. Only many values a
 - TouchDesigner compiles the shader, and `tdl verify` names each error with file and line. Start with a small shader that works, and grow it in steps. After a change
   the first image is black for a moment, so look again after two or three seconds.
 - Other kinds: `:glsl-compute`, `:glsl-material` (no uniforms yet), `:python-callback` for Script operators, with `:entry "onCook"`. They compile, but nobody has tried
-  them in TouchDesigner: start with a minimal file. Execute DATs (`:python-events`) cannot be sent yet.
+  them in TouchDesigner: start with a minimal file. Execute DATs take their callbacks with `:content`; `:python-events` cannot be sent yet.
 
 ## 7. Verify, and say what you verified
 
@@ -213,6 +221,7 @@ At the end report which points are reached, which are not, and which nobody has 
 - `tdl doctor` names what is wrong with the connection. `tdl explain CODE` explains an error.
 - Conflicts on every component, or `E712`, after the bridge or TouchDesigner was started again: a new session, not real conflicts. Check that the operators are still
   there, then `tdl sync adopt --confirm-session SESSION` (the id is in the answer of `tdl snapshot --out .tdl/live.json`).
+- A parameter that you take out of the program goes back to its default with the next `send`, unless a person changed it. `(keep-observed)` leaves it as it is.
 - Changes made by hand in TouchDesigner are kept. Changed on both sides is a conflict: ask, then `tdl sync resolve ADDRESS source|live`.
 - After a lost reply (exit 5) `tdl recover` first. Never send again blindly.
 

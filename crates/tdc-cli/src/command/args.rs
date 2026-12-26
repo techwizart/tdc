@@ -56,7 +56,8 @@ pub(crate) enum Format {
 
 #[derive(Subcommand)]
 pub(super) enum Cmd {
-    /// Make a project directory with a first program, instructions for agents and their skill. In an existing project: bring the skill up to date
+    /// Make a project directory with a first program, instructions for agents and their skill. In an existing project: bring the skill up to date.
+    /// With `--catalog KEY` the project gets its own copy of these declarations
     New {
         dir: PathBuf,
         /// Address that the bridge printed. Not needed in an existing project

@@ -21,12 +21,35 @@ class Everyday(Rig):
         self.assertEqual(before, [self.op(n).id for n in ("source1", "scale1", "result1")])
         self.settled()
 
+    def test_a_value_that_leaves_the_program_goes_back_to_its_default(self):
+        self.edit_file("src/main.tdl", ":gain 2.0", ":gain 2.0 :postoff (channel src 0) :preoff 1.0")
+        self.sync()
+        par, before = self.op("scale1").par, self.op("scale1").id
+        par.preoff.val = 3.0
+        par.align.val = "start"
+        self.edit_file("src/main.tdl", " :gain 2.0 :postoff (channel src 0) :preoff 1.0", "")
+        sent = self.ok("send", "--dry-run")["notes"]
+        p = self.plan()
+        self.assertEqual({(o["kind"], o["field"], o["mode"], o["before_mode"]) for o in p["operations"]},
+                         {("SetParam", "gain", "default", "constant"), ("SetParam", "postoff", "default", "expression")})
+        for note in ("main/scale1.gain goes back to its default, because the program does not set it any more; it was constant 2",
+                     "main/scale1.par.preoff is released: the current value stays and may differ from a clean build"):
+            self.assertTrue(any(n.startswith(note) for n in p["notes"]) and any(n.startswith(note) for n in sent), p["notes"])
+        self.ok(*self.apply_args())
+        # What a person set stays, and nothing is left to do.
+        self.assertEqual((par.gain.val, par.postoff.val, par.postoff.mode), (1.0, 0.0, fake_td.ParMode.CONSTANT))
+        self.assertEqual((par.preoff.val, par.align.val, self.op("scale1").id), (3.0, "start", before))
+        self.settled()
+        self.assertNotIn("goes back", json.dumps(self.plan()["notes"]))
+
     def test_the_host_and_the_program_compute_the_same_revision(self):
         self.sync()
         self.op("scale1").par.postoff.val = 1e-7
         self.op("scale1").par.preop.val = "square"
         other = self.op().create("textDAT", "notes")
         other.text = 'Grüße "\\\n\t\x01 \U00010000 '
+        odd = self.op().create("tableDAT", "odd")
+        odd.rows = lambda val: [["a\tb"]]
         path = os.path.join(self.tmp, "live.json")
         v = self.ok("snapshot", "--out", path)
         host = self.runtime.host
@@ -351,7 +374,10 @@ class Plugins(Rig):
         v = self.ok("schema", "learn", "--list")
         self.assertEqual([c["class"] for c in v["custom"]], ["beatfinderCHOP"])
         self.assertFalse(os.path.exists(os.path.join(self.dir, "custom-operators.json")))
+        # The TouchDesigner project does not use it yet, so somebody has to name it before one is made.
         v = self.ok("schema", "learn")
+        self.assertEqual((v["learned"], v["by_name"]), ([], ["beatfinderCHOP"]))
+        v = self.ok("schema", "learn", "beatfinderCHOP")
         self.assertEqual([c["class"] for c in v["learned"]], ["beatfinderCHOP"])
         self.assertEqual(self.ok("schema", "inspect", "beatfinderCHOP", "Method")["declared"]["menu"]["values"], ["energy", "flux"])
         self.sync()

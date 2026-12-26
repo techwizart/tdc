@@ -1,9 +1,10 @@
 //! Reads the snapshot into operators with their wires and parameters, and names in the report what has no form in the language.
-use super::{Importer, Input, Op, Par, plain_path};
+use super::{Importer, Input, OPAQUE, Op, PASSES, Par, plain_path};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use tdc_backend::lower::Level;
 use tdc_backend::snapshot::{Ids, Object, local};
-use tdc_ir::graph::{CONTROLS, EMPTY, EXTERNAL, FLAG, Fields, INITIAL, ROOT_NAME, TOX, folder_of, valid_path};
+use tdc_ir::graph::{CONTROLS, EMPTY, EXTERNAL, FLAG, Fields, INITIAL, ROOT_NAME, TOX, UNDER, folder_of, valid_path};
 use tdc_schema::canon::canonical;
 use tdc_schema::schema::{Class, ParKind};
 use tdc_syntax::syntax::quote;
@@ -134,19 +135,54 @@ impl<'a> Importer<'a> {
         }
         // Bypass and lock are switches, which the source can say.
         let switches = !o.flags.is_empty() && o.opaque.as_object().is_some_and(|m| m.keys().all(|k| k == "flags"));
-        let unknown = !o.opaque.is_null() && o.opaque.as_object().is_none_or(|m| m.values().any(|v| !v.is_object()));
+        let cells = o.unread().or(o.odd_cells());
+        let strange = |(k, v): (&String, &Value)| !v.is_object() && (k != "cells" || cells.is_none());
+        let unknown = !o.opaque.is_null() && o.opaque.as_object().is_none_or(|m| m.iter().any(strange));
         if unknown && !switches {
             self.note(format!("{}: uninterpreted host data; kept in the overlay", o.name));
         }
-        if o.content.is_some() {
-            self.note(format!("{}: text content has no language form without a declared asset; kept in the overlay", o.name));
+        if let Some(why) = o.unread() {
+            self.note(format!("{}: nobody could read its cells ({why}); they are neither in the source nor in the overlay", o.name));
+        } else if let Some(why) = o.odd_cells() {
+            self.note(format!(
+                "{}: its cells hold {why}, so the snapshot does not tell them apart; the source leaves its content out",
+                o.name
+            ));
+            return;
         }
+        match (&o.content, self.content(o)) {
+            (Some(t), Some(_)) if !t.is_empty() => {
+                self.note(format!("{}: the source holds its content; look at it, it may be code", o.name))
+            }
+            (Some(_), None) => {
+                self.note(format!("{}: text content has no language form without a declared asset; kept in the overlay", o.name));
+            }
+            _ => {}
+        }
+        if self.level >= Level::Declared && self.target.adapters.code.runs_code(&o.class) {
+            self.note(format!("{}: {} runs user code", o.name, o.class));
+        }
+    }
+
+    /// The content of an operator as the source writes it, where the policy and the operator allow that.
+    pub(super) fn content(&self, o: &Object) -> Option<String> {
+        let text = o.content.as_deref().filter(|_| self.level == Level::Open && o.odd_cells().is_none())?;
+        if !self.target.text(&o.class)?.table {
+            return Some(quote(text));
+        }
+        if text.is_empty() {
+            return Some("[]".into());
+        }
+        let rows: Vec<Vec<&str>> = text.split('\n').map(|r| r.split('\t').collect()).collect();
+        let even = rows.iter().all(|r| r.len() == rows[0].len()) && !text.contains('\r');
+        let row = |r: &Vec<&str>| format!("[{}]", r.iter().map(|c| quote(c)).collect::<Vec<_>>().join(" "));
+        even.then(|| format!("[{}]", rows.iter().map(row).collect::<Vec<_>>().join(" ")))
     }
 
     /// Class of an operator that the source can hold, or the reason why it cannot.
     fn writable_class(&self, o: &Object) -> Result<&'a Class, String> {
         let class = self.target.catalog.classes.get(&o.class).ok_or_else(|| format!("class {} is not in the catalog", o.class))?;
-        if self.target.adapters.code.runs_code(&o.class) {
+        if self.level < Level::Declared && self.target.adapters.code.runs_code(&o.class) {
             return Err(format!("{} runs user code, which only the `declared` policy accepts", o.class));
         }
         if o.name.contains('/') && !self.open.contains(folder_of(&o.name)) {
@@ -170,49 +206,59 @@ impl<'a> Importer<'a> {
 
     /// Filled inputs with their real sources, and what is wrong with one of them.
     fn wires(&self, o: &'a Object, ids: &Ids) -> (Vec<Input>, Option<String>) {
-        let (mut wires, mut trouble) = (vec![], None);
+        let (mut wires, mut trouble) = (vec![], vec![]);
         for (slot, w) in o.inputs.iter().enumerate() {
             let Some(src) = w["src"].as_str() else { continue };
             let near = local(src, &self.snapshot.root);
             let Some((name, out)) = self.real(near, w["out"].as_u64().unwrap_or(0)) else {
-                trouble = Some(format!("input {slot} reads a connector of {src} that has nothing behind it"));
+                trouble.push(format!("input {slot} reads a connector of {src} that has nothing behind it"));
                 continue;
             };
             // An operator that the snapshot does not list keeps the path with which it is named.
             let far = if name == near { src } else { name };
             wires.push(Input { slot, id: ids.get(name).cloned().unwrap_or_else(|| format!("{EXTERNAL}{far}")), out });
         }
-        (wires, trouble)
+        (wires, (!trouble.is_empty()).then(|| trouble.join("; ")))
     }
 
     fn params(&mut self, o: &Object, class: &Class, fields: &Fields) -> BTreeMap<String, Par> {
         let mut out = BTreeMap::new();
         for k in o.params.keys().filter(|k| !k.starts_with(FLAG) && ![TOX, CONTROLS, INITIAL].contains(&k.as_str())) {
-            if !class.params.contains_key(k) {
+            if k != UNDER && !class.params.contains_key(k) {
                 self.note(format!("{}.{k}: {} declares no such parameter; kept in the overlay", o.name, o.class));
                 continue;
             }
             let kept = self.learned.kept.get(&(o.name.clone(), k.clone())).copied();
-            let read = self.parameter(&o.class, k, &fields[&format!("par.{k}")]);
-            let par = read.and_then(|p| kept.map_or(Ok(p), Err)).unwrap_or_else(|why| {
+            let v = &fields[&format!("par.{k}")];
+            let par = match (self.parameter(o, k, v), kept) {
+                // Only its typed form would come out different.
+                (Ok(_), Some(why)) => self.untouched(v).filter(|_| why == PASSES).ok_or(why),
+                (read, _) => read,
+            };
+            let par = par.unwrap_or_else(|why| {
                 self.keep(&o.name, k, why);
                 Par::Keep
             });
+            if let Par::Opaque(_) = par {
+                self.note(format!("{}.{k}: {OPAQUE}", o.name));
+            }
             out.insert(k.clone(), par);
         }
         out
     }
 
     /// What the source says for the driver of a parameter, or why it has to keep what is there.
-    fn parameter(&self, class: &str, k: &str, v: &Value) -> Result<Par, &'static str> {
-        let kind = self.target.kind(class, k);
+    fn parameter(&self, o: &Object, k: &str, v: &Value) -> Result<Par, &'static str> {
+        let class = o.class.as_str();
+        let kind = if k == UNDER { ParKind::Ref(vec!["COMP".into()]) } else { self.target.kind(class, k) };
         let mode = v["mode"].as_str().unwrap_or("opaque");
         let empty = mode == "default" || mode == "constant" && v["value"].as_str().is_some_and(|x| x.trim().is_empty());
         // What stands there stays. A program that names such a file needs an approval and a policy that allows it.
         if !empty && self.target.loads(class, k) {
             return Err("TouchDesigner loads the file that it names");
         }
-        if ["constant", "reference"].contains(&mode) && self.target.adapters.code.carries_code(class, k, &kind) {
+        if self.level < Level::Open && ["constant", "reference"].contains(&mode) && self.target.adapters.code.carries_code(class, k, &kind)
+        {
             return Err("the parameter holds or selects code");
         }
         match (mode, &kind) {
@@ -231,8 +277,8 @@ impl<'a> Importer<'a> {
                 }
                 Ok(self.reference(ids))
             }
-            ("expression", _) => Err("an expression is host code"),
-            ("bind", _) => Err("a bind is host code"),
+            ("expression" | "bind", _) => self.live(o, k, v),
+            ("opaque", _) if v["raw"]["mode"] == "bind" => self.live(o, k, v),
             ("export", _) => Err("an export belongs to the host"),
             _ => Err("the driver is not interpreted"),
         }

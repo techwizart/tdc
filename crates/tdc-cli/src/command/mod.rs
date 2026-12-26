@@ -3,6 +3,8 @@ pub(crate) mod args;
 mod compile;
 mod context;
 mod cook;
+mod enrich;
+mod generate;
 mod host;
 mod learn;
 mod mock;
@@ -13,6 +15,7 @@ mod schema;
 mod send;
 mod simulate;
 mod sync;
+mod upgrade;
 
 use args::{Cli, Cmd};
 use output::Output;
@@ -21,7 +24,10 @@ use tdl::diag::Res;
 pub(crate) fn run(cli: Cli) -> Res<Output> {
     let c = &cli.common;
     match cli.command {
-        Cmd::New { dir, url } => tdl::create::create(&dir, url.as_deref(), c.schemas.as_deref()).map(Output::Json),
+        Cmd::New { dir, url } => {
+            let key = c.catalog.as_ref().map(|p| p.to_string_lossy());
+            tdl::create::create(&dir, url.as_deref(), c.schemas.as_deref(), key.as_deref()).map(Output::Json)
+        }
         Cmd::Check { file } => compile::check(c, file.as_deref()),
         Cmd::Build(a) => compile::build(c, a),
         Cmd::Explain(a) => compile::explain(c, a),

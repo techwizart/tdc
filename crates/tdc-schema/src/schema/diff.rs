@@ -1,5 +1,5 @@
 //! Comparison of two catalogs.
-use super::{Catalog, Class};
+use super::{Catalog, Class, without_texts};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -45,6 +45,9 @@ fn class_changes(name: &str, x: &Class, y: &Class) -> Vec<Value> {
     if (&x.family, &x.parent) != (&y.family, &y.parent) {
         changed.push(json!({"class": name, "change": "lineage", "before": [x.family, x.parent], "after": [y.family, y.parent]}));
     }
+    if x.observed != y.observed {
+        changed.push(json!({"class": name, "change": "observed", "before": x.observed, "after": y.observed}));
+    }
     for g in x.groups.keys().chain(y.groups.keys().filter(|g| !x.groups.contains_key(*g))) {
         let (u, v) = (x.groups.get(g), y.groups.get(g));
         if u != v {
@@ -52,9 +55,17 @@ fn class_changes(name: &str, x: &Class, y: &Class) -> Vec<Value> {
         }
     }
     for (p, u, v) in x.params.iter().filter_map(|(p, u)| Some((p, u, y.params.get(p)?))) {
-        let (u, v) = (serde_json::to_value(u).expect("param"), serde_json::to_value(v).expect("param"));
+        let facts = |p| {
+            let mut v = serde_json::to_value(p).expect("param");
+            without_texts(&mut v);
+            v
+        };
+        let (u, v) = (facts(u), facts(v));
         let show = |x: Option<&Value>| x.cloned().unwrap_or_else(|| json!("unknown"));
-        for f in ["type", "style", "menu", "default", "range", "unit", "group"].into_iter().filter(|f| u.get(f) != v.get(f)) {
+        for f in ["type", "style", "menu", "default", "range", "unit", "group", "read_only", "dynamic"]
+            .into_iter()
+            .filter(|f| u.get(f) != v.get(f))
+        {
             changed.push(json!({"class": name, "param": p, "change": f, "before": show(u.get(f)), "after": show(v.get(f))}));
         }
     }

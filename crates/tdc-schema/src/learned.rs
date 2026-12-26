@@ -1,0 +1,455 @@
+//! What a running TouchDesigner told about built-in operators, `tdl schema learn CLASS...`. The file lies beside the catalog, `td-KEY.learned.json`,
+//! and belongs to its build and platform. It fills gaps and closes menus. It never replaces a declaration: where both disagree, the declaration
+//! stays and the parameter lists the conflict.
+//!
+//! What belongs to one operator or one computer is no fact about a class. The bridge marks what two new operators do not agree about, and
+//! `portable` what looks like a path, a device or a font. Neither gets into the file.
+use crate::custom::{Learned, Told};
+use crate::resolve::Fit;
+use crate::schema::{Catalog, Class, Evidence, Fact, Menu, Observed, ParKind, Param, Params, Target};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use tdc_syntax::diag::{Diagnostic, Res};
+
+pub const LEARNED_FORMAT: &str = "tdl.learned/1";
+/// Ending of the file, in place of `.json`.
+pub const LEARNED_ENDING: &str = ".learned.json";
+/// Begins every conflict with a declaration.
+pub const SAYS: &str = "a running TouchDesigner";
+/// What a conflict is about, and how it goes on.
+const ABOUT: [(&str, &str); 4] =
+    [("type", " says "), ("menu", " does not offer documented items"), ("default", " has the default"), ("range", " has the range")];
+/// Marks a parameter that only one of two new operators had.
+const WHOLE: &str = "parameter";
+
+/// Answers of one TouchDesigner, by class.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Answers {
+    pub format: String,
+    pub build: String,
+    pub platform: String,
+    /// A stand-in answered, and not TouchDesigner.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub modeled: bool,
+    /// Classes of which that TouchDesigner could not make an operator, and why.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub failed: BTreeMap<String, String>,
+    /// Classes that were asked for without an answer, and how often. Like `failed` this never leaves the project.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub silent: BTreeMap<String, u32>,
+    pub classes: BTreeMap<String, Learned>,
+}
+
+fn conflict(what: &str, rest: String) -> String {
+    let words = ABOUT.iter().find(|a| a.0 == what).map_or("", |a| a.1);
+    format!("{SAYS}{words}{rest}")
+}
+
+/// Whether a running TouchDesigner contradicts what is declared about a parameter: its `type`, `menu`, `default` or `range`.
+pub fn disputes(p: &Param, what: &str) -> bool {
+    let words = ABOUT.iter().find(|a| a.0 == what).map_or("", |a| a.1);
+    p.conflicts.iter().any(|c| c.strip_prefix(SAYS).is_some_and(|c| c.starts_with(words)))
+}
+
+impl Target {
+    /// Where a running TouchDesigner of this build contradicts what somebody reviewed about a class: the adapter, the contracts, the list of
+    /// inputs. The reviewed facts stay in use until somebody changes them.
+    pub fn contradictions(&self) -> Vec<Value> {
+        let mut out = vec![];
+        for (n, k) in self.catalog.classes.iter().filter(|(_, k)| !k.is_custom()) {
+            let Some(o) = &k.observed else { continue };
+            let mut note = |what: &str, reviewed: Value, told: Value, source: &str| {
+                out.push(json!({"class": n, "what": what, "reviewed": reviewed, "told": told, "source": source}));
+            };
+            let own = self.adapters.classes.get(n).filter(|_| self.adapters.reviewed(&self.catalog.build));
+            if let (Some(a), Some([least, most])) = (own, o.inputs) {
+                // The adapter may ask for more wires than TouchDesigner, or allow fewer. It must not promise what TouchDesigner refuses.
+                if u32::from(a.min_inputs) < least || a.max_inputs.map_or(255, u32::from) > most {
+                    note("inputs", json!([a.min_inputs, a.max_inputs]), json!([least, most]), &a.evidence);
+                }
+            }
+            if let (Some(a), Some(outputs)) = (own, o.outputs)
+                && u32::from(a.outputs) != outputs
+            {
+                note("outputs", json!(a.outputs), json!(outputs), &a.evidence);
+            }
+            let ports = self.ports();
+            let same = ports.build == self.catalog.build && ports.platform.as_ref() == Some(&self.catalog.platform);
+            if let (Some(a), Some(b)) = (ports.classes.get(n).filter(|_| same), o.inputs)
+                && *a != b
+            {
+                note("inputs", json!(a), json!(b), &ports.evidence);
+            }
+            let listed = self.text(n);
+            let content = listed.map(|t| if t.table { "table" } else { "text" });
+            if content != o.content.as_deref() {
+                note("content", json!(content), json!(o.content), listed.map_or("contracts.json does not list it", |t| &t.source));
+            }
+            if (self.stands_under(n, None) == Fit::Yes) != o.hangs {
+                note("hierarchy", json!(!o.hangs), json!(o.hangs), "`hierarchy` in contracts.json");
+            }
+        }
+        out
+    }
+}
+
+fn bad<T>(m: String) -> Res<T> {
+    Err(Diagnostic::error("E401", m))
+}
+
+impl Answers {
+    pub fn new(c: &Catalog, modeled: bool) -> Answers {
+        let (build, platform) = (c.build.clone(), c.platform.clone());
+        Answers {
+            format: LEARNED_FORMAT.into(),
+            build,
+            platform,
+            modeled,
+            failed: BTreeMap::new(),
+            silent: BTreeMap::new(),
+            classes: BTreeMap::new(),
+        }
+    }
+
+    /// The file for the answers about a catalog.
+    pub fn place(catalog: &Path) -> PathBuf {
+        catalog.with_extension(&LEARNED_ENDING[1..])
+    }
+
+    /// The answers about a catalog, if somebody accepted some.
+    pub fn beside(catalog: &Path) -> Res<Option<Answers>> {
+        let p = Self::place(catalog);
+        if p.is_file() { Self::load(&p).map(Some) } else { Ok(None) }
+    }
+
+    pub fn load(path: &Path) -> Res<Answers> {
+        let failed = |e: String| Diagnostic::error("E401", format!("{}: {e}", path.display()));
+        let bytes = std::fs::read(path).map_err(|e| failed(e.to_string()))?;
+        let a: Answers = serde_json::from_slice(&bytes).map_err(|e| failed(format!("invalid answers of TouchDesigner: {e}")))?;
+        if a.format != LEARNED_FORMAT {
+            return Err(failed(format!("unsupported format `{}`", a.format)));
+        }
+        Ok(a)
+    }
+
+    /// One line for each class, so that a version control system shows what changed.
+    pub fn to_json(&self) -> String {
+        let mut head = json!(self);
+        head.as_object_mut().map(|h| h.remove("classes"));
+        let head = head.to_string();
+        let rows = self.classes.iter().map(|(n, k)| format!("{}:{}", json!(n), serde_json::to_string(k).expect("serializable")));
+        format!("{},\"classes\":{{\n{}\n}}}}\n", head.strip_suffix('}').unwrap_or(&head), rows.collect::<Vec<_>>().join(",\n"))
+    }
+
+    /// Whether that TouchDesigner was asked about a class already.
+    pub fn knows(&self, class: &str) -> bool {
+        self.classes.contains_key(class) || self.failed.contains_key(class)
+    }
+
+    /// Notes an answer, without what belongs to one operator or one computer. Only of an operator that is known to be harmless a list can be
+    /// complete: what another one offers may depend on a device, a file or whatever nobody looked at.
+    pub fn note(&mut self, c: &Catalog, class: &str, told: Learned, harmless: bool) {
+        self.failed.remove(class);
+        let told = Learned { lists_open: !harmless, ..portable(told, c.classes.get(class)) };
+        self.classes.insert(class.into(), told);
+    }
+
+    /// Notes that no operator could be made. The reason may pass, so an earlier answer stays.
+    pub fn note_failure(&mut self, class: &str, why: &str) {
+        self.failed.insert(class.into(), why.into());
+    }
+
+    /// Whether there is nothing in it.
+    pub fn is_empty(&self) -> bool {
+        self.classes.is_empty() && self.failed.is_empty() && self.silent.is_empty()
+    }
+
+    /// Takes the answers about some classes from another list of the same TouchDesigner. A failure is no answer about a class.
+    pub fn take(&mut self, from: &Answers, wanted: impl Fn(&str) -> bool) -> Res<()> {
+        if (&self.build, &self.platform, self.modeled) != (&from.build, &from.platform, from.modeled) {
+            return bad("answers of a stand-in and answers of TouchDesigner cannot stand in one file; remove one of them".into());
+        }
+        self.classes.extend(from.classes.iter().filter(|x| wanted(x.0)).map(|(n, k)| (n.clone(), k.clone())));
+        Ok(())
+    }
+
+    /// Adds the answers to the declarations of the same build and platform.
+    pub fn extend(&self, c: &mut Catalog) -> Res<()> {
+        if (&self.build, &self.platform) != (&c.build, &c.platform) {
+            let m = format!(
+                "the answers beside the catalog come from TouchDesigner {} {}, the catalog describes {}",
+                self.build,
+                self.platform,
+                c.target()
+            );
+            return Err(Diagnostic::error("E401", m).fix(format!("remove the file {LEARNED_ENDING} beside it, or learn again"), None));
+        }
+        let who = if self.modeled { "a stand-in for TouchDesigner" } else { "TouchDesigner" };
+        let source = format!("{who} {} {}", self.build, self.platform);
+        for (name, told) in &self.classes {
+            // An operator that the declarations do not have, such as a plugin, belongs into the list of the project.
+            let Some(mut k) = c.classes.remove(name) else { continue };
+            class(c, &mut k, told, &source);
+            c.classes.insert(name.clone(), k);
+        }
+        Ok(())
+    }
+}
+
+/// Whether the names of a menu are words that a developer chose. Names of devices, fonts, screens and files have capitals, spaces or begin with a
+/// digit. Where such a name is documented it is known all the same.
+fn chosen(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_lowercase()) && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// Which page the parameter window shows. It stands on no page itself, no declaration names it, and it changes no network.
+fn view_state(x: &Told) -> bool {
+    x.page.is_empty() && x.ty == "ParPython"
+}
+
+/// An answer without everything that need not hold for another operator, project or computer.
+fn portable(mut k: Learned, declared: Option<&Class>) -> Learned {
+    k.params.retain(|n, p| !view_state(p) || declared.is_some_and(|d| d.params.contains_key(n)));
+    for (n, p) in &mut k.params {
+        let known = declared.and_then(|d| d.params.get(n));
+        settle(p, known.and_then(|k| k.menu.as_ref()).filter(|m| !m.is_borrowed()));
+        if known.is_some() {
+            // The declarations have both, and every command reads this file.
+            (p.page, p.style) = (String::new(), String::new());
+        }
+    }
+    k
+}
+
+fn settle(p: &mut Told, documented: Option<&Menu>) {
+    p.menu = p.menu.take().filter(|m| !m.is_empty());
+    if let Some(m) = &p.menu {
+        let listed = |n: &String| documented.is_some_and(|d| d.values.contains(n));
+        let steady = match p.ty.as_str() {
+            "ParMenu" => m.iter().all(|n| listed(n) || chosen(n)) && (documented.is_some() || m.len() > 1),
+            // The items of a text are suggestions and mostly depend on what is there: channels, attributes, fonts, devices.
+            _ => m.iter().all(listed),
+        };
+        // A default that is no item of its list, or an item of a list that belongs to this computer.
+        let real = p.default.as_str().is_none_or(|d| if m.iter().any(|n| n == d) { steady || chosen(d) } else { p.ty != "ParMenu" });
+        p.varies.extend((!steady).then(|| "menu".to_string()));
+        p.varies.extend((!real).then(|| "default".to_string()));
+    }
+    if p.ty == "ParMenu" && p.default == "" {
+        p.default = Value::Null;
+    }
+    let names = p.ty.starts_with("ParFile") || p.ty == "ParFolder" || p.default.as_str().is_some_and(|d| d.contains(['/', '\\']));
+    if names && p.default.as_str().is_some_and(|d| !d.is_empty()) {
+        p.varies.push("default".into());
+    }
+    p.varies.iter_mut().filter(|v| *v == "type").for_each(|v| *v = WHOLE.into());
+    let said = std::mem::take(&mut p.varies);
+    let gone = |f: &str| said.iter().any(|v| v == f || v == WHOLE);
+    if gone("menu") || p.menu.is_none() {
+        p.menu = None;
+    }
+    if gone("menu_labels") || p.menu.is_none() || p.menu == p.menu_labels {
+        p.menu_labels = None;
+    }
+    if gone("default") {
+        p.default = Value::Null;
+    }
+    if gone("range") {
+        p.range = None;
+    }
+    p.read_only &= !gone("read_only");
+    for (f, text) in [("label", &mut p.label), ("page", &mut p.page), ("style", &mut p.style)] {
+        if gone(f) {
+            text.clear();
+        }
+    }
+    p.varies =
+        ["default", "menu", WHOLE, "range", "read_only"].into_iter().filter(|f| said.iter().any(|v| v == f)).map(String::from).collect();
+}
+
+fn class(c: &Catalog, k: &mut Class, told: &Learned, source: &str) {
+    let first = |k: &Class, n: &str| {
+        k.params.iter().any(|(s, p)| p.ty == Params::SEQUENCE && n.strip_prefix(s.as_str()).is_some_and(|r| r.starts_with('0')))
+    };
+    let absent: Vec<String> = k
+        .params
+        .iter()
+        .filter(|(n, p)| !told.params.contains_key(*n) && p.ty != "ParHeader" && !first(k, n))
+        .map(|x| x.0.clone())
+        .collect();
+    for n in &absent {
+        dispute(&mut k.params, n, format!("{SAYS} has no such parameter in a new operator"));
+    }
+    for (n, x) in &told.params {
+        if x.varies.iter().any(|v| v == WHOLE) {
+            if let Some(p) = k.params.get_mut(n) {
+                p.dynamic = vec![WHOLE.into()];
+            }
+            continue;
+        }
+        if let Some(s) = x.sequence.as_ref().filter(|s| k.params.get(s).is_some_and(|p| p.ty != Params::SEQUENCE)) {
+            dispute(&mut k.params, n, format!("{SAYS} counts it to the numbered list {s:?}, which is declared as something else"));
+        }
+        // A later block of a numbered list is declared like the first one.
+        let later = k.params.block(n).is_some();
+        match k.params.get_mut(n) {
+            Some(p) => param(c, p, x, !told.lists_open, source),
+            None if later || x.hidden || !c.types.contains_key(&x.ty) => {}
+            None if view_state(x) => {}
+            None => {
+                let mut p = bare(x);
+                param(c, &mut p, x, false, source);
+                p.conflicts.push(format!("{SAYS} has this parameter, no declaration names it"));
+                k.params.insert(n.clone(), p);
+            }
+        }
+    }
+    let known = |k: &Class, m: &[String]| m.iter().all(|n| BTreeMap::contains_key(&k.params, n));
+    for (g, members) in told.groups.iter().filter(|_| !told.varies.iter().any(|v| v == "groups")) {
+        if known(k, members) {
+            group(k, g, members);
+        }
+    }
+    let steady = |f: &str| !told.varies.iter().any(|v| v == f);
+    // What stands in a component decides about its connectors.
+    let wires = k.family != "COMP";
+    k.observed = Some(Observed {
+        inputs: (wires && steady("min_inputs") && steady("max_inputs")).then_some([told.min_inputs, told.max_inputs]),
+        outputs: (wires && steady("outputs")).then_some(told.outputs),
+        content: told.text.clone().filter(|_| steady("text")),
+        hangs: told.hangs && steady("hangs"),
+        source: source.into(),
+    });
+}
+
+/// A parameter of which only the answer is known.
+fn bare(x: &Told) -> Param {
+    Param {
+        ty: x.ty.clone(),
+        page: x.page.clone(),
+        label: None,
+        style: Some(x.style.clone()).filter(|s| !s.is_empty()),
+        help_style: None,
+        group: None,
+        menu: None,
+        default: None,
+        range: None,
+        unit: None,
+        conflicts: vec![],
+        read_only: false,
+        dynamic: vec![],
+    }
+}
+
+fn dispute(all: &mut Params, name: &str, what: String) {
+    if let Some(p) = all.get_mut(name) {
+        p.conflicts.push(what);
+    }
+}
+
+fn group(k: &mut Class, name: &str, members: &[String]) {
+    let same = |a: &[String]| a.len() == members.len() && a.iter().all(|m| members.contains(m));
+    if k.groups.values().any(|g| same(g)) {
+        return;
+    }
+    let other = k.groups.contains_key(name) || members.iter().any(|m| k.groups.values().any(|g| g.contains(m)));
+    if other {
+        dispute(&mut k.params, &members[0], format!("{SAYS} shows {} in one line, which is declared in another way", members.join(", ")));
+        return;
+    }
+    k.groups.insert(name.into(), members.into());
+    for m in members.iter().filter(|m| *m != name) {
+        if let Some(p) = k.params.get_mut(m) {
+            p.group = Some(name.into());
+        }
+    }
+}
+
+/// `closes`: whether a list of this class can be complete.
+fn param(c: &Catalog, p: &mut Param, x: &Told, closes: bool, source: &str) {
+    p.label = Some(x.label.clone()).filter(|l| !l.is_empty());
+    let (old, new) = (c.kind(p), c.kind(&bare(x)));
+    let text = |k: &ParKind| matches!(k, ParKind::Str | ParKind::OpenMenu);
+    match (&old, &new) {
+        (_, ParKind::Unknown) => {}
+        (ParKind::Unknown, _) => p.ty.clone_from(&x.ty),
+        // A reference to any operator is what TouchDesigner calls those for which it has no better word.
+        (ParKind::Ref(_), ParKind::Ref(w)) if *w == ["OP"] => {}
+        (a, b) if a == b || text(a) && text(b) => {}
+        _ => {
+            // Then nobody knows which of both the rest of the answer fits.
+            p.conflicts.push(conflict("type", format!("{}, declared is {}", x.ty, p.ty)));
+            return;
+        }
+    }
+    p.dynamic.clone_from(&x.varies);
+    p.read_only = x.read_only;
+    if matches!(new, ParKind::Menu | ParKind::OpenMenu) {
+        menu(p, x, new == ParKind::Menu, closes, source);
+    }
+    if let Some(d) = fitting(&new, &x.default) {
+        fact(&mut p.default, &d, "default", &mut p.conflicts, source);
+    }
+    if let Some(r) = x.range.as_ref().filter(|_| matches!(new, ParKind::Float | ParKind::Int)) {
+        // Two empty ends are a fact as well: the parameter takes every number.
+        fact(&mut p.range, &json!(r), "range", &mut p.conflicts, source);
+    }
+}
+
+/// A default in the form that a program writes. A value of another kind, such as the number of a menu item, is no answer to rely on.
+fn fitting(kind: &ParKind, v: &Value) -> Option<Value> {
+    let good = match kind {
+        ParKind::Float => v.is_number(),
+        ParKind::Int => v.is_i64() || v.is_u64(),
+        ParKind::Bool => return v.as_bool().or_else(|| v.as_f64().map(|x| x != 0.0)).map(Value::Bool),
+        ParKind::Str | ParKind::Menu | ParKind::OpenMenu | ParKind::Ref(_) => v.is_string(),
+        ParKind::Pulse | ParKind::Unknown => false,
+    };
+    good.then(|| v.clone())
+}
+
+/// Whether two values mean the same: numbers count, not how they are written.
+fn equal(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| equal(a, b)),
+        _ => a == b || a.as_f64().is_some_and(|a| b.as_f64() == Some(a)),
+    }
+}
+
+fn fact(known: &mut Option<Fact<Value>>, told: &Value, what: &str, conflicts: &mut Vec<String>, source: &str) {
+    if told.is_null() {
+        return;
+    }
+    if let Some(old) = known.as_ref().filter(|old| !equal(&old.value, told)) {
+        conflicts.push(conflict(what, format!(" {told}, declared is {}", old.value)));
+        return;
+    }
+    let value = known.take().map_or_else(|| told.clone(), |old| old.value);
+    *known = Some(Fact { value, evidence: Evidence::Observed, source: source.into() });
+}
+
+/// The menu of a parameter. A list counts as complete only if TouchDesigner and the help of the same build, which know nothing of each other, name
+/// exactly the same items, and only for an operator that is known to be harmless. That both agree is not enough: the help also lists what a new
+/// operator offers and says beside it that a camera or a file adds more.
+fn menu(p: &mut Param, x: &Told, strict: bool, closes: bool, source: &str) {
+    let Some(names) = &x.menu else { return };
+    let labels: BTreeMap<String, String> = names
+        .iter()
+        .zip(x.menu_labels.iter().flatten())
+        .filter(|(n, l)| n != l && !l.is_empty())
+        .map(|(n, l)| (n.clone(), l.clone()))
+        .collect();
+    let old = p.menu.take().filter(|m| !m.is_borrowed());
+    let missing: Vec<String> = old.iter().flat_map(|m| &m.values).filter(|v| !names.contains(v)).cloned().collect();
+    let same = old.as_ref().is_some_and(|m| missing.is_empty() && names.iter().all(|n| m.values.contains(n)));
+    if !missing.is_empty() && strict {
+        let list = missing.iter().map(|v| format!("{v:?}")).collect::<Vec<_>>().join(", ");
+        p.conflicts.push(conflict("menu", format!(" in a new operator: {list}")));
+    }
+    let labels = old.into_iter().flat_map(|m| m.labels).chain(labels).collect();
+    let values = names.iter().cloned().chain(missing).collect();
+    p.menu = Some(Menu { values, closed: strict && closes && same, evidence: Evidence::Observed, source: source.into(), labels });
+}

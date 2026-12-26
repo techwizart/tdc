@@ -4,6 +4,7 @@ use common::*;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use tdl::lower::Level;
+use tdl::optimizer::{OptLevel, Options};
 use tdl::sync::{Choice, Decisions};
 
 fn math(gain: f64, extra: &str) -> tdl::graph::Graph {
@@ -114,7 +115,7 @@ fn independent_slots_merge_and_equal_slots_conflict() {
 fn a_released_field_belongs_to_the_user() {
     let mut w = World::new(&math(2.0, ""));
     let released = graph(
-        "(module t)\n(defpatch main []\n (let [a (td/constantCHOP :id \"a\" :const0value 0.5)\n  m (td/mathCHOP :id \"m\" :inputs [a])]\n (outputs :v m)))",
+        "(module t)\n(defpatch main []\n (let [a (td/constantCHOP :id \"a\" :const0value 0.5)\n  m (td/mathCHOP :id \"m\" :inputs [a] :gain (keep-observed))]\n (outputs :v m)))",
     );
     let m = w.merge(&released, &Decisions::new());
     assert!(m.notes.iter().any(|n| n.contains("par.gain is released")));
@@ -126,6 +127,183 @@ fn a_released_field_belongs_to_the_user() {
     // Taking control again over a field that the user changed since the last read-back is a conflict.
     w.edit("main/m", "gain", 8.0);
     assert_eq!(w.merge(&math(2.0, ""), &Decisions::new()).conflicts[0].code, "E510");
+}
+
+/// One operator `m` with these options, beside others that its parameters can name.
+fn one(class: &str, options: &str) -> tdl::graph::Graph {
+    one_at(OptLevel::O0, class, options)
+}
+
+fn one_at(level: OptLevel, class: &str, options: &str) -> tdl::graph::Graph {
+    let inputs = if ["mathCHOP", "speedCHOP", "lagCHOP"].contains(&class) { ":inputs [a] " } else { "" };
+    let src = format!(
+        "(module t)\n(defpatch main []\n (let [a (td/constantCHOP :id \"a\") b (td/mathCHOP :id \"b\" :inputs [a] :gain 3.0) c (td/geometryCOMP :id \"c\") d (td/geometryCOMP :id \"d\")\n  m (td/{class} :id \"m\" {inputs}{options})]\n (outputs :v m :b b :c c :d d)))"
+    );
+    ok(native_at(&src, Level::Open, &Options { level, ..Default::default() })).graph
+}
+
+/// Parameters of `main/m` that a plan sets back, with the mode that they had.
+fn resets(p: &tdl::plan::Plan) -> Vec<(String, String)> {
+    let one = |o: &tdl::plan::Operation| match serde_json::to_value(o).unwrap() {
+        v if v["kind"] == "SetParam" && v["mode"] == "default" => {
+            assert_eq!((&v["id"], &v["after"]), (&json!("main/m"), &Value::Null));
+            (v["field"].as_str().unwrap().to_string(), v["before_mode"].as_str().unwrap().to_string())
+        }
+        v => panic!("the plan does something else: {v}"),
+    };
+    p.operations.iter().map(one).collect()
+}
+
+#[test]
+fn a_parameter_that_the_program_stops_setting_goes_back_to_its_default() {
+    // Class, what the program said, the parameter, and the mode of its value.
+    let cases = [
+        ("mathCHOP", ":gain 2.0", "gain", "constant"),
+        ("mathCHOP", ":chopop \"add\"", "chopop", "constant"),
+        ("mathCHOP", ":gain (td-expr F32 :reads {:x (ref a)} :body (channel :x 0))", "gain", "expression"),
+        ("mathCHOP", ":gain (opaque :expression \"absTime.seconds % 4\")", "gain", "expression"),
+        ("mathCHOP", ":gain (bind (param (ref b) :gain))", "gain", "bind"),
+        ("geometryCOMP", ":instanceop (ref a)", "instanceop", "reference"),
+        ("renderTOP", ":geometry [(ref c) (ref d)]", "geometry", "references"),
+        ("constantCHOP", ":const0value 2.0", "const0value", "constant"),
+        ("constantCHOP", ":const1value 2.0", "const1value", "constant"),
+    ];
+    for (level, (class, said, param, mode)) in [OptLevel::O0, OptLevel::O1].into_iter().flat_map(|l| cases.map(|c| (l, c))) {
+        let (with, without) = (one_at(level, class, said), one_at(level, class, ""));
+        let mut w = World::new(&with);
+        let p = ok(w.sync(&without, &Decisions::new()));
+        assert_eq!(resets(&p), [(param.to_string(), mode.to_string())], "{said}");
+        assert!(!w.object("main/m").params.contains_key(param), "{said}");
+        // `sync` checked that the next plan is empty. From now on the parameter belongs to the person.
+        w.edit("main/m", param, 7.0);
+        assert!(ok(w.sync(&without, &Decisions::new())).operations.is_empty(), "{said}");
+        assert_eq!((w.value("main/m", param), w.base.overrides.count()), (7.0, 0), "{said}");
+    }
+}
+
+#[test]
+fn code_that_only_follows_a_new_name_is_still_the_value_of_the_program() {
+    let mut w = World::new(&one("mathCHOP", ":gain (td-expr F32 :reads {:x (ref a)} :body (channel :x 0))"));
+    let code = w.object("main/m").params["gain"]["expr"].as_str().unwrap().replace("op('a')", "op('clock')");
+    // Somebody gave `a` another name, and TouchDesigner wrote that into the expression.
+    w.object("main/a").name = "clock".into();
+    w.object("main/m").params.insert("gain".into(), json!({"mode": "expression", "expr": code}));
+    for o in w.live.objects.iter_mut().flat_map(|o| &mut o.inputs).filter(|i| i["src"] == "a") {
+        o["src"] = json!("clock");
+    }
+    assert_eq!(resets(&ok(w.sync(&one("mathCHOP", ""), &Decisions::new()))), [("gain".to_string(), "expression".to_string())]);
+}
+
+#[test]
+fn a_reset_is_announced_with_the_value_that_goes() {
+    let w = World::new(&one("mathCHOP", ":gain 2.0 :postoff 1.0"));
+    let notes = w.merge(&one("mathCHOP", ":postoff 1.0"), &Decisions::new()).notes;
+    assert_eq!(notes, ["main/m.gain goes back to its default, because the program does not set it any more; it was constant 2.0"]);
+    // What the compiler uses of its own operators is no news.
+    let w = World::new(&graph("(module t)\n(defpatch main [[x (Signal F32)]] (outputs :v (* x 2.0)))"));
+    let notes = w.merge(&graph("(module t)\n(defpatch main [[x (Signal F32)]] (outputs :v (+ x 2.0)))"), &Decisions::new()).notes;
+    assert!(!notes.iter().any(|n| n.contains("default")), "{notes:?}");
+}
+
+#[test]
+fn what_a_person_did_is_not_reset_with_the_program() {
+    let (with, without) = (one("mathCHOP", ":gain 2.0"), one("mathCHOP", ""));
+    let constant = |v: f64| json!({"mode": "constant", "value": v});
+    let kept = |w: &mut World, value: f64| {
+        let m = w.merge(&without, &Decisions::new());
+        assert!(m.notes.iter().any(|n| n.contains("par.gain is released")), "{:?}", m.notes);
+        assert!(ok(w.sync(&without, &Decisions::new())).operations.is_empty());
+        assert_eq!((w.value("main/m", "gain"), w.base.overrides.count()), (value, 0));
+    };
+    // Changed since the last read-back.
+    let mut w = World::new(&with);
+    w.edit("main/m", "gain", 5.0);
+    kept(&mut w, 5.0);
+    // Another driver with the same number is an edit as well.
+    let mut w = World::new(&with);
+    w.object("main/m").params.insert("gain".into(), json!({"mode": "expression", "expr": "2.0"}));
+    assert!(ok(w.sync(&without, &Decisions::new())).operations.is_empty());
+    assert_eq!(w.object("main/m").params["gain"]["expr"], "2.0");
+    // Confirmed as an override earlier.
+    let mut w = World::new(&with);
+    w.edit("main/m", "gain", 5.0);
+    ok(w.sync(&with, &Decisions::new()));
+    assert_eq!(w.base.overrides.count(), 1);
+    kept(&mut w, 5.0);
+    // Pinned, also with the value of the program.
+    let mut w = World::new(&with);
+    w.base.overrides.set("main/m", "par.gain", constant(2.0), true);
+    kept(&mut w, 2.0);
+    // The override was given back, but its value still stands there: that is not what the program had set.
+    let mut w = World::new(&with);
+    w.edit("main/m", "gain", 5.0);
+    ok(w.sync(&with, &Decisions::new()));
+    assert!(w.base.overrides.release("main/m", "par.gain"));
+    kept(&mut w, 5.0);
+    // Back at the default by hand: nothing is left to do.
+    let mut w = World::new(&with);
+    w.object("main/m").params.remove("gain");
+    assert!(ok(w.sync(&without, &Decisions::new())).operations.is_empty());
+}
+
+#[test]
+fn values_that_the_program_never_set_stay() {
+    // Never named, and named only to keep it: before, afterwards, and in a later block.
+    for (first, then) in [("", ""), (":gain (keep-observed)", ""), ("", ":gain (keep-observed)"), (":gain 2.0", ":gain (keep-observed)")] {
+        let mut w = World::new(&one("mathCHOP", first));
+        w.edit("main/m", "gain", 2.0);
+        w.edit("main/m", "postoff", 4.0);
+        ok(w.sync(&one("mathCHOP", first), &Decisions::new()));
+        assert!(ok(w.sync(&one("mathCHOP", then), &Decisions::new())).operations.is_empty(), "{first} -> {then}");
+        assert_eq!((w.value("main/m", "gain"), w.value("main/m", "postoff")), (2.0, 4.0));
+    }
+    let mut w = World::new(&one("constantCHOP", ":const1value 2.0"));
+    assert!(ok(w.sync(&one("constantCHOP", ":const1value (keep-observed)"), &Decisions::new())).operations.is_empty());
+    // An older version let go of the value and recorded that. Its base no longer says that the program had set it.
+    let mut w = World::new(&one("mathCHOP", ":gain 2.0"));
+    let without = one("mathCHOP", "");
+    w.base = tdl::sync::Base::confirm(&without, &Default::default(), &w.live, target());
+    assert!(ok(w.sync(&without, &Decisions::new())).operations.is_empty());
+    assert_eq!(w.value("main/m", "gain"), 2.0);
+    // A host that does not tell defaults cannot confirm one.
+    let mut w = World::new(&one("mathCHOP", ":gain 2.0"));
+    w.object("main/m").defaults_observed = false;
+    w.base = tdl::sync::Base::confirm(&one("mathCHOP", ":gain 2.0"), &Default::default(), &w.live, target());
+    assert!(ok(w.sync(&without, &Decisions::new())).operations.is_empty());
+}
+
+#[test]
+fn flags_and_contents_that_the_program_stops_naming_stay() {
+    let mut w = World::new(&one("constantCHOP", ":flags {:viewer true}"));
+    assert!(ok(w.sync(&one("constantCHOP", ""), &Decisions::new())).operations.is_empty());
+    let mut w = World::new(&one("textDAT", ":content \"a\""));
+    assert!(ok(w.sync(&one("textDAT", ""), &Decisions::new())).operations.is_empty());
+    assert_eq!(w.object("main/m").content.as_deref(), Some("a"));
+}
+
+#[test]
+fn a_reset_asks_like_any_change_of_the_same_parameter() {
+    for (class, first, second, less) in [
+        ("speedCHOP", ":speed 2.0", ":speed 3.0", ""),
+        ("lagCHOP", ":lag1 0.5", ":lag1 0.6", ""),
+        ("mathCHOP", ":gain 2.0", ":gain 3.0", ""),
+    ] {
+        let w = World::new(&one(class, first));
+        let plan = |g: &tdl::graph::Graph| {
+            let m = w.merge(g, &Decisions::new());
+            let none = Default::default();
+            ok(tdl::plan::build(&tdl::plan::Request {
+                graph: &m.graph,
+                live: &w.live,
+                target: target(),
+                deletes: &m.deletes,
+                approvals: &none,
+            }))
+        };
+        let (change, reset) = (plan(&one(class, second)), plan(&one(class, less)));
+        assert_eq!((change.operations.len(), reset.operations.len()), (1, 1), "{class}");
+        assert_eq!((change.approvals_required, change.state), (reset.approvals_required, reset.state), "{class}");
+    }
 }
 
 #[test]

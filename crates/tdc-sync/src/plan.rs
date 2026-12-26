@@ -20,6 +20,7 @@ use approvals::UNCHECKED;
 pub use approvals::{check_policy, control_approvals};
 pub use build::{Request, build};
 pub use model::{apply_model, apply_one, names_after};
+pub use removal::guard_contents;
 pub use replace::carries;
 pub use state::reopen;
 
@@ -111,7 +112,7 @@ impl Operation {
 }
 
 /// Splits a driver value into its mode and payload.
-fn split(v: Option<&Value>) -> (String, Value) {
+pub(crate) fn split(v: Option<&Value>) -> (String, Value) {
     let Some(v) = v else { return ("unknown".into(), Value::Null) };
     let mode = v["mode"].as_str().unwrap_or("unknown").to_string();
     let payload = match mode.as_str() {
@@ -149,6 +150,9 @@ pub struct Precondition {
     /// What was inside a component from a file that this plan removes or replaces.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inside: Option<String>,
+    /// Digests of the contents that go with an operator that this plan removes, by name. The revision does not cover them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub content: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

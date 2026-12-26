@@ -4,7 +4,7 @@ mod connectors;
 mod names;
 
 pub use names::{
-    CONTROLS, EMPTY, ENTER, FLAG, INITIAL, INSIDE, LEAVE, ROOT_NAME, TOX, border, call, called, container, folder_of, is_component,
+    CONTROLS, EMPTY, ENTER, FLAG, INITIAL, INSIDE, LEAVE, ROOT_NAME, TOX, UNDER, border, call, called, container, folder_of, is_component,
     is_root, is_state, relative, resolve, valid_name, valid_path,
 };
 
@@ -52,6 +52,10 @@ pub enum Driver {
     Export {
         source: String,
         channel: u32,
+    },
+    /// A driver in the form of the host, which the compiler does not interpret. Its logical value is the one that a snapshot shows.
+    Opaque {
+        raw: Value,
     },
     KeepObserved,
     ResetToDefault,
@@ -232,12 +236,12 @@ impl Driver {
         })
     }
 
-    /// Inverse of `logical`. Values that no driver represents stay with the host.
+    /// Inverse of `logical`. Values that no driver represents, and those that nobody can read, stay with the host.
     pub fn from_logical(v: &Value) -> Driver {
-        let expr = v["expr"].as_str().filter(|_| v["mode"] == "expression");
-        match expr {
-            Some(e) => Driver::Expression { expr: e.to_string(), reads: vec![], source: "observed".into() },
-            None => Driver::deserialize(v).unwrap_or(Driver::KeepObserved),
+        match (v["mode"].as_str(), v["expr"].as_str()) {
+            (Some("expression"), Some(e)) => Driver::Expression { expr: e.to_string(), reads: vec![], source: "observed".into() },
+            (Some("opaque"), _) => Driver::KeepObserved,
+            _ => Driver::deserialize(v).unwrap_or(Driver::KeepObserved),
         }
     }
 
@@ -248,7 +252,7 @@ impl Driver {
             Driver::References { targets } => targets.iter().map(String::as_str).collect(),
             Driver::Export { source, .. } => vec![source],
             Driver::Expression { reads, .. } => reads.iter().map(String::as_str).collect(),
-            Driver::Constant { .. } | Driver::KeepObserved | Driver::ResetToDefault => vec![],
+            Driver::Constant { .. } | Driver::Opaque { .. } | Driver::KeepObserved | Driver::ResetToDefault => vec![],
         }
     }
 
@@ -262,7 +266,7 @@ impl Driver {
     }
 
     pub fn is_code(&self) -> bool {
-        matches!(self, Driver::Expression { .. } | Driver::Bind { .. })
+        matches!(self, Driver::Expression { .. } | Driver::Bind { .. } | Driver::Opaque { .. })
     }
 }
 

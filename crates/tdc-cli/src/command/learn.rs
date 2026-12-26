@@ -1,7 +1,10 @@
-//! `tdl schema learn`: asks the running TouchDesigner for operators that no catalog has, and keeps the answers in the project.
+//! `tdl schema learn`: asks the running TouchDesigner for operators that no catalog has, and keeps the answers in the project. Operators that
+//! the catalog has are the subject of `enrich.rs`.
 use super::args::Common;
 use super::context::Ctx;
+use super::enrich::enrich;
 use super::output::pretty;
+use clap::Args;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -10,15 +13,62 @@ use tdl::diag::{Diagnostic, Res, err};
 use tdl::journal::write_atomic;
 use tdl::lower::{Assets, Dir, Level};
 use tdl::project::{CUSTOM, read_file};
+use tdl::resolve::Creation;
 
-/// `name` and `approve` belong to a component from a file, `list` to operators that are installed.
-pub(super) fn learn(c: &Common, names: Vec<String>, name: Option<String>, approve: &[String], list: bool) -> Res<Value> {
+#[derive(Args, Default)]
+pub(super) struct LearnArgs {
+    /// Operators such as `mathCHOP`, plugins such as `wave2CHOP`, or one file, such as `parts/pulse.tox`. Default: every plugin that the
+    /// TouchDesigner project uses, and those learned before
+    pub(super) names: Vec<String>,
+    /// Built-in operators of which the catalog leaves something open, as `tdl schema audit` counts it
+    #[arg(long, conflicts_with = "names")]
+    pub(super) missing: bool,
+    /// Built-in operators in the network of the program
+    #[arg(long, conflicts_with_all = ["names", "missing"])]
+    pub(super) project_used: bool,
+    /// All built-in operators
+    #[arg(long, conflicts_with_all = ["names", "missing", "project_used"])]
+    pub(super) all: bool,
+    /// Take the answers about built-in operators into use: write them beside the catalog. Without it they are only shown
+    #[arg(long)]
+    pub(super) write: bool,
+    /// Ask again for built-in operators that were answered before
+    #[arg(long)]
+    pub(super) again: bool,
+    /// Leave out the list of all changes
+    #[arg(long)]
+    pub(super) brief: bool,
+    /// Name of the component from a file in a program. Default: the name of the file, such as `pulseCOMP`
+    #[arg(long = "as")]
+    pub(super) name: Option<String>,
+    /// Permission to load this file into TouchDesigner, where its code may run, or to make an operator that may open a device, use the
+    /// network, read files or run code. The message that asks for it has the exact text
+    #[arg(long)]
+    pub(super) approve: Vec<String>,
+    /// Make no operator and write nothing. For built-in operators: which would be asked for, without asking TouchDesigner. For plugins:
+    /// the names that TouchDesigner has, so it is asked for those
+    #[arg(long)]
+    pub(super) list: bool,
+}
+
+pub(super) fn learn(c: &Common, a: LearnArgs) -> Res<Value> {
     let file = |n: &String| n.to_ascii_lowercase().ends_with(".tox");
-    match &names[..] {
-        [one] if file(one) && !list => learn_tox(c, one, name, approve),
+    let many = a.missing || a.project_used || a.all;
+    if !a.names.iter().any(file) && a.name.is_none() {
+        let x = Ctx::learning(c)?;
+        let builtin = |n: &String| x.p.target.catalog.classes.get(n).is_some_and(|k| !k.is_custom());
+        if many || a.names.iter().any(builtin) {
+            return enrich(&x, &a);
+        }
+    }
+    if many || a.write || a.again || a.brief {
+        return err("E801", "`--missing`, `--project-used`, `--all`, `--write`, `--again` and `--brief` belong to built-in operators");
+    }
+    match &a.names[..] {
+        [one] if file(one) && !a.list => learn_tox(c, one, a.name, &a.approve),
         v if v.iter().any(file) => err("E801", "learn one .tox file at a time, without other names and without --list"),
-        _ if name.is_some() || !approve.is_empty() => err("E801", "`--as` and `--approve` belong to a .tox file"),
-        _ => learn_classes(c, names, list),
+        _ if a.name.is_some() => err("E801", "`--as` belongs to a .tox file"),
+        _ => learn_classes(&Ctx::learning(c)?, &a),
     }
 }
 
@@ -126,49 +176,89 @@ fn changes(was: &BTreeMap<String, Told>, now: &BTreeMap<String, Told>) -> Value 
     json!({"added": added, "removed": removed, "another_kind": other})
 }
 
-/// Learns custom operators that are installed, by default all of them.
-fn learn_classes(c: &Common, names: Vec<String>, list: bool) -> Res<Value> {
-    let x = Ctx::learning(c)?;
+/// Learns custom operators. TouchDesigner says which classes it has without making one; which of them the catalog lacks. A plugin that the project
+/// has already is made without further questions, any other one if somebody names it.
+fn learn_classes(x: &Ctx, a: &LearnArgs) -> Res<Value> {
+    let t = &x.p.target;
     let mut client = x.p.connect()?;
-    // What the project learned earlier is no reason to skip a class: the plugin may be newer now.
-    let (path, mut file) = learned(&x)?;
-    let builtin = |n: &str| x.p.target.catalog.classes.contains_key(n) && !file.classes.contains_key(n);
-    let every = names.is_empty();
-    let wanted: Vec<String> = if every {
-        let v = client.classes(None)?;
-        let families = v["families"].as_object().into_iter().flat_map(|f| f.values()).filter_map(Value::as_array).flatten();
-        let all: BTreeSet<&str> = families.chain(v["custom_in_use"].as_array().into_iter().flatten()).filter_map(Value::as_str).collect();
-        all.into_iter().filter(|n| !builtin(n)).map(String::from).collect()
+    // On another build the classes that the catalog lacks are no plugins, but operators that nobody knows.
+    client.compatible(t)?;
+    let (path, mut file) = learned(x)?;
+    let builtin = |n: &str| t.catalog.classes.get(n).is_some_and(|k| !k.is_custom());
+    let v = client.classes()?;
+    let names = |v: &Value| v.as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect::<BTreeSet<_>>();
+    let in_use = names(&v["custom_in_use"]);
+    let mut there: BTreeSet<String> = v["families"].as_object().into_iter().flat_map(|f| f.values()).flat_map(names).collect();
+    there.extend(in_use.iter().cloned());
+    there.retain(|n| !builtin(n));
+    let named = !a.names.is_empty();
+    if a.list {
+        there.retain(|n| !named || a.names.contains(n));
+        let row = |n: &String| json!({"class": n, "in_use": in_use.contains(n), "learned": file.classes.contains_key(n)});
+        return Ok(json!({"ok": true, "custom": there.iter().map(row).collect::<Vec<_>>(), "written": null}));
+    }
+    let wanted: BTreeSet<String> = if named {
+        a.names.iter().cloned().collect()
     } else {
-        if let Some(n) = names.iter().find(|n| builtin(n)) {
-            return err("E801", format!("{n} is a built-in operator; the catalog has it already"));
-        }
-        names
+        // What the project learned earlier is no reason to skip a class: the plugin may be newer now.
+        there.iter().filter(|n| in_use.contains(*n) || file.classes.contains_key(*n)).cloned().collect()
     };
+    if let Some(bad) = a.approve.iter().find(|y| !wanted.iter().any(|n| Creation::approval(n) == **y)) {
+        return err("E801", format!("{bad:?} approves nothing here; it looks like `create:CLASS`"));
+    }
+    let rules = t.creations();
+    let risky: BTreeMap<String, String> = wanted
+        .iter()
+        .filter(|n| !a.approve.contains(&Creation::approval(n)))
+        .filter_map(|n| match rules.get(n.as_str()) {
+            Some(Creation::Risky(why)) => Some((n.clone(), why.join("; "))),
+            _ => None,
+        })
+        .collect();
+    if named {
+        refuse(&a.names, &risky)?;
+    }
     let mut found: BTreeMap<String, Learned> = BTreeMap::new();
     let mut failed = serde_json::Map::new();
-    for group in wanted.chunks(16) {
-        let mut v = client.classes(Some(group))?;
+    // One at a time: a plugin may do anything when it is made, so nobody waits for another one meanwhile.
+    for n in wanted.iter().filter(|n| !risky.contains_key(*n)) {
+        let mut v = client.describe(std::slice::from_ref(n), false)?;
         failed.extend(v["failed"].as_object().cloned().unwrap_or_default());
         let part: BTreeMap<String, Learned> =
             serde_json::from_value(v["classes"].take()).map_err(|e| Diagnostic::error("E701", format!("unusable description: {e}")))?;
         found.extend(part);
     }
-    if every {
-        // Built-in operators of a build that is newer than the catalog are another matter.
-        found.retain(|_, k| k.custom);
-    } else if let Some((_, why)) = failed.iter().next() {
+    if named && let Some((_, why)) = failed.iter().next() {
         return err("E301", why.as_str().unwrap_or("the class cannot be created").to_string());
     }
     let row = |(n, k): (&String, &Learned)| json!({"class": n, "label": k.label, "family": k.family, "parameters": k.params.len(), "inputs": [k.min_inputs, k.max_inputs]});
     let rows: Vec<Value> = found.iter().map(row).collect();
-    if list || found.is_empty() {
-        return Ok(json!({"ok": true, "custom": rows, "failed": failed, "written": null}));
+    let mut out = json!({"ok": true, "learned": rows, "failed": failed, "written": null});
+    let others: Vec<&String> = there.iter().filter(|n| !wanted.contains(*n)).collect();
+    if !(named || others.is_empty() && risky.is_empty()) {
+        out["by_name"] = json!(others);
+        out["needs_approval"] = json!(risky);
+        let yes = risky.keys().map(|n| format!(" {n} --approve {}", Creation::approval(n)));
+        let all: String = others.iter().map(|n| format!(" {n}")).chain(yes).collect();
+        out["next"] = json!(format!("the project does not use the others yet; to make one of each and describe it: tdl schema learn{all}"));
     }
-    // An answer from another build than that of the catalog would describe other operators.
-    client.compatible(&x.p.target)?;
-    file.build = x.p.target.catalog.build.clone();
-    file.classes.extend(found);
-    write_atomic(&path, pretty(&file).as_bytes())?;
-    Ok(json!({"ok": true, "learned": rows, "failed": failed, "written": path}))
+    if !found.is_empty() {
+        file.build = t.catalog.build.clone();
+        file.classes.extend(found);
+        write_atomic(&path, pretty(&file).as_bytes())?;
+        out["written"] = json!(path);
+    }
+    Ok(out)
+}
+
+/// Stops before anything is sent if somebody named an operator that may do more than stand there.
+pub(super) fn refuse(names: &[String], risky: &BTreeMap<String, String>) -> Res<()> {
+    if risky.is_empty() {
+        return Ok(());
+    }
+    let why: Vec<String> = risky.iter().map(|(n, w)| format!("{n}: {w}")).collect();
+    let m =
+        format!("a throw-away operator never cooks, but these may do something as soon as they exist: {}. None was made", why.join(". "));
+    let yes: Vec<String> = risky.keys().map(|n| format!("--approve {}", Creation::approval(n))).collect();
+    Err(Diagnostic::error("E731", m).fix(format!("tdl schema learn {} {}", names.join(" "), yes.join(" ")), None))
 }

@@ -10,7 +10,7 @@ use tdc_types::types::*;
 
 mod parameter;
 
-pub const RESERVED: [&str; 6] = ["id", "inputs", "pars", "flags", "after", "resource"];
+pub const RESERVED: [&str; 8] = ["id", "inputs", "pars", "flags", "after", "resource", "content", "under"];
 
 /// Explains how to reach a parameter whose name is a word of the language, after a value did not fit that word.
 fn reserved(d: Box<Diagnostic>, class: &str, c: &Class, k: &str) -> Box<Diagnostic> {
@@ -34,14 +34,16 @@ impl Checker<'_> {
         if let Some(p) = a.pos.first() {
             return Err(p.error("E211", "operator constructors take keyword arguments only; wires go in `:inputs`"));
         }
-        let (mut id, mut inputs, mut after, mut resource) = (None, None, None, None);
-        let (mut fields, mut flags): (Vec<(&str, &Syn, &Syn)>, _) = (vec![], vec![]);
+        let (mut id, mut inputs, mut after, mut resource, mut content) = (None, None, None, None, None);
+        let (mut fields, mut more): (Vec<(&str, &Syn, &Syn)>, _) = (vec![], vec![]);
         for (k, ks, v) in &a.kw {
             let near = |d| reserved(d, class, c, k);
             match *k {
                 "id" => id = Some(self.want_static(v, &Ty::Str, "an operator id").map_err(near)?),
                 "inputs" => inputs = Some(self.inputs(v).map_err(near)?),
-                "flags" => flags = self.flags(class, v).map_err(near)?,
+                "flags" => more.extend(self.flags(class, v).map_err(near)?),
+                "under" => more.push(self.under(class, v).map_err(near)?),
+                "content" => content = Some(self.content(class, v).map_err(near)?),
                 "after" => after = Some(self.want(v, &Ty::List(Box::new(Ty::Fam("OP".into())))).map_err(near)?),
                 "resource" => resource = Some(self.want_static(v, &Ty::Str, "a resource name").map_err(near)?),
                 "pars" => {
@@ -52,9 +54,51 @@ impl Checker<'_> {
             }
         }
         let mut params = self.fields(class, c, fields)?;
-        params.extend(flags);
-        let args = OpArgs { id, inputs, params, after, resource };
+        params.extend(more);
+        let args = OpArgs { id, inputs, params, after, resource, content };
         Ok(self.expr(s, Kind::Op(class.into(), Box::new(args)), Ty::Op(class.into())))
+    }
+
+    /// `:under (ref above)`: the component whose bottom connector leads to the top of this one. It becomes a field beside the parameters.
+    pub(crate) fn under(&mut self, class: &str, v: &Syn) -> Res<(String, Expr)> {
+        let target = self.target;
+        if target.stands_under(class, None) == Fit::No {
+            let m = format!("{class} has no connector at the top; only 3D objects and panels stand under another component");
+            return Err(v.error("E302", m));
+        }
+        let e = self.infer_raw(v, None)?;
+        let e = self.choose(e, v, &|c| target.stands_under(class, Some(c)))?;
+        let fit = if let Ty::Ref(above) = &e.ty { target.stands_under(class, Some(above)) } else { Fit::No };
+        match fit {
+            Fit::Yes => {}
+            Fit::Open => {
+                let m = format!("whether this component can stand above a {class} is not known");
+                self.warnings.push(*v.locate(Diagnostic::warning("W312", m)));
+            }
+            Fit::No => {
+                let m = format!("{class} stands only under a component of its own kind, a 3D object or a panel");
+                let d = Diagnostic::error("E210", m).types("(Ref COMP)", &e.ty);
+                let d = if let Ty::Op(_) = e.ty { d.fix("pass a reference", Some(format!("(ref {})", v.print()))) } else { d };
+                return Err(v.locate(d));
+            }
+        }
+        Ok((tdc_ir::graph::UNDER.into(), e))
+    }
+
+    /// `:content`: a text, the rows of a table, or a file with either.
+    fn content(&mut self, class: &str, v: &Syn) -> Res<Expr> {
+        let Some(how) = self.target.text(class) else {
+            let m = format!("{class} has no content that a program can write; it comes from its inputs or parameters");
+            return Err(v.error("E302", m).fix("write it into an operator for text or a table, and wire or name that one", None));
+        };
+        if v.head().is_some_and(|h| h.text == "asset") {
+            return self.infer(v, None);
+        }
+        let (ty, what) = match how.table {
+            true => (Ty::List(Box::new(Ty::List(Box::new(Ty::Str)))), "the rows of a table"),
+            false => (Ty::Str, "the content"),
+        };
+        self.want_static(v, &ty, what)
     }
 
     /// `{:render true}`: switches of an operator. They become fields beside its parameters.
@@ -145,6 +189,7 @@ impl Elab<'_> {
         let params = self.params(class, &a.params, env)?;
         let after = a.after.as_ref().map_or(Ok(vec![]), |x| self.operators_before(x, env))?;
         let resource = self.text_at("resource", a.resource.as_ref(), env)?;
+        let content = a.content.as_ref().map(|x| self.content(x, env)).transpose()?;
         if self.in_region {
             return self.fail("E451", "native operators are not allowed inside an in-tick loop", at);
         }
@@ -157,8 +202,35 @@ impl Elab<'_> {
             self.unique_effect("an operator with state or effects", at)?;
         }
         let label = self.named(id.as_deref(), class);
-        let n = Native { class: class.into(), inputs, params, after, resource };
+        let n = Native { class: class.into(), inputs, params, after, resource, content };
         Ok(V::Dyn(self.emit(Rhs::Native(n), e.ty.clone(), effects, label, at)?))
+    }
+
+    /// Value of `:content`.
+    fn content(&mut self, x: &Expr, env: &mut Vec<V>) -> Res<Content> {
+        let v = self.at("content", |s| s.eval(x, env))?.plain();
+        let V::List(rows) = &v else {
+            let text = self.text(&v, x)?;
+            return Ok(if let Ty::Resource(_) = x.ty { Content::Asset(text) } else { Content::Text(text) });
+        };
+        let mut lines = vec![];
+        let mut width = None;
+        for row in rows {
+            let V::List(cells) = row.peel() else { return self.fail("E210", "a row of a table is a list of texts", &x.origin) };
+            let cells = cells.iter().map(|c| self.text(c, x)).collect::<Res<Vec<_>>>()?;
+            if cells.is_empty() || *width.get_or_insert(cells.len()) != cells.len() {
+                return self.fail("E313", "every row of a table has the same number of cells, at least one", &x.origin);
+            }
+            if let Some(c) = cells.iter().find(|c| c.contains(['\t', '\n', '\r'])) {
+                return self.fail(
+                    "E313",
+                    format!("the cell {c:?} holds a tab or a new line, which TouchDesigner does not take there"),
+                    &x.origin,
+                );
+            }
+            lines.push(cells.join("\t"));
+        }
+        Ok(Content::Text(lines.join("\n")))
     }
 
     /// Value of `:after`.

@@ -205,8 +205,8 @@ impl<'a> Draft<'a> {
             replace(&mut self.plan, o, n, t, &files, &desired)?;
         }
         let changes = field_diff(|k| observed(o, &have, k), &desired);
-        // Switches do not touch what an operator remembers.
-        let lasting = |k: &&String| !k.strip_prefix("par.").is_some_and(is_state);
+        // Switches do not touch what an operator remembers, and the content is compared itself.
+        let lasting = |k: &&String| *k != "content" && !k.strip_prefix("par.").is_some_and(is_state);
         let touched: Vec<String> = changes.iter().map(|c| &c.0).filter(lasting).cloned().collect();
         for (key, before, after) in changes {
             self.change(n, o, &key, before, after)?;
@@ -372,5 +372,12 @@ fn field_diff(have: impl Fn(&str) -> Option<Value>, want: &Fields) -> Vec<(Strin
 }
 
 fn precondition(o: &Object) -> Precondition {
-    Precondition { name: o.name.clone(), class: o.class.clone(), handle: o.handle.clone(), owner: o.owner.clone(), inside: None }
+    Precondition {
+        name: o.name.clone(),
+        class: o.class.clone(),
+        handle: o.handle.clone(),
+        owner: o.owner.clone(),
+        inside: None,
+        content: BTreeMap::new(),
+    }
 }

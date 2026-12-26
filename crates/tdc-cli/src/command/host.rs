@@ -39,7 +39,8 @@ pub(super) fn import(c: &Common, a: ImportArgs) -> Res<Output> {
     let x = Ctx::new(c, None)?;
     let original = read_file(&a.input)?;
     let s = x.read_snapshot(&a.input)?;
-    let mut i = tdl::import::import(&s, &a.module, &x.patch, &x.p.target)?;
+    let level = x.p.manifest.policy.level;
+    let mut i = tdl::import::import_for(&s, &a.module, &x.patch, &x.p.target, level, &x.p.budget())?;
     // The document itself, because reading it expands shared defaults and older notations.
     i.overlay["original"] = json!(original);
     let strict = if s.synthetic_identity { tdl::tdxn::validate(&tdl::tdxn::parse(&original)?, &x.p.target) } else { Ok(vec![]) };

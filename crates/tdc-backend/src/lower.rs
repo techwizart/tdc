@@ -9,7 +9,7 @@ mod values;
 
 pub use borders::components;
 pub use policy::{AssetRule, Assets, Dir, Level, Policy};
-pub use source::interface;
+pub use source::{interface, one_expression};
 
 use layout::{arrange, node_name};
 use serde_json::Value;
@@ -30,6 +30,8 @@ struct Lower<'a> {
     map: OriginMap,
     /// Physical source of each logical value.
     phys: BTreeMap<VId, Wire>,
+    /// Values that are another channel than the first one of their source. A parameter can read one, a wire always brings all of them.
+    picked: BTreeMap<VId, String>,
 }
 
 pub fn lower(p: &Program, t: &Target, policy: &Policy, root: &str, files: BTreeMap<String, String>) -> Res<(Graph, OriginMap)> {
@@ -52,7 +54,7 @@ pub fn lower(p: &Program, t: &Target, policy: &Policy, root: &str, files: BTreeM
         ordered: Default::default(),
         optimized: None,
     };
-    let mut l = Lower { p, t, policy, g, map: OriginMap { files, ..Default::default() }, phys: BTreeMap::new() };
+    let mut l = Lower { p, t, policy, g, map: OriginMap { files, ..Default::default() }, phys: BTreeMap::new(), picked: BTreeMap::new() };
     for b in &p.bindings {
         l.place(b);
     }
@@ -187,7 +189,22 @@ impl<'a> Lower<'a> {
         Ok(n)
     }
 
+    /// Refuses another channel than the first one where a value goes on through a wire.
+    fn first_channels(&self, b: &Binding, read: &[Atom]) -> Res<()> {
+        let picked = read.iter().any(|a| matches!(a, Atom::Val(v) if self.picked.contains_key(v)));
+        if !picked {
+            return Ok(());
+        }
+        let fix = "give it to a parameter, or select it with an operator first and read the first channel of that one";
+        Err(self.unsupported(b, "a calculation with another channel than the first").fix(fix, None))
+    }
+
     fn binding(&mut self, b: &Binding) -> Res<()> {
+        match &b.rhs {
+            Rhs::Prim(_, args) => self.first_channels(b, args)?,
+            Rhs::Lag { input, .. } => self.first_channels(b, std::slice::from_ref(input))?,
+            _ => {}
+        }
         match &b.rhs {
             Rhs::Input(name) => self.input(b, name),
             Rhs::External(name) => self.external(b, name),
@@ -210,6 +227,10 @@ impl<'a> Lower<'a> {
 
     fn output(&mut self, k: &str, o: &Out) {
         let mut block = |code: &str, m: String| self.g.blockers.push(*Diagnostic::error(code, m).path(&format!("{}:{k}", self.p.patch)));
+        let picked = |v: &VId| self.picked.contains_key(v);
+        if matches!(o, Out::Atom(Atom::Val(v)) if picked(v)) || matches!(o, Out::Ports(v) if v.iter().any(picked)) {
+            return block("E460", format!("output `{k}` is another channel than the first; name the operator, which gives all of them"));
+        }
         let wires = match o {
             Out::Atom(Atom::Val(v)) => vec![self.phys[v].clone()],
             Out::Port(p) => vec![Wire { src: self.phys[&p.node].src.clone(), out: p.out }],

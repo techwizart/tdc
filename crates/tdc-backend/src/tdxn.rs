@@ -9,7 +9,7 @@ use crate::snapshot::{Object, Snapshot, physical_at};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
-use tdc_ir::graph::{CONTROLS, Driver, Graph, ROOT_NAME, TOX, folder_of, is_state, relative};
+use tdc_ir::graph::{CONTROLS, Driver, Graph, ROOT_NAME, TOX, UNDER, folder_of, is_state, relative};
 use tdc_schema::schema::{ParKind, Target};
 use tdc_syntax::diag::{Diagnostic, Res};
 
@@ -137,8 +137,11 @@ fn operator(s: &Snapshot, o: &Object, home: &str, t: Option<&Target>) -> Res<Val
     if let Some(p) = o.position {
         m.insert("position".into(), Value::Array(p.map(number).to_vec()));
     }
+    if let Some(above) = o.params.get(UNDER).and_then(|v| v["value"].as_str()) {
+        m.insert("comp_inputs".into(), json!([from(above)]));
+    }
     let mut params = Map::new();
-    for (k, v) in &o.params {
+    for (k, v) in o.params.iter().filter(|p| p.0 != UNDER) {
         let path = t.filter(|_| !home.is_empty() && v["mode"] == "constant").map(|t| t.kind(&o.class, k));
         let v = match (path, v["value"].as_str()) {
             (Some(ParKind::Ref(_)), Some(x)) if paths(x) => json!({"mode": "constant", "value": each(x, &from)}),
@@ -158,8 +161,19 @@ fn operator(s: &Snapshot, o: &Object, home: &str, t: Option<&Target>) -> Res<Val
         m.insert("inputs".into(), o.inputs.iter().map(wire).collect());
     }
     if let Some(c) = &o.content {
-        m.insert("dat_content".into(), json!(c));
-        m.insert("dat_content_format".into(), json!("text"));
+        let table = t.and_then(|t| t.text(&o.class)).is_some_and(|k| k.table);
+        let rows = || c.split('\n').map(|r| r.split('\t').collect::<Vec<_>>()).collect::<Vec<_>>();
+        m.insert(
+            "dat_content".into(),
+            if !table {
+                json!(c)
+            } else if c.is_empty() {
+                json!([])
+            } else {
+                json!(rows())
+            },
+        );
+        m.insert("dat_content_format".into(), json!(if table { "table" } else { "text" }));
     }
     let children = network(s, &o.name, t)?;
     if !children.is_empty() {

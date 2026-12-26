@@ -1,7 +1,8 @@
 //! Declared code boundaries (A7): drivers, policy, generated expressions, assets, shader and callback contracts.
 //!
 //! No test here compiles a shader or runs Python. The compiler has no interpreter, loads no library and starts
-//! no process except the MCP server that the user configures; `no_code_path_can_execute_foreign_code` checks that.
+//! no process except the MCP server that the user configures and, for `tdl schema generate` alone, a Python interpreter with the scripts that
+//! are part of `tdl`. `no_code_path_can_execute_foreign_code` checks that, and `only_generate_starts_an_interpreter` what this one gets.
 mod common;
 use common::*;
 use serde_json::{Value, json};
@@ -761,7 +762,7 @@ fn f35_text_with_unknown_or_foreign_consumers_is_not_replaced() {
 // ---------------------------------------------------------------- no execution
 
 /// Nothing in the program can call foreign code: the compiler refuses `unsafe`, foreign functions and libraries loaded by hand
-/// (`unsafe_code`), no interpreter is linked, and Clippy lets only the transport start a process (`clippy.toml`). The text is read
+/// (`unsafe_code`), no interpreter is linked, and Clippy lets only the transport and the extractor start a process (`clippy.toml`). The text is read
 /// as well: `cargo test` does not run Clippy, the compiler skips code for other systems, and no behaviour shows an unused path.
 #[test]
 fn no_code_path_can_execute_foreign_code() {
@@ -776,14 +777,15 @@ fn no_code_path_can_execute_foreign_code() {
     }
     assert!(crates > 10);
 
-    let mut transport = 0;
+    // Who starts a process, and how often this stands there.
+    let mut starts = BTreeMap::from([("tdc-sync/src/mcp.rs", 0), ("tdc-cli/src/extract.rs", 0)]);
     for (file, text) in &all {
         let code = text.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
         for word in ["unsafe ", "extern \"C\""] {
             assert!(!code.contains(word), "{} contains {word}", file.display());
         }
-        if file == Path::new("tdc-sync/src/mcp.rs") {
-            transport += code.matches("Command::new").count();
+        if let Some(n) = file.to_str().and_then(|f| starts.get_mut(f)) {
+            *n += code.matches("Command::new").count();
             continue;
         }
         // These concern this process.
@@ -792,7 +794,35 @@ fn no_code_path_can_execute_foreign_code() {
             assert!(!code.contains(word), "{} may start a process: {word}", file.display());
         }
     }
-    assert_eq!(transport, 1, "the transport starts exactly one thing: the configured server");
+    assert!(starts.values().all(|n| *n == 1), "the transport starts the configured server, the extractor one interpreter: {starts:?}");
+    // The interpreter gets no command line of a shell, no environment and no file: only what is part of `tdl`.
+    let extractor = &all.iter().find(|(f, _)| f == Path::new("tdc-cli/src/extract.rs")).unwrap().1;
+    assert!(extractor.contains(r#"args(["-I", "-B", "-c", code])"#));
+    // Its scripts read files. They cannot start anything, import what they find, or reach a network.
+    let allowed =
+        ["ast", "collections", "hashlib", "html.parser", "json", "os", "pathlib", "re", "sys", "declarations", "install", "pages"];
+    let mut scripts = 0;
+    for f in std::fs::read_dir(root().join("tools/schema/extract")).unwrap().map(|f| f.unwrap().path()) {
+        if f.extension().is_none_or(|e| e != "py") {
+            continue;
+        }
+        scripts += 1;
+        let text = std::fs::read_to_string(&f).unwrap();
+        assert!(extractor.contains(&format!("extract/{}", f.file_name().unwrap().to_str().unwrap())), "{f:?} is not part of tdl");
+        for l in text.lines() {
+            if let Some(names) = l.strip_prefix("import ") {
+                names.split(", ").for_each(|n| assert!(allowed.contains(&n), "{f:?} imports {n}"));
+            } else if let Some(from) = l.strip_prefix("from ") {
+                assert!(allowed.contains(&from.split(' ').next().unwrap()), "{f:?}: {l}");
+            }
+        }
+        for word in
+            ["exec(", "eval(", "__import__", "importlib", "os.system", "os.popen", "os.spawn", "os.exec", "subprocess", "socket", "urllib"]
+        {
+            assert!(!text.contains(word), "{f:?} contains {word}");
+        }
+    }
+    assert_eq!(scripts, 4);
 
     let lock = read("Cargo.lock");
     for name in ["pyo3", "rustpython", "libloading", "dlopen", "mlua", "rquickjs", "boa_engine", "wasmtime", "naga", "shaderc"] {
@@ -844,6 +874,14 @@ fn only_the_configured_server_is_started() {
     run(&["snapshot"]);
     run(&["status"]);
     run(&["recover"]);
+    for a in [
+        &["schema", "show", "mathCHOP"][..],
+        &["schema", "find", "blur"],
+        &["schema", "audit"],
+        &["schema", "diff", "2025.33550-macos-arm64"],
+    ] {
+        run(a);
+    }
     assert!(run(&["mock", "show"])["state"]["writes"].as_u64().unwrap() > 0, "the project really went to the host");
     assert!(!log.exists(), "foreign code was executed: {}", std::fs::read_to_string(&log).unwrap());
     // The traps work: configured as the server, one of them is started, and nothing else is.
@@ -852,6 +890,47 @@ fn only_the_configured_server_is_started() {
         tdl_command().arg("snapshot").current_dir(&project).env("PATH", &bin).env("TDL_SCHEMAS", root().join("schemas")).output().unwrap();
     assert!(!o.status.success());
     assert_eq!(std::fs::read_to_string(&log).unwrap(), "python3 serve.py\n");
+}
+
+/// `tdl schema generate` starts the first interpreter that works, always without its environment, and says so if there is none.
+#[cfg(unix)]
+#[test]
+fn only_generate_starts_an_interpreter() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tempfile::tempdir().unwrap();
+    let (bin, log, install) = (d.path().join("bin"), d.path().join("log"), d.path().join("TD"));
+    std::fs::create_dir_all(install.join("bin")).unwrap();
+    std::fs::create_dir(&bin).unwrap();
+    let trap = |at: &Path, code: u8| {
+        std::fs::write(at, format!("#!/bin/sh\necho \"$0 $1 $2 $3\" >> '{}'\nexit {code}\n", log.display())).unwrap();
+        std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    for name in ["sh", "bash", "env", "curl", "TouchDesigner"] {
+        trap(&bin.join(name), 0);
+    }
+    let run = |more: &[&str]| {
+        let _ = std::fs::remove_file(&log);
+        let mut p = tdl_command();
+        p.args(["schema", "generate", "--install"]).arg(&install).args(more).current_dir(d.path()).env("PATH", &bin);
+        let o = p.env("TDL_SCHEMAS", root().join("schemas")).arg("--out").arg(d.path().join("out")).output().unwrap();
+        assert!(!o.status.success() && !d.path().join("out").exists());
+        let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+        (v["diagnostics"][0].to_string(), std::fs::read_to_string(&log).unwrap_or_default().replace(d.path().to_str().unwrap(), ""))
+    };
+    let (said, started) = run(&[]);
+    assert!(
+        said.contains("E801") && said.contains("needs Python 3.9") && said.contains("--python") && started.is_empty(),
+        "{said} {started}"
+    );
+    // The interpreter that comes with an installation is the last one that is asked. Here none of them works.
+    ["python3", "python", "py"].iter().for_each(|n| trap(&bin.join(n), 1));
+    trap(&install.join("bin/python"), 1);
+    let (said, started) = run(&[]);
+    assert!(said.contains("needs Python 3.9"), "{said}");
+    assert_eq!(started, "/bin/python3 -I -B -c\n/bin/python -I -B -c\n/bin/py -3 -I -B\n/TD/bin/python -I -B -c\n");
+    // A named one is the only one.
+    let (said, started) = run(&["--python", bin.join("python").to_str().unwrap()]);
+    assert!(said.contains("no Python 3.9 or newer that runs here") && started == "/bin/python -I -B -c\n", "{said} {started}");
 }
 
 #[test]

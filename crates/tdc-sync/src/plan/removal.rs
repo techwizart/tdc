@@ -1,10 +1,12 @@
 //! What may go: who uses an operator, what the host put next to it, and what therefore disappears with it or keeps it.
-use super::Request;
-use serde_json::Value;
+use super::{Plan, Request};
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use tdc_backend::snapshot::{Ids, Object, Snapshot, owner_tag};
-use tdc_ir::graph::folder_of;
+use tdc_ir::graph::{UNDER, folder_of};
 use tdc_ir::kernel::own::{Gift, Given, gift};
+use tdc_schema::canon::digest;
+use tdc_schema::schema::Target;
 use tdc_syntax::diag::{Diagnostic, Res};
 
 /// Operators that the host docked at `o` on its own and that disappear together with it, such as the help texts of a shader.
@@ -12,6 +14,21 @@ pub(super) fn companions(live: &Snapshot, o: &Object) -> Vec<String> {
     let home = o.name.rsplit_once('/').map_or(String::new(), |(h, _)| format!("{h}/"));
     let docked = o.opaque["docked"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|d| format!("{home}{d}"));
     docked.filter(|n| live.object(n).is_some_and(|x| x.logical_id.is_none())).collect()
+}
+
+/// Contents that go with the operators that a plan removes, so that the host refuses if somebody writes there in the meantime. A table that `writes`
+/// does not name as one of the program is left out, because scripts fill such tables all the time.
+pub fn guard_contents(p: &mut Plan, live: &Snapshot, writes: impl Fn(&str) -> bool, t: &Target) {
+    for id in &p.removed {
+        let Some((o, c)) = live.by_id(id).zip(p.preconditions.get_mut(id)) else { continue };
+        let docked = companions(live, o);
+        for x in live.objects.iter().filter(|x| x.name == o.name || docked.contains(&x.name)) {
+            let filled = t.text(&x.class).is_some_and(|k| k.table) && !(x.name == o.name && writes(id));
+            if x.content.is_some() && !filled {
+                c.content.insert(x.name.clone(), digest(&json!(x.content)));
+            }
+        }
+    }
 }
 
 /// Said of an operator that looks like one of the host itself, while its identity is not known in this session.
@@ -75,6 +92,14 @@ pub(super) fn authorize_removal(r: &Request, ids: &Ids, o: &Object, id: &str, al
         |x: &Object| x.name != o.name && !along.contains(&x.name) && live.by_id(x.logical_id.as_deref().unwrap_or_default()).is_none();
     if let Some(x) = live.objects.iter().find(|x| foreign(x) && mentions(x, &o.name, &live.root)) {
         return deny(format!("{} is still used by the user operator {}", o.name, x.name));
+    }
+    // A wire that a person led to the top of one of ours, and that the program does not name.
+    let hangs = |x: &&Object| {
+        let ours = x.logical_id.as_deref().filter(|i| !r.deletes.contains(*i)).and_then(|i| r.graph.node(i));
+        ours.is_some_and(|n| !n.params.contains_key(UNDER)) && x.params.get(UNDER).is_some_and(|v| v["value"] == o.name.as_str())
+    };
+    if let Some(x) = live.objects.iter().find(hangs) {
+        return deny(format!("{} cannot go: {} stands under it, by a wire that somebody made", o.name, x.name));
     }
     let inside = format!("{}/", o.name);
     let stays = |x: &&Object| x.name.starts_with(&inside) && !r.deletes.contains(&ids[&x.name]) && !along.contains(&x.name);

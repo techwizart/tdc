@@ -7,9 +7,25 @@ use tdc_types::scalar::Lit;
 
 type Row = Map<String, Value>;
 
+/// How the body of a component names one parameter of its controls, and the kind of the control.
+pub struct Named {
+    pub form: String,
+    pub kind: String,
+}
+
 /// The inverse of `bind` and `describe`: the brackets that make these controls, or `None` if no program can. `taken` are names that would hide
 /// others in the body.
 pub fn print(text: &str, taken: &dyn Fn(&str) -> bool) -> Option<String> {
+    written(text, taken).map(|x| x.0)
+}
+
+/// What the body calls the controls that `print` writes, by the names of their parameters.
+pub fn names(text: &str, taken: &dyn Fn(&str) -> bool) -> BTreeMap<String, Named> {
+    written(text, taken).map(|x| x.1).unwrap_or_default()
+}
+
+fn written(text: &str, taken: &dyn Fn(&str) -> bool) -> Option<(String, BTreeMap<String, Named>)> {
+    let mut named = BTreeMap::new();
     let rows: Vec<Value> = serde_json::from_str(text).ok()?;
     let mut out: Vec<String> = vec![];
     // Names in the program of the controls that `:enable` can use.
@@ -46,8 +62,13 @@ pub fn print(text: &str, taken: &dyn Fn(&str) -> bool) -> Option<String> {
             switches.insert(name.into(), binder.clone());
         }
         out.push(format!("{binder} {form})"));
+        match parts(kind) {
+            [] => drop(named.insert(name.into(), Named { form: binder, kind: kind.into() })),
+            all => named
+                .extend(all.iter().map(|p| (format!("{name}{p}"), Named { form: format!("(get {binder} :{p})"), kind: "float".into() }))),
+        }
     }
-    (!rows.is_empty()).then(|| format!("[{}]", out.join(" ")))
+    (!rows.is_empty()).then(|| (format!("[{}]", out.join(" ")), named))
 }
 
 /// A free name for the body that gives the parameter this name: from the label if that is possible.

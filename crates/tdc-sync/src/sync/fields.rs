@@ -163,7 +163,8 @@ impl<'a> Merge<'a> {
             live: self.pool.optional(live),
             has_override: previous.is_some(),
             pinned,
-            writable: key != "class" && ![base, live].iter().flatten().any(|v| v["mode"] == "opaque"),
+            // An opaque bind is only not understood. Its text is known, so it can be written again.
+            writable: key != "class" && ![base, live].iter().flatten().any(|v| v["mode"] == "opaque" && v["raw"]["mode"] != "bind"),
         };
         let l = live.unwrap_or(&null).clone();
         let mut keep = |value: Value, pin: bool| {

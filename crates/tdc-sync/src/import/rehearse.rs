@@ -1,9 +1,8 @@
 //! Tries the program before it is given out: what the compiler makes of it must be the observed network. What differs is learned for the next attempt.
-use super::{Importer, Op, Par};
+use super::{Importer, Op, PASSES, Par};
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_backend::snapshot::Object;
 use tdc_ir::graph::{Driver, EXTERNAL, Graph, Node, Wire, folder_of};
-use tdc_schema::schema::Target;
 use tdc_syntax::diag::Diagnostic;
 
 /// Where the network of a program differs from the observed one.
@@ -19,15 +18,6 @@ impl Differences {
     fn say(&mut self, home: &str, why: String) {
         self.wrong.entry(home.into()).or_insert(why);
     }
-}
-
-/// Why the compiler does not take the source. A network can hold values that a program must not have, such as a negative number of copies.
-pub(super) fn refusal(source: &str, patch: &str, t: &Target, root: &str) -> Option<Box<Diagnostic>> {
-    let (libs, assets) = (BTreeMap::new(), BTreeMap::new());
-    let policy = tdc_backend::lower::Policy { level: tdc_backend::lower::Level::Native, rules: vec![], assets: &assets };
-    let budget = tdc_syntax::expand::Budget::default();
-    let job = tdc_compiler::compiler::Job { file: "imported.tdl", text: source, sources: &libs, patch, target: t, budget, strict: false };
-    job.native(&policy, root).err()
 }
 
 impl<'a> Importer<'a> {
@@ -93,7 +83,14 @@ impl<'a> Importer<'a> {
                 inputs[w.slot] = Some(Wire { src: place(&w.id), out: w.out as u32 });
             }
         }
-        let params = o.refs().map(|(k, ids)| (k.clone(), Driver::References { targets: ids.iter().map(|id| place(id)).collect() }));
+        // A bind is not led through a border, everything else is.
+        let params = o.refs().map(|(k, ids)| {
+            let d = match &o.params[k] {
+                Par::Bind { id, param, .. } => Driver::Bind { target: place(id), param: param.clone() },
+                _ => Driver::References { targets: ids.iter().map(|id| place(id)).collect() },
+            };
+            (k.clone(), d)
+        });
         Node {
             id: self.program_id(&o.object.name),
             name: o.object.name.clone(),
@@ -165,15 +162,17 @@ impl<'a> Importer<'a> {
     fn same_reference(&self, g: &Graph, n: &Node, param: &str, d: &Driver) -> bool {
         let want: Vec<String> = d.sources().iter().map(|t| g.name_of(t)).collect();
         let i = self.index[n.name.as_str()];
-        matches!(&self.ops[i].params[param], Par::Ref { seen, .. } if *seen == want)
+        match &self.ops[i].params[param] {
+            Par::Ref { seen, .. } | Par::Expression { seen, .. } => *seen == want,
+            _ => true,
+        }
     }
 
     /// Takes one kind of difference at a time into the next attempt. True if there is none.
     fn learn_differences(&mut self, Differences { refs, wrong }: Differences) -> bool {
         // A reference that comes out differently can make the borders differ, so it goes first.
         if !refs.is_empty() {
-            let why = "a program leads this reference through the border of the component";
-            self.learned.kept.extend(refs.into_iter().map(|k| (k, why)));
+            self.learned.kept.extend(refs.into_iter().map(|k| (k, PASSES)));
             return false;
         }
         let list = |n: &String| self.snapshot.object(n).is_some_and(|o| !o.inputs.is_empty()) && !self.learned.listed.contains(n);
@@ -192,23 +191,56 @@ impl<'a> Importer<'a> {
         ok
     }
 
-    /// Keeps the settings of an operator that the compiler refuses. False if nothing can be kept.
+    /// Why nobody could send the source: the compiler does not take it, or its network has something that blocks every plan. A network can hold values
+    /// that a program must not have, such as a negative number of copies.
+    pub(super) fn refusal(&self, source: &str) -> Option<Box<Diagnostic>> {
+        let (libs, assets) = (BTreeMap::new(), BTreeMap::new());
+        let policy = tdc_backend::lower::Policy { level: self.level, rules: vec![], assets: &assets };
+        let (patch, target, budget) = (self.patch, self.target, self.budget.clone());
+        let job = tdc_compiler::compiler::Job { file: "imported.tdl", text: source, sources: &libs, patch, target, budget, strict: false };
+        job.native(&policy, &self.snapshot.root).and_then(|n| n.graph.require_applicable()).err()
+    }
+
+    /// Changes what the source says where the compiler refuses it. False if nothing there can be said in another way. Each time something is said
+    /// with less of its meaning, so this comes to an end.
     pub(super) fn learn(&mut self, d: &Diagnostic) -> bool {
-        // Only a value that the contracts refuse. Any other reason is no fault of a setting.
-        let Some(at) = d.logical_path.as_ref().filter(|_| d.code == "E313") else { return false };
-        let Some(o) = self.ops.iter().find(|o| self.program_id(&o.object.name) == *at) else { return false };
+        // The size of a program is no fault of a parameter.
+        if d.code == "E121" {
+            return false;
+        }
+        let named = |k: &str| d.message.contains(&format!(".{k} ")) || d.message.contains(&format!("`{k}`"));
+        let at = d.logical_path.as_ref().and_then(|p| self.ops.iter().position(|o| self.program_id(&o.object.name) == *p));
+        let here = |i: usize| at == Some(i);
+        self.learn_untyped(|i, k| here(i) && named(k))
+            || d.code == "E313" && at.is_some_and(|i| self.learn_limited(i, named))
+            || self.learn_untyped(|i, _| here(i))
+            || self.learn_untyped(|_, _| true)
+    }
+
+    /// Keeps settings of an operator that the contracts limit: those that the message names, or else all.
+    fn learn_limited(&mut self, i: usize, named: impl Fn(&str) -> bool) -> bool {
+        let o = &self.ops[i];
         let limited = |k: &str| {
             self.target
                 .settings(&o.object.class, k)
                 .any(|s| s.min.is_some() || s.max.is_some() || s.not_above.is_some() || !s.names_from.is_empty())
         };
         let open: Vec<&String> = o.params.iter().filter(|(k, p)| !matches!(p, Par::Keep) && limited(k)).map(|p| p.0).collect();
-        let said = |k: &&&String| d.message.contains(&format!(".{k} ")) || d.message.contains(&format!("`{k}`"));
-        let named: Vec<&String> = open.iter().filter(said).copied().collect();
+        let said: Vec<&String> = open.iter().filter(|k| named(k)).copied().collect();
         let all: Vec<(String, String)> =
-            if named.is_empty() { open } else { named }.into_iter().map(|k| (o.object.name.clone(), k.clone())).collect();
+            if said.is_empty() { open } else { said }.into_iter().map(|k| (o.object.name.clone(), k.clone())).collect();
         let found = !all.is_empty();
         self.learned.kept.extend(all.into_iter().map(|k| (k, "a program must not have this value")));
+        found
+    }
+
+    /// Writes those expressions, binds and controls as the network has them that `which` picks. False if none of them has a typed form any more.
+    fn learn_untyped(&mut self, which: impl Fn(usize, &str) -> bool) -> bool {
+        let typed = |p: &Par| matches!(p, Par::Expression { .. } | Par::Bind { .. } | Par::Control { .. });
+        let all = self.ops.iter().enumerate().flat_map(|(i, o)| o.params.iter().map(move |(k, p)| (i, &o.object.name, k, p)));
+        let all: Vec<(String, String)> = all.filter(|x| typed(x.3) && which(x.0, x.2)).map(|x| (x.1.clone(), x.2.clone())).collect();
+        let found = !all.is_empty();
+        self.learned.untyped.extend(all);
         found
     }
 }

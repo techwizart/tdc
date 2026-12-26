@@ -133,6 +133,7 @@ impl Checker<'_> {
                     return Err(at.error("E211", m).fix(help, None));
                 }
                 "flags" => more.extend(self.flags(class, v)?),
+                "under" => more.push(self.under(class, v)?),
                 "initial" => {
                     if v.kw() != Some(EMPTY) {
                         let m = "`:initial :empty` removes what TouchDesigner itself puts into a new component; there is no other value";
@@ -306,7 +307,7 @@ impl Elab<'_> {
             return Ok(*id);
         }
         let class = self.home_class(home)?;
-        let n = Native { class: class.clone(), inputs: vec![], params: vec![], after: vec![], resource: None };
+        let n = Native { class: class.clone(), inputs: vec![], params: vec![], after: vec![], resource: None, content: None };
         let id = self.emit(Rhs::Native(n), Ty::Op(class), vec![], Label::Exact(home.path.clone()), &home.origin)?;
         self.homes.insert(home.path.clone(), id);
         Ok(id)

@@ -44,7 +44,19 @@ pub enum PVal {
         target: VId,
         param: String,
     },
+    /// An expression, or with `bind` a bind, as the host writes it. The compiler passes it on and knows nothing about it.
+    Opaque {
+        bind: bool,
+        text: String,
+    },
     Pulse,
+}
+
+/// Content of an operator that the program writes itself. A table has a tab between cells and a line for each row.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Content {
+    Text(String),
+    Asset(String),
 }
 
 #[derive(Clone, Debug)]
@@ -54,6 +66,7 @@ pub struct Native {
     pub params: Vec<(String, PVal, Rc<Origin>)>,
     pub after: Vec<VId>,
     pub resource: Option<String>,
+    pub content: Option<Content>,
 }
 
 #[derive(Clone, Debug)]
@@ -187,7 +200,7 @@ impl PVal {
             PVal::Refs(v) => v.iter_mut().for_each(|v| f(Operator, Slot::Id(v))),
             PVal::TdExpr { reads, .. } => reads.iter_mut().for_each(|r| f(Operator, Slot::Id(&mut r.1))),
             PVal::PyExpr { reads, .. } => reads.iter_mut().for_each(|r| f(Operator, Slot::Id(&mut r.0))),
-            PVal::KeepObserved | PVal::ResetToDefault | PVal::Pulse => {}
+            PVal::Opaque { .. } | PVal::KeepObserved | PVal::ResetToDefault | PVal::Pulse => {}
         }
     }
 }
@@ -329,13 +342,21 @@ impl Program {
                 json!({"lag": at(input), "state": self.states[*state].id, "attack": Lit::F32(*attack).json(), "release": Lit::F32(*release).json()})
             }
             Rhs::ReadPrev(s) => json!({"prev": self.states[*s].id}),
-            Rhs::Native(n) => json!({
-                "op": n.class,
-                "inputs": n.inputs.iter().map(|i| i.as_ref().map(port)).collect::<Vec<_>>(),
-                "params": n.params.iter().map(|(k, v, _)| json!([k, self.pval(v)])).collect::<Vec<_>>(),
-                "after": n.after.iter().map(|v| self.path(*v)).collect::<Vec<_>>(),
-                "resource": n.resource,
-            }),
+            Rhs::Native(n) => {
+                let mut v = json!({
+                    "op": n.class,
+                    "inputs": n.inputs.iter().map(|i| i.as_ref().map(port)).collect::<Vec<_>>(),
+                    "params": n.params.iter().map(|(k, v, _)| json!([k, self.pval(v)])).collect::<Vec<_>>(),
+                    "after": n.after.iter().map(|v| self.path(*v)).collect::<Vec<_>>(),
+                    "resource": n.resource,
+                });
+                match &n.content {
+                    None => {}
+                    Some(Content::Text(t)) => v["content"] = json!(t),
+                    Some(Content::Asset(a)) => v["content"] = json!({"asset": a}),
+                }
+                v
+            }
             Rhs::Foreign { contract, inputs, uniforms } => json!({
                 "foreign": contract,
                 "inputs": inputs.iter().map(port).collect::<Vec<_>>(),
@@ -369,6 +390,7 @@ impl Program {
                 json!({"py-expr": asset, "reason": reason, "reads": reads.iter().map(|(v, p)| json!([self.path(*v), p])).collect::<Vec<_>>()})
             }
             PVal::Bind { target, param } => json!({"bind": [self.path(*target), param]}),
+            PVal::Opaque { bind, text } => json!({"opaque": if *bind { "bind" } else { "expression" }, "text": text}),
             PVal::Pulse => json!("pulse"),
         }
     }

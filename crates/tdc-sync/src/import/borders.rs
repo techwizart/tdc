@@ -3,6 +3,7 @@ use super::{Importer, Par};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
+use tdc_backend::lower::Level;
 use tdc_backend::snapshot::{Object, local};
 use tdc_ir::graph::{CONTROLS, ENTER, EXTERNAL, FLAG, INITIAL, INSIDE, LEAVE, ROOT_NAME, folder_of, valid_path};
 use tdc_schema::resolve::Contents;
@@ -33,7 +34,7 @@ impl<'a> Importer<'a> {
             let why = match t.catalog.classes.get(&o.class) {
                 None => continue,
                 Some(c) if c.family != "COMP" => "its class is no component",
-                Some(_) if t.adapters.code.runs_code(&o.class) => continue,
+                Some(_) if self.level < Level::Declared && t.adapters.code.runs_code(&o.class) => continue,
                 Some(_) if t.tox(&o.class).is_some() => "its network belongs to a file",
                 Some(_) if t.contents(&o.class).is_some_and(|k| k.contents == Contents::Own) => "TouchDesigner decides what is in it",
                 Some(_) => {

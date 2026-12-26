@@ -71,10 +71,19 @@ impl<'a> Borders<'a> {
         Ok(now)
     }
 
-    /// Leads the wire of an input.
+    /// Leads the wire of an input. What a component gives at a connector is not known here, unless it comes from a file. Then it has to be what
+    /// the reader takes.
     fn lead_input(&mut self, w: &Wire, dest: Option<&str>, reader: &str) -> Res<Wire> {
         let kind = match self.known.get(&w.src) {
             Some(Known { file: Some(class), .. }) => self.t.outlet(class, w.out as usize).unwrap_or("").to_string(),
+            Some(k) if k.family == "COMP" => match self.known.get(reader) {
+                Some(r) if r.family != "COMP" => r.family.clone(),
+                _ => {
+                    let m = format!("what {} gives at its output {} is not known, so no connector can be made for it", k.name, w.out);
+                    let fix = "put an operator behind it that only passes it on, and name that one";
+                    return Err(Diagnostic::error("E460", m).path(reader).fix(fix, None));
+                }
+            },
             Some(k) => k.family.clone(),
             None => String::new(),
         };
@@ -136,8 +145,7 @@ impl<'a> Borders<'a> {
             for w in inputs.iter_mut().flatten().filter(|w| container(&w.src) != dest) {
                 *w = self.lead_input(w, dest, id)?;
             }
-            let delayed = self.t.adapters.classes.get(class).map_or(&[][..], |k| &k.delayed_params);
-            for (_, d) in params.iter_mut().filter(|p| !delayed.contains(p.0)) {
+            for (_, d) in params.iter_mut().filter(|p| !self.t.delays(class, p.0)) {
                 self.lead_driver(d, id, name)?;
             }
         }

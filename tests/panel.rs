@@ -85,6 +85,7 @@ fn a_new_size_of_a_loop_asks() {
             &Default::default(),
             &Decisions::new(),
             &Default::default(),
+            &Default::default(),
             target(),
         ))
         .change
@@ -105,6 +106,7 @@ fn the_size_of_a_loop_is_followed_through_components() {
             &w.live,
             &Default::default(),
             &Decisions::new(),
+            &Default::default(),
             &Default::default(),
             target(),
         ));
@@ -155,6 +157,7 @@ fn a_personal_flag_counts_only_for_new_operators() {
             &w.live,
             &Default::default(),
             &Decisions::new(),
+            &Default::default(),
             &Default::default(),
             target(),
         ));

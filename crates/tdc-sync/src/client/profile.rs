@@ -103,6 +103,15 @@ pub struct Caps {
     /// Components from `.tox` files.
     #[serde(default)]
     pub tox: bool,
+    /// Wires between components from top to bottom.
+    #[serde(default)]
+    pub under: bool,
+    /// Content of tables and of all operators for text, not only of the Text DATs that the compiler makes.
+    #[serde(default)]
+    pub texts: bool,
+    /// Tells everything about built-in operators, and what differs from one to the next.
+    #[serde(default)]
+    pub detail: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]

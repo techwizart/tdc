@@ -165,7 +165,8 @@ impl Strict<'_> {
     fn limits(&mut self, at: &Place, k: &str, p: &Param, kind: &ParKind, v: &Value) -> Res<()> {
         let fail = |m: String| at.fail("E313", format!("{}.{k}: {m}", at.class));
         match (&p.menu, v.as_str()) {
-            (Some(m), Some(x)) if !m.values.iter().any(|y| y == x) => {
+            // A text with a menu takes every text.
+            (Some(m), Some(x)) if *kind == ParKind::Menu && !m.values.iter().any(|y| y == x) => {
                 if m.closed {
                     return fail(format!("{x:?} is not in the closed menu {:?}", m.values));
                 }
@@ -177,7 +178,8 @@ impl Strict<'_> {
         let (Some(r), Some(x)) = (&p.range, v.as_f64()) else { return Ok(()) };
         let bound = |i: usize| r.value[i].as_f64();
         if bound(0).is_some_and(|b| x < b) || bound(1).is_some_and(|b| x > b) {
-            if r.evidence >= Evidence::Declared {
+            // TouchDesigner moves such a value to the limit, so it is a warning here as it is in `check`.
+            if r.evidence >= Evidence::Declared && r.evidence != Evidence::Observed {
                 return fail(format!("{x} is outside the range {}", r.value));
             }
             self.leave_open(at, k, format!("{x} is outside the range {} that {} mentions", r.value, r.source));
@@ -244,7 +246,9 @@ impl Strict<'_> {
                 Some(k) if out >= u64::from(k.outputs) => {
                     return at.fail("E320", format!("{source} {near:?} has {} output(s), output {out} does not exist", k.outputs));
                 }
-                None => drop(self.open.insert(format!("{path}/{near}: the outputs of {source} are not described"))),
+                None if out > 0 || self.t.gives(source).is_none() => {
+                    self.open.insert(format!("{path}/{near}: the outputs of {source} are not described"));
+                }
                 _ => {}
             }
             let family = self.t.catalog.classes.get(*source).map(|c| c.family.as_str());

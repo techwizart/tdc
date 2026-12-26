@@ -15,7 +15,12 @@ pub(super) fn includes(text: &str) -> Vec<String> {
     text.lines().filter_map(directive).collect()
 }
 
-pub(super) fn balanced(s: &str) -> bool {
+/// Whether a text can stand in a parameter as one Python expression: one line, with every bracket and quote closed.
+pub fn one_expression(s: &str) -> bool {
+    !s.trim().is_empty() && !s.contains(['\n', '\r']) && !s.trim_start().starts_with('=') && balanced(s)
+}
+
+fn balanced(s: &str) -> bool {
     let (mut stack, mut quote, mut skip) = (vec![], None, false);
     for c in s.chars() {
         if skip {

@@ -111,6 +111,19 @@ class Trouble(Rig):
         r = json.loads(self.runtime.journal._db.execute("SELECT receipt FROM requests ORDER BY created DESC").fetchone()[0])
         self.assertEqual([(x["index"], x["ok"]) for x in r["results"]], [(0, False)] if r["results"][0]["ok"] is False else [(0, True), (1, False)])
 
+    def test_a_new_operator_gets_its_code_after_a_stop(self):
+        code = "def onStart():\\n    return\\n"
+        self.source('(let [e (td/executeDAT :id "e" :active false :content "%s") m (td/constantCHOP :id "m" :const0value 2.0)] (outputs :e e :m m))' % code)
+        self.plan()
+        td.hooks["normalize"] = lambda p, v: 1 / 0 if p.name == "const0value" else v
+        self.fails(5, "E721", *self.apply_args())
+        td.hooks.clear()
+        # TouchDesigner gave it a text of its own.
+        self.assertTrue(self.op("e").text)
+        self.assertIn("SetContent", [o["kind"] for o in self.sync()])
+        self.assertEqual((self.op("e").text, self.op("m").par.const0value.val), ("def onStart():\n    return\n", 2.0))
+        self.settled()
+
     def test_manual_edit_between_plan_and_apply(self):
         self.sync()
         self.edit_file("src/main.tdl", ":gain 2.0", ":gain 3.0")

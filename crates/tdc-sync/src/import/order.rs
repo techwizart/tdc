@@ -88,13 +88,23 @@ impl<'a> Importer<'a> {
         (a == b && !self.ops[a].open).then_some((a, b))
     }
 
-    /// Dependencies within each network, source to user: all wires and the selected references. A component stands for everything in it,
-    /// because the source writes it as one value.
-    pub(super) fn edges(&self, refs: impl Fn(usize, &str) -> bool) -> Vec<BTreeSet<usize>> {
+    /// Dependencies within each network, source to user: all wires and references. A component stands for everything in it, because the source
+    /// writes it as one value.
+    pub(super) fn edges(&self) -> Vec<BTreeSet<usize>> {
+        self.dependencies(true)
+    }
+
+    /// The same for wires alone, without those that bring the last frame.
+    pub(super) fn within_frame(&self) -> Vec<BTreeSet<usize>> {
+        self.dependencies(false)
+    }
+
+    fn dependencies(&self, all: bool) -> Vec<BTreeSet<usize>> {
         let mut out = vec![BTreeSet::new(); self.ops.len()];
         for (i, o) in self.ops.iter().enumerate() {
-            let named = o.refs().filter(|(k, _)| refs(i, k)).flat_map(|(_, ids)| ids);
-            for id in o.wires.iter().map(|w| &w.id).chain(named) {
+            let named = o.refs().filter(|_| all).flat_map(|(_, ids)| ids);
+            let wires = o.wires.iter().filter(|_| all || !self.target.delays_wires(&o.object.class)).map(|w| &w.id);
+            for id in wires.chain(named) {
                 if let Some((from, to)) = self.place_index(id).and_then(|from| self.meet(from, i)) {
                     out[from].insert(to);
                 }
@@ -105,7 +115,7 @@ impl<'a> Importer<'a> {
 
     /// Members of one network in an order in which every operator stands after what it reads.
     pub(super) fn sorted(&self, home: &str) -> Vec<Group> {
-        let edges = self.edges(|_, _| true);
+        let edges = self.edges();
         let here = |i: usize| folder_of(&self.ops[i].object.name) == home;
         let parts: Vec<Vec<usize>> = components(&edges).into_iter().filter(|m| here(m[0])).collect();
         let part_of: BTreeMap<usize, usize> = parts.iter().enumerate().flat_map(|(c, m)| m.iter().map(move |i| (*i, c))).collect();

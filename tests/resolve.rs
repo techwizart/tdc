@@ -219,9 +219,13 @@ fn the_report_accounts_for_every_discrepancy() {
     assert_eq!(of("glslmultiTOP", "const0value")["resolution"], "inferred");
     assert_eq!(of("renderTOP", "camera")["resolution"], "corrected");
     assert_eq!(of("timecodeCHOP", "dropframe")["resolution"], "unresolved");
-    // Without the corrections every discrepancy is open and nothing is hidden.
+    assert_eq!(of("trigPOP", "operation")["resolution"], "normalized");
+    assert_eq!(of("mathmixPOP", "comb0oper")["resolution"], "unresolved");
+    // Without the corrections every discrepancy is open and nothing is hidden. Only lists that were read completely need no correction.
     let bare = plain().conflicts(false);
-    assert_eq!(bare["resolutions"]["unresolved"], bare["discrepancies"]);
+    let read = plain().findings().iter().filter(|f| f.why == "every item is known").count() as u64;
+    assert_eq!(bare["resolutions"]["unresolved"].as_u64().unwrap() + read, bare["discrepancies"].as_u64().unwrap());
+    assert_eq!(bare["resolutions"]["normalized"], json!(read));
 }
 
 #[test]
@@ -231,6 +235,18 @@ fn corrections_belong_to_builds_and_leave_the_fingerprint_alone() {
     other.builds = vec!["2024.1".into()];
     let t = plain().with_contracts(&other);
     assert_eq!(t.kind("geometryCOMP", "instanceop"), ParKind::Ref(vec!["SOP".into()]));
+    // There a correction is a doubt in both directions, and the target says that nobody reviewed it.
+    let fit = |t: &Target, p: &str, source: &str| t.fit(p.split('.').next().unwrap(), p.split('.').nth(1).unwrap(), source);
+    for (p, source, here, there) in [
+        ("geometryCOMP.instanceop", "noiseCHOP", Fit::Yes, Fit::Open),
+        ("geometryCOMP.instanceop", "gridSOP", Fit::Yes, Fit::Yes),
+        ("geometryCOMP.instanceop", "phongMAT", Fit::No, Fit::No),
+        ("renderTOP.camera", "geometryCOMP", Fit::No, Fit::Open),
+        ("geometryCOMP.pathop", "noiseCHOP", Fit::No, Fit::No),
+    ] {
+        assert_eq!((fit(target(), p, source), fit(&t, p, source)), (here, there), "{p} {source}");
+    }
+    assert!(t.gaps().iter().any(|g| g.contains("2024.1") && g.contains("2025.33550")) && target().gaps().is_empty(), "{:?}", t.gaps());
     type Edit = fn(&mut Value);
     let edits: [(&str, Edit); 6] = [
         ("format", |v| v["format"] = json!("x")),
@@ -316,4 +332,31 @@ proptest! {
 fn plain_fit(class: &str, param: &str, source: &str) -> Fit {
     static T: std::sync::OnceLock<Target> = std::sync::OnceLock::new();
     T.get_or_init(plain).fit(class, param, source)
+}
+
+#[test]
+fn rules_about_wires_and_contents_name_real_things() {
+    let c = contracts();
+    let r = ok(Registry::open(&root().join("schemas")));
+    for key in ok(r.keys()) {
+        let cat = ok(r.catalog(Some(&key)));
+        let kinds = kinds(&cat);
+        assert!(c.hierarchy.iter().flat_map(|h| &h.classes).all(|k| kinds.contains(k.as_str())), "{key}");
+        for d in &c.delays {
+            assert!(d.wires || !d.params.is_empty());
+            for class in &d.classes {
+                let k = &cat.classes[class];
+                assert!(d.params.iter().all(|p| cat.reference(&k.params[p]).is_some()), "{key}: {class}");
+            }
+        }
+        // Whoever has the button for the editor holds a text of its own, and nobody else does.
+        let written: BTreeSet<&String> = c.texts.iter().flat_map(|t| &t.classes).collect();
+        let editable = cat.classes.iter().filter(|(_, k)| k.family == "DAT" && k.params.contains_key("edit"));
+        assert_eq!(written, editable.map(|k| k.0).collect(), "{key}");
+    }
+    // The bridge has a list of its own.
+    let own: Vec<&String> = c.delays.iter().filter(|d| d.wires).flat_map(|d| &d.classes).collect();
+    let line = read("bridge/rules.py").lines().find(|l| l.starts_with("DELAYS = ")).map(String::from).unwrap();
+    assert_eq!(line.matches('"').count(), 2 * own.len());
+    assert!(own.iter().all(|c| line.contains(&format!("\"{c}\""))), "{line}");
 }

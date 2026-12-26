@@ -133,6 +133,11 @@ pub const WORDS: &[Word] = &[
     w("keep-observed", &[""], "Leaves a parameter as it is in TouchDesigner."),
     w("reset-to-default", &[""], "Sets a parameter back."),
     w("bind", &["(param (ref operator) :Name)"], "Binds a parameter to another one."),
+    w(
+        "opaque",
+        &[":expression \"text\"", ":bind \"text\""],
+        "An expression or a bind as TouchDesigner writes it. Nothing interprets it, and only the policy `open` takes it.",
+    ),
     w("pulse", &[""], "A pulse. Plans list it and never send it."),
     w("separate-ports", &["list"], "Gives every item of a list an output of its own."),
     w("op-class", &["operator"], "Class of an operator, as text."),
@@ -155,6 +160,8 @@ pub const RESERVED: Keywords = &[
     (":flags", "Switches of the operator: {:render true :display true}. One that is not named stays as it is."),
     (":after", "Operators that have to be done first."),
     (":resource", "A device or file that only one operator may use."),
+    (":content", "Text of a DAT, the rows of a table [[\"a\" \"b\"] [\"1\" \"2\"]], or (asset \"file\")."),
+    (":under", "The 3D object or panel above it: (ref body). A wire leads from its bottom to the top of this one."),
 ];
 
 /// Keywords of components that are not parameters.
@@ -168,6 +175,7 @@ pub const COMPONENT: Keywords = &[
         ":inputs",
         "Connectors in this order, for everything named, also if only code in the component reads it: [clock beat]. Rarely needed.",
     ),
+    (":under", "The 3D object or panel above it: (ref body). A wire leads from its bottom to the top of this one."),
     (":initial", "`:initial :empty` removes what TouchDesigner itself puts into a new component, such as a first shape."),
 ];
 

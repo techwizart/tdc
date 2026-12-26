@@ -1,6 +1,7 @@
 //! The report of all places where the sources of the catalog disagree.
 use super::{Proof, Reference, Style};
-use crate::schema::{Class, Param, Target};
+use crate::learned::{SAYS, disputes};
+use crate::schema::{Class, NEIGHBOURS, Param, REPEATED, Target};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -35,17 +36,38 @@ impl Target {
         if p.conflicts.is_empty() {
             return r.iter().filter(|r| r.accepts != [r.declared.clone()]).map(|r| corrected(r, "", "corrected")).collect();
         }
+        // Both were compared with a running TouchDesigner, and what it says stands in conflicts of its own.
+        let asked = self.catalog.classes.get(class).is_some_and(|k| k.observed.is_some());
         let one = |c: &String| {
+            if c.starts_with(SAYS) {
+                return find("unresolved", c, "the declaration is used as it is; one of both is wrong".into(), None);
+            }
+            if [NEIGHBOURS, REPEATED].contains(&c.as_str()) && p.menu.is_some() {
+                return find("normalized", c, "every item is known".into(), None);
+            }
             // Only the first kind of conflict is about styles; the others are about lists of menus.
             let styles =
                 p.style.as_ref().zip(p.help_style.as_ref()).filter(|(a, b)| a != b && c.contains(a.as_str()) && c.contains(b.as_str()));
-            let Some((a, b)) = styles else { return find("unresolved", c, "the items of the menu are not known".into(), None) };
+            let why = if p.menu.is_some() {
+                "every name of the list is kept; one outside of it is only a warning"
+            } else {
+                "the items of the menu are not known"
+            };
+            let agreed = |what: &str| find("confirmed", c, format!("a running TouchDesigner has {what}"), None);
+            let Some((a, b)) = styles else {
+                return if p.menu_is_observed() && !disputes(p, "menu") {
+                    agreed("this list")
+                } else {
+                    find("unresolved", c, why.into(), None)
+                };
+            };
             if let Some(r) = &r {
                 return corrected(r, c, if r.evidence == Proof::Confirmed { "confirmed" } else { "inferred" });
             }
             match self.contracts().styles.iter().find(|s| s.declared == *a && s.help.contains(b)) {
                 Some(Style { why: None, .. }) => find("normalized", c, "two spellings of one style".into(), None),
                 Some(Style { why: Some(w), .. }) => find("inferred", c, w.clone(), None),
+                None if asked && !disputes(p, "type") => agreed("the declared type"),
                 None => find("unresolved", c, "the declared style is used as it is".into(), None),
             }
         };

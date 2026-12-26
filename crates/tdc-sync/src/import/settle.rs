@@ -1,13 +1,11 @@
 //! Leaves only operators, wires and references that the compiler accepts and that keep their meaning.
 use super::order::{components, cyclic, reaches};
-use super::{Importer, Input, Op, Par, Place, plain_path};
+use super::{Importer, Input, OPAQUE, Op, Par, Place, plain_path};
 use std::collections::{BTreeMap, BTreeSet};
+use tdc_ir::graph::{UNDER, folder_of};
 use tdc_schema::resolve::Fit;
 use tdc_schema::schema::ParKind;
 use tdc_types::types::FAMILIES;
-
-/// The graph check stores slot numbers in one byte and reserves the last value.
-const MAX_SLOT: usize = 254;
 
 impl<'a> Importer<'a> {
     /// Reason why the wires of an operator cannot be written so that they compile and stay unchanged.
@@ -16,7 +14,7 @@ impl<'a> Importer<'a> {
             return op.trouble.clone();
         }
         let filled = op.wires.len();
-        if let Some(c) = op.contract
+        if let Some(c) = op.ports()
             && filled < c.min_inputs as usize
         {
             return Some(format!("the adapter requires {} wire(s), found {filled}", c.min_inputs));
@@ -25,7 +23,7 @@ impl<'a> Importer<'a> {
     }
 
     fn input_problem(&self, op: &Op, Input { slot, id, out }: &Input) -> Option<String> {
-        if *slot > MAX_SLOT || op.contract.and_then(|c| c.max_inputs).is_some_and(|m| *slot >= m as usize) {
+        if op.ports().and_then(|c| c.max_inputs).is_some_and(|m| *slot >= m as usize) {
             return Some(format!("input {slot} is outside the slots that the compiler accepts"));
         }
         let class = match self.place(id) {
@@ -44,7 +42,7 @@ impl<'a> Importer<'a> {
             return Some(format!("input {slot} reads output {out}, which the adapter does not describe"));
         }
         let got = class.and_then(|c| self.target.outlet(c, *out as usize))?;
-        let want = self.target.inlet(&op.object.class, *slot).or(op.contract.and_then(|c| c.input_family.as_deref()))?;
+        let want = self.target.inlet(&op.object.class, *slot).or(op.ports().and_then(|c| c.input_family.as_deref()))?;
         (got != want).then(|| format!("input {slot} joins {got} to {want}"))
     }
 
@@ -84,7 +82,7 @@ impl<'a> Importer<'a> {
     /// Reason per operator whose wires form a cycle. Components in the cycle bear it alone, because without them there may be none.
     fn wire_cycles(&self) -> Vec<Option<String>> {
         let mut why = vec![None; self.ops.len()];
-        let edges = self.edges(|_, _| false);
+        let edges = self.within_frame();
         for c in components(&edges).iter().filter(|c| cyclic(c, &edges)) {
             let boxes = c.iter().any(|i| self.ops[*i].open);
             let reason = match boxes {
@@ -143,8 +141,16 @@ impl<'a> Importer<'a> {
         }
     }
 
+    /// A reference that the source cannot have stays as it is, an expression becomes a text where the policy allows that.
     fn demote(&mut self, i: usize, param: &str, why: &str) {
         let name = self.ops[i].object.name.clone();
+        if let Par::Expression { raw, .. } | Par::Bind { raw, .. } = &self.ops[i].params[param]
+            && let Some(p) = self.untouched(&raw.clone())
+        {
+            self.note(format!("{name}.{param}: {why}; {OPAQUE}"));
+            self.ops[i].params.insert(param.into(), p);
+            return;
+        }
         self.ops[i].params.insert(param.into(), Par::Keep);
         self.keep(&name, param, why);
     }
@@ -153,7 +159,7 @@ impl<'a> Importer<'a> {
     pub(super) fn settle_references(&mut self) {
         let all = self.ops.iter().enumerate().flat_map(|(i, o)| o.refs().map(move |(k, ids)| (i, k.clone(), ids.to_vec())));
         let refs: Vec<(usize, String, Vec<String>)> = all.collect();
-        let mut now = self.edges(|_, _| false);
+        let mut now = self.within_frame();
         for (i, k, ids) in &refs {
             for id in ids {
                 match self.check_reference(*i, k, id, &now) {
@@ -172,6 +178,15 @@ impl<'a> Importer<'a> {
         }
     }
 
+    /// Whether the parameter takes operators of some classes only. An expression names any operator.
+    fn needs_fit(&self, i: usize, k: &str) -> bool {
+        matches!(self.ops[i].params[k], Par::Ref { .. })
+    }
+
+    fn fit(&self, class: &str, k: &str, source: &str) -> Fit {
+        if k == UNDER { self.target.stands_under(class, Some(source)) } else { self.target.fit(class, k, source) }
+    }
+
     /// The dependency within one frame that a reference adds to those there are, or why the source cannot have it.
     fn check_reference(&self, i: usize, k: &str, id: &str, now: &[BTreeSet<usize>]) -> Result<Option<(usize, usize)>, &'static str> {
         let (class, from) = match self.place(id) {
@@ -180,17 +195,20 @@ impl<'a> Importer<'a> {
             Place::External(n, None) => (self.externals.get(n).map(String::as_str), None),
             Place::Lost(_) => return Err("an operator that it names stays in the overlay"),
         };
-        if self.target.fit(&self.ops[i].object.class, k, class.unwrap_or("OP")) == Fit::No {
+        if self.needs_fit(i, k) && self.fit(&self.ops[i].object.class, k, class.unwrap_or("OP")) == Fit::No {
             return Err("an operator that it names is not known to have the declared type");
         }
         let Some(j) = from else { return Ok(None) };
         if j == i && self.ops[j].open {
             return Err("a component cannot name itself in its own parameters");
         }
+        if k == UNDER && folder_of(&self.ops[i].object.name) != folder_of(&self.ops[j].object.name) {
+            return Err("the component above stands in another network");
+        }
         if self.holds(i, j) {
             return Err("a parameter of a component cannot name an operator in it");
         }
-        let edge = if self.ops[i].delays(k) { None } else { self.meet(j, i) };
+        let edge = if self.target.delays(&self.ops[i].object.class, k) { None } else { self.meet(j, i) };
         if edge.is_some_and(|(from, to)| reaches(now, to, from)) {
             return Err("the reference closes a cycle that no adapter marks as delayed");
         }
@@ -198,7 +216,7 @@ impl<'a> Importer<'a> {
     }
 
     fn unsupported_in_rec(&self) -> Option<(usize, String)> {
-        let edges = self.edges(|_, _| true);
+        let edges = self.edges();
         for c in components(&edges).iter().filter(|c| cyclic(c, &edges)) {
             // `rec` binds operators, not components.
             if c.iter().any(|i| self.ops[*i].open) {
@@ -218,27 +236,21 @@ impl<'a> Importer<'a> {
             ends.is_some_and(|(a, b)| c.contains(&a) && c.contains(&b))
         };
         self.ops.iter().enumerate().find_map(|(i, o)| {
-            let (k, _) = o.refs().find(|(k, ids)| (!delayed || o.delays(k)) && ids.iter().any(|id| inside(i, id)))?;
+            let (k, _) =
+                o.refs().find(|(k, ids)| (!delayed || self.target.delays(&o.object.class, k)) && ids.iter().any(|id| inside(i, id)))?;
             Some((i, k.clone()))
         })
     }
 
-    /// A reference to a member of the cycle `c` that needs more than its family, or one that opens the cycle if a wire needs more.
+    /// A reference to a member of the cycle `c` that needs more than its family.
     fn special_use_in(&self, c: &[usize]) -> Option<(usize, String)> {
         let member = |id: &str| self.place_index(id).filter(|j| c.contains(j));
         for (i, o) in self.ops.iter().enumerate() {
-            let general = |k: &str, j: usize| self.target.fit(&o.object.class, k, &self.ops[j].class.family) == Fit::No;
+            let general = |k: &str, j: usize| self.needs_fit(i, k) && self.fit(&o.object.class, k, &self.ops[j].class.family) == Fit::No;
             if let Some((k, _)) = o.refs().find(|(k, ids)| ids.iter().filter_map(|id| member(id)).any(|j| general(k, j))) {
                 return Some((i, k.clone()));
             }
         }
-        if !self.ops.iter().any(|o| o.wires.iter().any(|w| w.out > 0 && member(&w.id).is_some())) {
-            return None;
-        }
-        // Opening the cycle keeps the wire, which has no other form.
-        c.iter().find_map(|i| {
-            let (k, _) = self.ops[*i].refs().find(|(_, ids)| ids.iter().any(|id| member(id).is_some()))?;
-            Some((*i, k.clone()))
-        })
+        None
     }
 }

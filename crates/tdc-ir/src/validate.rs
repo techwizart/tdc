@@ -8,7 +8,7 @@ use crate::graph::is_component;
 use crate::ir::*;
 use crate::kernel::rank::{Dep, accept_temporal};
 use std::collections::BTreeSet;
-use tdc_schema::schema::{Contract, Target};
+use tdc_schema::schema::{Contract, Takes, Target};
 use tdc_syntax::diag::{Diagnostic, Res};
 use tdc_types::scalar::Lit;
 use tdc_types::types::{PyAst, Ty};
@@ -103,9 +103,9 @@ fn component_parameters(p: &Program) -> Res<()> {
 
 /// What a native operator reads through its wires and parameters.
 fn native_reads(p: &Program, t: &Target, b: &Binding, x: &Native, add: &mut impl FnMut(VId, bool)) {
-    x.inputs.iter().flatten().for_each(|i| add(i.node, false));
+    let late = t.delays_wires(&x.class);
+    x.inputs.iter().flatten().for_each(|i| add(i.node, late));
     x.after.iter().for_each(|v| add(*v, false));
-    let late = t.adapters.classes.get(&x.class).map(|c| c.delayed_params.as_slice()).unwrap_or(&[]);
     for (k, v, _) in &x.params {
         // What a component reads of itself is checked by parameter.
         let mut own = |from: VId, late: bool| {
@@ -114,7 +114,7 @@ fn native_reads(p: &Program, t: &Target, b: &Binding, x: &Native, add: &mut impl
                 add(from, late);
             }
         };
-        drives(&mut own, v, late.contains(k));
+        drives(&mut own, v, t.delays(&x.class, k));
     }
 }
 
@@ -198,12 +198,15 @@ pub fn validate(p: &Program, t: &Target, strict: bool) -> Res<Certificate> {
     let Some(ranks) = accept_temporal(p.bindings.len(), &deps) else { return Err(cycle_error(p, &deps)) };
     component_parameters(p)?;
     effects(p, &deps)?;
-    let mut unresolved = BTreeSet::new();
+    let mut unresolved = BTreeSet::from_iter(t.gaps());
     for b in &p.bindings {
         unknown_facts(p, t, b, &mut unresolved);
-        host_ports(p, t, b)?;
+        if let Some(d) = host_ports(p, t, b).filter(Diagnostic::is_error) {
+            return Err(Box::new(d));
+        }
+        // A component of the program gets its connectors from what stands in it.
         if let Rhs::Native(x) = &b.rhs
-            && let Some(c) = t.adapters.classes.get(&x.class)
+            && let Some(c) = t.adapters.classes.get(&x.class).filter(|_| !is_component(&b.path))
         {
             contract_ports(b, x, c)?;
             wire_families(p, t, b, x, c)?;
@@ -243,32 +246,46 @@ fn unknown_facts(p: &Program, t: &Target, b: &Binding, out: &mut BTreeSet<String
             for (k, ..) in x.params.iter().filter(|q| matches!(&q.1, PVal::PyExpr { reads, .. } if reads.is_empty())) {
                 out.insert(format!("{}: the expression on `{k}` declares no `:reads`, so a cycle through it cannot be excluded", b.path));
             }
+            for (k, ..) in x.params.iter().filter(|q| matches!(q.1, PVal::Opaque { .. })) {
+                out.insert(format!("{}: the opaque value of `{k}` is not interpreted, so nobody knows what it reads", b.path));
+            }
             if !t.adapters.classes.contains_key(&x.class) {
-                out.insert(format!("{}: ports, effects and state of {} are unknown", b.path, x.class));
+                // Where a running TouchDesigner of this build was asked for the number of inputs, only the rest is open.
+                let ports = if t.takes(&x.class).is_some_and(|k| k.elsewhere.is_none()) { "" } else { "ports, " };
+                out.insert(format!("{}: {ports}effects and state of {} are unknown", b.path, x.class));
             }
         }
         _ => {}
     }
 }
 
-/// The number of wires that the host itself takes.
-fn host_ports(p: &Program, t: &Target, b: &Binding) -> Res<()> {
+/// Numbers of wires that another build or platform would not take. Nobody asked the one of the program, so they are only warnings.
+pub fn doubtful_ports(p: &Program, t: &Target) -> Vec<Diagnostic> {
+    p.bindings.iter().filter_map(|b| host_ports(p, t, b)).filter(|d| !d.is_error()).collect()
+}
+
+/// The number of wires that the host itself takes: an error where this build and platform said so, a warning where others did.
+fn host_ports(p: &Program, t: &Target, b: &Binding) -> Option<Diagnostic> {
     let wires = match &b.rhs {
         Rhs::Native(x) => Some((x.class.as_str(), x.inputs.len(), x.inputs.iter().flatten().count())),
         Rhs::Foreign { contract, inputs, .. } => p.externs.get(contract).map(|e| (e.operator.as_str(), inputs.len(), inputs.len())),
         _ => None,
     };
     // A component has the connectors that the program gives it.
-    let Some((class, slots, filled)) = wires.filter(|_| !is_component(&b.path)) else { return Ok(()) };
-    let Some((least, most, evidence)) = t.takes(class) else { return Ok(()) };
+    let (class, slots, filled) = wires.filter(|_| !is_component(&b.path))?;
+    let Takes { least, most, evidence, elsewhere } = t.takes(class)?;
     let (m, want, found) = if filled < least {
         (format!("{class} needs at least {least} wire(s), found {filled}"), least, filled)
     } else if slots > most {
         (format!("{class} accepts at most {most} wires, found {slots}"), most, slots)
     } else {
-        return Ok(());
+        return None;
     };
-    Err(Diagnostic::error("E320", m).at(&b.origin.span).path(&b.path).types(want, found).contract(evidence))
+    let d = match elsewhere {
+        None => Diagnostic::error("E320", m),
+        Some(other) => Diagnostic::warning("W312", format!("{m}; that is known for {other}, not for {}", t.catalog.target())),
+    };
+    Some(*d.at(&b.origin.span).path(&b.path).types(want, found).contract(evidence))
 }
 
 /// The number of wires in the contract of the class.
@@ -296,7 +313,7 @@ fn wire_families(p: &Program, t: &Target, b: &Binding, x: &Native, c: &Contract)
         };
         if let (Some(want), Some(got)) = (t.inlet(&x.class, i).or(c.input_family.as_deref()), family)
             && want != got
-            && got != "OP"
+            && !["OP", "COMP"].contains(&got)
         {
             return Err(Diagnostic::error("E320", format!("input {i} of {} takes a {want} wire, found {got}", x.class))
                 .at(&b.origin.span)

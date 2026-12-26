@@ -42,6 +42,8 @@ fn rejected_programs_have_distinct_codes() {
     let chop = "[a CHOP]";
     for (params, body, want) in [
         ("", "(outputs :v nope)", "E201"),
+        ("[x ()]", "(outputs :v x)", "E210"),
+        ("[x (List)]", "(outputs :v x)", "E210"),
         (chop, "(let [p (td/nullCHOP :id \"x\" :inputs [a]) b (td/nullCHOP :id \"x\" :inputs [a])] (outputs :a p :b b))", "E202"),
         (chop, "(outputs :v (td/mathCHOP :id \"m\" :inputs [a] :gian 2.0))", "E302"),
         (chop, "(outputs :v (td/mathCHOP :id \"m\" :inputs [a] :gain \"x\"))", "E210"),

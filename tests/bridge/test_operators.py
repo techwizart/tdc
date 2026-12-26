@@ -12,7 +12,9 @@ class Components(Rig):
         loop = """(let [p (td/constantTOP :id "p") r (rec [[t TOP] (td/feedbackTOP :id "t" %s :top (ref m)) [m TOP] (td/compositeTOP :id "m" :inputs [p t] :operand "add")] m)]
                   (outputs :r r))"""
         self.source(loop % "")
-        self.fails(1, "feedbackTOP needs at least 1 wire(s), found 0", "check")
+        # The numbers were asked from another build than the one of the catalog, so they only warn and name both.
+        found = json.dumps(self.ok("check")["diagnostics"])
+        self.assertIn("feedbackTOP needs at least 1 wire(s), found 0; that is known for 2025.33230 Windows, not for 2025.33550 Windows", found)
         # Without the list the program looks right, and the host refuses it before anything changes.
         schemas = os.path.join(self.tmp, "schemas")
         shutil.copytree(self.env["TDL_SCHEMAS"], schemas)
@@ -54,6 +56,16 @@ class Components(Rig):
         self.ok("check")
         self.source(body % ':const1size 2.0')
         self.fails(1, "E302", "check")
+
+    def test_a_menu_without_items_refuses_nothing(self):
+        body = '(let [k (td/constantCHOP :id "k") l (td/%s :id "%s" :inputs [k] :%s "%s")] (outputs :l l))'
+        # The host lists no items for the first one, so nobody knows that the word is wrong. For the second one it does.
+        self.source(body % ("lagCHOP", "l", "lagunit", "seconds"))
+        self.sync()
+        self.assertEqual(self.op("l").par.lagunit.val, "seconds")
+        self.settled()
+        self.source(body % ("mathCHOP", "m", "preop", "nonsense"))
+        self.fails(1, "does not take the value 'nonsense'", "send", "--approve", "delete:main/l")
 
     def test_another_class_needs_another_id(self):
         body = '(let [k (td/constantCHOP :id "k") m (td/%s :id "%s" :inputs [k])] (outputs :m m))'
@@ -127,7 +139,7 @@ void main() { c = vec4(uTint * uSpeed * uSteps, uTime); }
         self.write_file("shade.frag", "out vec4 c;\nvoid main() { c = vec4(1.0); }\n")
         for n in (4, 3):
             self.write_file("src/main.tdl", text % (" ".join(["TOP"] * n), " ".join(["size"] * n)))
-            self.fails(1, "glslTOP accepts at most 3 wires, found 4", "check") if n == 4 else self.ok("check")
+            self.assertEqual("glslTOP accepts at most 3 wires, found 4" in json.dumps(self.ok("check")["diagnostics"]), n == 4)
 
     def test_verify_names_what_is_wrong_and_what_stands_still(self):
         self.fails(2, "send it first", "verify")

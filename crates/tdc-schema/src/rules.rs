@@ -1,6 +1,6 @@
 //! Operator rules as data: which operator and parameter implement a generic operation, how the reference
 //! model reads an operator, and which operators run user code. Rust names operations, never operators.
-use crate::schema::{Catalog, ParKind};
+use crate::schema::{Adapters, Catalog, Contract, ParKind};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -206,59 +206,96 @@ impl CodeRules {
     }
 }
 
-/// Every rule must name real operators and parameters of the catalog. Returns the first violation.
-pub(crate) fn check(a: &crate::schema::Adapters, c: &Catalog) -> Result<(), String> {
-    let class = |what: &str, k: &str| c.classes.get(k).ok_or_else(|| format!("{what} names unknown class {k}"));
-    let params = |what: &str, k: &str, names: &mut dyn Iterator<Item = &String>| {
-        let cls = class(what, k)?;
-        for p in names {
-            if !cls.params.contains_key(p) {
-                return Err(format!("{what} names unknown parameter {k}.{p}"));
-            }
-        }
-        Ok(())
-    };
-    for (op, r) in &a.lowering {
-        let what = format!("lowering rule `{op}`");
-        let Some((_, roles)) = OPERATIONS.iter().find(|o| o.0 == op) else { return Err(format!("{what} implements no known operation")) };
-        params(&what, &r.class, &mut r.values.keys().chain(r.operands.values()))?;
-        if !r.operands.keys().map(String::as_str).eq(sorted(roles)) {
-            return Err(format!("{what} must place exactly the operands {roles:?}"));
-        }
+/// Whether a class exists and has these parameters.
+fn has<'a>(c: &Catalog, what: &str, class: &str, names: impl IntoIterator<Item = &'a String>) -> Result<(), String> {
+    let cls = c.classes.get(class).ok_or_else(|| format!("{what} names unknown class {class}"))?;
+    match names.into_iter().find(|p| !cls.params.contains_key(p)) {
+        Some(p) => Err(format!("{what} names unknown parameter {class}.{p}")),
+        None => Ok(()),
     }
-    for (family, r) in &a.inputs {
-        let what = format!("input rule `{family}`");
-        params(&what, &r.class, &mut r.values.keys().chain(r.operands.values()))?;
-        if c.classes[&r.class].family != *family || !r.operands.is_empty() {
-            return Err(format!("{what} needs an operator of that family and no operands"));
-        }
-    }
-    for (name, k) in &a.classes {
-        let Some(m) = &k.model else { continue };
-        let what = format!("model of {name}");
-        m.vocabulary().map_err(|e| format!("{what}: {e}"))?;
-        let cls = class(&what, name)?;
-        if let Some(p) = m.params().unwrap_or_default().iter().find(|p| !cls.params.contains_key(p)) {
-            return Err(format!("{what} names unknown parameter {p}"));
-        }
-        if m.has_memory() && !k.stateful {
-            return Err(format!("{what} keeps memory, but the contract is not stateful"));
-        }
-    }
-    let code = &a.code;
-    if code.class_prefixes.is_empty() || code.param_suffixes.is_empty() {
-        return Err("the code rules recognize nothing".into());
-    }
-    for (kind, k) in &a.foreign {
-        let what = format!("foreign kind `{kind}`");
-        for cls in &k.classes {
-            params(&what, cls, &mut k.values.keys().chain(&k.code_param))?;
-            if !code.runs_code(cls) {
-                return Err(format!("{what} drives {cls}, which the code rules do not recognize"));
-            }
-        }
+}
+
+fn lowering_fits(op: &str, r: &Rule, c: &Catalog) -> Result<(), String> {
+    let what = format!("lowering rule `{op}`");
+    let Some((_, roles)) = OPERATIONS.iter().find(|o| o.0 == op) else { return Err(format!("{what} implements no known operation")) };
+    has(c, &what, &r.class, r.values.keys().chain(r.operands.values()))?;
+    if !r.operands.keys().map(String::as_str).eq(sorted(roles)) {
+        return Err(format!("{what} must place exactly the operands {roles:?}"));
     }
     Ok(())
+}
+
+fn input_fits(family: &str, r: &Rule, c: &Catalog) -> Result<(), String> {
+    let what = format!("input rule `{family}`");
+    has(c, &what, &r.class, r.values.keys().chain(r.operands.values()))?;
+    if c.classes[&r.class].family != *family || !r.operands.is_empty() {
+        return Err(format!("{what} needs an operator of that family and no operands"));
+    }
+    Ok(())
+}
+
+fn model_fits(name: &str, k: &Contract, c: &Catalog) -> Result<(), String> {
+    let Some(m) = &k.model else { return Ok(()) };
+    let what = format!("model of {name}");
+    m.vocabulary().map_err(|e| format!("{what}: {e}"))?;
+    let names: Vec<String> = m.params().unwrap_or_default().into_iter().map(String::from).collect();
+    has(c, &what, name, &names)?;
+    if m.has_memory() && !k.stateful {
+        return Err(format!("{what} keeps memory, but the contract is not stateful"));
+    }
+    Ok(())
+}
+
+fn driver_fits(kind: &str, k: &ForeignKind, class: &str, code: &CodeRules, c: &Catalog) -> Result<(), String> {
+    let what = format!("foreign kind `{kind}`");
+    has(c, &what, class, k.values.keys().chain(&k.code_param))?;
+    if !code.runs_code(class) {
+        return Err(format!("{what} drives {class}, which the code rules do not recognize"));
+    }
+    Ok(())
+}
+
+/// Every rule must name real operators and parameters of the catalog. Returns the first violation.
+pub(crate) fn check(a: &Adapters, c: &Catalog) -> Result<(), String> {
+    a.lowering.iter().try_for_each(|(op, r)| lowering_fits(op, r, c))?;
+    a.inputs.iter().try_for_each(|(family, r)| input_fits(family, r, c))?;
+    a.classes.iter().try_for_each(|(name, k)| model_fits(name, k, c))?;
+    if a.code.class_prefixes.is_empty() || a.code.param_suffixes.is_empty() {
+        return Err("the code rules recognize nothing".into());
+    }
+    a.foreign.iter().try_for_each(|(kind, k)| k.classes.iter().try_for_each(|n| driver_fits(kind, k, n, &a.code, c)))
+}
+
+/// Takes out what names operators or parameters that the catalog lacks, and says what that was. The rules for code stay, whatever they name.
+pub(crate) fn fit(a: &mut Adapters, c: &Catalog) -> Vec<String> {
+    let mut gone = vec![];
+    let mut keep = |r: Result<(), String>| r.map_err(|why| gone.push(why)).is_ok();
+    a.lowering.retain(|op, r| keep(lowering_fits(op, r, c)));
+    a.inputs.retain(|family, r| keep(input_fits(family, r, c)));
+    a.classes.retain(|name, _| keep(has(c, "the contract", name, [])));
+    for (name, k) in &mut a.classes {
+        if !keep(model_fits(name, k, c)) {
+            k.model = None;
+        }
+        let known = |p: &String| c.classes[name].params.contains_key(p);
+        k.delayed_params.retain(|p| keep(known(p).then_some(()).ok_or_else(|| format!("the contract names unknown parameter {name}.{p}"))));
+        k.state_safe_params.retain(known);
+        k.units.retain(|p, _| known(p));
+    }
+    a.slice_fields.retain(|name, _| c.classes.contains_key(name));
+    a.slice_fields.iter_mut().for_each(|(name, f)| f.retain(|p| c.classes[name].params.contains_key(p)));
+    a.uniform_bindings.retain(|name, b| {
+        // `{n}` stands for the number of a block. The catalog lists the first one.
+        let first: Vec<String> = b.value_params.iter().chain([&b.name_param]).map(|p| p.replace("{n}", "0")).collect();
+        keep(has(c, "the binding of uniforms", name, &first))
+    });
+    let code = a.code.clone();
+    for (kind, k) in &mut a.foreign {
+        let rule = k.clone();
+        k.classes.retain(|n| keep(driver_fits(kind, &rule, n, &code, c)));
+    }
+    a.foreign.retain(|_, k| !k.classes.is_empty());
+    gone
 }
 
 fn sorted<'a>(v: &[&'a str]) -> std::vec::IntoIter<&'a str> {

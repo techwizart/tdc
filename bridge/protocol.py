@@ -35,8 +35,10 @@ TOOLS = {
         ["session", "project", "root", "names"],
     ),
     "tdl_classes": (
-        "Operator classes of this TouchDesigner. With names: parameters, menus and inputs of at most 16 of them, learned from throw-away operators.",
-        {"session": TEXT, "names": {"type": "array", "items": TEXT, "maxItems": 16}},
+        "Operator classes of this TouchDesigner. With names: parameters, menus and inputs of at most 16 of them, learned from throw-away operators. "
+        "Each needs `create:CLASS` in approvals, because making some of them opens devices, uses the network or runs code. With detail: "
+        "also what differs from one operator to the next; `left` names those for which the time was too short, to be asked for again.",
+        {"session": TEXT, "names": {"type": "array", "items": TEXT, "maxItems": 16}, "detail": {"type": "boolean"}, "approvals": {"type": "array", "items": TEXT, "maxItems": 16}},
         ["session"],
     ),
     "tdl_asset": (

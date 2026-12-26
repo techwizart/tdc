@@ -146,6 +146,7 @@ Edits made by hand in TouchDesigner:
 | Program and hand changed the same field: `plan` exits with 3 and names `ID#FIELD` | `tdl sync resolve 'main/scale1#par.gain' live` or `source` or `pin` |
 | Change the class of an operator | Not possible. Give the new one another `:id`; the old one is deleted, which needs an approval |
 | Give a field back to the program | `tdl sync release main/scale1 gain` |
+| Set a parameter to its default again | Take it out of the program, then `tdl send`. What was changed by hand stays; `(reset-to-default)` sets it back in any case |
 | Move the value into the source text | `tdl sync write-back main/scale1 gain` |
 | Remove an operator that the program no longer has | `tdl send` names the approval, then `tdl send --approve delete:main/NAME` |
 | A control has the name of a parameter made by hand | `tdl send --approve adopt:ID#Name` takes it over with its value |
@@ -177,7 +178,7 @@ In the Textport, after the two import lines of section 1.
 | `the port is in use or reserved` | Another program or a second TouchDesigner has it. Change `Port`, `url` and the firewall rule |
 | `421` | `url` is another address than the bridge listens on |
 | `did not take the request in time` | TouchDesigner is blocked by a dialog or a long cook |
-| `E401` | The build differs from the catalog. Make the catalog of your build: `tools/schema/from_install.py DIR --build N` |
+| `E401` | The build differs from the catalog. Make the catalog of your build: `tdl schema generate --install DIR`, see [USAGE.md](USAGE.md#a-new-touchdesigner-build) |
 | `E702` with `channel export` | TouchDesigner cannot assign CHOP exports. Read the channel in an expression |
 | `E731` without a base | The component already has content that is not from this project. Empty it, choose another `root`, or adopt it as in section 4 |
 | `401`, `authentication is off` | Token on one side only. Appendix A |
@@ -189,23 +190,34 @@ The log is `%LOCALAPPDATA%\tdl-bridge\bridge.log`, the request record is `journa
 - **Operations.** Create, rename, set a parameter (constant, default, any expression or bind), wire, set the text of Text DATs, delete with an
   approval. Pulses are never sent.
 - **Your work.** Before the first change the bridge checks, in one step on the main thread, that the network is the one the plan was made for:
-  same session, same objects, same old values. Operators that you made are not touched. A component is deleted only if it holds nothing
+  same session, same objects, same old values. What a DAT holds counts only where the program writes it, or where the DAT goes; so a script may go on filling a table. Operators that you made are not touched. A component is deleted only if it holds nothing
   but what TouchDesigner put there itself.
+- **Content and code.** `:content` writes the text of DATs, and `(opaque ...)` an expression as it stands. Both need the policy `open`, or for content a file listed at `declared`. The bridge
+  checks that an expression is one, reads every table back cell by cell, and refuses a text for an operator that takes none. It also refuses a plan with code, contents, opaque values or files that the policy in
+  this plan does not allow. That finds mistakes of a client; it is no access control, because the client names the policy.
 - **Files with components.** A `.tox` is kept in memory until a request with your approval for exactly this file loads it. The program manages the parameters and
   wires of such a component; what is inside is never read or changed. Deleting it, or replacing it by
   another version, also loses what somebody changed inside; the plan says so. A path in `externaltox` is loaded unchecked and needs its own approval.
 - **No rollback.** When TouchDesigner refuses an operation in the middle, the bridge stops and reports `partial` with the operations
   that took effect. The confirmed base on Linux stays as it was. Run `tdl send` again: within the same session the next plan goes on with the operators
   that the stopped request had made, and shows what you changed in the meantime as your edits.
-  Two edits of these new operators cannot be told from an unfinished request, so the program's value wins: a value set back to its default, and a changed flag.
+  Some edits of these new operators cannot be told from an unfinished request, so the program's value wins: a value set back to its default, a changed flag, and a changed text.
+  Wires from top to bottom are taken away before new ones are led. After a stop they are led back; one that cannot be is named in the message.
 - **Internal state.** An object that keeps its identity can still lose internal state, for example the memory of a feedback or lag operator.
 - **Scope.** The direct children of the component, and the contents of components that the program made with `(component ...)`. What is
   inside other components is counted and otherwise left alone. A component with an operator of yours in it is not deleted.
 
+- **Questions about operators.** `tdl schema learn` makes throw-away operators in `/tdl_bridge/probe`, a component of the bridge that never cooks, and nowhere else. Each is removed before
+  the next one is made, also after an error or when the client is gone; what an interrupted TouchDesigner left there goes with the next question. If one cannot be removed, the component goes with it.
+  One request works for about 50 ms (`detail_ms`) and at least on one class, then the next frame gets its turn. For every class the request has to hold the approval
+  `create:CLASS`, or nothing is made; the log names each one. `tdl` sends it for what is harmless by its rules, and otherwise only if a person named or approved the class, see
+  [USAGE.md](USAGE.md#ask-touchdesigner). As with the policy, this finds mistakes and is no access control.
+
 ### Protocol
 
 `tdl.host/1` over MCP Streamable HTTP with JSON replies; protocol versions 2025-06-18, 2025-03-26 and 2024-11-05. A component that does not
-exist yet reads as an empty one with the handle `new`. A `not_applied` status is a promise: the bridge refuses that request from then on.
+exist yet reads as an empty one with the handle `new`. A snapshot names the projection that its revision covers. Since bridge 2.14 that is `tdl.projection/2`, without contents; a plan may as well name
+the revision of `tdl.projection/1`, with all contents, which is what an older `tdl` calculates and what a `tdl` uses with an older bridge. `tdl_classes` with `detail` (capability `detail`, since 2.15) describes built-in operators completely and names what `varies` and which names are `left` for another request; without it the answer is that of earlier versions. Since 2.15 `names` need `approvals`, so an older `tdl` cannot learn operators from this bridge; everything else of it works. A new `tdl` learns plugins from older bridges. A `not_applied` status is a promise: the bridge refuses that request from then on.
 
 ## Appendix A. Optional shared token
 

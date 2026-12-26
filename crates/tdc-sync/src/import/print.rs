@@ -6,7 +6,7 @@ use std::fmt::Write;
 use tdc_backend::snapshot::Object;
 use tdc_compiler::builtins::NAMES;
 use tdc_compiler::native::RESERVED;
-use tdc_ir::graph::{CONTROLS, EMPTY, INITIAL, ROOT_NAME, folder_of};
+use tdc_ir::graph::{CONTROLS, EMPTY, INITIAL, ROOT_NAME, UNDER, folder_of};
 use tdc_schema::resolve::Fit;
 use tdc_syntax::expand::SPECIAL;
 use tdc_syntax::syntax::quote;
@@ -76,7 +76,7 @@ impl<'a> Importer<'a> {
 
     /// Bindings of one network.
     fn network(&self, home: &str, pad: usize) -> Vec<String> {
-        let (edges, writers) = (self.edges(|_, _| true), self.several_writers());
+        let (edges, writers) = (self.edges(), self.several_writers());
         let form = |i: usize| self.constructor(i, writers.contains(&self.ops[i].object.class), pad);
         let (mut rows, mut cycles) = (vec![], 0);
         for g in self.sorted(home) {
@@ -122,6 +122,10 @@ impl<'a> Importer<'a> {
         }
         s += &self.inputs(i);
         s += &self.params_of(i);
+        let filled = self.target.text(&o.object.class).is_some_and(|t| t.filled);
+        if let Some(c) = self.content(o.object).filter(|_| filled || o.object.content.as_deref() != Some("")) {
+            let _ = write!(s, " :content {c}");
+        }
         let flags = self.flags(o.object);
         if !flags.is_empty() {
             let _ = write!(s, " :flags {{{}}}", flags.join(" "));
@@ -151,8 +155,22 @@ impl<'a> Importer<'a> {
         let o = &self.ops[i];
         let (mut plain, mut reserved) = (String::new(), vec![]);
         for (k, p) in &o.params {
+            if k == UNDER {
+                // One that the source cannot say is left alone, like a switch that no program names.
+                if let Par::Ref { ids, .. } = p {
+                    let _ = write!(plain, " :under (ref {})", self.operand(&ids[0], i));
+                }
+                continue;
+            }
             let v = match p {
-                Par::Text(x) => x.clone(),
+                Par::Text(x) | Par::Opaque(x) => x.clone(),
+                Par::Bind { id, param, .. } => format!("(bind (param (ref {}) :{param}))", self.operand(id, i)),
+                Par::Control { of, param, bind, ty } => self.print_control(o.object, of, param, *bind, *ty),
+                Par::Expression { ty, body, names, keys, ids, .. } => {
+                    let reads: Vec<String> = keys.iter().zip(ids).map(|(k, id)| format!(":{k} (ref {})", self.operand(id, i))).collect();
+                    let reads = if reads.is_empty() { String::new() } else { format!(" :reads {{{}}}", reads.join(" ")) };
+                    format!("(td-expr {ty}{reads} :body {})", self.print_body(o.object, body, names))
+                }
                 Par::Wide(_) => wide_name(&o.object.name, k),
                 Par::Ref { ids, .. } => {
                     let all: Vec<String> = ids.iter().map(|id| format!("(ref {})", self.operand(id, i))).collect();
@@ -207,12 +225,13 @@ impl<'a> Importer<'a> {
 
     /// Controls of a component in the form of the language.
     pub(super) fn controls(&self, o: &Object) -> Option<String> {
-        let text = o.params.get(CONTROLS)?["value"].as_str()?;
-        let taken = |n: &str| {
-            let own = |i: usize| self.binder(i) == n || leaf(&self.ops[i].object.name) == n;
-            SPECIAL.contains(&n) || NAMES.contains(&n) || ["true", "false"].contains(&n) || (0..self.ops.len()).any(own)
-        };
-        tdc_compiler::controls::print(text, &taken)
+        tdc_compiler::controls::print(o.params.get(CONTROLS)?["value"].as_str()?, &|n| self.hides(n))
+    }
+
+    /// Whether something else in the source has this name, so that a control needs another one.
+    pub(super) fn hides(&self, n: &str) -> bool {
+        let own = |i: usize| self.binder(i) == n || leaf(&self.ops[i].object.name) == n;
+        SPECIAL.contains(&n) || NAMES.contains(&n) || ["true", "false"].contains(&n) || (0..self.ops.len()).any(own)
     }
 
     fn external(&self, name: &str) -> String {

@@ -2,7 +2,7 @@
 use super::tree::{Def, Item, Local, Shape, chain, component, defs, keys, locals, option, settle};
 use super::words::{COMPONENT, Keywords, RESERVED, WORDS, Word, keywords, word};
 use crate::resolve::{Contents, Fit, Flag, Proof, any_of};
-use crate::schema::{Class, Evidence, ParKind, Param, Target};
+use crate::schema::{Class, Evidence, Menu, ParKind, Param, Target};
 use crate::types::FAMILIES;
 use std::ops::Range;
 
@@ -77,14 +77,46 @@ fn flag_help(f: &Flag) -> String {
     format!("**:{}** flag\n\n{}\n\n{}", f.name, f.about, f.source)
 }
 
+/// A text of the help as Markdown that shows its signs instead of obeying them.
+fn plain(text: &str) -> String {
+    text.chars().fold(String::new(), |mut s, c| {
+        if matches!(c, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '#') {
+            s.push('\\');
+        }
+        s.push(c);
+        s
+    })
+}
+
+fn item_help(class: &str, name: &str, m: &Menu, value: &str, t: &Target) -> String {
+    let (label, about) = (m.labels.get(value).map_or("", String::as_str), t.told_item(class, name, value));
+    let gap = if label.is_empty() || about.is_empty() { "" } else { ": " };
+    let words = format!("{}{gap}{}", plain(label), plain(about));
+    format!("`\"{value}\"`{}{words}", if words.is_empty() { "" } else { " " })
+}
+
+/// Kind of a parameter and its label, short enough for a list.
+fn param_line(class: &str, name: &str, t: &Target) -> String {
+    let label = t.told(class, name).label;
+    format!("{}{}{label}", kind_name(&t.kind(class, name)), if label.is_empty() { "" } else { ", " })
+}
+
 fn param_help(class: &str, name: &str, p: &Param, t: &Target) -> String {
-    let label = p.label.as_ref().map_or(String::new(), |l| format!(" ({l})"));
-    let mut s = format!("**:{name}**{label} of `{class}`: {}\n\nPage {}", kind_name(&t.kind(class, name)), p.page);
+    let told = t.told(class, name);
+    let label = if told.label.is_empty() { String::new() } else { format!(" ({})", told.label) };
+    let mut s = format!("**:{name}**{label} of `{class}`: {}\n\n", kind_name(&t.kind(class, name)));
+    if !told.about.is_empty() {
+        s += &format!("{}\n\n", plain(told.about));
+    }
+    s += &format!("Page {}", p.page);
     if let Some(m) = &p.menu {
-        s += &format!("\n\nMenu: {}", m.values.iter().map(|v| format!("`\"{v}\"`")).collect::<Vec<_>>().join(" "));
+        let items: Vec<String> = m.values.iter().map(|v| item_help(class, name, m, v, t)).collect();
+        // Names alone stand in one line.
+        let gap = if items.iter().any(|i| i.contains(' ')) { "\n- " } else { " " };
+        s += &format!("\n\nMenu:{gap}{}", items.join(gap));
     }
     for (what, f) in [("Default", &p.default), ("Range", &p.range)] {
-        if let Some(f) = f {
+        if let Some(f) = f.as_ref().filter(|f| f.value != serde_json::json!([null, null])) {
             let how = if f.evidence >= Evidence::Observed { "as TouchDesigner tells" } else { "from the help, not measured" };
             s += &format!("\n\n{what}: `{}` ({how})", f.value);
         }
@@ -119,14 +151,23 @@ fn param_help(class: &str, name: &str, p: &Param, t: &Target) -> String {
     s
 }
 
-fn class_help(name: &str, c: &Class) -> String {
+fn class_help(name: &str, c: &Class, t: &Target) -> String {
     // The catalog names the help page of a class by its file.
     let page = c.doc.as_deref().unwrap_or(name).trim_end_matches(".htm");
     let title = page.replace('_', " ");
     let mut pages: Vec<&str> = c.params.values().map(|p| p.page.as_str()).filter(|p| !p.is_empty()).collect();
     pages.sort_unstable();
     pages.dedup();
-    format!("**{title}**\n\n{} parameters. Pages: {}\n\n[Help](https://docs.derivative.ca/{})", c.params.len(), pages.join(", "), page)
+    let mut s = format!("**{title}**\n\n");
+    let own = t.host_class(name);
+    let about = t.texts().class(own).about;
+    if !about.is_empty() {
+        s += &format!("{}\n\n", plain(about));
+    }
+    for (i, about) in t.texts().inputs(own) {
+        s += &format!("Input {i}: {}\n\n", plain(about));
+    }
+    s + &format!("{} parameters. Pages: {}\n\n[Help](https://docs.derivative.ca/{})", c.params.len(), pages.join(", "), page)
 }
 
 fn call(name: &str, args: &str) -> String {
@@ -255,7 +296,7 @@ impl<'a> World<'a> {
                 (Some("external"), _) if i == 1 => {
                     self.foreign.iter().map(|(n, c)| offer(n, Sort::Value, format!("{c}, in TouchDesigner"), 0)).collect()
                 }
-                (_, Some((_, _, p))) => self.menu(p, false),
+                (_, Some((c, n, p))) => self.menu(c, n, p, false),
                 _ => vec![],
             }
         } else if let Some((c, _)) = self.record_of(&s, p, ":flags") {
@@ -313,8 +354,10 @@ impl<'a> World<'a> {
             !matches!(w.name, "module" | "use" | "def" | "defn" | "defpatch" | "deftype" | "extern" | "define-syntax" | "begin")
         });
         v.extend(inner.map(|w| Offer { doc: word_help(w), ..offer(w.name, Sort::Keyword, w.calls[0], 2) }));
-        let class =
-            |(n, c): (&String, &Class)| Offer { doc: class_help(n, c), ..offer(format!("td/{n}"), Sort::Class, c.family.clone(), 3) };
+        let class = |(n, c): (&String, &Class)| Offer {
+            doc: class_help(n, c, self.target),
+            ..offer(format!("td/{n}"), Sort::Class, c.family.clone(), 3)
+        };
         v.extend(self.target.catalog.classes.iter().map(class));
         v
     }
@@ -342,7 +385,7 @@ impl<'a> World<'a> {
                 Some(_) => 1,
                 None => 2,
             };
-            Some(Offer { doc: class_help(n, c), ..offer(n, Sort::Class, "COMP", rank) })
+            Some(Offer { doc: class_help(n, c, self.target), ..offer(n, Sort::Class, "COMP", rank) })
         };
         comps.filter_map(one).collect()
     }
@@ -367,14 +410,14 @@ impl<'a> World<'a> {
                         v.push(Offer {
                             doc: param_help(name, n, x, self.target),
                             snippet: Some(format!(":pars {{:{n} $0}}")),
-                            ..offer(format!(":pars {{:{n} ...}}"), Sort::Property, kind_name(&self.target.kind(name, n)), 1)
+                            ..offer(format!(":pars {{:{n} ...}}"), Sort::Property, param_line(name, n, self.target), 1)
                         });
                     }
                 } else if free(&label) {
                     let rank = if x.page == "Common" { 3 } else { 1 };
                     v.push(Offer {
                         doc: param_help(name, n, x, self.target),
-                        ..offer(label, Sort::Property, kind_name(&self.target.kind(name, n)), rank)
+                        ..offer(label, Sort::Property, param_line(name, n, self.target), rank)
                     });
                 }
             }
@@ -384,7 +427,7 @@ impl<'a> World<'a> {
         if let Some((name, c)) = self.pars_of(s, p) {
             let one = |(n, x): (&String, &Param)| {
                 let own = RESERVED.iter().any(|r| r.0.strip_prefix(':') == Some(n));
-                let o = offer(format!(":{n}"), Sort::Property, kind_name(&self.target.kind(name, n)), if own { 0 } else { 1 });
+                let o = offer(format!(":{n}"), Sort::Property, param_line(name, n, self.target), if own { 0 } else { 1 });
                 Offer { doc: param_help(name, n, x, self.target), ..o }
             };
             return c.params.iter().map(one).collect();
@@ -401,7 +444,7 @@ impl<'a> World<'a> {
                 let found = target.and_then(|t| self.class_of(t));
                 let one = |(n, x): (&String, &Param), c: &str| Offer {
                     doc: param_help(c, n, x, self.target),
-                    ..property(&format!(":{n}"), &kind_name(&self.target.kind(c, n)))
+                    ..property(&format!(":{n}"), &param_line(c, n, self.target))
                 };
                 found.map_or(vec![], |(c, k)| k.params.iter().map(|x| one(x, c)).collect())
             }
@@ -415,9 +458,13 @@ impl<'a> World<'a> {
         }
     }
 
-    fn menu(&self, p: &Param, quoted: bool) -> Vec<Offer> {
-        let own = |v: &String| offer(if quoted { format!("\"{v}\"") } else { v.clone() }, Sort::Choice, "menu", 0);
-        p.menu.iter().flat_map(|m| &m.values).map(own).collect()
+    fn menu(&self, class: &str, name: &str, p: &Param, quoted: bool) -> Vec<Offer> {
+        let own = |(m, v): (&Menu, &String)| {
+            let o =
+                offer(if quoted { format!("\"{v}\"") } else { v.clone() }, Sort::Choice, m.labels.get(v).map_or("menu", String::as_str), 0);
+            Offer { doc: plain(self.target.told_item(class, name, v)), ..o }
+        };
+        p.menu.iter().flat_map(|m| m.values.iter().map(move |v| (m, v))).map(own).collect()
     }
 
     /// Operators in scope with their class, if it can be seen.
@@ -443,7 +490,7 @@ impl<'a> World<'a> {
     }
 
     fn values(&self, class: &str, name: &str, p: &Param, made: &[Def<'a>], env: &[Local<'a>]) -> Vec<Offer> {
-        let mut v = self.menu(p, true);
+        let mut v = self.menu(class, name, p, true);
         let kind = self.target.kind(class, name);
         let ops = self.operators(made, env);
         match &kind {
@@ -476,7 +523,15 @@ impl<'a> World<'a> {
             _ => {}
         }
         if let Some(d) = &p.default {
-            v.push(offer(d.value.to_string(), Sort::Value, format!("default of {class}, from the help"), 1));
+            v.push(offer(
+                d.value.to_string(),
+                Sort::Value,
+                format!(
+                    "default of {class}, {}",
+                    if d.evidence >= Evidence::Observed { "as TouchDesigner tells" } else { "from the help" }
+                ),
+                1,
+            ));
         }
         let known = made.iter().filter(|d| d.kind == "def").map(|d| offer(d.name, Sort::Variable, "constant", 2));
         v.extend(known);
@@ -537,7 +592,7 @@ impl<'a> World<'a> {
         let t = x.text(self.text);
         let made = self.made();
         let help = if let Some(n) = t.strip_prefix("td/") {
-            class_help(n, self.target.catalog.classes.get(n)?)
+            class_help(n, self.target.catalog.classes.get(n)?, self.target)
         } else if let Some(k) = t.strip_prefix(':') {
             let p = s.parent()?;
             if self.record_of(&s, p, ":flags").is_some() {

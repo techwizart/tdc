@@ -137,6 +137,9 @@ class Applier:
                 raise Denied("E712", "%s is not the operator that was planned for" % i)
             if p.get("inside") is not None and p["inside"] != o.get("inside"):
                 raise Denied("E710", "somebody added or removed operators inside %s after planning, and they would be lost" % o["name"])
-        if view.revision != plan["base_revision"]:
+            for name, digest in (p.get("content") or {}).items():
+                if name not in view.objects or canon.digest(view.objects[name]["content"]) != digest:
+                    raise Denied("E710", "somebody wrote into %s after planning, and that would be lost" % name)
+        if plan["base_revision"] not in view.revisions:
             raise Denied("E710", "the network changed after planning")
         return view

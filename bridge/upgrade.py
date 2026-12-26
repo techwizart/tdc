@@ -10,6 +10,8 @@ def upgrade_needs(host, scope, name, logical, sha, fields, users, mine):
     r, new = host.record(o), toxfile.probe_tox(host, sha)["about"]
     x = reading.opaque(host, o, r, None, False)
     x.pop("flags", None)
+    if any(c.connections for c in o.inputCOMPConnectors + o.outputCOMPConnectors):
+        x["component_wires"] = True
     if x:
         return "%s cannot be replaced: it has %s" % (name, ", ".join(sorted(x))), []
     if new["class"] != o.OPType:

@@ -2,11 +2,11 @@
 use super::Lower;
 use super::layout::node_name;
 use super::policy::Level;
-use super::source::{balanced, interface};
+use super::source::{interface, one_expression};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use tdc_ir::graph::{Content, Driver, EXTERNAL, is_root, relative};
-use tdc_ir::ir::{Atom, Binding, Native, PVal, PortRef, VId};
+use tdc_ir::graph::{Content, Driver, EXTERNAL, ROOT_NAME, is_root, relative};
+use tdc_ir::ir::{self, Atom, Binding, Native, PVal, PortRef, VId};
 use tdc_schema::canon::sha256_hex;
 use tdc_schema::rules::{ForeignKind, Language};
 use tdc_schema::schema::UniformBinding;
@@ -19,16 +19,22 @@ impl<'a> Lower<'a> {
     /// Connects a dynamic scalar to a parameter: an export, or a channel expression when references are permitted.
     pub(super) fn signal(&mut self, b: &Binding, n: usize, param: &str, v: VId, at: &Origin) -> Res<()> {
         let src = self.wire(v).src;
+        let picked = self.picked.get(&v).cloned();
         let d = if self.policy.level >= Level::References {
-            let read = PyAst::Channel(String::new(), "0".into());
+            let read = PyAst::Channel(String::new(), picked.clone().unwrap_or("0".into()));
             Driver::Expression {
                 expr: tdc_ir::contracts::render(&read, &|_| self.src_name(&self.g.nodes[n].name, &src)),
                 reads: vec![src],
-                source: "channel".into(),
+                // Only the first channel may come from another operator that computes the same value.
+                source: if picked.is_some() { "td-expr" } else { "channel" }.into(),
             }
         } else {
+            let Ok(channel) = picked.unwrap_or("0".into()).parse() else {
+                let m = format!("policy `native` does not permit a channel by its name on `{param}`, which needs an expression");
+                return Err(Diagnostic::error("E610", m).at(&at.span).path(&b.path));
+            };
             self.note(format!("{}: exporting a channel to `{param}` is not confirmed on a host", self.g.nodes[n].id));
-            Driver::Export { source: src, channel: 0 }
+            Driver::Export { source: src, channel }
         };
         let id = self.g.nodes[n].id.clone();
         self.g.nodes[n].params.insert(param.into(), d);
@@ -77,7 +83,7 @@ impl<'a> Lower<'a> {
                 );
                 return deny(m, &at.span, "put the file into the project and run `tdl schema learn FILE.tox`");
             }
-            if self.t.adapters.code.carries_code(&x.class, k, &self.t.kind(&x.class, k)) {
+            if level < Level::Open && self.t.adapters.code.carries_code(&x.class, k, &self.t.kind(&x.class, k)) {
                 return deny(format!("{}.{k} holds or selects code that no manifest entry covers", x.class), &at.span, declare);
             }
         }
@@ -103,7 +109,66 @@ impl<'a> Lower<'a> {
         for (k, v, at) in &x.params {
             self.drive(b, n, k, v, at, &set)?;
         }
+        if let Some(c) = &x.content {
+            let (text, asset) = self.content(b, &x.class, c)?;
+            self.g.nodes[n].content = Some(Content { sha256: sha256_hex(text.as_bytes()), text, asset });
+            self.origin(b, &b.path, Some("content".into()), &b.origin, "lower.native");
+        }
         Ok(())
+    }
+
+    /// Content of an operator, and the file that it comes from. Anything in the project may run it, so it counts as code.
+    fn content(&self, b: &Binding, class: &str, c: &ir::Content) -> Res<(String, Option<String>)> {
+        let table = self.t.text(class).is_some_and(|t| t.table);
+        match c {
+            ir::Content::Asset(path) => {
+                let (text, _) = self.policy.asset(path, &b.origin.span)?;
+                // The last line of a file ends, the last row of a table does not.
+                let text = if table { text.replace("\r\n", "\n").trim_end_matches('\n').to_string() } else { text };
+                let width = |l: &str| l.matches('\t').count();
+                if table && (text.contains('\r') || text.lines().any(|l| width(l) != width(text.lines().next().unwrap_or_default()))) {
+                    let m = format!("{path:?} is no table: every line needs the same number of cells, with a tab between them");
+                    return Err(Diagnostic::error("E313", m).at(&b.origin.span).path(&b.path));
+                }
+                Ok((text, Some(path.clone())))
+            }
+            ir::Content::Text(_) if self.policy.level < Level::Open => {
+                let m = format!(
+                    "policy `{}` does not permit content of {class} in the program, because it may be used as code",
+                    self.policy.level.name()
+                );
+                let fix = "put it into a file, list that in the manifest and write `:content (asset \"file\")`";
+                Err(Diagnostic::error("E610", m).at(&b.origin.span).path(&b.path).fix(fix, None))
+            }
+            ir::Content::Text(text) => Ok((text.clone(), None)),
+        }
+    }
+
+    /// A driver that the compiler cannot interpret. Nobody reviewed it, so only the policy without limits takes it.
+    fn opaque(&self, b: &Binding, n: usize, k: &str, bind: bool, text: &str, at: &Origin) -> Res<Driver> {
+        let bad = |code: &str, m: String| Diagnostic::error(code, m).at(&at.span).path(&b.path);
+        if self.policy.level < Level::Open {
+            let m = format!(
+                "policy `{}` does not permit an opaque value on `{k}`, which is code that nobody checked",
+                self.policy.level.name()
+            );
+            let fix = "use `td-expr` or `bind`, or put the expression into a file and declare it with `py-expr`";
+            return Err(bad("E610", m).fix(fix, None));
+        }
+        if !one_expression(text) {
+            return Err(bad("E622", format!("the opaque value of `{k}` must be exactly one Python expression")));
+        }
+        if !bind {
+            return Ok(Driver::Expression { expr: text.into(), reads: vec![], source: "opaque".into() });
+        }
+        let raw = json!({"mode": "bind", "expr": text});
+        let whole = self.p.bindings.iter().any(|b| is_root(&b.path));
+        let known = |n: &str| (whole && n == ROOT_NAME).then(String::new);
+        if let Some(p) = crate::snapshot::bind(&self.g.nodes[n].name, &raw, &known)["param"].as_str() {
+            let fix = format!("write `(bind (param (ref operator) :{p}))`, with `(external ...)` for an operator outside of the program");
+            return Err(bad("E210", format!("the bind of `{k}` names one parameter, so it needs no opaque value")).fix(fix, None));
+        }
+        Ok(Driver::Opaque { raw })
     }
 
     /// Writes one parameter of a node. `set` names all parameters that the program gives to this node.
@@ -133,6 +198,7 @@ impl<'a> Lower<'a> {
                 }
                 Driver::Bind { target, param: param.clone() }
             }
+            PVal::Opaque { bind, text } => self.opaque(b, n, k, *bind, text, at)?,
             PVal::Pulse => {
                 self.g.pulses.push((b.path.clone(), k.into()));
                 return Ok(());
@@ -173,7 +239,7 @@ impl<'a> Lower<'a> {
     fn written(&self, asset: &str, at: &Origin) -> Res<String> {
         let (text, _) = self.policy.asset(asset, &at.span)?;
         let expr = text.trim();
-        if expr.is_empty() || expr.contains('\n') || expr.starts_with('=') || !balanced(expr) {
+        if !one_expression(expr) {
             return Err(Diagnostic::error("E622", format!("{asset:?} must hold exactly one Python expression")).at(&at.span));
         }
         Ok(expr.into())

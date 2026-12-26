@@ -3,11 +3,15 @@
 Changes nothing outside the throw-away component in the bridge. `prepare` is the way in; the write gets only the `PreparedPlan` that it returns."""
 from . import canon, form
 from .form import EXTERNAL, Denied, join
-from .rules import CONTROLS, EMPTY, FLAG, INITIAL, INSIDE, ROOT, SWITCHES, TOX, block, controls, gift, load_token, tox, unchecked
+from .reading import CELLS
+from .rules import CONTROLS, DELAYS, EMPTY, FLAG, INITIAL, INSIDE, ROOT, SWITCHES, TOX, UNDER, block, controls, gift, load_token, tox, unchecked
 from .settings import folder, valid_path
 
 # Kinds of operations in the order of the protocol.
 ORDER = ("CreateNode", "SetParam", "SetContent", "SetInput", "RenameNode", "DeleteNode")
+
+# From the strictest to the one without limits.
+POLICIES = ("native", "references", "declared", "open")
 
 
 def number(x):
@@ -15,10 +19,10 @@ def number(x):
 
 
 def takes(info, x):
-    """Whether a parameter of this kind takes the constant."""
+    """Whether a parameter of this kind takes the constant. A menu without items says nothing about them, so TouchDesigner decides."""
     return {
         "bool": isinstance(x, bool), "number": number(x), "int": number(x) and float(x).is_integer(), "other": number(x) or isinstance(x, str),
-        "menu": isinstance(x, str) and x in (info["menu"] or []), "op": isinstance(x, str), "string": isinstance(x, str),
+        "menu": isinstance(x, str) and (not info["menu"] or x in info["menu"]), "op": isinstance(x, str), "string": isinstance(x, str),
     }[info["kind"]]  # fmt: skip
 
 
@@ -58,8 +62,8 @@ class Check:
         self.ops, self.approvals = plan["operations"], set(plan["approvals"])
         # Names by logical id: now, and after the plan. `_names` fills the second in and refuses names that cannot be.
         self.now, self.final = view.names(), view.names()
-        # Operations that make an operator, by id.
-        self.created = {}
+        # Operations that make an operator, by id, and the ids of the operators that go.
+        self.created, self.gone = {}, set()
         self._names()
         # Names by logical id during the write: what exists, and what the plan makes.
         self.everyone = dict(self.now, **{i: o["name"] for i, o in self.created.items()})
@@ -70,6 +74,8 @@ class Check:
         self.open = {n for n, i in self.by_name.items() if i.endswith(INSIDE)}
         # Wires by name. The operations change them one after another.
         self.inputs = {n: list(o["inputs"]) for n, o in view.objects.items()}
+        # The component above each other one, by name, in the same way.
+        self.above = {n: o["params"][UNDER]["value"] for n, o in view.objects.items() if UNDER in o["params"]}
         self.mine = {o["name"] for o in view.owned.values()}
         # Files that the plan takes components from, by operator, and which operators get another one.
         self.files, self.replaced = {}, set()
@@ -80,6 +86,7 @@ class Check:
         self._shapes = {}
 
     def run(self):
+        self._policy()
         self._unchecked_files()
         self._component_files()
         # Everything about classes is learned before the first change.
@@ -112,6 +119,10 @@ class Check:
                 raise Denied("E712", "%s is a %s" % (o["id"], obj["class"]))
             if o["kind"] == "RenameNode":
                 self._rename(o, obj, taken)
+            elif o["kind"] == "DeleteNode":
+                if o["id"] in self.gone:
+                    raise Denied("E701", "the plan deletes %s twice" % o["id"])
+                self.gone.add(o["id"])
         order = [ORDER.index(o["kind"]) for o in self.ops]
         if order != sorted(order):
             raise Denied("E701", "the operations are not in the order of the protocol")
@@ -143,6 +154,23 @@ class Check:
         taken.discard(before)
         taken.add(after)
         self.final[i] = after
+
+    # ---- policy
+
+    def _policy(self):
+        """What the policy that the plan states does not allow, whoever made the plan. The same as `check_policy` of the client."""
+        level = self.plan["policy"]
+        if level not in POLICIES:
+            raise Denied("E610", "there is no policy `%s`" % level[:40])
+        for o in self.ops:
+            made = o["kind"] == "CreateNode"
+            rows = o["params"] if made else {o["field"]: {"mode": o["mode"]}} if o["kind"] == "SetParam" else {}
+            modes = {v.get("mode") for v in rows.values() if isinstance(v, dict)}
+            if level != "open" and "opaque" in modes:
+                raise Denied("E610", "policy `%s` does not allow a value in %s that nobody can interpret" % (level, o["id"]))
+            text = TOX in rows or o["kind"] == "SetContent" or made and o["content"] is not None
+            if modes & {"expression", "bind"} and level == "native" or text and level not in ("declared", "open"):
+                raise Denied("E610", "policy `%s` does not allow new code in %s" % (level, o["id"]))
 
     # ---- files
 
@@ -232,6 +260,8 @@ class Check:
                 raise Denied("E701", "%s cannot be brought to %r" % (self.everyone[i], logical))
         elif field.startswith(FLAG):
             self._switch(i, field, logical)
+        elif field == UNDER:
+            return self._under(i, logical)
         else:
             return self._driver(i, field, logical)
         return logical
@@ -261,6 +291,22 @@ class Check:
             kind = self.created[i]["expected_type"] if i in self.created else self.host.child(self.scope, self.now[i]).OPType
         if flag not in answer(self.host.switches, kind):
             raise Denied("E302", "%s: this TouchDesigner cannot switch the flag %s of a %s" % (name, flag, kind))
+
+    def _under(self, i, logical):
+        name, v = self.everyone[i], form.physical(logical, self.everyone, self.everyone[i])
+        if name == ROOT or not self._shape(i)["above"]:
+            raise Denied("E302", "%s has no connector at the top" % name)
+        if v == {"mode": "default"}:
+            self.above.pop(name, None)
+            return v
+        up = v.get("value") if logical.get("mode") == "reference" else None
+        if up not in self.present or folder(up) != folder(name) or up == name:
+            raise Denied("E731", "%s cannot stand under %r, which is no other component in the same network" % (name, up))
+        src = self.by_name.get(up)
+        if not (self._shape(src) if src is not None else self.host.shape(self.scope, up))["below"]:
+            raise Denied("E731", "%s has no connector at the bottom, so %s cannot stand under it" % (up, name))
+        self.above[name] = up
+        return v
 
     def _driver(self, i, field, logical):
         name, shape = self.everyone[i], self._shape(i)
@@ -303,14 +349,15 @@ class Check:
             raise Denied("E731", "input %d of %s names %s, which is not in the same network" % (slot, name, w["src"]))
         src = self.by_name.get(w["src"])
         s = self._shape(src) if src is not None else self.host.shape(self.scope, w["src"])
-        if s["family"] != self._shape(i)["family"] and not self._is_component(i, name) and not self._is_component(src, w["src"]):
+        if s["family"] != self._shape(i)["family"] and not self._class(name).endswith("COMP") and not self._class(w["src"]).endswith("COMP"):
             raise Denied("E320", "%s cannot feed %s: %s into %s" % (w["src"], name, s["family"], self._shape(i)["family"]))
         if w["src"] not in self.open and w["out"] >= s["outputs"]:
             raise Denied("E731", "%s has no output %d" % (w["src"], w["out"]))
         return w
 
-    def _is_component(self, i, name):
-        return (self.created[i]["expected_type"] if i in self.created else self.view.objects[name]["class"]).endswith("COMP")
+    def _class(self, name):
+        made = self.created.get(self.by_name.get(name))
+        return made["expected_type"] if made else self.view.objects[name]["class"]
 
     # ---- operations
 
@@ -333,7 +380,11 @@ class Check:
             return self._set_param(o, obj)
         if kind == "SetInput":
             return self._set_input(o, obj)
-        if kind == "SetContent" and (obj["class"] != "textDAT" or not canon.same(obj["content"], o["before"])):
+        if kind == "SetContent":
+            self._content(o["id"], o["after"])
+        if kind == "SetContent" and obj["content"] is None:
+            raise Denied("E702", "the text of %s cannot be read, so it is not replaced" % o["id"])
+        if kind == "SetContent" and not canon.same(obj["content"], o["before"]):
             raise Denied("E710", "the text of %s changed after planning" % o["id"])
         if kind == "DeleteNode":
             self._delete(o, obj)
@@ -342,9 +393,18 @@ class Check:
     def _create(self, o):
         i = o["id"]
         row = self.inputs[o["name"]] = [self._wire(i, k, v) for k, v in enumerate(o["inputs"])]
-        if o["content"] is not None and o["expected_type"] != "textDAT":
-            raise Denied("E610", "%s cannot carry text" % o["name"])
+        if o["content"] is not None:
+            self._content(i, o["content"])
         return {"params": {k: self._param(i, k, v) for k, v in sorted(o["params"].items())}, "inputs": row}
+
+    def _content(self, i, text):
+        """Whether the operator takes the text, and whether it can be read back afterwards."""
+        how = self._shape(i)["text"]
+        if how is None:
+            raise Denied("E610", "%s cannot carry text" % self.everyone[i])
+        rows = [r.split("\t") for r in text.split("\n")]
+        if how == "table" and (len({len(r) for r in rows}) > 1 or "\r" in text or sum(map(len, rows)) > CELLS):
+            raise Denied("E702", "%s does not take this table: its rows have to be equally long, with at most %d cells in all" % (self.everyone[i], CELLS))
 
     def _set_param(self, o, obj):
         i, field = o["id"], o["field"]
@@ -406,8 +466,12 @@ class Check:
                 if n in gone:
                     raise Denied("E731", "%s still has contents that the plan does not remove" % n)
         # What goes in and out of a component is not connected as a whole. TouchDesigner looks at the operators inside.
-        no_cycles({n: [] if n in self.open else row for n, row in self.inputs.items()})
+        no_cycles({n: [] if n in self.open or self._class(n) in DELAYS else row for n, row in self.inputs.items()})
+        no_cycles({n: [{"src": self.above[n]}] if n in self.above else [] for n in self.present})
         gone |= self.emptied
+        for n, up in self.above.items():
+            if up in gone and n not in gone:
+                raise Denied("E731", "%s still stands under %s" % (n, up))
         for n, row in self.inputs.items():
             used = {w["src"] for w in row if w} & gone
             if used and n not in gone:
@@ -416,13 +480,17 @@ class Check:
     def _promises(self):
         """The promised result names operators that will exist, and switches that stand as it says."""
         moves = {(o["id"], o["field"]) for o in self.ops if o["kind"] == "SetParam"}
+        written = {o["id"] for o in self.ops if o["kind"] == "SetContent"}
         for i, fields in self.plan["result"].items():
-            if i not in self.final or not isinstance(fields, dict):
+            if i not in self.final or i in self.gone or not isinstance(fields, dict):
                 raise Denied("E701", "the promised result names %s, which will not exist" % i)
             # A switch that the plan leaves alone is not in the revision while no program managed it.
             for k, want in fields.items() if i in self.view.owned else ():
                 if k.startswith("par." + FLAG) and (i, k[4:]) not in moves and not form.holds(self.scope, self.view.owned[i], k, want, self.now):
                     raise Denied("E710", "%s.%s changed after planning" % (i, k[4:]))
+                # The revision says nothing about contents.
+                if k == "content" and i not in written and not canon.same(self.view.owned[i]["content"], want):
+                    raise Denied("E710", "the text of %s changed after planning" % i)
 
 
 def along(view, obj):

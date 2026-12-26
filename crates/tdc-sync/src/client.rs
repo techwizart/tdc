@@ -171,15 +171,41 @@ impl Client {
         answer(self.mcp.read(&tool, args))
     }
 
-    /// Operator classes of the host by family, or with names the description of a few.
-    pub fn classes(&mut self, names: Option<&[String]>) -> Res<Value> {
+    /// Operator classes of the host by family, and the plugins in its project. Makes no operator.
+    pub fn classes(&mut self) -> Res<Value> {
+        let tool = self.describing()?;
+        answer(self.mcp.read(&tool, json!({"session": self.info.session})))
+    }
+
+    fn describing(&self) -> Res<String> {
         let missing = "this host cannot describe its operators; the bridge needs version 2.4: run install.install()";
-        let tool = self.offered(&self.profile.tools.classes, missing)?;
-        let mut args = json!({"session": self.info.session});
-        if let Some(n) = names {
-            args["names"] = json!(n);
+        self.offered(&self.profile.tools.classes, missing)
+    }
+
+    /// What the host says about some classes, each from throw-away operators. Whoever calls this has a yes for every one of them. With `detail`
+    /// two of each are compared, and `left` in the answer names those for which the time of the request was too short. Making an operator may do
+    /// something, so this is asked only once and never repeated.
+    pub fn describe(&mut self, names: &[String], detail: bool) -> Res<Value> {
+        let tool = self.describing()?;
+        let mut args = json!({"session": self.info.session, "names": names});
+        if detail {
+            self.require_detail()?;
+            args["detail"] = json!(true);
         }
-        answer(self.mcp.read(&tool, args))
+        // Bridges before 2.15 do not ask for it.
+        if self.mcp.accepts(&tool, &["session", "names", "approvals"]) {
+            args["approvals"] = names.iter().map(|n| tdc_schema::resolve::Creation::approval(n)).collect();
+        }
+        answer(self.mcp.call(&tool, args))
+    }
+
+    /// Whether this host can tell everything about built-in operators.
+    pub fn require_detail(&self) -> Res<()> {
+        let tool = self.profile.tools.classes.as_ref();
+        if self.info.capabilities.detail && tool.is_some_and(|t| self.mcp.accepts(t, &["session", "names", "detail"])) {
+            return Ok(());
+        }
+        err("E702", "this bridge cannot describe built-in operators; it needs version 2.15: run install.install()")
     }
 
     /// Whether this host can handle components from files.

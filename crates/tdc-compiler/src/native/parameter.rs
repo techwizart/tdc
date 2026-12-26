@@ -34,10 +34,13 @@ impl Checker<'_> {
                     Diagnostic::error("E302", format!("{class} has no parameter `{k}`")).contract(&format!("catalog {}", cat.target()));
                 if RESERVED.contains(&k) {
                     d = d.fix(format!("`:{k}` is a word of the language and stands outside `:pars`"), None);
+                } else if let Some(members) = c.groups.get(k) {
+                    let all: Vec<String> = members.iter().map(|m| format!(":{m}")).collect();
+                    d = d.fix(format!("`{k}` is a group; write its parameters one by one: {}", all.join(" ")), None);
                 } else if matches!(k, "class" | "as" | "initial") && c.family == "COMP" {
                     d = d.fix(format!("`:{k}` belongs to a component with a network: `(component :class {class} :{k} ... body)`"), None);
-                } else if let Some(n) = nearest(k, c.params.keys().map(String::as_str)) {
-                    d = d.fix(format!("did you mean `:{n}`?"), Some(format!(":{n}")));
+                } else if let Some(n) = self.target.meant(class, k) {
+                    d = d.fix(self.target.proposal(class, &n), Some(format!(":{n}")));
                 }
                 return Err(at.locate(d));
             };
@@ -62,8 +65,8 @@ impl Checker<'_> {
             Some(k) if k.params.contains_key(name) => {}
             Some(k) if k.family != "COMP" => {
                 let d = Diagnostic::error("E302", format!("{class} has no parameter `{name}`"));
-                return Err(s.locate(match tdc_schema::schema::nearest(name, k.params.keys().map(String::as_str)) {
-                    Some(n) => d.fix(format!("did you mean `:{n}`?"), Some(format!(":{n}"))),
+                return Err(s.locate(match self.target.meant(class, name) {
+                    Some(n) => d.fix(self.target.proposal(class, &n), Some(format!(":{n}"))),
                     None => d,
                 }));
             }
@@ -103,7 +106,7 @@ impl Checker<'_> {
         if let (ParKind::Ref(_), Some(items)) = (&kind, v.vector()) {
             return self.references(class, name, p, v, items);
         }
-        let hint = match &kind {
+        let hint = match self.target.catalog.likely(p).as_ref().unwrap_or(&kind) {
             ParKind::Float => Some(Ty::F32),
             ParKind::Int => Some(Ty::Int),
             _ => None,
@@ -165,9 +168,18 @@ impl Checker<'_> {
                 _ => false,
             },
             ParKind::Unknown => {
-                let hint = p.help_style.as_deref().unwrap_or("none");
-                let m = format!("the type of {class}.{name} is unresolved (help style: {hint})");
-                self.warnings.push(*v.locate(Diagnostic::warning("W312", m)));
+                let agrees = match self.target.catalog.likely(p) {
+                    Some(ParKind::Float) => matches!(t, Ty::F32 | Ty::F64),
+                    Some(ParKind::Int) => *t == Ty::Int,
+                    Some(ParKind::Bool) => *t == Ty::Bool,
+                    Some(ParKind::Str | ParKind::Menu | ParKind::OpenMenu) => *t == Ty::Str,
+                    _ => false,
+                };
+                if !agrees {
+                    let hint = p.help_style.as_deref().unwrap_or("none");
+                    let m = format!("the type of {class}.{name} is unresolved (help style: {hint})");
+                    self.warnings.push(*v.locate(Diagnostic::warning("W312", m)));
+                }
                 matches!(t, Ty::F32 | Ty::F64 | Ty::Int | Ty::Bool | Ty::Str | Ty::Ref(_))
             }
         })
@@ -247,7 +259,8 @@ impl Elab<'_> {
         })
     }
 
-    /// Compares a build-time menu key with the catalog. Only a closed menu rejects a value.
+    /// Compares a build-time menu key with the catalog. Only a closed menu rejects a value, and a text with a menu takes every text: there the
+    /// items are suggestions.
     fn menu(&mut self, class: &str, param: &str, v: &V, x: &Expr) -> Res<()> {
         let (V::Lit(Lit::Str(key)) | V::Kw(key)) = v.peel() else { return Ok(()) };
         let cat = &self.target.catalog;
@@ -261,12 +274,11 @@ impl Elab<'_> {
                 d.fix("name operators with `(ref x)`, several as `[(ref a) (ref b)]`; then they are checked and follow a new name", None)
             });
         }
+        if cat.kind(p) != ParKind::Menu {
+            return Ok(());
+        }
         let d = match &p.menu {
             Some(m) if m.values.contains(key) => return Ok(()),
-            // A text field with a menu also takes several of the names, such as "P N".
-            Some(m) if cat.kind(p) == ParKind::OpenMenu && key.contains(' ') && key.split(' ').all(|k| m.values.iter().any(|v| v == k)) => {
-                return Ok(());
-            }
             Some(m) if m.closed => {
                 return self
                     .fail("E313", format!("{class}.{param} has no menu item {key:?}"), &x.origin)
@@ -274,13 +286,12 @@ impl Elab<'_> {
             }
             Some(m) => {
                 let d = Diagnostic::warning("W311", format!("{key:?} is not among the known items of {class}.{param}")).contract(&m.source);
-                match nearest(key, m.values.iter().map(String::as_str)) {
+                match m.named(key).map(String::from).or_else(|| nearest(key, m.values.iter().map(String::as_str))) {
                     Some(n) => d.fix(format!("did you mean {n:?}?"), Some(tdc_syntax::syntax::quote(&n))),
                     None => d,
                 }
             }
-            None if cat.kind(p) == ParKind::Menu => Diagnostic::warning("W312", format!("the menu items of {class}.{param} are unknown")),
-            None => return Ok(()),
+            None => Diagnostic::warning("W312", format!("the menu items of {class}.{param} are unknown")),
         };
         let d = *d.at(&x.origin.span);
         if !self.warnings.contains(&d) {

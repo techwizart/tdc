@@ -8,7 +8,7 @@ use tdc_types::scalar::Lit;
 use tdc_types::types::{Control, Expr, FAMILIES, Ty};
 
 mod print;
-pub use print::print;
+pub use print::{Named, names, print};
 
 /// Kinds of controls, in brackets of a component only, so a program may use the names for its own macros. Form, kind, parts.
 /// A kind with parts gives a record with one number per part.

@@ -336,7 +336,7 @@ fn positions_agree_in_both_encodings() {
 }
 
 #[test]
-fn a_list_of_known_names_is_no_mistake() {
+fn a_text_with_a_menu_takes_any_names() {
     let text = |v: &str| {
         format!(
             "(module t)\n(defpatch main [] (let [a (td/constantCHOP :id \"a\") p (td/choptoPOP :id \"p\" :chop (ref a) :attrscope \"{v}\")] (outputs :v p)))\n"
@@ -344,8 +344,9 @@ fn a_list_of_known_names_is_no_mistake() {
     };
     let (mut e, _d) = Editor::open(&text("P N"), &[]);
     assert_eq!(e.problems(), Vec::<Value>::new());
+    // The menu of a text only suggests: every other name is one that the program or a person made.
     e.change(&text("P Q"));
-    assert_eq!(e.problems()[0]["code"], "W311");
+    assert_eq!(e.problems(), Vec::<Value>::new());
 }
 
 #[test]

@@ -3,6 +3,8 @@ use crate::project::{registry, request_id};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use tdc_schema::canon::sha256_hex;
+use tdc_schema::learned::{Answers, LEARNED_ENDING};
+use tdc_schema::schema::{TEXTS_ENDING, Texts};
 use tdc_sync::journal::write_atomic;
 use tdc_syntax::diag::{Diagnostic, Res, err};
 
@@ -21,18 +23,36 @@ fn identity() -> String {
     format!("{}-{}-4{}-a{}-{}", &h[..8], &h[8..12], &h[12..15], &h[15..18], &h[18..30])
 }
 
-/// Catalog and adapters of the build that is installed here, made with `tools/schema/from_install.py`. The newest one, by number.
-fn local(schemas: Option<&Path>) -> Option<(String, PathBuf, PathBuf)> {
+/// What a project gets as its own: the line of `tdl.toml` that names it, if any, the file, and its name in the project.
+type Declaration = (Option<&'static str>, PathBuf, String);
+
+/// A catalog of the schema directory with its texts and what TouchDesigner told about it, and the adapters if they were made for this catalog.
+fn chosen(schemas: Option<&Path>, key: &str) -> Res<Vec<Declaration>> {
+    let r = registry(schemas, Path::new("."))?;
+    let t = r.target(Some(key), None)?;
+    let (file, rules) = (r.file(Some(key)), r.dir.join("adapters").join(format!("{key}.json")));
+    let (texts, told) = (Texts::beside(&file), Answers::place(&file));
+    let mut all = vec![(Some("catalog"), file, format!("catalog-{key}.json"))];
+    all.extend(texts.is_file().then(|| (None, texts, format!("catalog-{key}{TEXTS_ENDING}"))));
+    all.extend(told.is_file().then(|| (None, told, format!("catalog-{key}{LEARNED_ENDING}"))));
+    let made = !t.adapters.reviewed(&t.catalog.build) && rules.is_file();
+    all.extend(made.then(|| (Some("adapters"), rules, format!("adapters-{key}.json"))));
+    Ok(all)
+}
+
+/// Catalog and adapters in the folder `local`, which earlier versions made. The newest one, by number.
+fn local(schemas: Option<&Path>) -> Option<Vec<Declaration>> {
     let dir = registry(schemas, Path::new(".")).ok()?.dir.parent()?.join("local");
     let key = |p: &Path| Some(p.file_name()?.to_str()?.strip_prefix("catalog-")?.strip_suffix(".json")?.to_string());
     let number = |k: &str| k.split(|c: char| !c.is_ascii_digit()).filter_map(|x| x.parse::<u64>().ok()).collect::<Vec<_>>();
     let all = std::fs::read_dir(&dir).ok()?.filter_map(|e| key(&e.ok()?.path()));
     let k = all.filter(|k| dir.join(format!("adapters-{k}.json")).is_file()).max_by_key(|k| number(k))?;
-    Some((k.clone(), dir.join(format!("catalog-{k}.json")), dir.join(format!("adapters-{k}.json"))))
+    Some(["catalog", "adapters"].map(|what| (Some(what), dir.join(format!("{what}-{k}.json")), format!("{what}-{k}.json"))).into())
 }
 
-/// Makes the project. In a directory that is one already only the skill is brought up to date.
-pub fn create(dir: &Path, url: Option<&str>, schemas: Option<&Path>) -> Res<Value> {
+/// Makes the project, with an own copy of the declarations if a catalog is chosen. In a directory that is a project already only the skill is
+/// brought up to date.
+pub fn create(dir: &Path, url: Option<&str>, schemas: Option<&Path>, catalog: Option<&str>) -> Res<Value> {
     let known = dir.join("tdl.toml").exists();
     let url = match url {
         Some(u) if u.contains(['"', '\\', '\n']) || !u.starts_with("http") => return err("E801", format!("{u:?} is not an address")),
@@ -64,11 +84,15 @@ pub fn create(dir: &Path, url: Option<&str>, schemas: Option<&Path>) -> Res<Valu
     put("AGENTS.md", AGENTS.as_bytes(), false)?;
     if !known {
         let mut lines = String::new();
-        if let Some((k, catalog, adapters)) = local(schemas) {
-            for (what, from) in [("catalog", catalog), ("adapters", adapters)] {
-                let text = std::fs::read(&from).map_err(|e| Diagnostic::error("E801", format!("cannot read {}: {e}", from.display())))?;
-                put(&format!("catalog/{what}-{k}.json"), &text, false)?;
-                lines += &format!("{what} = \"catalog/{what}-{k}.json\"\n");
+        let own = match catalog {
+            Some(key) => chosen(schemas, key)?,
+            None => local(schemas).unwrap_or_default(),
+        };
+        for (line, from, name) in own {
+            let text = std::fs::read(&from).map_err(|e| Diagnostic::error("E801", format!("cannot read {}: {e}", from.display())))?;
+            put(&format!("catalog/{name}"), &text, false)?;
+            if let Some(what) = line {
+                lines += &format!("{what} = \"catalog/{name}\"\n");
             }
         }
         put(".gitignore", b".tdl/\nchange.json\n", false)?;

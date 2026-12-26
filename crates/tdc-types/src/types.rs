@@ -201,7 +201,7 @@ pub fn parse_type(s: &Syn, cat: &Catalog, alias: &dyn Fn(&Name) -> Option<Ty>) -
         Node::List(v) => {
             let head = v.first().and_then(Syn::sym).map(|n| n.text.as_str()).unwrap_or("");
             let word = |x: &Syn| x.sym().map(|n| n.text.clone()).ok_or_else(bad);
-            Ok(match (head, &v[1..]) {
+            Ok(match (head, v.get(1..).unwrap_or_default()) {
                 ("Signal", [t]) => Ty::sig(sub(t)?),
                 ("Signal", [t, d]) => Ty::Sig(Box::new(sub(t)?), d.kw().ok_or_else(bad)?.into()),
                 ("List", [t]) => Ty::List(Box::new(sub(t)?)),
@@ -273,6 +273,7 @@ pub struct OpArgs {
     pub params: Vec<(String, Expr)>,
     pub after: Option<Expr>,
     pub resource: Option<Expr>,
+    pub content: Option<Expr>,
 }
 
 #[derive(Clone, Debug)]

@@ -1,69 +1,113 @@
-"""Offline extraction. No imports from the target package."""
-import ast,collections as C,json,re,sys,pathlib
-P=pathlib.Path
-def read(p):return ast.parse(p.read_text(encoding='utf-8-sig'))
-def fields(c):
- out={}
- for line in c.body:
-    if isinstance(line,ast.AnnAssign):
-        out[line.target.id]=dict(type=ast.unparse(line.annotation),line=line.lineno)
- return out
-def extract(root,helpfile=None):
- types={c.name:ast.unparse(c.bases[0]) for c in read(root/'parTypes.py').body if isinstance(c,ast.ClassDef)}
- ops={};duplicates=[];special=[]
- for file in sorted((root/'ops').glob('*/*.py')):
-    family=file.parent.name.upper()[:-1]
-    for c in read(file).body:
-        if not isinstance(c,ast.ClassDef) or c.name in ['CHOP','SOP','TOP','POP','DAT','COMP','ObjectCOMP','PanelCOMP','MAT']:continue
-        nested={a.name:a for a in c.body if isinstance(a,ast.ClassDef)}
-        defs=fields(c)
-        def get(k):
-            cls=nested.get(defs.get(k,{}).get('type'))
-            return fields(cls) if cls else {}
-        params=get('par');groups=get('parGroup')
-        for sub in nested.values():
-            names=[]
-            for item in sub.body:
-                if isinstance(item,ast.AnnAssign):names.append(item.target.id)
-                elif isinstance(item,ast.Expr) and isinstance(item.value,ast.Constant) and isinstance(item.value.value,str):
-                    page=re.search(r'Parameter Page: ([^\n]+)',item.value.value)
-                    for key in names:
-                        dest=params if sub.name.endswith('Pars') else groups
-                        if key in dest and page:dest[key]['page']=page[1].strip()
-                    names=[]
-        for name,x in params.items():
-            x['style']=x['type'][3:] if x['type'] in types else None
-        lines=C.defaultdict(list)
-        for name,x in params.items():lines[x['line']].append(name)
-        if len(groups)==len(lines):
-            for (name,x),members in zip(groups.items(),lines.values()):
-                if all(name in k and params[k].get('page')==x.get('page') for k in members):
-                    x['members']=members
-                    x['inferred_from']='declaration_order_line_page_name'
+"""Reads the files of an installed TouchDesigner for `tdl schema generate`, which has these scripts inside. Starts nothing, asks no network.
 
-        if c.name in ops:duplicates.append(c.name)
-        ops[c.name]=dict(family=family,parent=ast.unparse(c.bases[0]),file=str(file.relative_to(root)),params=params,groups=groups,ports=None)
- assert not duplicates,duplicates
- helpops={k:v for family in json.loads(helpfile.read_text(encoding='utf-8-sig'))['help'].values() for k,v in family.items() if k} if helpfile else {}
- stats={};styles=C.Counter();fallback=C.Counter();mismatch=C.Counter();unknown=C.Counter()
- for name,op in ops.items():
-    pars=op['params'];groups=op['groups'];h=helpops.get(name,{}).get('parameters',{})
-    row=stats.setdefault(op['family'],C.Counter())
-    row.update(ops=1,help=int(name in helpops),params=len(pars),groups=len(groups),help_groups=len(set(groups)&set(h)),empty=int(not pars),mapped_groups=sum("members" in x for x in groups.values()),fully_specialized=int(bool(pars) and all(x["style"] for x in pars.values())))
-    for key,x in pars.items():
-        style=x['style'];t=h.get(key,{}).get('parType')
-        styles[x['type']]+=1
-        if t:x['help_style']=t
-        if style and t and style!=t:mismatch[style+' vs '+t]+=1
-        if not style:
-            unknown[x['type']]+=1
-            if t:fallback[t]+=1
-        row.update(specialized=int(bool(style)),with_page=int('page' in x),with_help_fallback=int(bool(style or t)),menu=int(style in ('Menu','StrMenu')),seq=int(style=='Sequence'))
-    for key,x in groups.items():
-        if key in h:x['help_style']=h[key]['parType']
- report=dict(families=stats,total=sum(stats.values(),C.Counter()),types=styles,unresolved=unknown,help_fallback=fallback,style_mismatch=mismatch,help_count=len(helpops),tdi_only=sorted(ops.keys()-helpops.keys()),help_only=sorted(helpops.keys()-ops.keys()))
- return dict(operators=ops,types=types,unknown_metadata=['parameter_defaults','numeric_limits','enum_items','port_constraints','availability','cook_semantics']),report
-if __name__=='__main__':
- schema,report=extract(P(sys.argv[1]),P(sys.argv[2]) if len(sys.argv)>2 else None)
- for name,content in [('schema',schema),('report',report)]:P(name+'.json').write_text(json.dumps(content,indent=2))
- print(json.dumps(report,indent=1))
+Nothing is judged here: every list of menu items is written down as the page has it, and the import decides what it means.
+"""
+import collections, hashlib, json, re, sys
+
+import declarations, install, pages
+
+FORMAT = "tdl.extract/2"
+FAMILIES = re.compile("_(CHOP|TOP|MAT|DAT|SOP|POP|COMP)$")
+NUMBER = r"[+-]?(?:\d*\.\d+|\d+)(?:[Ee][+-]?\d+)?"
+# Sentences that may name a default or a range. Only those that a person confirmed, listed in approved.json by their hash, count. `--raw` writes
+# all of them, as `candidates`.
+SENTENCES = {
+    "default": r"\bdefault(?: value| setting)?(?: is| of| to|:| =|s to)?\s*\(?(" + NUMBER + r"|on|off|true|false)(?!\w|\.\d)",
+    "range": r"(?:range(?:s| is|d)?(?: of| from| between|:)?|between|from|values? of|within|clamped to)\s*\[?\(?("
+    + NUMBER + r")\s*(?:to|and|through|,|–|\.\.)\s*(" + NUMBER + r")(?!\w|\.\d)",
+}  # fmt: skip
+
+
+def find_pages(folder, ops):
+    """The page of each operator: the one that names its Python class, or else the one with its name."""
+    plain = lambda x: re.sub("[^a-z0-9]", "", x.lower())  # noqa: E731
+    known, found = {plain(k): k for k in ops}, {}
+    for path in sorted(folder.rglob("*.htm"), key=lambda p: p.as_posix()):
+        if not FAMILIES.search(path.stem):
+            continue
+        named = re.search("PythonIcon.png.{0,350}?>([A-Za-z0-9_]+)_Class<", path.read_text(encoding="utf-8"))
+        by_class = known.get(plain(named[1])) if named else None
+        k = by_class or known.get(plain(path.stem))
+        if not k or k in found and (not by_class or plain(found[k][0].stem) == plain(k)):
+            continue
+        found[k] = (path, "class" if by_class else "title")
+    return found
+
+
+def follow(path, match):
+    """A page may only point to another one."""
+    text = path.read_text(encoding="utf-8")
+    to = re.search(r'REDIRECT <a href="\./([^"/]+\.htm)"', text)
+    if to and (path.parent / to[1]).is_file():
+        path, match = path.parent / to[1], "redirect"
+        text = path.read_text(encoding="utf-8")
+    return path, match, pages.parse(text)
+
+
+def described(page):
+    """What a page says about the operator itself and its connectors."""
+    told = pages.inputs(page)
+    out = {"input_indices": [i for i, _ in told], "inputs": {str(i): t for i, t in told if t}, "summary": pages.summary(page)}
+    m = re.search(r"(?i)up to (three|\d+) (?:possible |multi-channel )?input(?:s| CHOPs)\b", pages.squeeze(page.text()))
+    if m:
+        out["max_inputs_hint"] = 3 if m[1].lower() == "three" else int(m[1])
+    return out
+
+
+def scan(found, op, name, text, source):
+    """Notes the sentences about a number or a switch."""
+    if op["params"].get(name, {}).get("type") not in ("ParFloat", "ParInt", "ParToggle"):
+        return
+    text = " ".join(text.replace("'", "").split())
+    for what, pattern in SENTENCES.items():
+        for m in re.finditer(pattern, text, re.I):
+            found[(what, name, m.groups(), text[max(0, m.start() - 55) : m.end() + 55])].append(source)
+
+
+def approve(ops, found, approved):
+    for (what, name, values, text), sources in found.items():
+        digest = hashlib.sha256(text.encode()).hexdigest()
+        for k, source in sources:
+            if digest not in approved.get("%s.%s" % (k, name), {}).get(what, []):
+                continue
+            p = ops[k]["params"][name]
+            one = {"ParToggle": lambda z: z.lower() in ("true", "on"), "ParFloat": float, "ParInt": int}[p["type"]]
+            value = one(values[0]) if what == "default" else [one(z) for z in values]
+            hint = p.setdefault(what + "_hint", {"value": value, "sources": []})
+            if hint["value"] != value:
+                raise SystemExit("%s.%s: two confirmed sentences disagree about the %s" % (k, name, what))
+            hint["sources"].append(source)
+
+
+def read(tdi, parameter_help, folder, approved):
+    ops, types = declarations.read(tdi)
+    told = declarations.add_help(ops, parameter_help)
+    where, found = find_pages(folder, ops), collections.defaultdict(list)
+    for k, op in ops.items():
+        for name, h in told.get(k, {}).items():
+            scan(found, op, name, h.get("summary") or "", (k, "json"))
+        if k not in where:
+            continue
+        path, match, page = follow(*where[k])
+        op["docs"] = {"title": path.name, "match": match, **described(page)}
+        for name, text, rows in pages.entries(page):
+            scan(found, op, name, text, (k, "html"))
+            x = op["params"].get(name) or op["groups"].get(name)
+            if x is None:
+                continue
+            if rows:
+                x.setdefault("lists", []).append(rows)
+            if not x.get("help"):
+                x["text"] = pages.about(text)
+    approve(ops, found, approved)
+    return {"operators": ops, "types": types, "candidates": [[*k, sorted(v)] for k, v in sorted(found.items())]}
+
+
+def main(asked):
+    """`asked` holds the folder, the options and the confirmed sentences. The answer goes to standard output as one JSON object."""
+    sources, builds, platforms = install.locate(asked["install"])
+    build, notes, others = install.settle("build", "--build", asked["build"], builds, "2025.33550")
+    platform, more, other = install.settle("platform", "--platform", asked["platform"], platforms, "Windows or 'macOS arm64'")
+    out = {"format": FORMAT, "build": "%s %s" % (build, platform), "notes": notes + more, "files_of": others + other}
+    out.update(read(*sources, asked["approved"]))
+    sys.stdout.buffer.write(json.dumps(out, ensure_ascii=False).encode("utf-8", "replace"))

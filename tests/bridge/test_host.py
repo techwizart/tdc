@@ -15,7 +15,7 @@ import unittest
 from unittest import mock
 
 from rig import ADDRESS, PROJECT, ROOT, SANDBOX, Rig, fake_td, free_port, install, manage, quiet, td  # isort: skip
-from bridge import apply, canon, dispatcher, introspect, journal, reading, settings
+from bridge import apply, canon, dispatcher, form, introspect, journal, reading, settings
 
 FIXTURES = os.path.join(ROOT, "tests", "fixtures", "bridge")
 
@@ -44,6 +44,11 @@ class Canonical(unittest.TestCase):
         with open(os.path.join(ROOT, "tests", "fixtures", "bridge", "carries.json"), encoding="utf-8") as f:
             for have, to, how in json.load(f):
                 self.assertEqual(introspect.carries(have, to), how, (have, to))
+
+    def test_the_table_of_binds(self):
+        with open(os.path.join(ROOT, "tests", "fixtures", "bridge", "binds.json"), encoding="utf-8") as f:
+            for at, text, want in json.load(f):
+                self.assertEqual(form.bound("/project1/tdl_sandbox", at, text), want and tuple(want), (at, text))
 
     def test_names_in_a_list_survive_the_way_out_and_in(self):
         at = lambda path: types.SimpleNamespace(path=path)  # noqa: E731

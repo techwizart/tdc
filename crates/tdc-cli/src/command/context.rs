@@ -17,21 +17,26 @@ pub(super) struct Ctx {
 impl Ctx {
     /// A project whose learned operators may come from an earlier TouchDesigner.
     pub(super) fn learning(c: &Common) -> Res<Ctx> {
-        Ctx::open(c, None, true)
+        Ctx::open(c, None, true, true)
+    }
+
+    /// A project whose declarations are to be looked at, whether they are those of the lock file or not.
+    pub(super) fn unlocked(c: &Common) -> Res<Ctx> {
+        Ctx::open(c, None, false, true)
     }
 
     pub(super) fn new(c: &Common, file: Option<&Path>) -> Res<Ctx> {
-        Ctx::open(c, file, false)
+        Ctx::open(c, file, false, false)
     }
 
-    fn open(c: &Common, file: Option<&Path>, learning: bool) -> Res<Ctx> {
+    fn open(c: &Common, file: Option<&Path>, learning: bool, ignore_lock: bool) -> Res<Ctx> {
         let mut o = Options {
             dir: c.project.clone(),
             schemas: c.schemas.clone(),
             target: c.target.clone(),
             catalog: c.catalog.clone(),
             adapters: c.adapters.clone(),
-            ignore_lock: learning,
+            ignore_lock,
             learning,
         };
         // A file given from elsewhere belongs to the project around it.

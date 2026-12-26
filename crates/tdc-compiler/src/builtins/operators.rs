@@ -17,12 +17,20 @@ fn string(s: &str) -> V {
 
 pub(super) fn port(c: &mut Checker, x: &Call) -> Res<Expr> {
     let o = c.infer(x.pos[0], None)?;
-    let Ty::Op(class) = &o.ty else {
-        return Err(x.pos[0].locate(Diagnostic::error("E210", "`port` selects an output of a concrete operator").types("td/CLASS", &o.ty)));
-    };
     let i = c.want_static(x.pos[1], &Ty::Int, "an output index")?;
-    // The connectors of a component from a file can only be wired; code cannot read them.
-    let f = if c.target.tox(class).is_some() { "OP".into() } else { c.target.catalog.classes[class].family.clone() };
+    let f = match &o.ty {
+        // The connectors of a component can only be wired; code cannot read them.
+        Ty::Op(class) => c.target.outlet(class, 0).filter(|_| c.target.tox(class).is_none()).unwrap_or("OP").into(),
+        // All outputs of other operators have the family of the operator.
+        Ty::Fam(f) => {
+            if f == "COMP" {
+                "OP".into()
+            } else {
+                f.clone()
+            }
+        }
+        t => return Err(x.pos[0].locate(Diagnostic::error("E210", "`port` selects an output of an operator").types("operator", t))),
+    };
     x.done(c, vec![o, i], Ty::Fam(f))
 }
 
@@ -30,7 +38,7 @@ pub(super) fn eval_port(e: &mut Elab, x: Use, _: &mut Vec<V>) -> Res<V> {
     let n = x.operator(e, 0)?;
     let i = x.int(e, 1)?;
     let class = if let Ty::Op(c) = &x.args[0].ty { c.as_str() } else { "" };
-    let known = e.target.adapters.classes.get(class).map(|c| c.outputs as i64);
+    let known = e.target.outputs(class).map(i64::from);
     if i < 0 || known.is_some_and(|k| i >= k) {
         let m = format!("{class} has {} output(s); index {i} is invalid", known.unwrap_or(0));
         return e.fail("E320", m, &x.form.origin);
@@ -175,15 +183,36 @@ pub(super) fn eval_parameter_state(_: &mut Elab, x: Use, _: &mut Vec<V>) -> Res<
 }
 
 pub(super) fn bind(c: &mut Checker, x: &Call) -> Res<Expr> {
-    let e = c.want(x.pos[0], &Ty::Opaque("param".into()))?;
+    let e = c.infer(x.pos[0], None)?;
+    // A control stands for its parameter.
+    let e = if let Ty::Driver(_) = e.ty { e } else { c.coerce(e, &Ty::Opaque("param".into()), x.pos[0])? };
     x.done(c, vec![e], any_driver())
 }
 
 pub(super) fn eval_bind(e: &mut Elab, x: Use, _: &mut Vec<V>) -> Res<V> {
     match &x.v[0] {
         V::Param(o, p) => Ok(V::Driver(PVal::Bind { target: *o, param: p.clone() })),
-        _ => e.fail("E210", "`bind` takes `(param (ref op) :Name)`", &x.form.origin),
+        V::Driver(PVal::TdExpr { reads, body: PyAst::Param(_, p) }) if reads.len() == 1 => {
+            Ok(V::Driver(PVal::Bind { target: reads[0].1, param: p.clone() }))
+        }
+        _ => e.fail("E210", "`bind` takes `(param (ref op) :Name)` or a control", &x.form.origin),
     }
+}
+
+/// `(opaque :expression "text")` or `(opaque :bind "text")`: a driver as TouchDesigner writes it.
+pub(super) fn opaque(c: &mut Checker, x: &Call) -> Res<Expr> {
+    let [(k, _, v)] = x.kw[..] else {
+        return Err(x.form.error("E211", "expected `(opaque :expression \"text\")` or `(opaque :bind \"text\")`"));
+    };
+    let e = c.want_static(v, &Ty::Str, "the text of an opaque value")?;
+    x.with_options(c, vec![], vec![(k.to_string(), e)], any_driver())
+}
+
+pub(super) fn eval_opaque(e: &mut Elab, x: Use, env: &mut Vec<V>) -> Res<V> {
+    let (k, text) = &x.kw[0];
+    let v = e.eval(text, env)?;
+    let text = e.text(&v, text)?;
+    Ok(V::Driver(PVal::Opaque { bind: k == "bind", text }))
 }
 
 pub(super) fn pulse(c: &mut Checker, x: &Call) -> Res<Expr> {

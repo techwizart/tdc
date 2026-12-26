@@ -238,6 +238,25 @@ pub struct Loads {
     pub source: String,
 }
 
+/// Parameters by which one sees that an operator may do something to the computer or the project as soon as it exists. An operator that has one
+/// is not made only to look at it, unless somebody asks for exactly that.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Risk {
+    /// What it may do, in words.
+    pub why: String,
+    /// Names, with `*` at the beginning for every name with this end.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<String>,
+    /// Types of the catalog.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub types: Vec<String>,
+    /// Operators whose parameters do not show it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub classes: Vec<String>,
+    pub source: String,
+}
+
 /// Operator that makes a black, transparent image as large as its input.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -252,6 +271,43 @@ pub struct Black {
 #[serde(deny_unknown_fields)]
 pub struct Stateless {
     pub classes: Vec<String>,
+    pub source: String,
+}
+
+/// Families and classes whose operators have at least one output, so that a wire may start at the first one. Only a component has none until
+/// the program puts something into it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Gives {
+    pub classes: Vec<String>,
+    pub source: String,
+}
+
+/// What operators without an adapter read one frame late, so that a loop through it is no circle within one frame.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Delays {
+    pub classes: Vec<String>,
+    /// All of their wires.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wires: bool,
+    /// These references.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<String>,
+    pub source: String,
+}
+
+/// Operators whose content somebody writes, and not another operator.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Texts {
+    pub classes: Vec<String>,
+    /// The content is rows of cells.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub table: bool,
+    /// TouchDesigner itself writes something into a new one, so an empty one has to be asked for.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub filled: bool,
     pub source: String,
 }
 
@@ -282,6 +338,20 @@ pub struct Contracts {
     pub loads: Vec<Loads>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub black: Option<Black>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outputs: Vec<Gives>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub delays: Vec<Delays>,
+    /// Kinds of components that have a connector at the top and one at the bottom. A wire joins two of one kind.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hierarchy: Vec<Gives>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub texts: Vec<Texts>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub creation: Vec<Risk>,
+    /// Operators that declare no parameter of their own, although there is nothing to hide.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plain: Vec<Stateless>,
 }
 
 impl Contracts {
@@ -333,24 +403,37 @@ impl Contracts {
             .chain(c.lengths.iter().map(|n| &n.source))
             .chain(c.stateless.iter().map(|s| &s.source))
             .chain(c.memory.iter().map(|m| &m.source))
-            .chain(c.loads.iter().map(|m| &m.source));
+            .chain(c.loads.iter().map(|m| &m.source))
+            .chain(c.outputs.iter().chain(&c.hierarchy).map(|m| &m.source))
+            .chain(c.delays.iter().map(|m| &m.source))
+            .chain(c.texts.iter().map(|m| &m.source))
+            .chain(c.creation.iter().flat_map(|m| [&m.source, &m.why]))
+            .chain(c.plain.iter().map(|m| &m.source));
         if sources.into_iter().any(|s| s.is_empty()) {
             return bad("every row needs a source".into());
         }
         Ok(c)
     }
 
-    /// Corrections for this catalog. None for a build that nobody reviewed. A catalog may be a part of the full one, so names that it lacks
-    /// are left out; a test compares the file with the catalogs of the repository.
+    /// Corrections for this catalog. For a build that nobody reviewed only those of references, which then make a declaration doubtful and
+    /// decide nothing. A catalog may be a part of the full one, so names that it lacks are left out; a test compares the file with the catalogs of
+    /// the repository.
     pub fn resolve(&self, c: &Catalog) -> Resolved {
-        // The switches are the same in every build. Which operators have them is a warning where nobody looked. What may run code counts everywhere.
-        let mut out = Resolved { flags: self.flags.clone(), loads: self.loads.clone(), ..Resolved::default() };
+        // The switches, the connectors and the kinds of operators are the same in every build. Which operators have a switch is a warning where nobody looked. What
+        // may run code counts everywhere.
+        let (flags, loads, outputs) = (self.flags.clone(), self.loads.clone(), self.outputs.clone());
+        let mut out = Resolved { flags, loads, outputs, ..Resolved::default() };
+        (out.delays, out.hierarchy, out.texts) = (self.delays.clone(), self.hierarchy.clone(), self.texts.clone());
+        // What an operator may do to a computer is no matter of the build.
+        (out.several, out.creation, out.plain) = (self.several.clone(), self.creation.clone(), self.plain.clone());
+        self.references(c, &mut out);
         if !self.builds.contains(&c.build) {
+            out.elsewhere = Some(self.builds.join(", "));
             return out;
         }
         out.reviewed = true;
         out.styles = self.styles.clone();
-        (out.several, out.settings) = (self.several.clone(), self.settings.clone());
+        out.settings = self.settings.clone();
         out.lengths = self.lengths.clone();
         out.memory = self.memory.clone();
         out.black = self.black.clone();
@@ -358,6 +441,10 @@ impl Contracts {
         for k in &self.components {
             out.components.extend(k.classes.iter().filter(|n| c.classes.contains_key(*n)).map(|n| (n.clone(), k.clone())));
         }
+        out
+    }
+
+    fn references(&self, c: &Catalog, out: &mut Resolved) {
         for r in &self.references {
             for p in &r.params {
                 let (class, name) = p.split_once('.').expect("checked");
@@ -370,6 +457,5 @@ impl Contracts {
                 }
             }
         }
-        out
     }
 }

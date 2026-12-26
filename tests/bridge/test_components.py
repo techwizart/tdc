@@ -94,11 +94,11 @@ class Components(Scenes):
         self.settled()
         self.assertEqual([self.op(n).id for n in ("stage", "stage/ball", "stage/ball/shape")], ids)
         self.assertEqual((stage.par.w.val, ball.par.tx.val, ball.par.Lift.val, ball.op("torus1") is None), (800, 2.0, 1.5, False))
-        # A parameter that the program no longer names is left alone, as at every operator.
+        # A parameter that the program no longer names goes back to its default, as at every operator.
         self.source(self.SCENE.replace("WIDTH", "800").replace(":tx SHIFT", ""))
         self.sync()
         self.settled()
-        self.assertEqual(ball.par.tx.val, 2.0)
+        self.assertEqual((ball.par.tx.val, ball.par.Lift.val), (0.0, 1.5))
 
     def test_a_parameter_of_a_component_changed_by_hand_is_kept(self):
         self.scene()

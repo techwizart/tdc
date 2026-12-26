@@ -133,6 +133,12 @@ pub fn graph(text: &str) -> tdl::graph::Graph {
     ok(native_with(text, tdl::lower::Level::Native, &[], BTreeMap::new())).graph
 }
 
+/// What stands in the network of a graph, by names. Ids, places in the editor and the order of the operators are left out.
+pub fn network(g: &tdl::graph::Graph) -> BTreeMap<String, tdl::snapshot::Object> {
+    let plain = |o: tdl::snapshot::Object| (o.name.clone(), tdl::snapshot::Object { logical_id: None, position: None, ..o });
+    ok(tdl::tdxn::snapshot_of(g)).objects.into_iter().map(plain).collect()
+}
+
 #[track_caller]
 pub fn named<'a>(g: &'a tdl::graph::Graph, name: &str) -> &'a tdl::graph::Node {
     g.nodes

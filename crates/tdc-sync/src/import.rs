@@ -3,6 +3,7 @@
 //! One operator becomes one constructor, one component with its network one `component` form. Original abstractions are not recovered. Everything that the
 //! language cannot state stays in the overlay, which holds the whole snapshot, and is named in the report.
 mod borders;
+mod expression;
 mod order;
 mod print;
 mod read;
@@ -12,14 +13,20 @@ mod settle;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use tdc_backend::lower::Level;
 use tdc_backend::snapshot::{Object, Snapshot};
 use tdc_ir::graph::EXTERNAL;
 use tdc_schema::schema::{Class, Contract, Target};
 use tdc_syntax::diag::{Diagnostic, Res};
-use tdc_syntax::expand::SPECIAL;
+use tdc_syntax::expand::{Budget, SPECIAL};
+use tdc_types::types::PyAst;
 
 pub const FORMAT: &str = "tdl.import/1";
 const KEEP: &str = "(keep-observed)";
+/// Said of a driver that the source holds without understanding it.
+const OPAQUE: &str = "written as it is with `opaque`, so nobody knows what it reads";
+/// Why a reference stays as it is that a program could only write in another way.
+const PASSES: &str = "a program leads this reference through the border of the component";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Imported {
@@ -39,6 +46,32 @@ enum Par {
         ids: Vec<String>,
         seen: Vec<String>,
     },
+    /// Bound to a parameter of an operator. `raw` is what the network says.
+    Bind {
+        id: String,
+        param: String,
+        raw: Value,
+    },
+    /// Follows a control of a component around it, or is bound to it. With a type it is written as an expression.
+    Control {
+        of: String,
+        param: String,
+        bind: bool,
+        ty: Option<&'static str>,
+    },
+    /// An expression that the compiler prints like this. `names` are the operators in it by their keys, `keys` with `ids` and `seen` those that
+    /// it needs besides controls.
+    Expression {
+        ty: &'static str,
+        body: PyAst,
+        names: BTreeMap<String, String>,
+        keys: Vec<String>,
+        ids: Vec<String>,
+        seen: Vec<String>,
+        raw: Value,
+    },
+    /// Source text for a driver that nothing interprets.
+    Opaque(String),
     Keep,
 }
 
@@ -62,14 +95,19 @@ struct Op<'a> {
     params: BTreeMap<String, Par>,
 }
 
-impl Op<'_> {
-    /// Parameters that name operators, with the logical ids.
-    fn refs(&self) -> impl Iterator<Item = (&String, &[String])> {
-        self.params.iter().filter_map(|(k, p)| if let Par::Ref { ids, .. } = p { Some((k, &ids[..])) } else { None })
+impl<'a> Op<'a> {
+    /// The contract about inputs. A component of the program gets its connectors from what stands in it.
+    fn ports(&self) -> Option<&'a Contract> {
+        self.contract.filter(|_| !self.open)
     }
 
-    fn delays(&self, param: &str) -> bool {
-        self.contract.is_some_and(|c| c.delayed_params.iter().any(|p| p == param))
+    /// Parameters that name operators, with the logical ids.
+    fn refs(&self) -> impl Iterator<Item = (&String, &[String])> {
+        self.params.iter().filter_map(|(k, p)| match p {
+            Par::Ref { ids, .. } | Par::Expression { ids, .. } => Some((k, &ids[..])),
+            Par::Bind { id, .. } => Some((k, std::slice::from_ref(id))),
+            _ => None,
+        })
     }
 }
 
@@ -91,12 +129,17 @@ struct Learned {
     listed: BTreeSet<String>,
     /// Operator, parameter and reason, for references that would come out different.
     kept: BTreeMap<(String, String), &'static str>,
+    /// Operator and parameter of expressions and binds that the compiler does not take in a typed form.
+    untyped: BTreeSet<(String, String)>,
 }
 
 struct Importer<'a> {
     snapshot: &'a Snapshot,
     target: &'a Target,
     patch: &'a str,
+    /// What the policy of the project lets the source say.
+    level: Level,
+    budget: &'a Budget,
     learned: Learned,
     /// Components that the source takes apart.
     open: BTreeSet<&'a str>,
@@ -111,7 +154,14 @@ struct Importer<'a> {
     report: Vec<String>,
 }
 
+/// Import for a project of the strictest policy and with the usual limits: no code, no expression and no content is written.
 pub fn import(s: &Snapshot, module: &str, patch: &str, t: &Target) -> Res<Imported> {
+    import_for(s, module, patch, t, Level::Native, &Budget::default())
+}
+
+/// Import for a project with this policy and these limits. The source says nothing that the policy refuses. If the compiler refuses the source for
+/// another reason, the report says so.
+pub fn import_for(s: &Snapshot, module: &str, patch: &str, t: &Target, level: Level, budget: &Budget) -> Res<Imported> {
     for (what, name, dots) in [("module", module, true), ("patch", patch, false)] {
         let plain = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-' || (dots && c == '.');
         let start = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
@@ -126,6 +176,8 @@ pub fn import(s: &Snapshot, module: &str, patch: &str, t: &Target) -> Res<Import
             snapshot: s,
             target: t,
             patch,
+            level,
+            budget,
             learned,
             open: BTreeSet::new(),
             borders: BTreeMap::new(),
@@ -179,8 +231,16 @@ impl<'a> Importer<'a> {
             return None;
         }
         let source = self.source(module);
-        let refused = rehearse::refusal(&source, self.patch, self.target, &self.snapshot.root);
-        if refused.is_some_and(|d| self.learn(&d)) { None } else { Some(source) }
+        let Some(d) = self.refusal(&source) else { return Some(source) };
+        if self.learn(&d) {
+            return None;
+        }
+        let at = d.logical_path.as_ref().map_or(String::new(), |p| format!(" at {p}"));
+        self.note(format!(
+            "the compiler refuses this source, which has to be changed before it can be used: {}{at}: {}",
+            d.code, d.message
+        ));
+        Some(source)
     }
 
     fn note(&mut self, m: String) {

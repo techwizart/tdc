@@ -38,12 +38,10 @@ impl Checker<'_> {
                     .fix("write `(ref ...)` in the place that uses it, or let the component give a record, such as `{:out x}`", None));
             }
             if let (Ty::Op(c), Ty::Fam(_)) = (&e.ty, t)
-                && !self.target.adapters.classes.contains_key(c)
+                && self.target.gives(c).is_none()
             {
-                self.warnings.push(*s.locate(Diagnostic::warning(
-                    "W312",
-                    format!("the outputs of {c} are not described by the adapter; output 0 is assumed"),
-                )));
+                self.warnings
+                    .push(*s.locate(Diagnostic::warning("W312", format!("whether {c} has an output is not known; output 0 is assumed"))));
             }
             // One external operator has one type, whatever its uses expect.
             if !matches!(e.kind, Kind::Builtin("external", ..)) {

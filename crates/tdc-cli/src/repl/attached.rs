@@ -73,7 +73,7 @@ impl Repl<'_> {
         }
         let a = self.host()?;
         let live = a.client.snapshot(&project.manifest.project.id, &project.info().root, target)?;
-        let p = plan_change(&graph, a.store.base.as_ref(), &live, &Default::default(), &decisions, &approvals, target)?;
+        let p = plan_change(&graph, a.store.base.as_ref(), &live, &Default::default(), &decisions, &approvals, &project.listed(), target)?;
         let conflicts: Vec<Value> = p.merged.iter().flat_map(|m| &m.conflicts).map(|c| json!({"address": c.address(), "reason": c.reason, "base": c.base, "source": c.source, "live": c.live, "choices": c.choices})).collect();
         let Some(c) = p.change else { return Ok(json!({"conflicts": conflicts})) };
         if what != "apply" {

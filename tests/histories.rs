@@ -183,7 +183,14 @@ impl Model {
                     let was = &self.old[n];
                     let mut r = l.clone();
                     for i in 0..3 {
-                        let Some(a) = want.f[i] else { continue };
+                        let Some(a) = want.f[i] else {
+                            // What the program had set, and nobody touched since, goes back to the default.
+                            let ours = was.f[i].is_some() && b.f[i] == was.f[i] && !self.over.contains_key(&(*n, field_name(i)));
+                            if ours && l.f[i] == b.f[i] {
+                                r.f[i] = None;
+                            }
+                            continue;
+                        };
                         let a0 = if was.f[i].is_some() { was.f[i] } else { b.f[i] };
                         let k = (*n, field_name(i));
                         match decide(a0, Some(a), b.f[i], l.f[i], self.over.get(&k).copied(), pick) {

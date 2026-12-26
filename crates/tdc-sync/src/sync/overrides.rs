@@ -73,8 +73,12 @@ fn reprint_names(g: &mut Graph, author: &Graph, new: &BTreeMap<String, String>) 
     for n in &mut g.nodes {
         let (from, to) = (old[n.id.as_str()], n.name.as_str());
         for d in n.params.values_mut() {
-            let Driver::Expression { expr, reads, .. } = d else { continue };
-            let at = |x: &str| reads.iter().find(|r| old.get(r.as_str()) == Some(&x)).and_then(|r| new.get(r)).cloned();
+            let Driver::Expression { expr, reads, source } = d else { continue };
+            // An opaque one does not say what it reads, so every name in it may be meant.
+            let any = |x: &str| old.iter().filter(|_| source == "opaque").find(|o| *o.1 == x).map(|o| o.0.to_string());
+            let at = |x: &str| {
+                reads.iter().find(|r| old.get(r.as_str()) == Some(&x)).cloned().or_else(|| any(x)).and_then(|r| new.get(&r)).cloned()
+            };
             *expr = readdress(expr, from, to, &at);
         }
     }

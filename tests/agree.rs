@@ -44,7 +44,7 @@ fn values_outside_a_range_are_refused_or_reported() {
     {
         let of = |v: &str| {
             // One of them needs a wire.
-            let least = target().takes(class).map_or(0, |t| t.0);
+            let least = target().takes(class).map_or(0, |t| t.least);
             let wires = if least > 0 { ":inputs [s]" } else { "" };
             build(&format!("s (td/boxSOP :id \"s\") r (td/{class} :id \"r\" {wires} :{param} {v})"), false)
         };

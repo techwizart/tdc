@@ -12,7 +12,7 @@ except ImportError as e:
     # An installer that was loaded before an upgrade copies the new files, but only those that it knows.
     raise ImportError("modules of the bridge are missing (%s); restart TouchDesigner, then run install.install() again" % e) from e
 from .rules import INSIDE, KEY, ROOT, HostError
-from .rules import carries, fate, gift, load_token  # noqa: F401 - used from here by the runtime and the tests
+from .rules import carries, fate, gift, load_token, make_token  # noqa: F401 - used from here by the runtime and the tests
 
 # Handle of a managed component that does not exist yet.
 NEW = "new"
@@ -216,7 +216,8 @@ class Host:
 
     children, notes_of_people, look = reading.children, reading.notes_of_people, reading.look
     consumers = uses.consumers
-    shape, probe, switches, classes, describe = shapes.shape, shapes.probe, shapes.switches, shapes.classes, shapes.describe
+    shape, probe, switches, classes = shapes.shape, shapes.probe, shapes.switches, shapes.classes
+    describe, detail = shapes.describe, shapes.detail
     keep, release, probe_tox, public = toxfile.keep, toxfile.release, toxfile.probe_tox, toxfile.public
     upgrade_needs, replace = upgrade.upgrade_needs, upgrade.replace
     ownership, control_needs = panel.ownership, panel.control_needs

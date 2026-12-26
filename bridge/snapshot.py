@@ -3,8 +3,10 @@ from . import canon
 from .rules import ROOT
 
 FORMAT = "tdl.snapshot/1"
-PROJECTION = "tdl.projection/1"
-HASHED = ("name", "class", "handle", "owner", "logical_id", "inputs", "params", "defaults_observed", "content", "consumers")
+# What the revision covers. The first one has every content as well, so a script that goes on writing into a table makes each plan stale. The second
+# one leaves contents out: `feasible` compares those that a plan promises, writes or removes. A client that does not know the second one hashes the first.
+PROJECTIONS = ("tdl.projection/1", "tdl.projection/2")
+HASHED = ("name", "class", "handle", "owner", "logical_id", "inputs", "params", "defaults_observed", "consumers")
 
 
 class View:
@@ -18,6 +20,8 @@ class View:
         self.objects = {o["name"]: o for o in snapshot["objects"]}
         self.owned = {o["logical_id"]: o for o in snapshot["objects"] if o["logical_id"] is not None}
         self.revision = revision(snapshot)
+        # By any of these a plan may name the network that it was made for.
+        self.revisions = {self.revision, revision(dict(snapshot, projection=PROJECTIONS[0]))}
 
     def names(self):
         return {i: o["name"] for i, o in self.owned.items()}
@@ -51,6 +55,7 @@ def build(host, scope, limits):
 def _document(host, scope, facts, objects):
     return {
         "format": FORMAT,
+        "projection": PROJECTIONS[1],
         "build": facts["build"],
         "platform": facts["platform"],
         "root": scope.root,
@@ -64,13 +69,18 @@ def _document(host, scope, facts, objects):
 
 
 def revision(s):
-    rows = []
+    """Of a document as a client gets it. One without a projection is of the first."""
+    rows, projection = [], s.get("projection", PROJECTIONS[0])
     for o in sorted(s["objects"], key=lambda o: o["name"].encode("utf-8")):
         row = {k: o.get(k) for k in HASHED}
         row["opaque"] = o.get("opaque")
+        if projection == PROJECTIONS[0]:
+            row["content"] = o.get("content")
+        elif row["opaque"]:
+            row["opaque"] = {k: v for k, v in row["opaque"].items() if k != "cells"} or None
         rows.append(row)
     p = {
-        "projection": PROJECTION,
+        "projection": projection,
         "build": s["build"],
         "root": s["root"],
         "project": s["project"],

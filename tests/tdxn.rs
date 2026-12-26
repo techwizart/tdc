@@ -265,8 +265,7 @@ fn reading_interprets_known_parts_and_preserves_the_rest() {
     assert_eq!(o("null1").inputs, [json!({"src": "math2", "out": 0})]);
     assert_eq!(o("text1").content.as_deref(), Some("a = 1\nprint(a)\n"));
     assert_eq!(o("text2").content.as_deref(), Some("l1\nl2"));
-    assert_eq!(o("table1").content, None);
-    assert_eq!(o("table1").opaque["tdxn"]["dat_content"], json!([["a", "b"], ["1", "2"]]));
+    assert_eq!((o("table1").content.as_deref(), &o("table1").opaque), (Some("a\tb\n1\t2"), &Value::Null));
     assert_eq!(o("math2").opaque["tdxn"]["color"], json!([0, 0.5, 1]));
     for k in ["custom_pars", "storage", "startup_storage", "annotations", "flags"] {
         assert_eq!(o("ctl").opaque["tdxn"][k], d["operators"][1][k], "{k}");
@@ -555,7 +554,7 @@ fn code_is_kept_as_observed_and_never_printed() {
 }
 
 #[test]
-fn operators_that_run_code_stay_outside_under_every_policy() {
+fn operators_that_run_code_come_in_only_from_the_declared_policy_on() {
     let s = host(vec![
         set(object("glsl1", "glslTOP"), "pixeldat", json!("frag")),
         object("frag", "textDAT"),
@@ -571,6 +570,12 @@ fn operators_that_run_code_stay_outside_under_every_policy() {
     );
     reported(&i, "glsl1: ", "runs user code");
     reported(&i, "ev.callbacks: ", "selects code");
+    // From here on the policy of the project takes them, and the source that comes out compiles under the same one.
+    for (level, part) in [(tdl::lower::Level::Declared, ":pixeldat (keep-observed)"), (tdl::lower::Level::Open, ":pixeldat (ref frag)")] {
+        let i = ok(tdl::import::import_for(&s, "imported", "main", target(), level, &Default::default()));
+        let g = ok(native_with(&i.source, level, &[], BTreeMap::new())).graph;
+        assert!(g.nodes.len() == 4 && i.source.contains(part), "{}", i.source);
+    }
 }
 
 #[test]
@@ -678,8 +683,7 @@ fn cycles_without_a_delay_are_opened_or_left_out() {
 }
 
 #[test]
-fn rec_limits_open_the_cycle_instead_of_losing_operators() {
-    // `rec` erases the class, which a second output and an object reference both need.
+fn a_loop_keeps_the_second_output_of_an_operator_in_it() {
     let s = host(vec![
         set(object("fb", "feedbackTOP"), "top", json!("mix")),
         wired(object("sw", "switchTOP"), &[Some(("fb", 0))]),
@@ -687,7 +691,7 @@ fn rec_limits_open_the_cycle_instead_of_losing_operators() {
     ]);
     let (i, g) = accept(&s);
     assert_eq!(g.nodes.len(), 3);
-    assert!(i.source.contains(":top (keep-observed)") && i.source.contains("(port sw 1)"), "{}", i.source);
+    assert!(i.source.contains(":top (ref mix)") && i.source.contains("(port sw 1)"), "{}", i.source);
 }
 
 #[test]
@@ -704,6 +708,16 @@ fn reserved_names_do_not_capture_forms() {
     for part in [":channel \"1\" :pars {:id \"7\"}", ":pars {:after pars.after}", "ref-op (td/noiseCHOP :id \"ref\")", "(port ref-op 1)"] {
         assert!(i.source.contains(part), "{part}\n{}", i.source);
     }
+}
+
+#[test]
+fn every_input_that_leads_to_nothing_is_reported() {
+    let mut s = parsed(&rich());
+    let m = s.objects.iter_mut().find(|o| o.name == "math1").unwrap();
+    m.inputs = vec![json!({"src": "ctl", "out": 3}), json!({"src": "ctl", "out": 4})];
+    let (i, _) = accept(&s);
+    reported(&i, "math1: ", "input 0 reads a connector of ctl");
+    reported(&i, "math1: ", "input 1 reads a connector of ctl");
 }
 
 #[test]
@@ -725,7 +739,7 @@ fn unknown_and_opaque_data_stays_in_the_overlay() {
         ("ctl: `storage`", ""),
         ("ctl: `custom_pars`", ""),
         ("null1: `flags`", ""),
-        ("table1: `dat_content`", ""),
+        ("table1: text content", ""),
         ("text1: text content", ""),
     ] {
         reported(&i, prefix, text);

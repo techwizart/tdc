@@ -3,6 +3,7 @@ import json
 import os
 import unittest
 
+import fake_td
 from rig import SANDBOX, Rig, approving, td
 
 DECK = """  (let [clock (td/constantCHOP :id "clock" :const0value 0.5)
@@ -48,6 +49,29 @@ class RoundTrip(Rig):
         self.write_file("src/main.tdl", text)
         return text, v["report"]
 
+    def test_an_expression_that_touchdesigner_starts_with_is_no_edit(self):
+        body = '(let [k (td/constantCHOP :id "k" :const0value 1.0%s)] (outputs :k k))'
+        self.source(body % "")
+        self.sync()
+        usual, p = fake_td.ParMode.EXPRESSION, self.op("k").par.rate
+        p.__dict__.update(defaultMode=usual, defaultExpr="me.time.rate", _mode=usual, _expr="me.time.rate")
+        text, _ = self.imported()
+        self.assertNotIn(":rate", text)
+        self.assertEqual(self.ok("plan", "--out", self.change)["operations"], [])
+        # Another one is an edit, and the program can take the parameter.
+        p.expr = "me.time.rate / 2"
+        self.assertIn(":rate", self.imported()[0])
+        p.expr = "me.time.rate"
+        self.source(body % " :rate 30.0")
+        self.sync()
+        self.assertEqual((p.mode, p.val), (fake_td.ParMode.CONSTANT, 30.0))
+        self.settled()
+        # Without it the operator goes back to the expression, which is its default.
+        self.source(body % "")
+        self.assertEqual([(o["field"], o["mode"]) for o in self.sync()], [("rate", "default")])
+        self.assertEqual((p.mode, p.expr), (usual, "me.time.rate"))
+        self.settled()
+
     def test_the_imported_program_is_the_same_network(self):
         self.deck()
         self.sync()
@@ -64,6 +88,23 @@ class RoundTrip(Rig):
         self.edit_file("src/main.tdl", ":gain 2.0", ":gain 4.0")
         self.assertEqual([(o["kind"], o["id"]) for o in self.sync()], [("SetParam", "main/deck/@/inner/@/knee")])
         self.assertEqual(self.handles(), before)
+        self.settled()
+
+    def test_an_imported_program_takes_back_only_what_it_sets(self):
+        self.deck()
+        self.sync()
+        knee = self.op("deck/inner/knee")
+        knee.par.postoff.val, knee.par.align.val = 4.0, "start"
+        text, _ = self.imported()
+        self.assertIn(":postoff 4.0", text)
+        self.edit_file("src/main.tdl", ':align "start"', ":align (keep-observed)")
+        self.sync()
+        self.settled()
+        # From here on the program had set the one and not the other.
+        self.edit_file("src/main.tdl", " :postoff 4.0", "")
+        self.edit_file("src/main.tdl", " :align (keep-observed)", "")
+        self.assertEqual([(o["id"], o["field"], o["mode"]) for o in self.sync()], [("main/deck/@/inner/@/knee", "postoff", "default")])
+        self.assertEqual((knee.par.postoff.val, knee.par.align.val, knee.par.gain.val), (0.0, "start", 2.0))
         self.settled()
 
     def test_work_of_a_person_in_a_component_comes_along(self):

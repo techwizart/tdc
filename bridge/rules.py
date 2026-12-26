@@ -20,6 +20,11 @@ PERSONAL = ("activeViewer",)
 INITIAL, EMPTY = "@initial", "empty"
 # Field of a component from a file: which file, as JSON text. Its parameters and wires belong to the program, its inside to nobody here.
 TOX = "@tox"
+# Field of a component under another one: a wire from the bottom of that one to its top. Its value is the name of the one above.
+UNDER = "@under"
+# Operators whose wires bring what the other one had one frame before, so a loop through them is no circle. The same as `delays` in
+# `schemas/contracts.json`.
+DELAYS = ("feedbackCHOP",)
 # Name of the managed root itself. It is listed only when it has controls.
 ROOT = "."
 # Kind in the list, style in TouchDesigner, last letters of the parameters. A `pick` has the style that it names itself.
@@ -162,6 +167,11 @@ def same_float(a, b):
         return math.isfinite(b) and struct.unpack("f", struct.pack("f", a))[0] == struct.unpack("f", struct.pack("f", b))[0]
     except (OverflowError, struct.error, TypeError):
         return False
+
+
+def make_token(kind):
+    """The approval without which no operator of this class is made only to describe it."""
+    return "create:" + kind
 
 
 def load_token(path, sha):

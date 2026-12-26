@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use tdl::client::{Info, Store, embody_calls, plan_change, ruleset};
 use tdl::compiler::Native;
 use tdl::diag::{Res, err};
-use tdl::graph::{Graph, Node, TOX, container, is_state};
+use tdl::graph::{Graph, Node, TOX, UNDER, container, is_state};
 use tdl::journal::write_atomic;
 use tdl::project::GENERATOR;
 use tdl::readiness::Readiness;
@@ -49,7 +49,7 @@ pub(super) fn plan_in(x: &mut Ctx, a: PlanArgs) -> Res<Output> {
     }
     let start = Start::find(x, &live, host.is_some())?;
     let approved = a.approve.into_iter().collect();
-    let p = plan_change(&n.graph, start.base.as_ref(), &live, &start.overrides, &x.p.decisions, &approved, &x.p.target)?;
+    let p = plan_change(&n.graph, start.base.as_ref(), &live, &start.overrides, &x.p.decisions, &approved, &x.p.listed(), &x.p.target)?;
     let Some(mut ch) = p.change else {
         return Ok(Output::Failed(json!({"ok": false, "conflicts": conflicts(p.merged.as_ref())}), 3));
     };
@@ -107,7 +107,11 @@ fn require_bridge(h: &Info, g: &Graph, t: &Target) -> Res<()> {
     let state = first(&|n| n.params.keys().any(|k| is_state(k)));
     needs(k.flags, state, "has `:flags` or `:initial`; the bridge needs version 2.9 for them")?;
     let personal = first(&|n| n.params.keys().any(|k| t.is_personal(k)));
-    needs(k.personal, personal, "has the flag `:active-viewer`; the bridge needs version 2.11 for it")
+    needs(k.personal, personal, "has the flag `:active-viewer`; the bridge needs version 2.11 for it")?;
+    needs(k.under, first(&|n| n.params.contains_key(UNDER)), "stands `:under` another component; the bridge needs version 2.13 for it")?;
+    let plain = t.adapters.lowering.get("text").map(|r| r.class.as_str());
+    let text = first(&|n| n.content.is_some() && Some(n.class.as_str()) != plain);
+    needs(k.texts, text, "has `:content`; the bridge needs version 2.13 for it")
 }
 
 /// `user`: the first thing in the program that needs a capability, if there is one.

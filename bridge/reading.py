@@ -6,7 +6,7 @@ import posixpath
 import re
 
 from . import canon, shapes
-from .rules import CONTROLS, EMPTY, FLAG, INITIAL, INSIDE, ROOT, SWITCHES, TOX, HostError
+from .rules import CONTROLS, EMPTY, FLAG, INITIAL, INSIDE, ROOT, SWITCHES, TOX, UNDER, HostError
 
 # Operator names in a parameter: `clock`, `../clock`, `../leg/knee`. Patterns and lists are left alone.
 NAMES = re.compile(r"(\.\./)*[A-Za-z_]\w*(/[A-Za-z_]\w*)*", re.ASCII)
@@ -14,6 +14,8 @@ NAMES = re.compile(r"(\.\./)*[A-Za-z_]\w*(/[A-Za-z_]\w*)*", re.ASCII)
 VIEW = "pageindex"
 # Flags that change what a network does. Whether a viewer is open is only a look.
 FLAGS = ("bypass", "lock", "display", "render", "allowCooking")
+# Largest table that a snapshot holds, in cells.
+CELLS = 20000
 
 
 def flag(o, name):
@@ -51,9 +53,12 @@ def outward(root, o, name):
 
 
 def rests(host, p):
-    """Whether one parameter holds its default. `isDefault` speaks for a whole group, such as the three numbers of a color."""
-    constant = host.modes().CONSTANT
-    return p.mode == constant and (p.isDefault or getattr(p, "defaultMode", constant) == constant and p.val == p.default)
+    """Whether one parameter holds its default, which may be an expression. `isDefault` speaks for a whole group, such as the three numbers of a color."""
+    mode = host.modes()
+    usual = getattr(p, "defaultMode", mode.CONSTANT)
+    if p.mode == mode.EXPRESSION:
+        return usual == mode.EXPRESSION and p.expr == p.defaultExpr
+    return p.mode == mode.CONSTANT and (p.isDefault or usual == mode.CONSTANT and p.val == p.default)
 
 
 def driver(host, root, p, assigned=None):
@@ -116,6 +121,25 @@ def inputs(root, o):
     return out
 
 
+def above(o):
+    """The components from whose bottom a wire leads to the top of this one. A component has one at most."""
+    return [w.owner for c in o.inputCOMPConnectors for w in c.connections] if o.isCOMP else []
+
+
+def content(host, o):
+    """The text of an operator that somebody writes, for a table one line for each row with tabs between the cells, and what keeps that text from
+    telling everything about the cells, if something does. The text is None for all other operators, and for a table that is too large to compare."""
+    if not shapes.written(o):
+        return None, None
+    q = host.td.passive(o)
+    if not o.isTable:
+        return q.text, None
+    if q.numRows * q.numCols > CELLS:
+        return None, "too many"
+    rows = [[str(c) for c in r] for r in q.rows(val=True)]
+    return "\n".join("\t".join(r) for r in rows), "tabs or new lines" if any(s in c for r in rows for c in r for s in "\t\r\n") else None
+
+
 def everything(o):
     """Operators directly in this one, with the annotations that `children` leaves out."""
     return [x for x in o.ops("*", includeUtility=True) if x.parent().path == o.path] if o.isCOMP else []
@@ -132,7 +156,7 @@ def state(host, o):
         o.OPType, params, controls_now(o, [p.name for p in o.customPars]), inputs(up, o), [bool(flag(o, f)) for f in FLAGS],
         sorted(str(t) for t in o.tags), {str(k): repr(v) for k, v in o.storage.items()}, str(host.td.passive(o).text) if o.isDAT else None,
         str(o.comment or ""), {c.name: state(host, c) for c in everything(o)},
-    ])  # fmt: skip
+    ] + [local(up, x) for x in above(o)])  # fmt: skip
 
 
 def factory(host, o):
@@ -213,9 +237,10 @@ def _opaque_component(host, o, r, listed):
     extra = [p for p in o.customPars if p.name not in made]
     if extra:
         x["custom_parameters"] = len(extra)
-    wires = [w.owner.path for c in o.inputCOMPConnectors + o.outputCOMPConnectors for w in c.connections]
-    if wires:
-        x["component_wires"] = sorted(wires)
+    # One is a field of the operator. What stands under it says so itself.
+    up = above(o)
+    if len(up) > 1:
+        x["component_wires"] = sorted(a.path for a in up)
     return x
 
 
@@ -248,6 +273,9 @@ def _fields(host, root, o, r, flags):
         params[INITIAL] = {"mode": "constant", "value": "filled" if factory(host, o) else EMPTY}
     if r.get("tox"):
         params[TOX] = {"mode": "constant", "value": r["tox"]["text"]}
+    up = above(o)
+    if len(up) == 1:
+        params[UNDER] = {"mode": "constant", "value": local(root, up[0])}
     return params
 
 
@@ -256,6 +284,7 @@ def operator_row(host, root, name, o, scope, logical, doubt, listed):
     r = host.record(o) if logical else None
     file = (r or {}).get("tox")
     flags = {f: v for f, v in ((f, flag(o, f)) for f in SWITCHES) if v is not None}
+    text, odd = content(host, o)
     v = {
         "name": name,
         "class": file["class"] if file else o.OPType,
@@ -266,7 +295,7 @@ def operator_row(host, root, name, o, scope, logical, doubt, listed):
         "inputs": inputs(root, o),
         "params": _fields(host, root, o, r or {}, flags),
         "defaults_observed": True,
-        "content": host.td.passive(o).text if o.OPType == "textDAT" else None,
+        "content": text,
         "position": [o.nodeX, o.nodeY],
     }
     if file:
@@ -275,6 +304,8 @@ def operator_row(host, root, name, o, scope, logical, doubt, listed):
             v["inside_changed"] = True
         v["inside"] = canon.digest(inside)
     x = opaque(host, o, r, doubt, listed)
+    if odd:
+        x["cells"] = odd
     up = o.parent()
     if logical is None and up.path != root.path:
         here = factory(host, up).get(o.name)

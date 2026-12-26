@@ -82,9 +82,10 @@ foreign = {
 code = dict(evidence="naming conventions of the declared classes and parameters; review them for every new catalog",
   class_prefixes=["script", "glsl", "cplusplus"], class_substrings=["execute"], classes=["evaluateDAT", "expressionCHOP"],
   param_suffixes=["callbacks", "callback", "script", "expr"], param_shapes=[["ext", "object"]], params_of_code_classes=["file"])
-doc = dict(format="tdl.adapters/2", lowering=lowering, inputs=inputs, foreign=foreign, code=code, name="stage-a", builds=["2025.33550"],
+doc = dict(format="tdl.adapters/2", lowering=lowering, inputs=inputs, foreign=foreign, code=code, name="stage-a", builds=["2025.33230", "2025.33550"],
   live_status="no rule has been checked in a running TouchDesigner",
   slice_fields={"constantCHOP": ["const0value"], "mathCHOP": ["gain"], "nullCHOP": []},
-  uniform_bindings={"glslTOP": dict(name_param="vec{n}name", value_params=["vec{n}valuex","vec{n}valuey","vec{n}valuez","vec{n}valuew"], max=1, evidence="declared fields; "+HYP)},
+  uniform_bindings={"glslTOP": dict(name_param="vec{n}name", value_params=["vec{n}valuex","vec{n}valuey","vec{n}valuez","vec{n}valuew"], max=32,
+    evidence="names and values of the vec sequence from the catalog; adding blocks observed in build 2025.33230")},
   classes=k)
 json.dump(doc, open(sys.argv[1], "w"), indent=1, sort_keys=True); open(sys.argv[1], "a").write("\n")
