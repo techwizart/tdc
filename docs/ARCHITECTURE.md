@@ -43,7 +43,7 @@ Paths leave out `crates/` and `src/`. Where a module has a directory of the same
 | A form of the language | `SPECIAL` in `tdc-syntax/expand.rs`, `tdc-compiler/check/forms.rs`, `elab/forms.rs` |
 | A built-in function | its row in `tdc-compiler/builtins.rs`, typing and evaluation side by side in `builtins/` |
 | Operators and their parameters | `tdc-compiler/native.rs`, `native/parameter.rs` |
-| Components; controls | `tdc-compiler/component.rs`; `controls.rs`, and `bridge/panel.py` |
+| Components; controls | `tdc-compiler/check/component.rs` for types, `elab/component.rs` for what is made; `controls.rs`, and `bridge/panel.py` |
 | Code: numbered lists, expressions, policy | `tdc-compiler/native/parameter.rs`, `expression.rs`; `tdc-backend/lower/operators.rs`, `lower/policy.rs` |
 | Native form of a value; borders of components | `tdc-backend/lower/values.rs`, `lower/operators.rs`; `lower/borders.rs` |
 | Facts about operators | `schemas/`, read by `tdc-schema/schema.rs`, `schema/adapters.rs`, `resolve/contracts.rs`; descriptions in `schema/texts.rs` |
@@ -61,7 +61,7 @@ Paths leave out `crates/` and `src/`. Where a module has a directory of the same
 | Import: from the network; expressions; to source text; the trial | `tdc-sync/import/read.rs`; `import/expression.rs`, its text in `expression/parse.rs`; `import/print.rs`; `import/rehearse.rs` |
 | A command; its options | the module of its subject in `tdc-cli/command/`; there or in `command/args.rs` |
 | A project: building; `tdl.toml`; where declarations come from; `tdl.lock`; host and token | `tdc-cli/project.rs`; `project/manifest.rs`; `project/declarations.rs`; `project/lock.rs`; `project/host.rs` |
-| Editor | `tdc-cli/lsp/requests.rs`, `lsp/suggest.rs` |
+| Editor | `tdc-cli/lsp/requests.rs`; suggestions in `lsp/suggest.rs`, help and definitions in `lsp/navigate.rs`, messages of the compiler in `lsp/messages.rs` |
 | Bridge: checks before a write; the checked plan; the write; operators | `bridge/feasible.py`; `PreparedPlan` in `bridge/form.py`; `bridge/execute.py`; `bridge/reading.py`, `bridge/writing.py` |
 | A decision that is proved | `tdc-ir/kernel/`, with `verification/`; `kernel/own.rs` has a twin in `bridge/rules.py` |
 

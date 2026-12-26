@@ -28,6 +28,13 @@ def takes(info, x):
     }[info["kind"]]  # fmt: skip
 
 
+def assigned(o):
+    """The parameters that an operation sets, with their drivers."""
+    if o["kind"] == "CreateNode":
+        return o["params"]
+    return {o["field"]: join(o["mode"], o["after"])} if o["kind"] == "SetParam" else {}
+
+
 def answer(question, *a):
     """What the host says about a class or a file. One that this TouchDesigner cannot make is a reason to refuse."""
     try:
@@ -173,19 +180,18 @@ class Check:
             raise Denied("E610", "there is no policy `%s`" % level[:40])
         for o in self.ops:
             made = o["kind"] == "CreateNode"
-            rows = o["params"] if made else {o["field"]: {"mode": o["mode"]}} if o["kind"] == "SetParam" else {}
-            modes = {v.get("mode") for v in rows.values() if isinstance(v, dict)}
+            modes = {v.get("mode") for v in o["params"].values() if isinstance(v, dict)} if made else {o.get("mode")}
             if level != "open" and "opaque" in modes:
                 raise Denied("E610", "policy `%s` does not allow a value in %s that nobody can interpret" % (level, o["id"]))
             if level != "open" and self._python(o):
                 raise Denied("E610", "policy `%s` does not allow the code that a Python parameter of %s would get" % (level, o["id"]))
-            text = TOX in rows or o["kind"] == "SetContent" or made and o["content"] is not None
+            text = TOX in assigned(o) or o["kind"] == "SetContent" or made and o["content"] is not None
             if modes & {"expression", "bind"} and level == "native" or text and level not in ("declared", "open"):
                 raise Denied("E610", "policy `%s` does not allow new code in %s" % (level, o["id"]))
 
     def _python(self, o):
         """Whether an operation puts code into a Python parameter that the program gave a component, as a value or as a start value."""
-        rows = o["params"] if o["kind"] == "CreateNode" else {o["field"]: join(o["mode"], o["after"])} if o["kind"] == "SetParam" else {}
+        rows = assigned(o)
         text = (self.plan["result"].get(o["id"], {}).get("par." + CONTROLS) or {}).get("value")
         try:
             listed = controls(text) if text and any(k == CONTROLS or k[:1].isupper() for k in rows) else []
@@ -202,10 +208,7 @@ class Check:
         """Files of the computer with TouchDesigner that a parameter makes it load. Nobody checked them, so each needs a yes."""
         bases = {i: tox(o["params"][TOX]["value"])["base"] for i, o in self.view.owned.items() if TOX in o["params"]}
         for o in self.ops:
-            if o["kind"] not in ("CreateNode", "SetParam"):
-                continue
-            rows = o["params"] if o["kind"] == "CreateNode" else {o["field"]: join(o["mode"], o["after"])}
-            for k, v in rows.items():
+            for k, v in assigned(o).items():
                 token = unchecked(bases.get(o["id"], o["expected_type"]), o["id"], k, v if isinstance(v, dict) else {})
                 if token and self.plan["policy"] != "open":
                     raise Denied("E610", "policy `%s` does not allow %s to load a file that nobody checked" % (self.plan["policy"], o["id"]))
@@ -217,8 +220,7 @@ class Check:
         already."""
         known = {tox(o["params"][TOX]["value"])["sha256"] for o in self.view.owned.values() if o["params"].get(TOX)}
         for o in self.ops:
-            made, i = o["kind"] == "CreateNode", o["id"]
-            v = o["params"].get(TOX) if made else join(o["mode"], o["after"]) if o["kind"] == "SetParam" and o["field"] == TOX else None
+            made, i, v = o["kind"] == "CreateNode", o["id"], assigned(o).get(TOX)
             if v is None:
                 continue
             try:
@@ -260,6 +262,11 @@ class Check:
             self._shapes[i] = self.host.shape(self.scope, self.now[i])
         return self._shapes[i]
 
+    def _shape_at(self, name):
+        """The same for any operator that is there or will be, by its name."""
+        i = self.by_name.get(name)
+        return self.host.shape(self.scope, name) if i is None else self._shape(i)
+
     def _contents_of_new(self):
         """A new component may bring operators of its own, whose names are taken then."""
         homes = {o["name"]: i for i, o in self.created.items() if i.endswith(INSIDE) and INITIAL not in o["params"]}
@@ -300,7 +307,7 @@ class Check:
                 raise Denied("E701", "%s: %s" % (name, e)) from None
         elif logical.get("mode") != "default":
             raise Denied("E702", "the controls of %s are a list or nothing" % name)
-        taken = [o["field"] for o in self.plan["operations"] if o["kind"] == "SetParam" and o["id"] == i and o.get("before_mode") == "default" and o["field"][:1].isupper()]
+        taken = [o["field"] for o in self.ops if o["kind"] == "SetParam" and o["id"] == i and o.get("before_mode") == "default" and o["field"][:1].isupper()]
         problem, needs = self.host.control_needs(self.scope, name, i, text, self.view.controls, taken)
         if problem:
             raise Denied("E731", problem)
@@ -331,8 +338,7 @@ class Check:
         up = v.get("value") if logical.get("mode") == "reference" else None
         if up not in self.present or folder(up) != folder(name) or up == name:
             raise Denied("E731", "%s cannot stand under %r, which is no other component in the same network" % (name, up))
-        src = self.by_name.get(up)
-        if not (self._shape(src) if src is not None else self.host.shape(self.scope, up))["below"]:
+        if not self._shape_at(up)["below"]:
             raise Denied("E731", "%s has no connector at the bottom, so %s cannot stand under it" % (up, name))
         self.above[name] = up
         return v
@@ -399,8 +405,7 @@ class Check:
             return None
         if w["src"] not in self.present or folder(w["src"]) != folder(name):
             raise Denied("E731", "input %d of %s names %s, which is not in the same network" % (slot, name, w["src"]))
-        src = self.by_name.get(w["src"])
-        s = self._shape(src) if src is not None else self.host.shape(self.scope, w["src"])
+        s = self._shape_at(w["src"])
         if s["family"] != self._shape(i)["family"] and not self._class(name).endswith("COMP") and not self._class(w["src"]).endswith("COMP"):
             raise Denied("E320", "%s cannot feed %s: %s into %s" % (w["src"], name, s["family"], self._shape(i)["family"]))
         if w["src"] not in self.open and w["out"] >= s["outputs"]:
@@ -433,11 +438,7 @@ class Check:
         if kind == "SetInput":
             return self._set_input(o, obj)
         if kind == "SetContent":
-            self._content(o["id"], o["after"])
-        if kind == "SetContent" and obj["content"] is None:
-            raise Denied("E702", "the text of %s cannot be read, so it is not replaced" % o["id"])
-        if kind == "SetContent" and not canon.same(obj["content"], o["before"]):
-            raise Denied("E710", "the text of %s changed after planning" % o["id"])
+            self._set_content(o, obj)
         if kind == "DeleteNode":
             self._delete(o, obj)
         return {}
@@ -466,11 +467,18 @@ class Check:
             self.emptied |= self._first_contents(obj, i)
         if field[:1].isupper() and o.get("before_mode") == "default" and i not in self.files:
             # The program takes over a position. A new list of controls asks for that itself.
-            listed = any(x["kind"] == "SetParam" and x["id"] == i and x["field"] == CONTROLS for x in self.plan["operations"])
+            listed = any(x["kind"] == "SetParam" and x["id"] == i and x["field"] == CONTROLS for x in self.ops)
             now = self.plan["result"][i].get("par." + CONTROLS)
             if now and not listed:
                 self._controls(i, now)
         return {"driver": self._param(i, field, join(o["mode"], o["after"]))}
+
+    def _set_content(self, o, obj):
+        self._content(o["id"], o["after"])
+        if obj["content"] is None:
+            raise Denied("E702", "the text of %s cannot be read, so it is not replaced" % o["id"])
+        if not canon.same(obj["content"], o["before"]):
+            raise Denied("E710", "the text of %s changed after planning" % o["id"])
 
     def _set_input(self, o, obj):
         i, slot = o["id"], o["slot"]

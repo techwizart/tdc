@@ -1,10 +1,11 @@
-//! What an editor shows at one place of a program: suggestions, help, arguments and definitions.
+//! What fits at one place of a program: the suggestions of the editor.
+use super::help::{class_help, flag_help, made_help, param_help, param_line, plain, word_help};
+pub use super::navigate::Signature;
 use super::tree::{Def, Item, Local, Shape, chain, component, defs, keys, locals, option, settle};
-use super::words::{COMPONENT, Keywords, RESERVED, WORDS, Word, keywords, word};
-use crate::resolve::{Contents, Fit, Flag, Proof, any_of};
+use super::words::{COMPONENT, Keywords, RESERVED, WORDS, keywords, word};
+use crate::resolve::{Contents, Fit, Flag, Proof};
 use crate::schema::{Class, Menu, ParKind, Param, Target};
 use crate::types::FAMILIES;
-use std::ops::Range;
 
 /// A definition of another module, with its short name.
 pub struct Import {
@@ -60,155 +61,28 @@ pub struct Offers {
     pub list: Vec<Offer>,
 }
 
-fn kind_name(k: &ParKind) -> String {
-    match k {
-        ParKind::Float => "number".into(),
-        ParKind::Int => "whole number".into(),
-        ParKind::Bool => "true or false".into(),
-        ParKind::Str => "text".into(),
-        ParKind::Menu | ParKind::OpenMenu => "menu".into(),
-        ParKind::Pulse => "pulse".into(),
-        ParKind::Ref(x) => format!("(ref {})", any_of(x)),
-        ParKind::Unknown => "unknown".into(),
-    }
-}
-
-fn flag_help(f: &Flag) -> String {
-    format!("**:{}** flag\n\n{}\n\n{}", f.name, f.about, f.source)
-}
-
-/// A text of the help as Markdown that shows its signs instead of obeying them.
-fn plain(text: &str) -> String {
-    text.chars().fold(String::new(), |mut s, c| {
-        if matches!(c, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '#') {
-            s.push('\\');
-        }
-        s.push(c);
-        s
-    })
-}
-
-fn item_help(class: &str, name: &str, m: &Menu, value: &str, t: &Target) -> String {
-    let (label, about) = (m.labels.get(value).map_or("", String::as_str), t.told_item(class, name, value));
-    let gap = if label.is_empty() || about.is_empty() { "" } else { ": " };
-    let words = format!("{}{gap}{}", plain(label), plain(about));
-    format!("`\"{value}\"`{}{words}", if words.is_empty() { "" } else { " " })
-}
-
-/// Kind of a parameter and its label, short enough for a list.
-fn param_line(class: &str, name: &str, t: &Target) -> String {
-    let label = t.told(class, name).label;
-    format!("{}{}{label}", kind_name(&t.kind(class, name)), if label.is_empty() { "" } else { ", " })
-}
-
-fn param_help(class: &str, name: &str, p: &Param, t: &Target) -> String {
-    let told = t.told(class, name);
-    let label = if told.label.is_empty() { String::new() } else { format!(" ({})", told.label) };
-    let mut s = format!("**:{name}**{label} of `{class}`: {}\n\n", kind_name(&t.kind(class, name)));
-    if !told.about.is_empty() {
-        s += &format!("{}\n\n", plain(told.about));
-    }
-    s += &format!("Page {}", p.page);
-    if let Some(m) = &p.menu {
-        let items: Vec<String> = m.values.iter().map(|v| item_help(class, name, m, v, t)).collect();
-        // Names alone stand in one line.
-        let gap = if items.iter().any(|i| i.contains(' ')) { "\n- " } else { " " };
-        s += &format!("\n\nMenu:{gap}{}", items.join(gap));
-    }
-    for (what, f) in [("Default", p.default.as_ref()), ("Range", p.ends().map(|e| e.1))] {
-        if let Some(f) = f {
-            let how = if f.evidence.measured() { "as TouchDesigner tells" } else { "from the help, not measured" };
-            s += &format!("\n\n{what}: `{}` ({how})", f.value);
-        }
-    }
-    if t.several(class, name) {
-        s += "\n\nTakes several operators, `[(ref a) (ref b)]`, or a pattern of names, `\"geo* ^geo7\"`";
-    }
-    for r in t.settings(class, name) {
-        let mode = r.when.as_ref().map(|w| (&w.param, w.is.iter().map(|v| format!("`{v}`")).collect::<Vec<_>>().join(" or ")));
-        if let (Some(a), Some(b), false) = (r.min, r.max, r.runtime) {
-            let only = mode.as_ref().map_or(String::new(), |(p, is)| format!(" while `:{p}` is {is}"));
-            s += &format!("\n\nFrom {a} to {b}{only}");
-        }
-        if let Some(o) = &r.not_above {
-            s += &format!("\n\nNot greater than `:{o}`");
-        }
-        if let Some(o) = r.needs.first() {
-            let v = r.value.iter().map(|v| format!("`{v}`")).collect::<Vec<_>>().join(" or ");
-            s += &format!("\n\n{v} needs `:{o}`");
-        }
-        if let Some((p, is)) = mode.filter(|_| !r.ranged()) {
-            s += &format!("\n\nCounts only while `:{p}` is {is}");
-        }
-    }
-    // Differences that are settled are no news for the reader.
-    for f in t.findings_of(class, name, p).iter().filter(|f| f.resolution == "unresolved") {
-        s += &format!("\n\nNote: {}; {}", f.conflict, f.why);
-    }
-    if RESERVED.iter().any(|r| r.0.strip_prefix(':') == Some(name)) {
-        s += &format!("\n\nWritten `:pars {{:{name} ...}}`, because `:{name}` is a word of the language");
-    }
-    s
-}
-
-fn class_help(name: &str, c: &Class, t: &Target) -> String {
-    // The catalog names the help page of a class by its file.
-    let page = c.doc.as_deref().unwrap_or(name).trim_end_matches(".htm");
-    let title = page.replace('_', " ");
-    let mut pages: Vec<&str> = c.params.values().map(|p| p.page.as_str()).filter(|p| !p.is_empty()).collect();
-    pages.sort_unstable();
-    pages.dedup();
-    let mut s = format!("**{title}**\n\n");
-    let own = t.host_class(name);
-    let about = t.texts().class(own).about;
-    if !about.is_empty() {
-        s += &format!("{}\n\n", plain(about));
-    }
-    for (i, about) in t.texts().inputs(own) {
-        s += &format!("Input {i}: {}\n\n", plain(about));
-    }
-    s + &format!("{} parameters. Pages: {}\n\n[Help](https://docs.derivative.ca/{})", c.params.len(), pages.join(", "), page)
-}
-
-fn call(name: &str, args: &str) -> String {
-    if args.is_empty() { format!("({name})") } else { format!("({name} {args})") }
-}
-
-fn word_help(w: &Word) -> String {
-    format!("```tdl\n{}\n```\n{}", w.calls.iter().map(|c| call(w.name, c)).collect::<Vec<_>>().join("\n"), w.about)
-}
-
-fn made_help(name: &str, kind: &str, calls: &[Vec<String>], doc: &str) -> String {
-    let lines: Vec<String> = if calls.is_empty() { vec![name.into()] } else { calls.iter().map(|c| call(name, &c.join(" "))).collect() };
-    let gap = if doc.is_empty() { "" } else { "\n\n" };
-    format!("```tdl\n{}\n```\n{kind}{gap}{doc}", lines.join("\n"))
-}
-
-/// A way to call something: its text, its arguments and its help.
-pub type Signature = (String, Vec<String>, String);
-
 /// The place of the cursor.
-struct Spot<'t> {
-    word: Option<&'t Item>,
+pub(super) struct Spot<'t> {
+    pub(super) word: Option<&'t Item>,
     /// Forms around it, outside first.
-    around: Vec<&'t Item>,
+    pub(super) around: Vec<&'t Item>,
     at: usize,
 }
 
 impl<'t> Spot<'t> {
-    fn parent(&self) -> Option<&'t Item> {
+    pub(super) fn parent(&self) -> Option<&'t Item> {
         self.around.last().copied()
     }
 
     /// Number of finished items before the word in a form.
-    fn index(&self, f: &Item) -> usize {
+    pub(super) fn index(&self, f: &Item) -> usize {
         let start = self.word.map_or(self.at, |w| w.start);
         f.items.iter().take_while(|x| x.end <= start && x.start < start).count()
     }
 }
 
 impl<'a> World<'a> {
-    fn spot(&self, at: usize) -> Spot<'a> {
+    pub(super) fn spot(&self, at: usize) -> Spot<'a> {
         let mut around = chain(self.items, at);
         let word = around.last().copied().filter(|x| matches!(x.shape, Shape::Atom | Shape::Str));
         if word.is_some() {
@@ -234,38 +108,38 @@ impl<'a> World<'a> {
     }
 
     /// Class whose parameters a form sets, and the keywords that are not parameters there.
-    fn owner(&self, f: &Item) -> Option<(&'a str, &'a Class, Keywords)> {
+    pub(super) fn owner(&self, f: &Item) -> Option<(&'a str, &'a Class, Keywords)> {
         let operator = self.class_of(f).map(|(n, c)| (n, c, RESERVED));
         operator.or_else(|| self.component_class(f).map(|(n, c)| (n, c, COMPONENT)))
     }
 
-    /// The operator whose `:pars` record `p` is.
-    fn pars_of(&self, s: &Spot, p: &Item) -> Option<(&'a str, &'a Class)> {
-        self.record_of(s, p, ":pars")
+    /// The form that holds `p` directly, and the text before `p` in it.
+    fn holder(&self, s: &Spot<'a>, p: &Item) -> Option<(&'a Item, &'a str)> {
+        let f = *s.around.get(s.around.len().checked_sub(2)?)?;
+        let k = f.items.iter().position(|x| x.start == p.start)?.checked_sub(1)?;
+        Some((f, f.items[k].text(self.text)))
     }
 
     /// The parameter whose list of operators `p` is.
-    fn list_of(&self, s: &Spot, p: &Item) -> Option<(&'a str, &'a String, &'a Param)> {
-        let f = s.around.len().checked_sub(2).and_then(|k| s.around.get(k)).filter(|_| p.shape == Shape::Vector)?;
-        let k = f.items.iter().position(|x| x.start == p.start)?.checked_sub(1)?;
+    fn list_of(&self, s: &Spot<'a>, p: &Item) -> Option<(&'a str, &'a String, &'a Param)> {
+        let (f, before) = self.holder(s, p).filter(|_| p.shape == Shape::Vector)?;
         let (class, c, _) = self.owner(f)?;
-        let (n, x) = c.params.get_key_value(f.items[k].text(self.text).strip_prefix(':')?)?;
+        let (n, x) = c.params.get_key_value(before.strip_prefix(':')?)?;
         self.target.several(class, n).then_some((class, n, x))
     }
 
     /// The operator or component that holds the record `p` behind this word.
-    fn record_of(&self, s: &Spot, p: &Item, word: &str) -> Option<(&'a str, &'a Class)> {
-        let f = s.around.len().checked_sub(2).and_then(|k| s.around.get(k)).filter(|_| p.shape == Shape::Record)?;
-        let k = f.items.iter().position(|x| x.start == p.start)?.checked_sub(1)?;
-        self.owner(f).filter(|_| f.items[k].text(self.text) == word).map(|o| (o.0, o.1))
+    pub(super) fn record_of(&self, s: &Spot<'a>, p: &Item, word: &str) -> Option<(&'a str, &'a Class)> {
+        let (f, _) = self.holder(s, p).filter(|x| p.shape == Shape::Record && x.1 == word)?;
+        self.owner(f).map(|o| (o.0, o.1))
     }
 
-    fn made(&self) -> Vec<Def<'a>> {
+    pub(super) fn made(&self) -> Vec<Def<'a>> {
         defs(self.text, self.items)
     }
 
     /// Final form of a name in scope.
-    fn end(&self, made: &[Def<'a>], env: &[Local<'a>], name: &str) -> Option<&'a Item> {
+    pub(super) fn end(&self, made: &[Def<'a>], env: &[Local<'a>], name: &str) -> Option<&'a Item> {
         let i = env.iter().rposition(|l| l.name == name)?;
         settle(self.text, made, &mut env[..i].to_vec(), env[i].form?, 0)
     }
@@ -390,41 +264,47 @@ impl<'a> World<'a> {
         comps.filter_map(one).collect()
     }
 
-    fn keywords(&self, s: &Spot, p: &'a Item, i: usize, made: &[Def<'a>], env: &[Local<'a>]) -> Vec<Offer> {
+    /// Words and parameters that a form with a class takes and does not have yet.
+    fn options(&self, s: &Spot<'a>, p: &Item, (name, c, words): (&str, &Class, Keywords)) -> Vec<Offer> {
         let text = self.text;
-        if let Some((name, c, words)) = self.owner(p).filter(|_| i > 0) {
-            let used: Vec<&str> = p.items.iter().filter(|x| s.word.is_none_or(|w| w.start != x.start)).map(|x| x.text(text)).collect();
-            let free = |k: &str| !used.contains(&k);
-            let mut v: Vec<Offer> = words
-                .iter()
-                .filter(|(k, _)| free(k))
-                .map(|(k, d)| Offer {
-                    doc: d.to_string(),
-                    ..offer(*k, Sort::Keyword, "operator", if matches!(*k, ":id" | ":inputs" | ":class") { 0 } else { 2 })
-                })
-                .collect();
-            for (n, x) in &c.params {
-                let label = format!(":{n}");
-                if RESERVED.iter().chain(words).any(|r| r.0 == label) {
-                    if free(":pars") {
-                        v.push(Offer {
-                            doc: param_help(name, n, x, self.target),
-                            snippet: Some(format!(":pars {{:{n} $0}}")),
-                            ..offer(format!(":pars {{:{n} ...}}"), Sort::Property, param_line(name, n, self.target), 1)
-                        });
-                    }
-                } else if free(&label) {
-                    let rank = if x.page == "Common" { 3 } else { 1 };
+        let used: Vec<&str> = p.items.iter().filter(|x| s.word.is_none_or(|w| w.start != x.start)).map(|x| x.text(text)).collect();
+        let free = |k: &str| !used.contains(&k);
+        let mut v: Vec<Offer> = words
+            .iter()
+            .filter(|(k, _)| free(k))
+            .map(|(k, d)| Offer {
+                doc: d.to_string(),
+                ..offer(*k, Sort::Keyword, "operator", if matches!(*k, ":id" | ":inputs" | ":class") { 0 } else { 2 })
+            })
+            .collect();
+        for (n, x) in &c.params {
+            let label = format!(":{n}");
+            if RESERVED.iter().chain(words).any(|r| r.0 == label) {
+                if free(":pars") {
                     v.push(Offer {
                         doc: param_help(name, n, x, self.target),
-                        ..offer(label, Sort::Property, param_line(name, n, self.target), rank)
+                        snippet: Some(format!(":pars {{:{n} $0}}")),
+                        ..offer(format!(":pars {{:{n} ...}}"), Sort::Property, param_line(name, n, self.target), 1)
                     });
                 }
+            } else if free(&label) {
+                let rank = if x.page == "Common" { 3 } else { 1 };
+                v.push(Offer {
+                    doc: param_help(name, n, x, self.target),
+                    ..offer(label, Sort::Property, param_line(name, n, self.target), rank)
+                });
             }
-            return v;
+        }
+        v
+    }
+
+    fn keywords(&self, s: &Spot<'a>, p: &'a Item, i: usize, made: &[Def<'a>], env: &[Local<'a>]) -> Vec<Offer> {
+        let text = self.text;
+        if let Some(owner) = self.owner(p).filter(|_| i > 0) {
+            return self.options(s, p, owner);
         }
         let property = |k: &str, d: &str| offer(k, Sort::Property, d, 0);
-        if let Some((name, c)) = self.pars_of(s, p) {
+        if let Some((name, c)) = self.record_of(s, p, ":pars") {
             let one = |(n, x): (&String, &Param)| {
                 let own = RESERVED.iter().any(|r| r.0.strip_prefix(':') == Some(n));
                 let o = offer(format!(":{n}"), Sort::Property, param_line(name, n, self.target), if own { 0 } else { 1 });
@@ -479,7 +359,7 @@ impl<'a> World<'a> {
     }
 
     /// Class of the component that a name stands for.
-    fn home(&self, made: &[Def<'a>], env: &[Local<'a>], name: &str) -> Option<&'a str> {
+    pub(super) fn home(&self, made: &[Def<'a>], env: &[Local<'a>], name: &str) -> Option<&'a str> {
         let i = env.iter().rposition(|l| l.name == name)?;
         let f = component(self.text, made, &mut env[..i].to_vec(), env[i].form?)?;
         self.component_class(f).map(|c| c.0)
@@ -536,7 +416,7 @@ impl<'a> World<'a> {
         v
     }
 
-    fn wants_type(&self, s: &Spot, p: &Item, i: usize) -> bool {
+    fn wants_type(&self, s: &Spot<'a>, p: &Item, i: usize) -> bool {
         let up = |k: usize| s.around.len().checked_sub(k).and_then(|j| s.around.get(j));
         let head = p.head(self.text);
         match p.shape {
@@ -552,17 +432,10 @@ impl<'a> World<'a> {
         }
     }
 
-    fn names(&self, s: &Spot, p: &Item, i: usize, made: &[Def<'a>], env: &[Local<'a>]) -> Vec<Offer> {
+    fn names(&self, s: &Spot<'a>, p: &Item, i: usize, made: &[Def<'a>], env: &[Local<'a>]) -> Vec<Offer> {
         let text = self.text;
         // A list of wires prefers operators of the same family.
-        let owner = s.around.len().checked_sub(2).map(|k| s.around[k]).filter(|_| p.shape == Shape::Vector);
-        let wires = owner.and_then(|f| {
-            f.items
-                .iter()
-                .position(|x| x.start == p.start)
-                .filter(|k| *k > 0 && f.items[k - 1].text(text) == ":inputs")
-                .and(self.class_of(f))
-        });
+        let wires = self.holder(s, p).filter(|x| p.shape == Shape::Vector && x.1 == ":inputs").and_then(|x| self.class_of(x.0));
         let family = wires.map(|w| w.1.family.as_str()).or((p.head(text) == Some("channel") && i == 1).then_some("CHOP"));
         let mut v: Vec<Offer> = self
             .operators(made, env)
@@ -581,81 +454,6 @@ impl<'a> World<'a> {
                 .map(|d| Offer { doc: made_help(d.name, d.kind, &d.calls, &d.doc), ..offer(d.name, Sort::Function, "function", 2) }),
         );
         v
-    }
-
-    pub fn hover(&self, at: usize) -> Option<(Range<usize>, String)> {
-        let s = self.spot(at);
-        let x = s.word?;
-        let t = x.text(self.text);
-        let made = self.made();
-        let help = if let Some(n) = t.strip_prefix("td/") {
-            class_help(n, self.target.catalog.classes.get(n)?, self.target)
-        } else if let Some(k) = t.strip_prefix(':') {
-            let p = s.parent()?;
-            if self.record_of(&s, p, ":flags").is_some() {
-                return Some((x.span(), flag_help(self.target.flags().iter().find(|f| f.name == k)?)));
-            }
-            match self.owner(p) {
-                Some((c, class, words)) => match class.params.get(k) {
-                    Some(x) if !words.iter().any(|r| r.0 == t) => param_help(c, k, x, self.target),
-                    x => {
-                        let own = words.iter().find(|r| r.0 == t)?.1;
-                        let also =
-                            x.map_or(String::new(), |_| format!("\n\nThe parameter `{k}` of `{c}` is written `:pars {{:{k} ...}}`."));
-                        format!("{own}{also}")
-                    }
-                },
-                None => word_help(word(p.head(self.text)?)?),
-            }
-        } else if let Some(l) = locals(self.text, &s.around, self.text.len()).iter().rfind(|l| l.name == t) {
-            let end = self.end(&made, &locals(self.text, &s.around, self.text.len()), t);
-            let mut what = end.and_then(|e| e.head(self.text)).map_or(String::new(), |h| format!("\n\nMakes `{h}`"));
-            if let Some(c) = self.home(&made, &locals(self.text, &s.around, self.text.len()), t) {
-                what += &format!("\n\nIn a component of the class `{c}`");
-            }
-            let first = l.form.map_or("argument", |f| f.text(self.text).lines().next().unwrap_or_default());
-            format!("```tdl\n{t}  {first}\n```{what}")
-        } else if let Some(d) = made.iter().find(|d| d.name == t) {
-            made_help(d.name, d.kind, &d.calls, &d.doc)
-        } else if let Some(m) = self.imports.iter().find(|m| m.label == t) {
-            made_help(&m.label, "imported", &m.calls, &m.doc)
-        } else {
-            word_help(word(t)?)
-        };
-        Some((x.span(), help))
-    }
-
-    /// Ways to call the form around the cursor, and the argument that is being typed.
-    pub fn signatures(&self, at: usize) -> Option<(Vec<Signature>, usize, usize)> {
-        let s = self.spot(at);
-        let f = s.around.iter().rev().find(|f| f.shape == Shape::List)?;
-        let head = f.head(self.text)?;
-        let i = s.index(f).checked_sub(1)?;
-        let made = self.made();
-        let list: Vec<Signature> = if let Some(d) = made.iter().find(|d| d.name == head && d.kind != "defpatch") {
-            d.calls.iter().map(|c| (call(head, &c.join(" ")), c.clone(), d.doc.clone())).collect()
-        } else if let Some(m) = self.imports.iter().find(|m| m.label == head) {
-            m.calls.iter().map(|c| (call(head, &c.join(" ")), c.clone(), m.doc.clone())).collect()
-        } else {
-            word(head)?.calls.iter().map(|c| (call(head, c), vec![], word(head).expect("found").about.into())).collect()
-        };
-        let best = list.iter().position(|l| l.1.len() > i || l.1.last().is_some_and(|x| x == "...")).unwrap_or(0);
-        (!list.is_empty()).then_some((list, best, i))
-    }
-
-    /// Where the name under the cursor is defined in this file.
-    pub fn definition(&self, at: usize) -> Option<Range<usize>> {
-        let s = self.spot(at);
-        let t = s.word.filter(|w| w.shape == Shape::Atom)?.text(self.text);
-        let env = locals(self.text, &s.around, self.text.len());
-        env.iter()
-            .rfind(|l| l.name == t)
-            .map(|l| l.at.clone())
-            .or_else(|| self.made().iter().find(|d| d.name == t).map(|d| d.name_at.clone()))
-    }
-
-    pub fn word_at(&self, at: usize) -> Option<&'a str> {
-        Some(self.spot(at).word?.text(self.text))
     }
 }
 

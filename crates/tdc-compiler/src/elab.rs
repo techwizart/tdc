@@ -4,7 +4,6 @@
 //! function calls and keyed loops add an instance prefix. Anonymous pure operations use a role
 //! (`h/mul`); only when a role repeats under one binder is it qualified by its operand position.
 //! Line numbers and iteration counts are never part of an identity.
-use crate::component::Home;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use tdc_ir::ir::*;
@@ -15,8 +14,11 @@ use tdc_syntax::syntax::Origin;
 use tdc_types::scalar::Lit;
 use tdc_types::types::*;
 
+mod component;
 mod finish;
 mod forms;
+
+pub(crate) use component::Home;
 
 #[derive(Clone, Debug)]
 pub(crate) enum V {

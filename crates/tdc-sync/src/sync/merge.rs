@@ -43,26 +43,7 @@ pub fn merge(base: &Base, author: &Graph, live: &Snapshot, decisions: &Decisions
     m.note_wires_of_others();
     let graph = m.overrides.apply_in(&m.program, live, t);
     if m.conflicts.is_empty() {
-        // Independent edits can be valid alone and invalid together.
-        let wrong = match graph.check(t) {
-            Err(e) => Some((e.logical_path.clone().into_iter().collect(), e.message.clone(), vec![])),
-            Ok(()) => match flow_with_others(&graph, live, t) {
-                Ok(notes) => {
-                    m.notes.extend(notes);
-                    None
-                }
-                Err(c) => Some((c.ids, c.message, c.closes)),
-            },
-        };
-        if let Some((ids, message, closes)) = wrong {
-            let ids: Vec<String> = ids;
-            let near: Vec<String> = ids.iter().flat_map(|id| m.overrides.addresses(Some(id)).unwrap_or_default()).collect();
-            // Where a person closes the loop outside of the program, other manual values have nothing to do with it.
-            let manual = if near.is_empty() && closes.is_empty() { m.overrides.addresses(None).unwrap_or_default() } else { near };
-            let id = if closes.is_empty() { ids.first().cloned().unwrap_or_default() } else { String::new() };
-            let live = if closes.is_empty() { json!({"manual": manual}) } else { json!({"manual": manual, "closes": closes}) };
-            m.conflict("E510", "invalid_result", &id, None, Values { base: Value::Null, source: json!(message), live }, &[]);
-        }
+        m.check(&graph);
     }
     Ok(Merged { graph, author: kept, overrides: m.overrides, conflicts: m.conflicts, deletes: m.deletes, notes: m.notes })
 }
@@ -119,6 +100,33 @@ impl<'a> Merge<'a> {
         self.notes.extend(notes);
     }
 
+    /// Independent edits can be valid alone and invalid together.
+    fn check(&mut self, graph: &Graph) {
+        let (live, t) = (self.sides.live, self.sides.t);
+        let (message, ids, closes) = match graph.check(t) {
+            Err(e) => (e.message, e.logical_path.into_iter().collect(), vec![]),
+            Ok(()) => match flow_with_others(graph, live, t) {
+                Ok(notes) => return self.notes.extend(notes),
+                Err(c) => (c.message, c.ids, c.closes),
+            },
+        };
+        let near: Vec<String> = ids.iter().flat_map(|id| self.overrides.addresses(Some(id)).unwrap_or_default()).collect();
+        let source = json!(message);
+        let (id, live) = if closes.is_empty() {
+            let manual = if near.is_empty() { self.overrides.addresses(None).unwrap_or_default() } else { near };
+            (ids.first().map_or("", String::as_str), json!({"manual": manual}))
+        } else {
+            // A person closes the loop outside of the program, so other manual values have nothing to do with it.
+            ("", json!({"manual": near, "closes": closes}))
+        };
+        self.conflict("E510", "invalid_result", id, None, Values { base: Value::Null, source, live }, &[]);
+    }
+
+    /// The operator there is not surely the one of the program.
+    fn identity(&mut self, id: &str, base: Value, source: Value, live: Value) {
+        self.conflict("E712", "identity", id, None, Values { base, source, live }, &[]);
+    }
+
     fn chose(&self, id: &str, c: Choice) -> bool {
         self.decisions.get(id) == Some(&c)
     }
@@ -143,8 +151,7 @@ impl<'a> Merge<'a> {
             return;
         };
         if object.handle != known.handle || object.handle.is_none() && !s.live.synthetic_identity {
-            let v = Values { base: json!(known.handle), source: json!(want), live: json!(object.handle) };
-            self.conflict("E712", "identity", id, None, v, &[]);
+            self.identity(id, json!(known.handle), json!(want), json!(object.handle));
             return;
         }
         let have = s.live.fields(object, &s.ids, s.t);
@@ -176,12 +183,10 @@ impl<'a> Merge<'a> {
             ));
         }
         if let Some(o) = here {
-            let v = Values { base: Value::Null, source: json!(want), live: json!(s.live.fields(o, &s.ids, s.t)) };
-            self.conflict("E712", "identity", id, None, v, &[]);
+            self.identity(id, Value::Null, json!(want), json!(s.live.fields(o, &s.ids, s.t)));
             return;
         }
-        if s.live.object(&n.name).is_some() {
-            let o = s.live.object(&n.name).expect("just seen");
+        if let Some(o) = s.live.object(&n.name) {
             let who = |name: &str, class: &str| json!({"name": name, "class": class});
             let v = Values { base: Value::Null, source: who(&n.name, &n.class), live: who(&o.name, &o.class) };
             self.conflict("E510", "name_taken", id, Some("name"), v, &[]);
@@ -200,8 +205,7 @@ impl<'a> Merge<'a> {
         let s = self.sides;
         // The same name on another object is a substitution, not our operator.
         if let Some(other) = s.live.object(&known.name) {
-            let v = Values { base: json!(known), source: json!(want), live: json!(other) };
-            self.conflict("E712", "identity", id, None, v, &[]);
+            self.identity(id, json!(known), json!(want), json!(other));
         } else if !s.live.complete {
             let v = Values { base: json!(known), source: json!(want), live: Value::Null };
             self.conflict("E702", "unobserved", id, None, v, &[]);
@@ -401,8 +405,7 @@ impl<'a> Merge<'a> {
         let (Some(o), Some(b)) = (s.owned.get(id).copied(), s.base.confirmed.get(id)) else { return };
         let have = s.under_old_names(id, o, b);
         if s.base.objects.get(id).is_none_or(|k| k.handle != o.handle) {
-            let v = Values { base: json!(b), source: Value::Null, live: json!(have) };
-            self.conflict("E712", "identity", id, None, v, &[]);
+            self.identity(id, json!(b), Value::Null, json!(have));
             return;
         }
         if differ(b, &have) && !self.chose(id, Choice::Source) {

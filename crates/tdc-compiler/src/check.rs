@@ -6,6 +6,7 @@ use tdc_syntax::expand::Modules;
 use tdc_syntax::syntax::{Name, Node, Syn};
 use tdc_types::types::*;
 
+pub(crate) mod component;
 mod fit;
 mod forms;
 

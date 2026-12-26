@@ -3,7 +3,6 @@
 pub mod builtins;
 pub mod check;
 pub mod compiler;
-mod component;
 pub mod controls;
 pub mod elab;
 pub mod expression;
