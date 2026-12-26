@@ -74,6 +74,22 @@ class Interfaces(Rig):
         self.settled()
         self.assertEqual((self.op("b").par.clone.val, self.op("b").customPars), ("", []))
 
+    def test_a_filled_clone_can_go_again(self):
+        text = '(let [a (voice)%s] (outputs :a a))'
+        self.voices(text % ' b (td/baseCOMP :id "b" :clone (ref a) :gain 1.5)')
+        self.sync()
+        self.op("b").create("constantCHOP", "copied")
+        self.settled()
+        self.voices(text % "")
+        # While nothing copies, the same operator may be the work of a person.
+        self.fails(3, "contains operators that the program did not make", "plan")
+        # What TouchDesigner does with a clone: it copies from the start.
+        on = self.op("b").par.enablecloning
+        on.default = on.val = True
+        self.approve_all()
+        self.settled()
+        self.assertIsNone(self.op("b"))
+
     def test_a_component_with_a_class_loses_all_its_controls(self):
         text = '(let [p (component :class containerCOMP %s (td/constantCHOP :id "c"))] (outputs :p p))'
         self.source(text % "[gain (slider 1.0 0.0 2.0)]")

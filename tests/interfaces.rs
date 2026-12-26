@@ -110,6 +110,24 @@ fn a_clone_has_the_controls_of_its_master_with_its_own_values() {
 }
 
 #[test]
+fn a_clone_with_contents_of_its_own_is_a_warning() {
+    let told = |more: &str| {
+        let part = format!(r#"(component :id "b" :class baseCOMP {more} (td/constantCHOP :id "k"))"#);
+        let text = format!(
+            "(module t) (defpatch main [] (let [a (component :id \"a\" {{:k (td/constantCHOP :id \"k\")}}) b {part}] (outputs :b b)))"
+        );
+        let n = ok(native_with(&text, Level::References, &[], BTreeMap::new()));
+        n.logical.warnings.into_iter().filter(|w| w.code == "W320").map(|w| w.message).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        told(":clone (ref a)"),
+        ["`main/b` is a clone, so TouchDesigner replaces what the program makes in it by copies from its master"]
+    );
+    assert!(told(":clone (ref a) :enablecloning false").is_empty());
+    assert!(told("").is_empty());
+}
+
+#[test]
 fn sequences_and_python_parameters_are_controls() {
     let text = r#"(module t) (defpatch main []
       (let [p (with (component [points (sequence 2 [pos (xy 0.0 0.0) weight (slider 1.0 0.0 2.0)]) hook (python)]

@@ -153,6 +153,9 @@ void main() { c = vec4(uTint * uSpeed * uSteps, uTime); }
         self.assertEqual((v["network_is_the_program"], v["errors"], v["warnings"], v["small_images"]), (True, [], [], []))
         self.assertEqual((v["signals"], v["outputs"][0]["moves"]), ({"move": [], "stand_still": ["clock"], "only_zero": []}, False))
         look = self.op("box/look")
+        # An operator may have this size by itself, so it is named and nothing more.
+        look.width = look.height = 256
+        self.assertEqual(self.ok("verify", "box/look")["small_images"][0]["name"], "box/look")
         look.warnings = lambda recurse=False: "Warning: the shader has compile errors"
         look.compileResult = "Pixel Shader Compile Results:\nERROR: %s:2: 'nope' : undeclared identifier\n" % self.op("box/look_code").path
         look.width = look.height = 128

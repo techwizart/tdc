@@ -171,6 +171,7 @@ What needs what within one frame is counted per parameter, so that nothing has t
 
 - A value that depends on itself is an error (E410), and the message shows the way, parameter by parameter. Only a delay that Derivative documents opens a loop; `schemas/contracts.json` lists them under `delays` with the words of the help.
 - Two operators may read different parameters of each other. An Inverse Kin CHOP may name the bones that follow it, because it writes over their rotation, and a Panel CHOP a panel whose background follows the mouse (`reads` in the same file).
+  Lead the angles to the bones with `:rx (export (channel ik "hip:rx"))`: read as `(channel ik "hip:rx")` they are the same, but TouchDesigner 2025.33230 warns of a cook loop.
 - In those cases no value depends on itself, but the operators as a whole still need each other, and Derivative does not say that TouchDesigner cooks that without a loop. `check` warns (W312), the plan lists it under `unresolved`, and strict mode refuses it. Look at
   the operators after the first `send`; if TouchDesigner reports a cook dependency loop, use a Feedback operator.
 
@@ -553,7 +554,8 @@ The controls of a component are its interface. A function with the result type `
 - `with` stands where the component is made, `[b (with (voice lfo) ...)]`. A component that exists already is not changed from another place (E211). `with` around `with` works; the outer one wins.
 - In a component around it, a control of that one can drive the inner ones: `(component [master (slider 0.5 0.0 1.0)] (let [left (with (voice lfo) :gain master)] left))`.
 - `(component :pars {:gain (channel lfo 0)} [gain (slider 1.0 0.0 2.0)] ...)` sets a control in its own definition.
-- A clone has the controls of its master and values of its own: `(td/baseCOMP :id "copy" :clone (ref a) :gain 1.5)`. TouchDesigner decides what is in it.
+- A clone has the controls of its master and values of its own: `(td/baseCOMP :id "copy" :clone (ref a) :gain 1.5)`. TouchDesigner decides what is in it:
+  it replaces operators that the program puts into a clone, so `check` warns (W320) about a `component` with `:clone` and contents of its own.
 - After an `if`, `with` takes the controls that all the possible components have with the same definition.
 - Components from `.tox` files have an interface as well, which was learned: `(td/pulseCOMP :id "slow" :Speed master)`.
 
@@ -674,6 +676,7 @@ void main()
   `:vec (for [n names :key n] {:name n :valuex 0.5})`. GLSL operators have `:vec`, `:const`, `:color`, `:array` (a CHOP as an array) and some `:sampler`; `tdl schema show CLASS` lists them. The same works for
   every other list, such as `:const` of a Constant CHOP or `:ext` of a component.
 - The code parameter is `:pixeldat` or `:computedat` with `:mode "compute"` for a GLSL TOP and GLSL Multi TOP, `:computedat` for a GLSL POP, `:pdat` and `:vdat` for a GLSL MAT, `:callbacks` for Script operators.
+  In a GLSL POP TouchDesigner declares the uniforms of the lists itself: a `uniform` line for one of them in the file ends in `Compile failed`. An Info DAT on the POP, `(td/infoDAT :op (ref pop))`, holds the reason.
   Execute DATs hold their code themselves, `:content (asset "py/watch.py")`. An extension is a DAT in the component and `:ext [{:object "op('./MyExt').module.MyExt(me)" :name "MyExt" :promote true}]`.
 - **Includes.** TouchDesigner finds `#include "noise"` in an operator of that name, not in a file. Give the file an operator: `noise (td/textDAT :id "noise" :content (asset "shaders/noise.glsl"))`, and `:after [noise]` at
   the DAT that includes it if the order matters. `includes = ["shaders/noise.glsl"]` in `[[policy.assets]]` makes a build depend on the second file; `unresolved` says if no operator holds it.
@@ -764,7 +767,10 @@ replaced in silence. An Annotate COMP takes its texts as parameters: `(td/annota
     {:out play}))
 ```
 
-Take the columns from an Animation COMP of your TouchDesigner. This has not been tried in a real TouchDesigner yet.
+The columns, as TouchDesigner 2025.33230 has them, with tabs between them. It writes the table of keys in this form itself once it has read it, so another set of columns comes back as an edit:
+
+- channels: `name id left right default keys liner lineg lineb picked display template`, for example `fade 0 hold hold 0 keys 1 0 0 1 1 0`
+- keys: `id x y inslope inaccel expression outslope outaccel`, for example `0 60 1 0 0 linear() 0 0`; `id` is the one of the channel, `x` the frame
 
 **Macros.** `define-syntax` with `syntax-rules`: literals, `_`, nested `...`. Names introduced by a template never
 capture names of the caller. A template that repeats a stateful argument is rejected (E122); bind it with `let`.

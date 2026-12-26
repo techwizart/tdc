@@ -91,6 +91,11 @@ pub(super) fn authorize_removal(r: &Request, ids: &Ids, o: &Object, id: &str, al
         return deny(format!("somebody set the flag {flags} of {} by hand; take it off first, or remove the operator there", o.name));
     }
     if !readable(live, o) || !r.target.catalog.classes.contains_key(&o.class) {
+        if o.opaque["children"].as_u64().is_some() {
+            let m = format!("{} contains operators that the program did not make", o.name);
+            let fix = "delete them in TouchDesigner or move them out, then send again";
+            return Err(Diagnostic::error("E731", m).path(id).fix(fix, None));
+        }
         return deny(format!("{} holds data that this version cannot interpret", o.name));
     }
     let foreign =
@@ -122,7 +127,11 @@ pub(super) fn authorize_removal(r: &Request, ids: &Ids, o: &Object, id: &str, al
     let inside = format!("{}/", o.name);
     let stays = |x: &&Object| x.name.starts_with(&inside) && !r.deletes.contains(&ids[&x.name]) && !along.contains(&x.name);
     match live.objects.iter().find(stays) {
-        Some(x) => deny(format!("{} still contains {}{}", o.name, x.name, why_it_stays(x))),
+        Some(x) => {
+            let m = format!("{} still contains {}{}", o.name, x.name, why_it_stays(x));
+            let fix = format!("the program did not make {}: delete it in TouchDesigner or move it out, then send again", x.name);
+            Err(Diagnostic::error("E731", m).path(id).fix(fix, None))
+        }
         None => Ok(()),
     }
 }

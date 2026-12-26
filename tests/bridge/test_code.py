@@ -118,6 +118,24 @@ class Code(Rig):
         self.assertEqual(self.op("anim/keys").rows(val=True), [["0", "1", "0"], ["0", "60", "1"]])
         self.settled()
 
+    def test_a_component_around_an_operator_is_called_as_touchdesigner_reads_it(self):
+        """Dots alone start at the operator itself, names in the network around it: measured in build 2025.33230."""
+        self.source("""(let [box (component :id "box" :as outer
+                  (let [near (td/infoCHOP :id "near" :op (ref outer))
+                        deep (component :id "deep" (let [far (td/infoCHOP :id "far" :op (ref outer))] {:f far}))]
+                    {:n near :d deep}))]
+            (outputs :v (get box :n)))""")
+        self.sync()
+        self.assertEqual((self.op("box/near").par.op.val, self.op("box/deep/far").par.op.val), ("../box", "../../box"))
+        self.settled()
+        # The same components, as a person writes them.
+        for n, text in (("box/near", ".."), ("box/deep/far", "../..")):
+            self.op(n).par.op.val = text
+        self.settled()
+        # One level less is another component.
+        self.op("box/deep/far").par.op.val = ".."
+        self.assertIn("main/box/@/deep/@/far", str(self.ok("sync", "pull", "--dry-run")))
+
 
 if __name__ == "__main__":
     unittest.main()

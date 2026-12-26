@@ -154,7 +154,7 @@ impl Conflict {
                 "somebody deleted it, and the program changed it since. `tdl sync resolve {id} source` makes it again, `live` leaves it deleted"
             ),
             ("delete_edit", _) => format!(
-                "somebody changed it since the last send, and the program has no use for it any more. `tdl sync resolve {id} source` removes it"
+                "somebody changed it since the last send, or TouchDesigner itself did, and the program has no use for it any more. `tdl sync resolve {id} source` removes it"
             ),
             ("invalid_result", _) => {
                 let all: Vec<String> = self.live["manual"]

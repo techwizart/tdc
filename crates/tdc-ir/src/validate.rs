@@ -428,6 +428,26 @@ pub fn drawn(p: &Program, t: &Target) -> Vec<Diagnostic> {
     out
 }
 
+/// Components that are clones of another one and hold operators of the program: TouchDesigner replaces those by copies of the master's.
+pub fn replaced(p: &Program) -> Vec<Diagnostic> {
+    use crate::graph::{CLONE, container};
+    let mut out = vec![];
+    for b in p.bindings.iter().filter(|b| is_component(&b.path)) {
+        let Rhs::Native(home) = &b.rhs else { continue };
+        let of_another = home.params.iter().any(|q| q.0 == CLONE && !matches!(&q.1, PVal::Ref(v) if *v == b.id));
+        // Whoever says something about cloning itself, such as that it is off, knows.
+        let told = home.params.iter().any(|q| q.0 == "enablecloning");
+        if of_another && !told && p.bindings.iter().any(|x| container(&x.path) == Some(b.path.as_str())) {
+            let name = b.path.trim_end_matches("/@");
+            let m = format!("`{name}` is a clone, so TouchDesigner replaces what the program makes in it by copies from its master");
+            let fix =
+                format!("leave the contents out, `(td/{} :clone ...)`, or leave `:clone` out and use a function for both", home.class);
+            out.push(*Diagnostic::warning("W320", m).at(&b.origin.span).path(&b.path).fix(fix, None));
+        }
+    }
+    out
+}
+
 /// Two writes to the same external resource need an explicit order.
 fn effects(p: &Program, deps: &[Dep]) -> Res<()> {
     // Without a `:resource` the target is unknown: it may be the target of any operator of the same class.

@@ -9,8 +9,9 @@ from . import canon, shapes
 from .rules import CONTROLS, EMPTY, FLAG, INITIAL, INSIDE, LOOKS, ROOT, SWITCHES, TOX, UNDER, HostError, within
 
 # Operator names in a parameter: `clock`, `../clock`, `../leg/knee`. Patterns and lists are left alone.
-# `.` is the component around the operator.
+# Observed in build 2025.33230: a name starts in the network around the operator, dots alone start at the operator itself, so `..` is the component around it.
 NAMES = re.compile(r"(\.\./)*[A-Za-z_]\w*(/[A-Za-z_]\w*)*|\.|\.\.(/\.\.)*", re.ASCII)
+DOTS = re.compile(r"[./]+")
 # Which parameter page a person looks at. That is no edit.
 VIEW = "pageindex"
 # Flags that change what a network does. Whether a viewer is open is only a look.
@@ -40,21 +41,28 @@ def local(root, other):
 def inward(root, o, text):
     """Name from the root for what an operator parameter of `o` holds. Text in the root is such a name already."""
     up, words = o.parent().path, text.split()
-    if up == root.path or not words or not all(NAMES.fullmatch(w) or w.startswith("/") for w in words) or len(words) == 1 and text.startswith("/"):
+    if not words or not all(NAMES.fullmatch(w) or w.startswith("/") for w in words) or len(words) == 1 and text.startswith("/"):
+        return text
+    if up == root.path and not any(w.startswith(".") for w in words):
         return text
     out = []
     for w in words:
-        path = posixpath.normpath(posixpath.join(up, w))
+        path = posixpath.normpath(posixpath.join(o.path if DOTS.fullmatch(w) else up, w))
         out.append(path[len(root.path) + 1:] if path.startswith(root.path + "/") else w)
     return " ".join(out) if len(words) > 1 else out[0]
 
 
 def outward(root, o, name):
-    """Inverse of `inward`: TouchDesigner reads the parameter from the network that holds `o`."""
+    """Inverse of `inward`: TouchDesigner reads the parameter from the network that holds `o`. A component around it is called by its name, too."""
     up, words = o.parent().path, name.split()
-    if up == root.path or not words or not all(NAMES.fullmatch(w) or w.startswith("/") for w in words) or words[0].startswith("."):
+    if not words or not all(NAMES.fullmatch(w) or w.startswith("/") for w in words) or up == root.path or words[0].startswith("."):
         return name
-    out = [w if w.startswith(("/", ".")) else posixpath.relpath(root.path + "/" + w, up) for w in words]
+
+    def way(path):
+        r = posixpath.relpath(path, up)
+        return posixpath.join("" if r == "." else r, "..", posixpath.basename(path)) if DOTS.fullmatch(r) else r
+
+    out = [w if w.startswith(("/", ".")) else way(root.path + "/" + w) for w in words]
     return " ".join(out) if len(words) > 1 else out[0]
 
 
@@ -244,7 +252,7 @@ def _opaque_component(host, o, r, listed):
     x, file = {}, r.get("tox")
     # What is inside a component from a file belongs to the file, whatever happened there.
     if not file:
-        if o.children and not listed and shapes.inside(o) != _known_inside(host, o, r):
+        if o.children and not listed and not (r and _copied(host, o)) and shapes.inside(o) != _known_inside(host, o, r):
             x["children"] = o.numChildrenRecursive
         if o.isPrivate:
             x["private"] = True
@@ -261,6 +269,16 @@ def _opaque_component(host, o, r, listed):
     if len(up) > 1:
         x["component_wires"] = sorted(a.path for a in up)
     return x
+
+
+def _copied(host, o):
+    """Whether TouchDesigner fills this component from another one. Nothing is evaluated here, so only a plain name counts."""
+    p, on = o.par["clone"], o.par["enablecloning"]
+    constant = host.modes().CONSTANT
+    if p is None or p.mode != constant or not str(p.val or "").strip() or on is not None and (on.mode != constant or not on.val):
+        return False
+    master = o.parent().op(str(p.val))
+    return master is not None and master.id != o.id
 
 
 def _known_inside(host, o, r):

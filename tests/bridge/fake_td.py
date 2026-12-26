@@ -51,6 +51,9 @@ class Par:
     def __init__(self, owner, name, info):
         d = self.__dict__
         kind, style = info["type"], info.get("style")
+        if kind == "Par" and info.get("help_style") in ("Float", "XYZ", "anglejack"):
+            # The declarations name no type for it, the help a number. Build 2025.33230 takes 45.0 for the angle of a Transform TOP.
+            kind, style = "ParFloat", "Float"
         d.update(owner=owner, name=name, style=style, readOnly=False, isCustom=False)
         d["isToggle"], d["isMenu"] = kind == "ParToggle", kind in ("ParMenu", "ParStrMenu")
         d["isPulse"], d["isMomentary"] = kind == "ParPulse", kind == "ParMomentary"

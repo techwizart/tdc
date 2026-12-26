@@ -161,7 +161,7 @@ redesign before sending. Do not restructure an existing network without asking; 
 - One family only (E320); use a converting operator otherwise. An operator may need a number of inputs (E320 says how many).
 - A loop needs a delay (E410) made for it, such as a Feedback TOP. It takes the start as a wire **and** the end of the loop as a parameter:
   `(rec [[last TOP] (td/feedbackTOP :id "last" :inputs [start] :top (ref mixed)) [mixed TOP] (td/compositeTOP :id "mixed" :operand "over" :inputs [start last])] mixed)`
-  The same form serves particles (`:targetpop (ref end)` of a Particle POP), bones that follow an Inverse Kin CHOP and panels that show what the mouse does on them. Give a class where a parameter asks for one: `[hip td/boneCOMP]`.
+  The same form serves particles (`:targetpop (ref end)` of a Particle POP), bones that follow an Inverse Kin CHOP (lead the angles there with `export`) and panels that show what the mouse does on them. Give a class where a parameter asks for one: `[hip td/boneCOMP]`.
 - 3D objects and panels hang under each other by `:under (ref body)`, one parent each, in the same network.
 - Another output of an operator: `(port op 1)`. Another channel on a parameter: `(channel chop 1)` or `(channel chop "tx")`.
 - Made by hand in the same component: `(external "name" TOP)` as an input. Elsewhere in the TouchDesigner project: not by wire, but by path in a Select operator,
@@ -175,7 +175,7 @@ file: `(td/chopexecuteDAT ... :content (asset "py/watch.py"))`. `(opaque :expres
 The exception, after the order in section 2. Code stays in a file of the project and is declared; the compiler makes the operator and
 its Text DAT. That a Text DAT has no text parameter does not mean that code cannot be sent.
 
-Limits of a pixel shader: **at most 3 inputs**, all TOPs; up to 32 uniforms of type `F32` or `(Vec 2 F32)` to `(Vec 4 F32)`. A uniform takes a number, a signal, a
+A GLSL TOP has **at most 3 inputs**, a GLSL Multi TOP more. A uniform takes a number, a signal, a
 control or a `td-expr`, so knobs and channels go in directly. Only many values at once, such as a spectrum, go in as an image, with a CHOP to TOP.
 
 ```lisp
@@ -194,8 +194,8 @@ control or a `td-expr`, so knobs and channels go in directly. Only many values a
   `fragColor = TDOutputSwizzle(color);`. Pixels of a data image: `texelFetch(sTD2DInputs[1], ivec2(i, 0), 0)`.
 - TouchDesigner compiles the shader, and `tdl verify` names each error with file and line. Start with a small shader that works, and grow it in steps. After a change
   the first image is black for a moment, so look again after two or three seconds.
-- Other kinds: `:glsl-compute`, `:glsl-material` (no uniforms yet), `:python-callback` for Script operators, with `:entry "onCook"`. They compile, but nobody has tried
-  them in TouchDesigner: start with a minimal file. Execute DATs take their callbacks with `:content`; `:python-events` cannot be sent yet.
+- Other operators name their code in another parameter: compute shader `:mode "compute" :computedat`, GLSL POP `:computedat` (**without** `uniform` lines, TouchDesigner adds them),
+  GLSL MAT `:pdat` and `:vdat`, Script operators `:callbacks`. Execute DATs hold their callbacks themselves, with `:content`.
 
 ## 7. Verify, and say what you verified
 

@@ -419,3 +419,14 @@ The host is the model of `tests/common`, the simulated host or the stand-in of `
 | Taking over changes nothing but the mark, and only what the program describes | `sync/adopt.rs`, `client/change.rs` `take_over`, `introspect.py` `take_over` | **T** `identity::a_plan_takes_over_what_the_program_describes_and_nothing_else`; `test_adoption.py` | a live run |
 | Clones, files, Replicators, docked operators and other projects keep what is theirs | `sync/adopt.rs` `openable`, `made_by`, `introspect.py` `closed`, `owner_of`, `apply.py` `may_adopt` | `test_adoption.py` | how a live Replicator marks its copies |
 | Every conflict about identities says what can be done | `sync.rs` `help` | `test_adoption.py` | none |
+
+## Second audit
+
+"live" is TouchDesigner 2025.33230 with bridge 2.19.0, in a component made for the test. The repairs themselves need bridge 2.19.1 there.
+
+| Promise | Where | Evidence | Open |
+|---|---|---|---|
+| A reference to a component around the operator names that component | `reading.py` `inward`, `outward` | `test_code.py` `test_a_component_around_an_operator_is_called_as_touchdesigner_reads_it`; live: how names and dots are resolved | the repaired form of `(ref self)` on a live host |
+| A clone that TouchDesigner has filled can go again | `reading.py` `_copied`, `plan/removal.rs` | `test_interfaces.py` `test_a_filled_clone_can_go_again`; live: the clone, its own value inside, the refusal before | the removal on a live host |
+| A clone with contents of the program is a warning | `validate.rs` `replaced` | **T** `interfaces::a_clone_with_contents_of_its_own_is_a_warning`; live: TouchDesigner replaced them | none |
+| Particles, bones, panels and components that read each other need nothing opaque | as above, `contracts.json` | live: no loop is reported, with bones driven by `export` | none |

@@ -92,8 +92,9 @@ pub fn verify(p: &Project, n: &Native, only: &[String], same: bool) -> Res<Value
 
     let (errors, warnings, small) = problems(&first, &i.root, &n.graph);
     let outputs: Vec<Value> = ends.iter().map(|k| image(k, &before[k], &after[k])).collect();
+    // A small image is a hint only: some operators have that size by themselves.
     Ok(
-        json!({"ok": same && errors.is_empty() && warnings.is_empty() && small.is_empty(), "operators": names.len(), "network_is_the_program": same, "not_in_the_program": others(p, &live),
+        json!({"ok": same && errors.is_empty() && warnings.is_empty(), "operators": names.len(), "network_is_the_program": same, "not_in_the_program": others(p, &live),
         "errors": errors, "warnings": warnings, "small_images": small, "outputs": outputs, "signals": signals(&first, &second)}),
     )
 }
