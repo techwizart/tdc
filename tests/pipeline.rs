@@ -1,6 +1,5 @@
 //! What one compilation does, and that the shorter ways through it give what the long ones gave.
-mod common;
-use common::*;
+use crate::common::*;
 use serde_json::{Value, json};
 use std::cell::Cell;
 use std::collections::BTreeMap;

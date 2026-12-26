@@ -96,12 +96,12 @@ record, so their generated operators stay as they are. Creating them again helps
 
 Kani (K7) checks the numeric rules for all F32, F64 and i64 bit patterns. Verus (V5) proves for graphs of any size that removal keeps everything a kept value needs,
 and that renumbering is one to one. That the pass calls these functions with the right facts is tested, not proved: rule tables,
-400 generated programs in the ordinary suite, and 20,000 in `cargo test --release --test optimizer -- --ignored` (`TDL_SEED`, `TDL_PROGRAMS`), each compared
+400 generated programs in the ordinary suite, and 20,000 in `cargo test --release --test suite optimizer:: -- --ignored` (`TDL_SEED`, `TDL_PROGRAMS`), each compared
 with O0 on outputs, state and every surviving value. The comparison uses the CPU reference model, not TouchDesigner.
 
 Kani (K8) shows that a combined operator applies the same steps and rounds at the same places, and that `k-x` equals `-x+k` for all F32 pairs. Verus (V6) proves that sharing
 gives every value an equal representative and never removes one that has to stay. That the key of a value describes it completely is tested, not proved.
-`cargo test --release --test sharing -- --ignored` plays 10,000 histories of source edits, manual edits and changes of the level. After every step the network has to compute what
+`cargo test --release --test suite sharing::extended -- --ignored` plays 10,000 histories of source edits, manual edits and changes of the level. After every step the network has to compute what
 the O0 build computes with the same manual values, and a manual value may disappear only by a decision. The live script repeats that workflow in TouchDesigner.
 
 ## Measured graph sizes
@@ -123,7 +123,7 @@ Values are logical, operators are native. Counts, not speed.
 functions are used with neutral or static arguments. The generated programs contain many removable parts on purpose, so their ratio says nothing about real ones.
 
 The two last programs and the examples are in `sharing::measured_operators_and_links`. `tdl build` at O1 also lowers the program before the passes, for the sizes to compare with; commands that do not show them leave that out. Times on the development machine, median
-of 50 builds in release mode, from `cargo test --release --test sharing benchmark -- --ignored --nocapture`:
+of 50 builds in release mode, from `cargo test --release --test suite sharing::benchmark -- --ignored --nocapture`:
 
 | Program | Build at O0, ms | Build at O1, ms | of that the optimizer, ms |
 |---|---|---|---|

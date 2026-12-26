@@ -1,7 +1,6 @@
 //! What stands in a parameter besides a constant, and what an operator holds: expressions, binds, controls, texts and tables. How a program says
 //! it, which policy allows it, and that an import brings it back.
-mod common;
-use common::*;
+use crate::common::*;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;

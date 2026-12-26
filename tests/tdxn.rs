@@ -1,7 +1,6 @@
 //! TDXN documents and snapshot import. Every host state here is written by hand or generated; none was
 //! observed in TouchDesigner.
-mod common;
-use common::*;
+use crate::common::*;
 use proptest::prelude::*;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};

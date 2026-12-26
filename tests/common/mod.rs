@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 pub mod rig;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -237,8 +236,13 @@ impl World {
 pub fn workspace() -> &'static Path {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
-        let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join(concat!("workspace-", env!("CARGO_CRATE_NAME")));
-        let _ = std::fs::remove_dir_all(&d);
+        // One for each run, because several may go on at the same time. Those of earlier runs are removed.
+        let all = Path::new(env!("CARGO_TARGET_TMPDIR"));
+        let old = |p: &Path| p.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e.as_secs() > 600));
+        for p in std::fs::read_dir(all).unwrap().map(|e| e.unwrap().path()).filter(|p| old(p)) {
+            let _ = std::fs::remove_dir_all(p);
+        }
+        let d = all.join(format!("workspace-{}", std::process::id()));
         for k in ["stdlib", "examples", "schemas", "tests/suites"] {
             copy_dir(&root().join(k), &d.join(k));
         }

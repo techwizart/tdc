@@ -3,8 +3,7 @@
 //! No test here compiles a shader or runs Python. The compiler has no interpreter, loads no library and starts
 //! no process except the MCP server that the user configures and, for `tdl schema generate` alone, a Python interpreter with the scripts that
 //! are part of `tdl`. `no_code_path_can_execute_foreign_code` checks that, and `only_generate_starts_an_interpreter` what this one gets.
-mod common;
-use common::*;
+use crate::common::*;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

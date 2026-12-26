@@ -1,6 +1,5 @@
 //! Components: a part of the program that stands in a network of its own.
-mod common;
-use common::*;
+use crate::common::*;
 use std::collections::BTreeMap;
 use tdl::graph::{Driver, Graph, container, relative, resolve};
 use tdl::lower::Level;

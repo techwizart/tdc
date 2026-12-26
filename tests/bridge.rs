@@ -1,7 +1,6 @@
 //! The canonical form is written twice, here and in `bridge/canon.py`. Both must agree on the same vectors.
 
-mod common;
-
+use crate::common;
 use serde_json::Value;
 use tdl::canon;
 use tdl::kernel::own::{Facts, Fate, Origin, fate};

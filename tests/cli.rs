@@ -1,6 +1,6 @@
 //! The installed binary: exit codes, output streams, files and scripted REPL sessions.
-mod common;
-use common::{copy_dir, read, root, tdl_command, workspace};
+use crate::common;
+use crate::common::{copy_dir, read, root, tdl_command, workspace};
 use serde_json::{Value, json};
 use std::io::Write;
 use std::path::Path;

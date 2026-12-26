@@ -1,6 +1,5 @@
 //! Interactive components: the library module `tdl.panel`, the example, feedback loops and switches that belong to people.
-mod common;
-use common::*;
+use crate::common::*;
 use serde_json::json;
 use std::collections::BTreeMap;
 use tdl::diag::Res;

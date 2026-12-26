@@ -1,6 +1,5 @@
 //! Merge, planning and modeled application. Every host here is a model.
-mod common;
-use common::*;
+use crate::common::*;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use tdl::lower::Level;

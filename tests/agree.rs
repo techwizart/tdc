@@ -1,7 +1,6 @@
 //! Settings that have to agree with each other: ranges, modes, companions, names of channels, and controls that would collide.
 //! What only the host can tell is a note and never a mistake.
-mod common;
-use common::*;
+use crate::common::*;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;

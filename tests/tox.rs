@@ -1,6 +1,5 @@
 //! Components from `.tox` files: what the compiler knows about them without TouchDesigner.
-mod common;
-use common::*;
+use crate::common::*;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tdl::custom::{Custom, Tox, class_name};

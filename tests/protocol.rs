@@ -1,7 +1,6 @@
 //! A3 against the simulated host. Every outcome here is modeled; live conformance is pending.
-mod common;
-use common::rig::*;
-use common::*;
+use crate::common::rig::*;
+use crate::common::*;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::PathBuf;

@@ -1,7 +1,6 @@
 //! Wires of every kind: second outputs, connectors of components that nobody described, long and sparse lists of inputs, loops that wait a frame,
 //! and the wires between components from top to bottom.
-mod common;
-use common::*;
+use crate::common::*;
 use std::collections::BTreeMap;
 use tdl::graph::Graph;
 use tdl::lower::Level;

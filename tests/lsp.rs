@@ -1,5 +1,5 @@
 //! The language server, driven over standard input and output as an editor does it.
-mod common;
+use crate::common;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};

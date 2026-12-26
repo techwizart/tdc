@@ -1,7 +1,6 @@
 //! Catalogs as versioned data (A0). The second catalog version is synthetic and generated here from the
 //! first one; it describes no real TouchDesigner build.
-mod common;
-use common::*;
+use crate::common::*;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;

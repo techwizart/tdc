@@ -161,7 +161,7 @@ Time and memory grow with operators plus dependencies, and time with frames. No 
 ## Fixtures for Stage C4
 
 `tests/fixtures/cook/*.json` hold graph, scenario, contract version and predicted trace (`[first frame, last frame, yes|maybe]`). Make another
-with `tdl cook simulate FILE --fixture OUT.json`. After a deliberate change of the contracts: `TDL_BLESS=1 cargo test --test cook fixtures`.
+with `tdl cook simulate FILE --fixture OUT.json`. After a deliberate change of the contracts: `TDL_BLESS=1 cargo test --test suite cook::fixtures`.
 
 Measurements belong into a second contract file with level `experimentally_verified`, a `measurement` as evidence and their own `builds`.
 Neither the scheduler nor the compiler has to change for that.

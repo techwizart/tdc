@@ -1,9 +1,8 @@
 //! Executable coverage matrix for `tests/fixtures/acceptance.json`.
 //! Every entry runs here and takes its expected value from the fixture. A3 outcomes are modeled on the
 //! simulated host. F20 needs the optimizer. F28 needs TouchDesigner and stays pending.
-mod common;
-use common::rig::*;
-use common::*;
+use crate::common::rig::*;
+use crate::common::*;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tdl::client::{Approval, plan_change, recover};
@@ -550,18 +549,23 @@ fn choices_are_spelled_as_documented() {
 #[test]
 fn traceability_names_existing_tests() {
     let doc = read("docs/TRACEABILITY.md");
-    let suites: BTreeMap<String, String> = std::fs::read_dir(root().join("tests"))
-        .unwrap()
-        .filter_map(|e| {
-            let p = e.unwrap().path();
-            (p.extension()? == "rs").then(|| (p.file_stem().unwrap().to_str().unwrap().to_string(), std::fs::read_to_string(&p).unwrap()))
-        })
-        .collect();
+    let in_dir = |d: &str| {
+        let files = std::fs::read_dir(root().join(d)).unwrap().map(|e| e.unwrap().path());
+        let tests = files.filter(|p| p.extension().is_some_and(|e| e == "rs"));
+        tests.map(|p| (p.file_stem().unwrap().to_str().unwrap().to_string(), std::fs::read_to_string(&p).unwrap())).collect::<Vec<_>>()
+    };
+    let mut suites: BTreeMap<String, String> = in_dir("tests").into_iter().collect();
+    // A file that the program does not name would be tests that never run.
+    let program = suites.remove("suite").unwrap();
+    assert!(suites.keys().all(|s| program.contains(&format!("\nmod {s};\n"))), "tests/suite.rs does not name every file of tests/");
+    for (name, text) in in_dir("crates/tdc-schema/tests") {
+        assert!(suites.insert(name.clone(), text).is_none(), "two files are called {name}.rs");
+    }
     let mut seen = 0;
     for word in doc.split('`').skip(1).step_by(2) {
         let Some((suite, name)) = word.split_once("::") else { continue };
         // `schema::diff` and the like name library modules. Tests never share a name with them.
-        let Some(text) = suites.get(suite).filter(|_| word != "schema::diff" && word != "suite::name") else { continue };
+        let Some(text) = suites.get(suite).filter(|_| word != "schema::diff" && word != "file::name") else { continue };
         let at = text.find(&format!("fn {name}()")).unwrap_or_else(|| panic!("{word} does not exist"));
         assert!(
             text[..at].trim_end().ends_with(']') && text[..at].rsplit("\n\n").next().unwrap().contains("#[test]"),

@@ -40,3 +40,5 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)', 'cfg(v
 
 [profile.dev]
 opt-level = 1
+# File and line in a backtrace are enough, and `target/` stays small. For a debugger: `CARGO_PROFILE_DEV_DEBUG=full cargo build`.
+debug = "line-tables-only"

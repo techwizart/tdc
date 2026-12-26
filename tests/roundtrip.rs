@@ -1,6 +1,5 @@
 //! Networks that go out and come back: components, their borders, controls, flags and references. The host is a model.
-mod common;
-use common::*;
+use crate::common::*;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};

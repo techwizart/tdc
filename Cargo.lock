@@ -1052,10 +1052,12 @@ dependencies = [
 name = "tdc-schema"
 version = "0.1.0"
 dependencies = [
+ "proptest",
  "serde",
  "serde_json",
  "sha2",
  "tdc-syntax",
+ "tempfile",
 ]
 
 [[package]]

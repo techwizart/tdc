@@ -19,7 +19,7 @@ declared assets (`tdc-backend`).
 | `tdc-cli` | `project`, `repl`, `lsp`, the `tdl` binary with one module of `command` for each group of commands, and the `tdl` library that re-exports every module under one path |
 
 Other directories: `schemas/` data for the compiler (catalog, `adapters/`, `tdxn/`), `stdlib/` library written in tdl, `bridge/`
-the host side in Python, `tests/` integration tests (built as targets of `tdc-cli`), `verification/` and `scripts/` proof
+the host side in Python, `tests/` integration tests (one program, a target of `tdc-cli`; those that need only `tdc-schema` stand in that crate), `verification/` and `scripts/` proof
 and check tooling, `tools/` offline schema extraction.
 
 `crates/tdc-ir/src/kernel/` holds the decisions that the proofs cover: field merge, edit generation, temporal ranks, write authorization,

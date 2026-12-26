@@ -1,7 +1,6 @@
 //! From one TouchDesigner build to the next: `tdl schema generate`, `diff`, `audit` and `tdl lock`, with made-up installations of builds that
 //! nobody knows. The program is the real one and the same for all of them.
-mod common;
-use common::*;
+use crate::common::*;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 

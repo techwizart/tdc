@@ -1,6 +1,5 @@
 //! Modules and hygienic macros (prompt section A8), through the production frontend.
-mod common;
-use common::*;
+use crate::common::*;
 use std::collections::BTreeMap;
 use tdl::compiler::Job;
 use tdl::diag::{Diagnostic, Res, Span};

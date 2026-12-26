@@ -1,9 +1,9 @@
 //! What a running TouchDesigner told about built-in operators, and what becomes of it. The answers here are made up from the catalogs themselves;
 //! `tests/bridge/test_learn.py` asks a stand-in for them.
-mod common;
-use common::*;
+use crate::common::*;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 use tdl::custom::Learned;
 use tdl::learned::{Answers, SAYS};
 use tdl::registry::Registry;
@@ -14,15 +14,25 @@ fn registry() -> Registry {
     Registry::open(&root().join("schemas")).unwrap()
 }
 
-/// A target of the repository with the list of inputs, before a TouchDesigner told anything.
-fn declared(key: Option<&str>) -> Target {
-    let r = registry();
-    let ports = tdl::schema::Ports::parse(&read("schemas/ports.json")).unwrap();
-    r.target(key, None).unwrap().with_ports(ports).with_catalog(Catalog::load_declared(&r.file(key)).unwrap())
+/// Every target of the repository with the list of inputs, before a TouchDesigner told anything.
+fn targets() -> &'static [Target] {
+    static T: OnceLock<Vec<Target>> = OnceLock::new();
+    T.get_or_init(|| {
+        let r = registry();
+        let load = |key: String| {
+            let ports = tdl::schema::Ports::parse(&read("schemas/ports.json")).unwrap();
+            let bare = Catalog::load_declared(&r.file(Some(&key))).unwrap();
+            r.target(Some(&key), None).unwrap().with_ports(ports).with_catalog(bare)
+        };
+        r.keys().unwrap().into_iter().map(load).collect()
+    })
 }
 
-fn targets() -> Vec<Target> {
-    registry().keys().unwrap().iter().map(|k| declared(Some(k))).collect()
+/// One of them, or that of the default catalog.
+fn declared(key: Option<&str>) -> &'static Target {
+    let r = registry();
+    let key = key.unwrap_or(r.default_key());
+    targets().iter().find(|t| t.catalog.key() == key).unwrap()
 }
 
 /// The numbers of inputs that `ports.json` has from the very build of a target.
@@ -73,9 +83,9 @@ fn with(t: &Target, told: impl IntoIterator<Item = (String, Learned)>) -> Target
 /// One class of the default target with a changed answer.
 fn asked(name: &str, change: impl Fn(&mut Value)) -> (Target, Class) {
     let t = declared(None);
-    let mut v = json!(agrees(&t, name));
+    let mut v = json!(agrees(t, name));
     change(&mut v);
-    let t = with(&t, [(name.to_string(), serde_json::from_value(v).unwrap())]);
+    let t = with(t, [(name.to_string(), serde_json::from_value(v).unwrap())]);
     let k = t.catalog.classes[name].clone();
     (t, k)
 }
@@ -104,12 +114,12 @@ fn diagnostics(t: &Target, body: &str) -> Vec<String> {
 #[test]
 fn a_touchdesigner_that_agrees_gives_no_conflict_and_closes_what_the_help_lists() {
     for t in targets() {
-        let all: Vec<(String, Learned)> = t.catalog.classes.keys().map(|n| (n.clone(), agrees(&t, n))).collect();
-        let after = with(&t, all);
+        let all: Vec<(String, Learned)> = t.catalog.classes.keys().map(|n| (n.clone(), agrees(t, n))).collect();
+        let after = with(t, all);
         // Only where the adapter and the counted inputs do not agree with each other, nobody can agree with both.
         let split = |n: &str| {
             let a = &t.adapters.classes[n];
-            counted(&t, n).is_some_and(|c| u32::from(a.min_inputs) < c[0] || a.max_inputs.is_none_or(|m| u32::from(m) > c[1]))
+            counted(t, n).is_some_and(|c| u32::from(a.min_inputs) < c[0] || a.max_inputs.is_none_or(|m| u32::from(m) > c[1]))
         };
         let left: Vec<Value> = after.contradictions().into_iter().filter(|r| !split(r["class"].as_str().unwrap())).collect();
         assert_eq!(left, Vec::<Value>::new(), "{}", t.catalog.target());
@@ -176,7 +186,7 @@ fn only_harmless_operators_are_made_unasked() {
         };
         c.classes.insert("futureCHOP".into(), row(json!({"amount": {"type": "ParFloat", "page": "Future"}})));
         c.classes.insert("remoteCHOP".into(), row(json!({"localaddress": {"type": "ParStrMenu", "page": "Future"}})));
-        let t = t.with_catalog(c);
+        let t = t.clone().with_catalog(c);
         assert!(matches!(t.creations()["futureCHOP"], Creation::Unknown(_)));
         let Creation::Risky(why) = &t.creations()["remoteCHOP"] else { panic!("a network address") };
         assert!(why[0].contains("network") && why[0].contains("localaddress"), "{why:?}");
@@ -272,7 +282,7 @@ fn a_numbered_list_is_no_news_and_its_limit_is_a_fact() {
 fn numbers_of_connectors_find_mistakes_offline() {
     let body = |more: &str| format!("(let [a (td/rampTOP :id \"a\") b (td/nullTOP :id \"b\" :inputs [{more}])] (outputs :b b))");
     let bare = declared(None);
-    assert!(!diagnostics(&bare, &body("(port a 1)")).iter().any(|d| d.starts_with("E320")));
+    assert!(!diagnostics(bare, &body("(port a 1)")).iter().any(|d| d.starts_with("E320")));
     let (t, _) = asked("rampTOP", |v| (v["outputs"], v["max_inputs"]) = (json!(1), json!(0)));
     assert!(diagnostics(&t, &body("(port a 1)"))[0].starts_with("E320"));
     assert_eq!(t.takes("rampTOP").map(|k| (k.most, k.elsewhere)), Some((0, None)));
@@ -285,16 +295,16 @@ fn numbers_of_connectors_find_mistakes_offline() {
 fn labels_decide_nothing_and_the_file_is_always_the_same() {
     let t = declared(None);
     let told = |label: &str| {
-        let mut k = agrees(&t, "mathCHOP");
+        let mut k = agrees(t, "mathCHOP");
         k.params.values_mut().for_each(|p| p.label = label.into());
         k
     };
-    let (a, b) = (with(&t, [("mathCHOP".into(), told("one"))]), with(&t, [("mathCHOP".into(), told("two"))]));
+    let (a, b) = (with(t, [("mathCHOP".into(), told("one"))]), with(t, [("mathCHOP".into(), told("two"))]));
     assert_eq!(a.fingerprint(), b.fingerprint());
     assert_eq!((a.told("mathCHOP", "gain").label, b.told("mathCHOP", "gain").label), ("one", "two"));
     let file = |order: &[&str]| {
         let mut x = Answers::new(&t.catalog, false);
-        order.iter().for_each(|n| x.note(&t.catalog, n, agrees(&t, n), true));
+        order.iter().for_each(|n| x.note(&t.catalog, n, agrees(t, n), true));
         x.to_json()
     };
     assert_eq!(file(&["mathCHOP", "nullCHOP"]), file(&["nullCHOP", "mathCHOP"]));
@@ -322,7 +332,7 @@ fn a_new_project_takes_the_answers_along() {
     copy_dir(&root().join("schemas"), &schemas);
     let t = declared(None);
     let mut a = Answers::new(&t.catalog, false);
-    a.note(&t.catalog, "mathCHOP", agrees(&t, "mathCHOP"), true);
+    a.note(&t.catalog, "mathCHOP", agrees(t, "mathCHOP"), true);
     std::fs::write(Answers::place(&Registry::open(&schemas).unwrap().file(None)), a.to_json()).unwrap();
     // The answers beside a catalog are no catalog.
     assert_eq!(Registry::open(&schemas).unwrap().keys().unwrap(), registry().keys().unwrap());
@@ -349,14 +359,14 @@ fn a_default_of_another_kind_is_no_answer() {
 
 #[test]
 fn the_state_of_the_parameter_window_is_no_news() {
-    let t = targets().remove(0);
+    let t = &targets()[0];
     let name = t.catalog.classes.keys().find(|n| n.ends_with("CHOP")).unwrap().clone();
-    let mut told = agrees(&t, &name);
+    let mut told = agrees(t, &name);
     let view = json!({"type": "ParPython", "label": "Page Index", "page": "", "style": "Int", "varies": ["default"]});
     told.params.insert("pageindex".into(), serde_json::from_value(view).unwrap());
     let own = json!({"type": "ParFloat", "label": "Angle", "page": "", "style": "Float"});
     told.params.insert("notdeclared".into(), serde_json::from_value(own).unwrap());
-    let c = &with(&t, [(name.clone(), told)]).catalog.classes[&name];
+    let c = &with(t, [(name.clone(), told)]).catalog.classes[&name];
     assert!(!c.params.contains_key("pageindex"));
     assert!(c.params["notdeclared"].conflicts.iter().any(|x| x.starts_with(SAYS)));
 }

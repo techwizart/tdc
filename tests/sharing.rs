@@ -1,6 +1,5 @@
 //! Combined and shared operators: exact arithmetic on the native graph, and the meaning of manual edits.
-mod common;
-use common::*;
+use crate::common::*;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tdl::compiler::{Job, Native};
@@ -766,7 +765,7 @@ fn edits_and_migrations_keep_the_meaning_of_the_network() {
 }
 
 #[test]
-#[ignore = "extended run: cargo test --release --test sharing -- --ignored"]
+#[ignore = "extended run: cargo test --release --test suite sharing::extended -- --ignored"]
 fn extended_histories() {
     let get = |k: &str, d: u64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
     let (seed, n) = (get("TDL_SEED", 33550), get("TDL_PROGRAMS", 10_000));
@@ -855,7 +854,7 @@ fn measured_operators_and_links() {
 }
 
 #[test]
-#[ignore = "prints times: cargo test --release --test sharing benchmark -- --ignored --nocapture"]
+#[ignore = "prints times: cargo test --release --test suite sharing::benchmark -- --ignored --nocapture"]
 fn benchmark() {
     println!("| Program | Build at O0, ms | Build at O1, ms | of that the optimizer, ms |");
     for (name, text, patch) in workloads() {

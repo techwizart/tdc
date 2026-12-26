@@ -1,8 +1,7 @@
 //! Generated edit histories against an independent reference model of synchronization.
 //! The oracle below is written from specification sections 12.1 to 12.3 and shares no code with `crates/`.
-//! `cargo test --release --test histories -- --ignored --nocapture` runs the extended target.
-mod common;
-use common::*;
+//! `cargo test --release --test suite histories:: -- --ignored --nocapture` runs the extended target.
+use crate::common::*;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngAlgorithm, TestError, TestRng, TestRunner};
 use serde::{Deserialize, Serialize};

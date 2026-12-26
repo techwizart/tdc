@@ -1,7 +1,6 @@
 //! The seven library workloads of Appendix A, compared with an oracle written in plain Rust.
 //! Everything here is evidence about the compiler and its model, not about TouchDesigner.
-mod common;
-use common::*;
+use crate::common::*;
 use std::collections::BTreeMap;
 use tdl::compiler::{Job, Logical, Native};
 use tdl::diag::Res;

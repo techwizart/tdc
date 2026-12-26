@@ -1,10 +1,10 @@
 //! The whole operator inventory of the shipped catalogs, class by class: a program made from the declarations alone is parsed, checked, lowered,
 //! planned, sent to the simulated host, imported and compiled again. No list of classes and no count stands here; the catalogs decide.
-mod common;
-use common::*;
+use crate::common::*;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+use std::sync::{Mutex, OnceLock};
 use tdl::graph::Graph;
 use tdl::lower::Level;
 use tdl::optimizer::{OptLevel, Options};
@@ -13,7 +13,12 @@ use tdl::schema::{ParKind, Params, Ports, Target};
 use tdl::snapshot::Snapshot;
 
 /// Every shipped catalog as the program loads it.
-fn targets() -> Vec<Target> {
+fn targets() -> &'static [Target] {
+    static T: OnceLock<Vec<Target>> = OnceLock::new();
+    T.get_or_init(load_targets)
+}
+
+fn load_targets() -> Vec<Target> {
     let load = |p: std::path::PathBuf| {
         let t = Target::load(&p, &root().join("schemas/adapters/stage-a.json")).expect("the catalog loads");
         let t = t.with_contracts(&Contracts::parse(&read("schemas/contracts.json")).unwrap());
@@ -174,9 +179,26 @@ fn again(t: &Target, g: &Graph, live: &Snapshot, level: OptLevel) -> Result<(), 
     if differ.is_empty() { Ok(()) } else { Err(format!("round trip: {differ:?}: {:#?}\n{}", i.report, i.source)) }
 }
 
-/// Fails with every class that went wrong, by reason.
+/// Does the work for all these classes of a catalog, for a part of them in each thread.
+fn in_parts(classes: &[&String], size: usize, work: impl Fn(&[&String]) + Sync) {
+    std::thread::scope(|s| classes.chunks(size).for_each(|part| drop(s.spawn(|| work(part)))));
+}
+
+/// The way of a program for each of these classes, at every level. Fails with every class that went wrong, by reason.
 #[track_caller]
-fn none_failed(t: &Target, bad: BTreeMap<String, Vec<String>>) {
+fn rounds(t: &Target, classes: &[&String], text: impl Fn(&str) -> String + Sync) {
+    let bad: Mutex<BTreeMap<String, Vec<String>>> = Mutex::default();
+    in_parts(classes, 25, |part| {
+        for class in part {
+            let text = text(class);
+            for level in [OptLevel::O0, OptLevel::O1] {
+                if let Err(e) = round(t, &text, level) {
+                    bad.lock().unwrap().entry(e).or_default().push(format!("{class} {level:?}"));
+                }
+            }
+        }
+    });
+    let bad = bad.into_inner().unwrap();
     let rows: Vec<String> = bad.iter().map(|(why, who)| format!("{} x {why:.400}: {:?}", who.len(), &who[..who.len().min(5)])).collect();
     assert!(rows.is_empty(), "{}\n{}", t.catalog.target(), rows.join("\n"));
 }
@@ -184,52 +206,36 @@ fn none_failed(t: &Target, bad: BTreeMap<String, Vec<String>>) {
 #[test]
 fn every_operator_of_the_catalogs_goes_out_and_comes_back() {
     for t in targets() {
-        let mut bad: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for class in t.catalog.classes.keys() {
-            let text = program(&operator(&t, class, "x"), ":x x");
-            for level in [OptLevel::O0, OptLevel::O1] {
-                if let Err(e) = round(&t, &text, level) {
-                    bad.entry(e).or_default().push(format!("{class} {level:?}"));
-                }
-            }
-        }
-        none_failed(&t, bad);
+        let classes: Vec<&String> = t.catalog.classes.keys().collect();
+        rounds(t, &classes, |class| program(&operator(t, class, "x"), ":x x"));
     }
 }
 
 #[test]
 fn every_component_that_a_program_may_fill_holds_a_network() {
     for t in targets() {
-        let mut bad: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        let mut seen = 0;
-        for class in t.catalog.classes.iter().filter(|c| c.1.family == "COMP").map(|c| c.0) {
-            if t.contents(class).is_some_and(|k| k.contents == Contents::Own) {
-                continue;
-            }
-            seen += 1;
+        let own = |class: &str| t.contents(class).is_some_and(|k| k.contents == Contents::Own);
+        let classes: Vec<&String> = t.catalog.classes.iter().filter(|c| c.1.family == "COMP" && !own(c.0)).map(|c| c.0).collect();
+        assert!(!classes.is_empty());
+        rounds(t, &classes, |class| {
             // What stands in it reads an operator outside, and one outside reads what it gives.
-            let body = format!(" (td/{} :id \"inner\" :inputs [out])", source(&t, "TOP"));
-            let rows = bindings(&t, class, "x", &format!("component :class {class}"), &body);
-            let class_of = source(&t, "TOP");
-            let text =
-                program(&format!("out (td/{class_of} :id \"out\") {rows} after (td/{class_of} :id \"after\" :inputs [x])"), ":x after");
-            for level in [OptLevel::O0, OptLevel::O1] {
-                if let Err(e) = round(&t, &text, level) {
-                    bad.entry(e).or_default().push(format!("{class} {level:?}"));
-                }
-            }
-        }
-        assert!(seen > 0);
-        none_failed(&t, bad);
+            let class_of = source(t, "TOP");
+            let body = format!(" (td/{class_of} :id \"inner\" :inputs [out])");
+            let rows = bindings(t, class, "x", &format!("component :class {class}"), &body);
+            program(&format!("out (td/{class_of} :id \"out\") {rows} after (td/{class_of} :id \"after\" :inputs [x])"), ":x after")
+        });
     }
 }
 
 /// All classes in a few programs, through the protocol, the journal and the checks of the simulated host.
 #[test]
 fn the_simulated_host_takes_every_operator() {
-    for t in targets().into_iter().map(Rc::new) {
+    for t in targets() {
+        // A copy keeps a fingerprint that is known.
+        t.fingerprint();
         let classes: Vec<&String> = t.catalog.classes.keys().collect();
-        for part in classes.chunks(100) {
+        in_parts(&classes, 100, |part| {
+            let t = Rc::new(t.clone());
             let rows: String = part.iter().enumerate().map(|(i, c)| operator(&t, c, &format!("x{i}"))).collect();
             let g = ok(build(&t, &program(&rows, ":x x0"), OptLevel::O0)).graph;
             let host = Rc::new(RefCell::new(tdl::mock::Host::new(ROOT, "p1", &t.catalog.build, t.clone())));
@@ -260,7 +266,7 @@ fn the_simulated_host_takes_every_operator() {
             let live = ok(connect().snapshot("p1", ROOT, &t));
             assert!(ask(store.base.as_ref(), &live, &BTreeSet::new()).plan.operations.is_empty());
             again(&t, &g, &live, OptLevel::O0).unwrap_or_else(|e| panic!("{e:.3000}"));
-        }
+        });
     }
 }
 
@@ -277,14 +283,14 @@ fn operators_without_an_adapter_are_left_alone() {
             let least = t.takes(class).map_or(0, |x| x.least);
             let inputs = |s: &str| (0..least).map(|_| s).collect::<Vec<_>>().join(" ");
             let one = |x: &str| format!("{x} (td/{class} :id \"{x}\" :inputs [{}])", inputs("src"));
-            let mut rows = format!("src (td/{} :id \"src\") {} {} {}", source(&t, family), one("a"), one("b"), one("unread"));
+            let mut rows = format!("src (td/{} :id \"src\") {} {} {}", source(t, family), one("a"), one("b"), one("unread"));
             let mut outputs = ":a a :b b".to_string();
             if family == "CHOP" {
                 rows += " u (+ (* (channel a 0) 1.0) -0.0) v (+ (* (channel b 0) 1.0) -0.0)";
                 outputs += " :sum (+ u v)";
             }
             let text = program(&rows, &outputs);
-            let [plain, best] = [OptLevel::O0, OptLevel::O1].map(|l| ok(build(&t, &text, l)));
+            let [plain, best] = [OptLevel::O0, OptLevel::O1].map(|l| ok(build(t, &text, l)));
             let ours = |g: &Graph| {
                 let all = network(g);
                 ["src", "a", "b", "unread"].map(|n| all[n].clone())
@@ -297,7 +303,7 @@ fn operators_without_an_adapter_are_left_alone() {
             assert!(best.graph.optimized.iter().all(|o| o.shared.is_empty() && !o.moved.contains_key("main/a")), "{class}");
 
             let p = &plain.logical.program;
-            let f = ok(ok(tdl::sim::Sim::new(p, &t)).step(&BTreeMap::new(), None, 1.0 / 60.0));
+            let f = ok(ok(tdl::sim::Sim::new(p, t)).step(&BTreeMap::new(), None, 1.0 / 60.0));
             assert_eq!(f.unsupported.len(), f.outputs.len(), "{class}: {:?}", f.outputs);
 
             if !cook.classes.contains_key(class) {

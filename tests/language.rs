@@ -1,5 +1,4 @@
-mod common;
-use common::*;
+use crate::common::*;
 use std::collections::BTreeMap;
 use tdl::sim::{Sim, Val};
 

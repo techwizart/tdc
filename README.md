@@ -116,14 +116,13 @@ operating system. To judge an image it must be able to open image files.
 The checks need bash; the bridge tests also need Python 3.11:
 
 ```sh
-cargo fmt --check
-cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked
-cargo test --locked --release --test histories -- --ignored   # extended merge histories
-cargo test --locked --release --test review -- --ignored      # extended protocol histories
-scripts/check-tdxn.sh                                         # independent TDXN schema check (Python)
+cargo test -p tdc-schema                                      # one crate alone
+cargo test --test suite sync::                                # one file of tests/, or any part of the name of a test
+scripts/test.sh sync:: test_cli                               # the same, also for modules of tests/bridge/
+scripts/test.sh                                               # everything but the lines below: format, Clippy, Rust, the bridge in a stand-in for TouchDesigner
 scripts/e2e.sh                                                # a full round against a simulated TouchDesigner
-scripts/bridge-test.sh                                        # the bridge in a stand-in for TouchDesigner
+scripts/check-tdxn.sh                                         # independent TDXN schema check (Python)
+cargo test --release --test suite -- --ignored histories:: review::   # extended histories of merges and of the protocol
 scripts/bootstrap-verifiers.sh && scripts/verify-all.sh       # Kani, Verus, negative controls
 ```
 

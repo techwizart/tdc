@@ -1,7 +1,6 @@
 //! Regressions for the stage A code review. Each test names its finding. Hosts are simulated.
-mod common;
-use common::rig::*;
-use common::*;
+use crate::common::rig::*;
+use crate::common::*;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};

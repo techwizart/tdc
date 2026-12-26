@@ -1,7 +1,6 @@
 //! Time, state, cycles and effect order (A6). Traces come from the CPU model with one frame per tick;
 //! they say nothing about the cook order of TouchDesigner.
-mod common;
-use common::*;
+use crate::common::*;
 use proptest::prelude::*;
 use std::collections::BTreeMap;
 use tdl::diag::{Diagnostic, Res};

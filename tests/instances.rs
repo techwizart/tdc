@@ -1,6 +1,5 @@
 //! Scenes with cameras, lights and hardware instances: several operators in one parameter, settings that have to agree, and the example.
-mod common;
-use common::*;
+use crate::common::*;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;

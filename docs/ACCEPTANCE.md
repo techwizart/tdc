@@ -1,6 +1,6 @@
 # Acceptance matrix
 
-`cargo test --test acceptance -- --nocapture` runs every entry of `tests/fixtures/acceptance.json` and
+`cargo test --test suite acceptance:: -- --nocapture` runs every entry of `tests/fixtures/acceptance.json` and
 compares this table with the result. Expected values come from the fixture file. "Modeled" means that
 the check ran against the simulated host; it says nothing about TouchDesigner or a deployed server.
 
