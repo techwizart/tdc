@@ -15,7 +15,7 @@ use tdc_types::scalar::{Lit, apply};
 const LOOP_STEPS: usize = 100_000;
 
 /// A value that the compiler computes itself: no effect, no state, no authored operator. Only these are optimized.
-pub fn computed(b: &Binding) -> bool {
+pub(crate) fn computed(b: &Binding) -> bool {
     b.effects.is_empty() && matches!(b.rhs, Rhs::Prim(..) | Rhs::Const(_) | Rhs::Region { .. } | Rhs::Project(..))
 }
 
@@ -206,7 +206,7 @@ fn run(rhs: &Rhs) -> Option<Vec<Lit>> {
 }
 
 /// Constant folding and propagation, algebra, conversions, static branches.
-pub fn simplify(p: &mut Program, t: &Target, o: &Options, r: &mut Report) -> Res<bool> {
+pub(crate) fn simplify(p: &mut Program, t: &Target, o: &Options, r: &mut Report) -> Res<bool> {
     debug_assert!(o.level >= OptLevel::O1);
     let mut s = Simplify { facts: Facts::of(p, t), options: o, report: r, moved: HashMap::new(), loops: HashMap::new(), changed: false };
     for i in 0..p.bindings.len() {
@@ -241,7 +241,7 @@ pub fn simplify(p: &mut Program, t: &Target, o: &Options, r: &mut Report) -> Res
 }
 
 /// Removes computed values that no output, operator, state cell or effect needs.
-pub fn eliminate(p: &mut Program, t: &Target, o: &Options, r: &mut Report) -> Res<bool> {
+pub(crate) fn eliminate(p: &mut Program, t: &Target, o: &Options, r: &mut Report) -> Res<bool> {
     let n = p.bindings.len();
     let mut read = vec![false; n];
     let mut roots: Vec<bool> = p.bindings.iter().map(|b| !computed(b) || o.protects(&b.path)).collect();

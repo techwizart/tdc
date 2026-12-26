@@ -41,9 +41,9 @@ those of `crates/tdc-schema/tests/` with `cargo test -p tdc-schema --test file n
 | Lossless CST, UTF-8 spans, CRLF, comments | `crates/tdc-syntax/src/syntax.rs` | T `acceptance::every_fixture_is_covered` (F02) | |
 | Stage example and rejected variants with distinct codes | `crates/tdc-compiler/src/check.rs`, `crates/tdc-compiler/src/native.rs` | T `language::stage_compiles_in_source_order`, `language::rejected_programs_have_distinct_codes` | |
 | Native graph validity | `kernel::slice`, `crates/tdc-ir/src/graph/check.rs` | K K1; T `tdxn::semantic_check_rejects_what_the_schema_accepts` | |
-| TDXN 2.2 output, schema and semantic checks | `crates/tdc-backend/src/tdxn.rs`, `crates/tdc-backend/src/tdxn/strict.rs`, `tools/check_tdxn.py` | T `tdxn::stage_documents_equal_the_fixtures`, `cli::emitted_tdxn_matches_the_fixture`; O second validator in Python | L: import by a real server |
+| TDXN 2.2 output, schema and semantic checks | `crates/tdc-sync/src/tdxn.rs`, `crates/tdc-sync/src/tdxn/strict.rs`, `tools/check_tdxn.py` | T `tdxn::stage_documents_equal_the_fixtures`, `cli::emitted_tdxn_matches_the_fixture`; O second validator in Python | L: import by a real server |
 | Exactly one SetParam 2 to 3, then an empty plan | `crates/tdc-sync/src/plan/build.rs`, `kernel::edits` | T `cli::plan_against_a_document_is_the_fixture_edit`; K K2; V V2 | |
-| Synthetic identity is explicit | `crates/tdc-backend/src/tdxn.rs`, `crates/tdc-sync/src/client/authorize.rs` | T `acceptance::changes_from_the_document_need_a_real_snapshot` | |
+| Synthetic identity is explicit | `crates/tdc-sync/src/tdxn.rs`, `crates/tdc-sync/src/client/authorize.rs` | T `acceptance::changes_from_the_document_need_a_real_snapshot` | |
 | Deterministic build in different layouts | `crates/tdc-schema/src/canon.rs`, `crates/tdc-backend/src/lower.rs` | T `cli::build_is_deterministic_and_layout_independent`, `semantics::layout_and_names_of_definitions_do_not_change_the_native_graph` | |
 
 ## A3: client and protocol (sections 12.5, 12.6)
@@ -54,7 +54,7 @@ Everything in this table is M: it ran against the simulated host over MCP messag
 |---|---|---|---|
 | Transport boundary, capability discovery, malformed replies | `crates/tdc-sync/src/mcp.rs`, `crates/tdc-sync/src/mcp/http.rs`, `crates/tdc-sync/src/client.rs`, `crates/tdc-sync/src/client/profile.rs` | T `protocol::malformed_servers_are_rejected`, `protocol::unusable_replies_are_unknown_not_success`, `protocol::http_transport_reads_json_and_event_streams` | L |
 | Fresh write only with session, revision, identity, owner, capability, approval | `kernel::authz` | V V3; K K4; T `protocol::f07_and_f25_changed_network_is_stale`, `protocol::f24_substituted_object_is_not_written`, `protocol::f27_stale_session_and_unconfirmed_owner`, `protocol::approval_covers_one_exact_plan` | L: which guarantees a real host gives |
-| Change between client check and write | `crates/tdc-simulator/src/mock.rs` | T `protocol::a_race_after_the_client_check_is_stopped_by_the_host` | L: atomicity in a host |
+| Change between client check and write | `crates/tdc-sync/src/mock.rs` | T `protocol::a_race_after_the_client_check_is_stopped_by_the_host` | L: atomicity in a host |
 | Durable journal, lost replies, restart, no blind retry | `kernel::journal`, `crates/tdc-sync/src/journal.rs` | K K5; T `protocol::crash_points_never_lose_or_repeat_a_write`, `protocol::f12_lost_reply_is_resolved_by_status_and_snapshot`, `protocol::f38_ambiguous_timeout_stays_unknown`, `protocol::damaged_journal_and_second_process_are_refused` | L |
 | Replay and reused IDs | `kernel::authz`, `crates/tdc-sync/src/client/authorize.rs`, `crates/tdc-sync/src/client/request.rs` | T `protocol::f22_replay_returns_the_receipt_without_writes`, `protocol::f23_reused_id_with_another_plan` | L |
 | Partial batch and read-back mismatch keep the old base | `crates/tdc-sync/src/client/request.rs` | T `protocol::f26_partial_batch_and_read_back_mismatch` | L |
@@ -87,7 +87,7 @@ Everything in this table is M: it ran against the simulated host over MCP messag
 | Slots, renames, tombstones, deletion evidence | `crates/tdc-sync/src/sync/merge.rs` | T `sync::independent_slots_merge_and_equal_slots_conflict`, `sync::renames_keep_identity_and_substitutions_do_not`, `sync::manual_deletion_becomes_a_tombstone_and_partial_snapshots_prove_nothing`, `sync::deletion_needs_evidence` | L: identity in a real host |
 | State changes need approval | `crates/tdc-sync/src/plan/state.rs` | T `sync::state_changes_need_approval` | L: retention |
 | Generated edit histories against a separate reference model | `tests/histories.rs` | O `histories::extended_histories`, `histories::saved_histories_stay_fixed` | |
-| Import, opaque preservation, deterministic re-export | `crates/tdc-sync/src/import.rs`, `crates/tdc-sync/src/import/read.rs`, `crates/tdc-backend/src/tdxn.rs`, `crates/tdc-backend/src/tdxn/read.rs` | T `tdxn::documents_survive_reading_and_the_second_round_is_a_fixed_point`, `tdxn::unknown_and_opaque_data_stays_in_the_overlay`, `cli::import_and_reuse` | L: real projects |
+| Import, opaque preservation, deterministic re-export | `crates/tdc-sync/src/import.rs`, `crates/tdc-sync/src/import/read.rs`, `crates/tdc-sync/src/tdxn.rs`, `crates/tdc-sync/src/tdxn/read.rs` | T `tdxn::documents_survive_reading_and_the_second_round_is_a_fixed_point`, `tdxn::unknown_and_opaque_data_stays_in_the_overlay`, `cli::import_and_reuse` | L: real projects |
 | Write-back of one literal | `crates/tdc-sync/src/writeback.rs` | T `cli::full_cycle_with_conflict_pin_and_release`; `scripts/e2e.sh` | |
 
 ## A6: time and REPL (sections 7.3, 13)
@@ -130,7 +130,7 @@ Everything in this table is M: it ran against the simulated host over MCP messag
 | 2 Import output | `publish` in `crates/tdc-sync/src/journal.rs` | `review::r02_import_never_overwrites_user_files`, `review::r02_an_interrupted_import_is_completed_and_a_race_is_lost_cleanly`, and the property test `r02_publication_is_all_or_nothing` |
 | 3 Target during recovery | `observe` in `crates/tdc-sync/src/client/authorize.rs` | `review::r03_a_pending_request_is_not_confirmed_with_another_catalog`, `review::r03_apply_settle_and_host_platform_are_checked_too` |
 | 4 Embody interface | `schemas/adapters/hosts/embody.json` | `review::r04_embody_is_called_with_its_real_signature`, `review::r04_wrong_networks_errors_and_interfaces_are_refused` |
-| 5 Strict validation | `crates/tdc-backend/src/tdxn/strict.rs` | `review::r05_strict_validation_uses_every_known_contract`, `review::r05_hints_and_gaps_stay_unknown` |
+| 5 Strict validation | `crates/tdc-sync/src/tdxn/strict.rs` | `review::r05_strict_validation_uses_every_known_contract`, `review::r05_hints_and_gaps_stay_unknown` |
 | 6 Unknown operators | `crates/tdc-cli/src/command/plan.rs`, `crates/tdc-cli/src/command/host.rs` | `review::r06_unknown_operators_survive_import_plan_and_reexport`, `review::r06_an_owned_operator_of_unknown_class_is_never_deleted` |
 | 7 Readiness | `crates/tdc-cli/src/readiness.rs` | `review::r07_compiling_is_not_readiness`, `review::r07_only_a_full_plan_on_a_host_can_be_safe_and_it_says_modeled` |
 | 8 Cached fingerprint | `crates/tdc-schema/src/schema.rs`, with a compile-fail example | `review::r08_a_rebuilt_target_has_its_own_fingerprint` |

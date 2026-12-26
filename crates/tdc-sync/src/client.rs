@@ -110,7 +110,7 @@ impl Client {
             return err("E701", format!("{tool}: {e}"));
         }
         let doc = ["tdn", "tdxn"].iter().map(|k| &v[*k]).find(|d| d.is_object()).unwrap_or(&v);
-        let mut s = tdc_backend::tdxn::read(doc, "main", t)?;
+        let mut s = crate::tdxn::read(doc, "main", t)?;
         if s.root != root {
             return err("E712", format!("asked for {root}, the server returned {}", s.root));
         }
@@ -346,7 +346,7 @@ pub fn embody_calls(p: &Plan, live: &Snapshot, generator: &str, t: &Target) -> R
         }
         let mut s = plan::apply_model(live, p, t, &mut 0)?;
         s.synthetic_identity = true;
-        let doc = tdc_backend::tdxn::export(&s, generator, Some(t))?;
+        let doc = crate::tdxn::export(&s, generator, Some(t))?;
         return Ok(vec![json!({"name": "import_network", "arguments": {"target_path": p.root, "tdn": doc, "clear_first": false}})]);
     }
     let name: BTreeMap<String, String> = live.objects.iter().filter_map(|o| Some((o.logical_id.clone()?, o.name.clone()))).collect();

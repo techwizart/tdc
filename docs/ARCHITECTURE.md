@@ -1,8 +1,8 @@
 # Architecture
 
-A Cargo workspace. Each crate depends only on crates above it in this list. Clocks and transports
-appear only in `tdc-sync`, `tdc-simulator` and `tdc-cli`. Below them only two small loaders read files: catalogs (`tdc-schema`) and
-declared assets (`tdc-backend`).
+A Cargo workspace. Each crate depends only on crates above it in this list. Transports appear
+only in `tdc-sync` and `tdc-cli`, clocks also in the report of the optimizer. In the other crates only small loaders read files: catalogs
+(`tdc-schema`), declared assets (`tdc-backend`) and cook contracts (`tdc-cook`).
 
 | Crate | Modules |
 |---|---|
@@ -10,12 +10,12 @@ declared assets (`tdc-backend`).
 | `tdc-schema` | `schema` catalogs and adapter contracts, `canon` canonical JSON and hashes |
 | `tdc-types` | `types` typed program, `scalar` arithmetic |
 | `tdc-ir` | `ir` A-normal form, `graph` native graph and origins, `validate` cycles and effects, `contracts` foreign-code facts, `kernel` verified decisions |
-| `tdc-backend` | `lower` native lowering and policy, `snapshot` observed network, `tdxn` documents |
+| `tdc-backend` | `lower` native lowering and policy, `snapshot` observed network |
 | `tdc-optimizer` | passes of level O1 and their report ([OPTIMIZER.md](OPTIMIZER.md)) |
+| `tdc-simulator` | `sim` CPU reference model of programs, `native` of graphs |
 | `tdc-cook` | offline model of cooking: contracts, dependencies, scheduling, reports. Reads native graphs and changes nothing ([COOK.md](COOK.md)) |
 | `tdc-compiler` | `check` type checking; `elab` elaboration; `builtins`, `native`, `component`, `controls`, `foreign` both for one subject each; `compiler` pipeline |
-| `tdc-sync` | `plan`, `sync` merge, `import`, `writeback`, `journal`, `client`, `mcp` transports |
-| `tdc-simulator` | `sim` CPU reference model, `mock` simulated host |
+| `tdc-sync` | `plan`, `sync` merge, `import`, `writeback`, `tdxn` documents, `journal`, `client`, `mcp` transports, `mock` simulated host for them |
 | `tdc-cli` | `project`, `repl`, `lsp`, the `tdl` binary with one module of `command` for each group of commands, and the `tdl` library that re-exports every module under one path |
 
 Other directories: `schemas/` data for the compiler (catalog, `adapters/`, `tdxn/`), `stdlib/` library written in tdl, `bridge/`
@@ -25,6 +25,10 @@ and check tooling, `tools/` offline schema extraction.
 `crates/tdc-ir/src/kernel/` holds the decisions that the proofs cover: field merge, edit generation, temporal ranks, write authorization,
 journal steps, slice validation, numeric identities and the removal of unneeded values. The product calls these functions; there is no second copy. See
 [VERIFICATION.md](VERIFICATION.md) for what is and is not proved.
+
+What a crate depends on, without what follows from the others: `schema` → `syntax`; `types` → `schema`; `ir` → `types`; `backend`, `optimizer` and
+`simulator` → `ir`; `cook` → `simulator`; `compiler` → `backend`, `optimizer`; `sync` → `compiler`; `cli` → `sync`, `cook`. So simulation and cook
+analysis know nothing of synchronization, and the compiler needs no library for documents. `cargo tree -p CRATE -e normal` shows the whole of it.
 
 ## Where to change what
 
@@ -43,7 +47,7 @@ Paths leave out `crates/` and `src/`. Where a module has a directory of the same
 | Declarations of a new build; what they change | `tools/schema/extract/`, `tdc-schema/schema/import.rs`, `tdc-cli/command/generate.rs`; `schema/diff.rs`, `tdc-cli/command/upgrade.rs`, `schema/coverage.rs` |
 | What a running TouchDesigner adds to a catalog | `tdc-schema/learned.rs`, which operators may be made for it `resolve/creation.rs`; `tdc-cli/command/enrich.rs`; `detail` in `bridge/shapes.py` |
 | Checks of a program; of a graph | `tdc-ir/validate.rs`, `validate/`; `graph/check.rs` |
-| TDXN: writing; reading; strict checks | `tdc-backend/tdxn.rs`; `tdxn/read.rs`; `tdxn/strict.rs` |
+| TDXN: writing; reading; strict checks | `tdc-sync/tdxn.rs`; `tdxn/read.rs`; `tdxn/strict.rs` |
 | Merge with manual edits | `tdc-sync/sync/merge.rs`, one field in `sync/fields.rs`, the confirmed state in `sync/base.rs` |
 | Steps of a plan; approvals; deletions; lost state | `tdc-sync/plan/build.rs`; `plan/approvals.rs`; `plan/removal.rs`; `plan/state.rs` |
 | Requests, recovery; transport | `tdc-sync/client/request.rs`, `client/authorize.rs`; `mcp.rs`, `mcp/http.rs` |

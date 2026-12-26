@@ -1,5 +1,9 @@
 //! Simulated host. It models the guarantees of specification section 12.5 so that the client can be
 //! tested, and proves nothing about TouchDesigner or about any deployed server.
+use crate::client::PROTOCOL;
+use crate::journal::write_atomic;
+use crate::mcp::{Lost, Transport};
+use crate::plan::{self, Plan};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -9,10 +13,6 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use tdc_backend::snapshot::{RootObject, Snapshot, owner_tag};
 use tdc_schema::schema::Target;
-use tdc_sync::client::PROTOCOL;
-use tdc_sync::journal::write_atomic;
-use tdc_sync::mcp::{Lost, Transport};
-use tdc_sync::plan::{self, Plan};
 use tdc_syntax::diag::{Diagnostic, Res};
 
 /// Failure injected into the next matching call.
@@ -302,7 +302,7 @@ impl Host {
                         if path != self.state.snapshot.root {
                             return tool(json!({"error": format!("COMP not found: {path}")}));
                         }
-                        let doc = tdc_backend::tdxn::export(&self.state.snapshot, "tdl-simulated-host", Some(&self.target));
+                        let doc = crate::tdxn::export(&self.state.snapshot, "tdl-simulated-host", Some(&self.target));
                         doc.map_or_else(
                             |e| ok(json!({"content": [{"type": "text", "text": e.to_string()}], "isError": true})),
                             |d| tool(json!({"tdn": d})),
@@ -423,7 +423,7 @@ impl Host {
             let (mut line, mut len) = (String::new(), 0usize);
             while r.read_line(&mut line).map_err(io)? > 0 && !line.trim().is_empty() {
                 if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                    len = v.trim().parse().unwrap_or(0).min(tdc_sync::mcp::MAX_MESSAGE);
+                    len = v.trim().parse().unwrap_or(0).min(crate::mcp::MAX_MESSAGE);
                 }
                 line.clear();
             }

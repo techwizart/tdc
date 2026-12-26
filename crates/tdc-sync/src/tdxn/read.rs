@@ -1,8 +1,8 @@
 //! Tolerant reading of a TDXN document into a snapshot. What it cannot interpret stays as opaque data.
 use super::{MAX_SLOTS, SYNTHETIC, check_schema, each, paths, whole};
-use crate::snapshot::{Object, Snapshot};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
+use tdc_backend::snapshot::{Object, Snapshot};
 use tdc_ir::graph::{UNDER, resolve, valid_name};
 use tdc_schema::schema::{ParKind, Target};
 use tdc_syntax::diag::{Diagnostic, Res};

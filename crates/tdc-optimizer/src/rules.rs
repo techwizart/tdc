@@ -4,7 +4,7 @@ use tdc_ir::ir::{Atom, Binding};
 use tdc_ir::kernel::identity::{Arith, clamp_covers, neutral_left, neutral_left_int, neutral_right, neutral_right_int};
 use tdc_types::scalar::{Lit, apply};
 
-pub enum Rewrite {
+pub(crate) enum Rewrite {
     /// The result is this atom. The other operands listed here are not needed any more.
     Same { rule: &'static str, with: Atom, drops: Vec<Atom> },
     /// The operation stays and reads `with` instead of its only operand.
@@ -12,7 +12,7 @@ pub enum Rewrite {
 }
 
 /// Equal literals, with 0.0 and -0.0 kept apart.
-pub fn same_literal(a: &Lit, b: &Lit) -> bool {
+pub(crate) fn same_literal(a: &Lit, b: &Lit) -> bool {
     match (a, b) {
         (Lit::F32(x), Lit::F32(y)) => x.to_bits() == y.to_bits(),
         (Lit::F64(x), Lit::F64(y)) => x.to_bits() == y.to_bits(),
@@ -58,7 +58,7 @@ fn covers(inner: (&Lit, &Lit), outer: (&Lit, &Lit)) -> bool {
 
 /// The first rule that applies to `op(a)`. `inner` gives the definition of an operand when looking through it is
 /// allowed; `kept` gives it in any case, for rules whose result is that operand itself.
-pub fn rewrite<'a>(
+pub(crate) fn rewrite<'a>(
     op: &str,
     a: &[Atom],
     kept: &dyn Fn(&Atom) -> Option<&'a Binding>,

@@ -42,7 +42,7 @@ fn word<'c>(c: &'c Choice, value: &Value) -> Option<&'c str> {
     c.values.get(value.as_str()?).map(String::as_str)
 }
 
-pub struct Native<'a> {
+pub(crate) struct Native<'a> {
     pub g: &'a mut Graph,
     pub m: &'a mut OriginMap,
     pub t: &'a Target,
@@ -54,13 +54,13 @@ pub struct Native<'a> {
 }
 
 impl<'a> Native<'a> {
-    pub fn new(p: &Program, g: &'a mut Graph, m: &'a mut OriginMap, t: &'a Target, o: &'a Options, r: &'a mut Report) -> Native<'a> {
+    pub(crate) fn new(p: &Program, g: &'a mut Graph, m: &'a mut OriginMap, t: &'a Target, o: &'a Options, r: &'a mut Report) -> Native<'a> {
         let types = p.bindings.iter().filter(|b| logical::computed(b)).map(|b| (b.path.clone(), b.ty.to_string())).collect();
         Native { g, m, t, o, r, out: Optimized::default(), types }
     }
 
     /// Sharing can leave an operator with a single reader, which then may absorb it, so both passes repeat.
-    pub fn run(&mut self) {
+    pub(crate) fn run(&mut self) {
         let mut open = BTreeSet::new();
         loop {
             open.clear();

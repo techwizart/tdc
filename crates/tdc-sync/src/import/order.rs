@@ -12,7 +12,7 @@ pub(super) struct Group {
 
 impl Group {
     /// The operator that stands for a group that nothing reads.
-    pub fn result(&self) -> Option<usize> {
+    pub(super) fn result(&self) -> Option<usize> {
         (!self.read).then(|| *self.members.last().expect("components are not empty"))
     }
 }

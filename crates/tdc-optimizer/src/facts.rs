@@ -7,7 +7,7 @@ use tdc_types::types::Ty;
 
 /// How the readers of one value use it.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Readers {
+pub(crate) struct Readers {
     pub count: usize,
     pub drives: bool,
     /// First reader that needs this very operator, with the reason.
@@ -32,20 +32,20 @@ impl Readers {
     }
 
     /// The readers of a replaced value now read its replacement.
-    pub fn join(&mut self, other: Readers) {
+    pub(crate) fn join(&mut self, other: Readers) {
         self.count += other.count;
         self.drives |= other.drives;
         self.needs = self.needs.or(other.needs);
     }
 }
 
-pub struct Facts {
+pub(crate) struct Facts {
     pub readers: Vec<Readers>,
     /// Pure, defined for every input, and free of operators, state and external values all the way down.
     pub disposable: Vec<bool>,
 }
 
-pub fn scalar(t: &Ty) -> &Ty {
+pub(crate) fn scalar(t: &Ty) -> &Ty {
     if let Ty::Sig(t, _) = t { t } else { t }
 }
 
@@ -72,7 +72,7 @@ fn harmless(b: &Binding) -> bool {
 }
 
 impl Facts {
-    pub fn of(p: &mut Program, t: &Target) -> Facts {
+    pub(crate) fn of(p: &mut Program, t: &Target) -> Facts {
         let n = p.bindings.len();
         let mut readers = vec![Readers::default(); n];
         p.visit(&mut |k, s| {
@@ -96,7 +96,7 @@ impl Facts {
         Facts { readers, disposable }
     }
 
-    pub fn droppable(&self, a: &Atom) -> bool {
+    pub(crate) fn droppable(&self, a: &Atom) -> bool {
         if let Atom::Val(v) = a { self.disposable.get(*v).copied().unwrap_or(false) } else { true }
     }
 }

@@ -5,10 +5,10 @@ mod strict;
 pub use read::read;
 pub use strict::{check, validate};
 
-use crate::snapshot::{Object, Snapshot, physical_at};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
+use tdc_backend::snapshot::{Object, Snapshot, physical_at};
 use tdc_ir::graph::{CONTROLS, Driver, Graph, ROOT_NAME, TOX, UNDER, folder_of, is_state, relative};
 use tdc_schema::schema::{ParKind, Target};
 use tdc_syntax::diag::{Diagnostic, Res};
