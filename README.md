@@ -16,7 +16,7 @@ sends only the difference. What you change by hand in TouchDesigner stays; if bo
     (outputs :image out)))
 ```
 
-**Status: early preview (0.1).** Tested live with one setup only: `tdl` on Linux, TouchDesigner 2025.33230 on Windows, both in one
+**Status: early preview (0.2).** Tested live with one setup only: `tdl` on Linux, TouchDesigner 2025.33230 on Windows, both in one
 home network. The largest network so far has 827 operators. `tdl.exe` builds but has not been tried on Windows. macOS has not been tried.
 Expect changes in the language and the files.
 
@@ -53,7 +53,7 @@ tdl check examples/stage.tdl
    install.install()
    ```
 
-   It prints an address; you need it in step 3. Firewall and password: [docs/BRIDGE.md](docs/BRIDGE.md).
+   Or drag `tdl-bridge-*.tox` from the [releases](https://github.com/techwizart/tdc/releases) into the root (`/`) of the project. Both print an address in the Textport; you need it in step 3. Firewall and password: [docs/BRIDGE.md](docs/BRIDGE.md).
 2. **Catalog.** `tdl` must know the operators of your TouchDesigner build. Builds 2025.33550 and, for Windows, 2025.33230 are included. For 2025.33230 add
    `--catalog 2025.33230-windows` in step 3 and leave out the next command; [docs/USAGE.md](docs/USAGE.md#catalogs-that-come-with-tdl) says where its facts come from. For another build `tdl` reads the files of your own
    installation. TouchDesigner does not have to run, and the only thing needed beside `tdl` is Python 3.9 or newer, for this one command. If TouchDesigner is on
@@ -99,6 +99,7 @@ operating system. To judge an image it must be able to open image files.
 
 - [docs/USAGE.md](docs/USAGE.md): all commands, the language, controls, shaders, changes made by hand
 - [docs/BRIDGE.md](docs/BRIDGE.md): connection to TouchDesigner, firewall, password, repair
+- [CHANGELOG.md](CHANGELOG.md): what is new, and what to do after an update
 
 ## For developers
 
