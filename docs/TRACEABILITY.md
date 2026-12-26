@@ -400,3 +400,14 @@ The host is the model of `tests/common`, the simulated host or the stand-in of `
 | A position is taken over only with a yes, and given back | `plan.rs` `taken_controls`, `plan/approvals.rs` `control_approvals`, `feasible.py` | **T** `interfaces::a_changed_interface_comes_back_from_the_network`; `test_interfaces.py` | none |
 | Code in a Python parameter needs the open policy | `lower/operators.rs` `code`, `plan/approvals.rs` `python`, `feasible.py` `_python` | **T** `interfaces::code_in_a_python_parameter_needs_the_policy_for_it`; `test_connections.py` | none |
 | An import brings interfaces back with what drives them | `controls/print.rs`, `import/read.rs` `kind`, `import/rehearse.rs` | **T** `roundtrip::values_that_a_program_gives_to_controls_come_back`, `roundtrip::a_clone_with_controls_of_its_own_keeps_them`, `roundtrip::a_clone_without_the_controls_of_its_master_does_not_get_them_by_an_import`; `test_round.py` | none |
+
+## Identities, operators of people and taking over
+
+| Promise | Where | Evidence | Open |
+|---|---|---|---|
+| Identity, name in TouchDesigner and binding are independent | `ir.rs` `below`, `graph/rename.rs` `settle_names`, `native.rs` `named` | **T** `identity::identity_name_and_binding_are_three_things`, `identity::names_and_identities_that_cannot_be_are_refused` | none |
+| An import keeps every identity, also of what macros, functions and arithmetic made | `import/borders.rs` `program_id`, `own_path`, `import/print.rs` | `test_adoption.py`; seven projects of the owner on the stand-in host | a live run |
+| An operator of a person between ours stops no plan, and what flows through it is checked | `sync/overrides.rs` `apply_in`, `drop_lost`, `sync/merge.rs` `with_others` | **T** `identity::an_operator_between_ours_does_not_stop_the_next_plans`, `identity::an_operator_of_somebody_else_in_a_component_is_read_where_it_stands`; `test_adoption.py` | none |
+| Taking over changes nothing but the mark, and only what the program describes | `sync/adopt.rs`, `client/change.rs` `take_over`, `introspect.py` `take_over` | **T** `identity::a_plan_takes_over_what_the_program_describes_and_nothing_else`; `test_adoption.py` | a live run |
+| Clones, files, Replicators, docked operators and other projects keep what is theirs | `sync/adopt.rs` `openable`, `made_by`, `introspect.py` `closed`, `owner_of`, `apply.py` `may_adopt` | `test_adoption.py` | how a live Replicator marks its copies |
+| Every conflict about identities says what can be done | `sync.rs` `help` | `test_adoption.py` | none |

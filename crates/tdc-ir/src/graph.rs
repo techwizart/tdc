@@ -3,12 +3,14 @@ mod check;
 mod connectors;
 mod logical;
 mod names;
+mod rename;
 
 pub use logical::LogicalDriver;
 pub use names::{
-    CLONE, CONTROLS, EMPTY, ENTER, FLAG, INITIAL, INSIDE, LEAVE, ROOT_NAME, TOX, UNDER, border, call, called, container, folder_of,
+    CLONE, CONTROLS, EMPTY, ENTER, FLAG, INITIAL, INSIDE, LEAVE, NAMED, ROOT_NAME, TOX, UNDER, border, call, called, container, folder_of,
     is_component, is_custom, is_root, is_state, relative, resolve, valid_name, valid_path,
 };
+pub use rename::{leaf, readdress};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

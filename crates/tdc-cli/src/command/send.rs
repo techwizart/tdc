@@ -127,13 +127,14 @@ pub(super) fn layout(c: &Common, dry_run: bool) -> Res<Output> {
 }
 
 /// The usual way from an edited program to the host. Every step is the command of the same name.
-pub(super) fn send(c: &Common, approve: Vec<String>, dry_run: bool) -> Res<Output> {
+pub(super) fn send(c: &Common, approve: Vec<String>, adopt: Vec<String>, dry_run: bool) -> Res<Output> {
     let x = Ctx::new(c, None)?;
     let dir = x.p.session_dir();
     std::fs::create_dir_all(&dir).map_err(|e| Diagnostic::error("E801", format!("cannot write to {}: {e}", dir.display())))?;
     let change = dir.join("send.json");
     let _ = std::fs::remove_file(&change);
-    let (planned, report) = match plan_in(&x, PlanArgs { out: Some(change.clone()), approve, ..Default::default() })? {
+    let (planned, report) = match plan_in(&x, PlanArgs { out: Some(change.clone()), approve, adopt: adopt.clone(), ..Default::default() })?
+    {
         Planned::Ready { change, report, .. } => (change, report),
         Planned::Conflicts(all) => {
             let next = after_conflicts(c, &all)?;
@@ -153,8 +154,8 @@ pub(super) fn send(c: &Common, approve: Vec<String>, dry_run: bool) -> Res<Outpu
         v["approvals_missing"] = json!(missing);
         let all: Vec<String> = missing.iter().map(|a| format!("--approve '{a}'")).collect();
         v["next"] = json!(format!(
-            "nothing was sent. `state:` starts an operator again, `delete:` removes something, `reset:` puts a control back to its start value, `adopt:` takes over a parameter that was made by hand, `load:` lets the code in a .tox file run in TouchDesigner: tdl send {}",
-            all.join(" ")
+            "nothing was sent. `state:` starts an operator again, `delete:` removes something, `reset:` puts a control back to its start value, `adopt:` takes over what was made by hand, `load:` lets the code in a .tox file run in TouchDesigner: tdl send {}",
+            adopt.iter().map(|n| format!("--adopt '{n}'")).chain(all).collect::<Vec<_>>().join(" ")
         ));
         return Ok(Output::Failed(v, exit_code("E730")));
     }
@@ -168,7 +169,9 @@ pub(super) fn send(c: &Common, approve: Vec<String>, dry_run: bool) -> Res<Outpu
         o => return Ok(o),
     }
     v["sent"] = json!(!p.operations.is_empty());
+    // Whoever takes over a network that people arranged does not want it sorted.
     if ["create", "delete", "rename", "wire"].iter().any(|k| changes[k] != 0)
+        && !changes.contains_key("adopt")
         && let Output::Json(l) = layout(c, false)?
     {
         v["layout"] = json!({"moved": l["moved"], "notes": l["notes"]});
@@ -180,6 +183,11 @@ pub(super) fn send(c: &Common, approve: Vec<String>, dry_run: bool) -> Res<Outpu
 fn after_conflicts(c: &Common, conflicts: &[Conflict]) -> Res<String> {
     if let Some(say) = replaced_by_hand(c, conflicts)? {
         return Ok(say);
+    }
+    let other: Vec<String> =
+        conflicts.iter().filter(|c| c.choices.is_empty() && c.field.as_deref() != Some("class")).filter_map(Conflict::help).collect();
+    if !other.is_empty() {
+        return Ok(other.join("; "));
     }
     let class: Vec<&str> = conflicts.iter().filter(|c| c.field.as_deref() == Some("class")).map(|c| c.id.as_str()).collect();
     if class.is_empty() {
@@ -223,7 +231,17 @@ fn replaced_by_hand(c: &Common, conflicts: &[Conflict]) -> Res<Option<String>> {
         say.push(format!("{} became new objects. To go on with them as they are now: `{adopt} {}`", known.join(", "), list.join(" ")));
     }
     if !new.is_empty() {
-        say.push(format!("{} were made by a request that did not finish; delete them in TouchDesigner", new.join(", ")));
+        let names: Vec<String> = conflicts
+            .iter()
+            .filter(|c| new.contains(&c.id.as_str()))
+            .filter_map(|c| c.live["name"].as_str())
+            .map(|n| format!("--adopt '{n}'"))
+            .collect();
+        say.push(format!(
+            "{} carry the mark of this project, but no finished request knows them. Delete them in TouchDesigner, or see with `tdl plan {}` what going on with them means",
+            new.join(", "),
+            names.join(" ")
+        ));
     }
     Ok(Some(say.join(". ") + ", then send again"))
 }

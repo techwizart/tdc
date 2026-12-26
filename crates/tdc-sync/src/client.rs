@@ -18,7 +18,7 @@ use crate::mcp::{Lost, Mcp, Reply};
 use crate::plan::{self, Operation, Plan};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use tdc_backend::snapshot::Snapshot;
+use tdc_backend::snapshot::{Object, Snapshot};
 use tdc_schema::canon::canonical;
 use tdc_schema::schema::Target;
 use tdc_syntax::diag::{Diagnostic, Res, err};
@@ -87,20 +87,52 @@ impl Client {
 
     /// Reads the managed root. Never asks the host to evaluate or cook anything.
     pub fn snapshot(&mut self, project: &str, root: &str, t: &Target) -> Res<Snapshot> {
+        self.snapshot_opened(project, root, &[], t)
+    }
+
+    /// The same for somebody who wants to take over `names`, or everything with `*`: also shows what is in the components of people among them.
+    pub fn snapshot_adopting(&mut self, project: &str, root: &str, names: &[String], t: &Target) -> Res<Snapshot> {
+        let mut s = self.snapshot(project, root, t)?;
+        if names.is_empty() {
+            return Ok(s);
+        }
+        if !self.info.capabilities.adopt {
+            return err("E702", "taking over operators needs version 2.17 of the bridge: run install.install()");
+        }
+        let mut opened: Vec<String> = vec![];
+        loop {
+            s.adopting = names.to_vec();
+            let new = |o: &&Object| s.covers(&o.name) && !opened.contains(&o.name) && crate::sync::openable(o, &s, t);
+            let more: Vec<String> = s.objects.iter().filter(new).map(|o| o.name.clone()).collect();
+            if more.is_empty() {
+                return Ok(s);
+            }
+            opened.extend(more);
+            opened.sort();
+            s = self.snapshot_opened(project, root, &opened, t)?;
+        }
+    }
+
+    pub(crate) fn snapshot_opened(&mut self, project: &str, root: &str, opened: &[String], t: &Target) -> Res<Snapshot> {
         let tool = self.offered(&self.profile.tools.snapshot, "the host offers no way to read the network")?;
         match self.profile.kind {
-            Kind::TdlHost => self.host_snapshot(&tool, project, root),
+            Kind::TdlHost => self.host_snapshot(&tool, project, root, opened),
             Kind::TdxnReader => self.document_snapshot(&tool, project, root, t),
         }
     }
 
-    fn host_snapshot(&mut self, tool: &str, project: &str, root: &str) -> Res<Snapshot> {
-        let v = answer(self.mcp.read(tool, json!({"session": self.info.session, "project": project, "root": root})))?;
-        let s: Snapshot = serde_json::from_value(v).map_err(|e| Diagnostic::error("E701", format!("unusable snapshot: {e}")))?;
+    fn host_snapshot(&mut self, tool: &str, project: &str, root: &str, opened: &[String]) -> Res<Snapshot> {
+        let mut args = json!({"session": self.info.session, "project": project, "root": root});
+        if !opened.is_empty() {
+            args["opened"] = json!(opened);
+        }
+        let v = answer(self.mcp.read(tool, args))?;
+        let mut s: Snapshot = serde_json::from_value(v).map_err(|e| Diagnostic::error("E701", format!("unusable snapshot: {e}")))?;
         s.validate()?;
         if s.root != root || s.project != project || s.session != self.info.session {
             return err("E712", "the host answered for another project, root or session");
         }
+        s.opened = opened.to_vec();
         Ok(s)
     }
 

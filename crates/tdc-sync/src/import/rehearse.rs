@@ -1,9 +1,10 @@
 //! Tries the program before it is given out: what the compiler makes of it must be the observed network. What differs is learned for the next attempt.
 use super::{Importer, Op, PASSES, Par};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_backend::snapshot::Object;
 use tdc_ir::contracts::uses;
-use tdc_ir::graph::{CONTROLS, Driver, EXTERNAL, Graph, Node, Wire, folder_of, is_custom};
+use tdc_ir::graph::{CONTROLS, Driver, EXTERNAL, Graph, NAMED, Node, Wire, border, folder_of, is_custom};
 use tdc_syntax::diag::Diagnostic;
 
 /// Where the network of a program differs from the observed one.
@@ -33,6 +34,8 @@ impl<'a> Importer<'a> {
             self.close_refused(&e);
             return false;
         }
+        g.settle_names().expect("names of the network");
+        self.call_borders(&mut g);
         let first = g.clone();
         g.keep_connectors(&|n| {
             let o = self.snapshot.object(&n.name)?;
@@ -40,6 +43,17 @@ impl<'a> Importer<'a> {
         });
         let found = self.compare(&g, &first);
         self.learn_differences(found)
+    }
+
+    /// Operators at a border keep the names that people gave them, where the plan will keep them as well: in what is taken over, and where the program
+    /// made the operator under its own identity.
+    fn call_borders(&self, g: &mut Graph) {
+        let known = g.nodes.iter().filter(|n| border(&n.id).is_none()).map(|n| (n.id.clone(), n.name.clone())).collect();
+        let s = self.snapshot;
+        let kept = |id: &str, name: &str| s.covers(name) || s.object(name).and_then(|o| s.by_logical(o)) == Some(id);
+        for (id, name) in crate::sync::borders(g, s, &known, self.target).into_iter().filter(|(id, n)| kept(id, n)) {
+            g.nodes.iter_mut().filter(|n| n.id == id).for_each(|n| n.name = name.clone());
+        }
     }
 
     /// The program as a graph, with nothing but what decides about borders: operators, wires and references.
@@ -108,15 +122,16 @@ impl<'a> Importer<'a> {
         // Without the list nobody would know the custom parameters among them.
         let list = o.object.params.get(CONTROLS).map(|v| (CONTROLS.to_string(), Driver::Constant { value: v["value"].clone() }));
         let list = list.filter(|_| o.refs().any(|(k, _)| is_custom(k)));
+        let named = self.other_name(&o.object.name).map(|n| (NAMED.to_string(), Driver::Constant { value: Value::from(n) }));
         Node {
             id: self.program_id(&o.object.name),
-            name: o.object.name.clone(),
+            name: tdc_backend::lower::node_name(&self.program_id(&o.object.name)),
             class: o.object.class.clone(),
             family: o.class.family.clone(),
             state_id: None,
             position: [0, 0],
             inputs,
-            params: params.chain(list).collect(),
+            params: params.chain(list).chain(named).collect(),
             content: None,
             after: vec![],
             effects: vec![],

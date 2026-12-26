@@ -450,6 +450,14 @@ pub fn escape(s: &str) -> String {
     o
 }
 
+/// Path of the value with this id in a scope. An id that begins with `/` is a path itself, written like the identities in a plan.
+pub fn below(scope: &str, id: &str) -> String {
+    match id.strip_prefix('/') {
+        Some(path) => format!("{scope}/{path}"),
+        None => format!("{scope}/{}", escape(id)),
+    }
+}
+
 pub fn unescape(s: &str) -> String {
     s.replace("%2F", "/").replace("%3A", ":").replace("%40", "@").replace("%25", "%")
 }

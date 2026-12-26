@@ -69,6 +69,7 @@ TouchDesigner on another computer: [BRIDGE.md](BRIDGE.md) explains the setup, `t
 | `tdl observe NAME --cook --preview look.jpg` | Picture of one image operator, up to 1280x720 |
 | `tdl layout [--dry-run]` | Sort the network and write notes from the comments; `send` does it when operators or wires changed |
 | `tdl status`, `tdl recover [--dismiss ID --reason TEXT]` | Requests and unknown outcomes. Neither sends writes |
+| `tdl plan --adopt NAME`, `tdl send --adopt NAME` | Take over an operator or a component that people made, see [People in the same network](#people-in-the-same-network) |
 | `tdl sync pull [--dry-run]`, `resolve`, `pin`, `release`, `write-back`, `adopt` | Manual changes |
 | `tdl lock` | Record in `tdl.lock` the fingerprints of compiler, catalog and adapters, and of the contracts, numbers of inputs and components from files. After an update with better catalogs every other command stops with E401: run `tdl lock`, then `tdl plan` shows whether the network changes. Neither sends anything |
 | `tdl schema counts` | How much is known: types, menus, defaults, ports and outputs, and what comes from another build |
@@ -299,7 +300,7 @@ code in the component reads it, for example an expression of a file that says `o
 *Names and places.* TouchDesigner cannot move an operator into another network, and a new id is a new component. So moving an operator into or out of a
 component, or giving a component another `:id`, makes it again: the plan says which operator that is and asks with `delete:...`. To rename a component and
 keep everything in it, rename it in TouchDesigner: the program follows, also with later changes, and `tdl sync pull` records the name. Give the
-component an `:id` with its earlier name if you want to change its `let` name as well. `tdl` itself does not rename a component that has contents (E731).
+component an `:id` with its earlier name if you want to change its `let` name as well, and `:named` if the program is to say the new name itself. `tdl` itself does not rename a component that has contents (E731).
 
 **Class and parameters.** `:class` makes the box a component of another class, for example a Geometry COMP with a network of its own or a panel. Its
 parameters stand beside it like those of an operator, before the controls and the body:
@@ -720,7 +721,8 @@ send. The original stays beside it in `overlay.json`, and the report names every
 - A component that somebody made by hand is one operator; its contents stay with it untouched. From a TDXN document such a component is taken apart as well,
   if its In and Out operators have the names that the compiler gives, or nothing is connected to them. Otherwise it stays as it is, and the report says why.
 - An operator that no program can say is left out, for example one whose wires form a circle. If a program made it, a plan of the imported source would remove it, and the report says so.
-- Macros, functions and `let` names of the original program are not recovered.
+- Macros, functions and `let` names of the original program are not recovered. The identities of the operators that they made are, so nothing is made anew.
+- An operator of somebody else in the network of a program stays outside of the source. Where one of yours reads it, the source says `(external "mine" ...)`. `tdl snapshot --adopt NAME` shows it to the import as well.
 
 `tdl build --emit tdxn` writes components with their networks, texts, tables and the component above. It refuses controls, `:flags`, `:initial` and components from `.tox` files (E460), because
 nobody has checked how a TDXN importer treats them; the bridge sends all of them.
@@ -742,6 +744,49 @@ nobody has checked how a TDXN importer treats them; the bridge sends all of them
 
 `tdl build --opt-level O1`, or `[optimization] level = "O1"` in `tdl.toml`. The default O0 is the reference. `tdl build --emit optimization`
 prints what was done and why other values stayed. Changing the level of an existing network is a change like any other: `tdl plan` shows it and asks for an approval. Rules and guarantees: [OPTIMIZER.md](OPTIMIZER.md).
+
+## Identity, name and binding
+
+An operator has three names, and a program can say each on its own:
+
+| | Written as | What it is for |
+|---|---|---|
+| Binding | the `let` name | how the program calls it. Changing only this keeps the operator, if it has an `:id` |
+| Identity | `:id "filter"`, or the way to it in the program, such as `main/high/filter` | how `tdl` finds the operator again. Another identity is another operator |
+| Name in TouchDesigner | `:named "filter1"`; without it the name follows from the identity, here `high_filter` | what people see. Changing it renames the operator, and everything that reads it follows |
+
+`:id "/high/filter"`, with a slash in front, is a path of an identity as plans show it, below the component or function around it. Imports use it for operators that macros, functions and
+arithmetic made. You need it when you rewrite such a part and want to keep its operators.
+
+## People in the same network
+
+**An operator between yours.** Somebody puts a Lag between two of your operators. The wire stays, the next plans go on, and a note says `main/out#in.0 reads mine, which somebody put
+there`. What flows there is checked like every other wire, also a loop that leads through it. If you change the same input in the program, that is a conflict with a choice; if the operator is gone
+after the network was lost, the wire of the program holds again. To name it in the program: `(external "mine" CHOP)`, in one of your components `(external "deck/mine" CHOP)`. That says where it
+stands and claims nothing: it is never changed, renamed or removed, and an operator of yours that it reads cannot go.
+
+**Taking over what people built.** With `--adopt NAME` for one operator or component with everything in it, or `--adopt '*'` for all:
+
+```sh
+tdl snapshot --adopt '*' --out live.json      # also looks into the components
+tdl import live.json --out imported           # writes them as source; use what you want of it
+tdl plan --adopt '*'                          # shows what taking over means. Changes nothing
+tdl send --adopt '*' --approve adopt:main/rig/@ ...
+```
+
+- An operator is taken over if the program describes one with the same name and class, in the same component. The In and Out operators of a component count by what they connect, whatever their names are.
+- Only the mark of ownership is new. Values, wires, contents, places, comments, colors, tags, exports and custom parameters stay. Where the program says something else about an operator, the plan lists that
+  as an ordinary change with the value before it, so an import that you did not touch has nothing but the taking over.
+- One approval covers a component with everything in it.
+- What the program does not describe stays with its maker, and the notes name it. You can take over the rest later.
+- **Closed:** what is in a clone, in a component that TouchDesigner loads from a `.tox` file, and in a private one belongs to its source. Such a component can be taken over as one operator. Never taken over: what a
+  Replicator made (take over the Replicator and its master), what TouchDesigner docked at another operator, and operators of another project.
+- `tdl layout` and `send` leave operators that were taken over where people put them.
+
+The same way leads on after `.tdl` was lost, or from another computer: the marks in TouchDesigner tell which operators are yours, and the plan shows what was changed in between.
+
+**Moved operators.** TouchDesigner cannot move an operator into another network, only copy it there. After cut and paste the plan names the copy: put the operator there in the program as well, then
+`tdl plan --adopt deck/b`.
 
 ## Synchronization
 

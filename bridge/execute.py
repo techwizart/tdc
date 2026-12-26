@@ -46,6 +46,7 @@ class Execution:
     def _write(self):
         if self.host.root(self.scope) is None:
             self.host.create_root(self.scope)
+        self._adopt()
         self._unlock()
         # All new operators exist before the first wire or reference to them.
         self._create()
@@ -82,6 +83,14 @@ class Execution:
         for i in sorted(locked, key=lambda i: self.names[i].count("/")):
             self.unlocked.append(i)
             self.host.switch(self.scope, self.names[i], self.handles[i], "lock", False)
+
+    def _adopt(self):
+        """Marks what the plan takes over, the outer ones first, so that everything after this finds operators of the program."""
+        for index, step in enumerate(self.plan.steps):
+            if step.op["kind"] == "AdoptNode":
+                self.index, i = index, step.op["id"]
+                self.handles[i] = self.host.take_over(self.scope, self.names[i], self.handles[i], i)
+                self._done(i, name=self.names[i], handle=self.handles[i])
 
     def _create(self):
         for index, step in self._new():
@@ -153,6 +162,8 @@ class Execution:
             elif kind == "SetContent":
                 self.host.set_text(*at, o["after"])
                 self._done(i)
+            elif kind == "AdoptNode":
+                continue
             elif kind == "RenameNode":
                 self.host.rename(*at, o["after"])
                 self.names[i] = o["after"]

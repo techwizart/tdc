@@ -326,7 +326,8 @@ def arrange(host, scope, positions, notes):
     homes = dict({"": root}, **open_)
     moved = 0
     for name, o in found.items():
-        at = positions.get(name) if o.id in good else None
+        # Where a person put an operator before the program took it over, it stays.
+        at = positions.get(name) if o.id in good and not host.record(o).get("adopted") else None
         if at is not None and [o.nodeX, o.nodeY] != at:
             o.nodeX, o.nodeY = at
             moved += 1

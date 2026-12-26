@@ -169,7 +169,14 @@ pub type Keywords = &'static [(&'static str, &'static str)];
 
 /// Keywords of operators that are not parameters.
 pub const RESERVED: Keywords = &[
-    (":id", "Name of the operator. It keeps its identity when the program around it changes."),
+    (
+        ":id",
+        "Identity of the operator, which stays when the program around it changes. Its name in TouchDesigner follows from it. A path begins with a slash: \"/high/filter\".",
+    ),
+    (
+        ":named",
+        "Name of the operator in TouchDesigner, where it is to be another one than its identity gives. Changing it renames the operator.",
+    ),
     (":inputs", "Wires, in order: [a b]."),
     (":pars", "Parameters whose names are reserved words: {:id \"1\"}."),
     (":flags", "Switches of the operator: {:render true :display true}. One that is not named stays as it is."),
@@ -185,7 +192,8 @@ pub const RESERVED: Keywords = &[
 /// Keywords of components that are not parameters.
 pub const COMPONENT: Keywords = &[
     (":class", "Class of the component, such as one for 3D objects or for panels. Without it: a plain one."),
-    (":id", "Name of the component, instead of its `let` name."),
+    (":id", "Identity of the component, instead of its `let` name. Its name in TouchDesigner follows from it."),
+    (":named", "Name of the component in TouchDesigner, where it is to be another one than its identity gives."),
     (":as", "A name for the component itself, for use in its body: `:as self`, then `(param (ref self) :tx)`."),
     (":pars", "Parameters whose names are words of the language: {:id \"1\"}."),
     (":flags", "Switches of the component: {:render true :allow-cooking false}. One that is not named stays as it is."),

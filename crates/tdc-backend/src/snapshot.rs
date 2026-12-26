@@ -120,6 +120,12 @@ pub struct Snapshot {
     pub objects: Vec<Object>,
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub opaque: Value,
+    /// Components of people whose contents were read as well, because somebody may take them over.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opened: Vec<String>,
+    /// Names of what is to be taken over, or `*`. A name stands for everything in it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adopting: Vec<String>,
 }
 
 pub type Ids = BTreeMap<String, String>;
@@ -144,7 +150,25 @@ impl Snapshot {
             root_object: None,
             objects: vec![],
             opaque: Value::Null,
+            opened: vec![],
+            adopting: vec![],
         }
+    }
+
+    /// Whether this operator is among those that are to be taken over.
+    pub fn covers(&self, name: &str) -> bool {
+        self.adopting.iter().any(|w| w == "*" || name == w || name.strip_prefix(w.as_str()).is_some_and(|r| r.starts_with('/')))
+    }
+
+    /// The network as if these operators, logical id and name, belonged to the program already.
+    pub fn claim(&self, taken: &[(String, String)]) -> Snapshot {
+        let mut s = self.clone();
+        for (id, name) in taken {
+            if let Some(o) = s.objects.iter_mut().find(|o| o.name == *name) {
+                (o.logical_id, o.owner) = (Some(id.clone()), Some(owner_tag(&self.project)));
+            }
+        }
+        s
     }
 
     pub fn parse(text: &str) -> Res<Snapshot> {

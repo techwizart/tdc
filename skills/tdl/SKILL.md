@@ -229,6 +229,9 @@ At the end report which points are reached, which are not, and which nobody has 
   there, then `tdl sync adopt --confirm-session SESSION` (the id is in the answer of `tdl snapshot --out .tdl/live.json`).
 - A parameter that you take out of the program goes back to its default with the next `send`, unless a person changed it. `(keep-observed)` leaves it as it is.
 - Changes made by hand in TouchDesigner are kept. Changed on both sides is a conflict: ask, then `tdl sync resolve ADDRESS source|live`.
+- An operator that somebody put between yours stays; the plan notes it. Do not fight it: read it with `(external "mine" CHOP)` or leave it alone.
+- Existing work of the user becomes part of the program only if they ask: `tdl snapshot --adopt NAME --out .tdl/live.json`, `tdl import`, bring the source in, `tdl plan --adopt NAME`, show them the plan,
+  then `tdl send --adopt NAME --approve ...`. `:id` is the identity of an operator, `:named` only its name in TouchDesigner; keep both when you rewrite code.
 - After a lost reply (exit 5) `tdl recover` first. Never send again blindly.
 
 ## 9. Rules

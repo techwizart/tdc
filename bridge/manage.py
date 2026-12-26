@@ -83,7 +83,7 @@ def adopt_preview(names=None, patch="main", root=None):
         elif not settings.valid_name(o["name"]):
             why = "the name cannot be written in a program"
         elif o.get("opaque"):
-            why = "it holds things a program cannot describe: %s" % ", ".join(sorted(o["opaque"]))
+            why = "it holds things a program cannot describe: %s; `tdl plan --adopt %s` can take it over with them" % (", ".join(sorted(o["opaque"])), o["name"])
         elif any(d["mode"] not in ("constant", "expression", "bind") for d in o["params"].values()):
             why = "it has exported or unknown parameters"
         rows.append({"name": o["name"], "class": o["class"], "id": "%s/%s" % (patch, o["name"]), "adoptable": why is None, "reason": why})

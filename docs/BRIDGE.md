@@ -154,9 +154,9 @@ Edits made by hand in TouchDesigner:
 | All operators are gone: deleted by hand, or the project was not saved | `tdl send`; everything is created again |
 | TouchDesigner or the project was reopened | `tdl doctor` shows the new session. Look at the network, then `tdl sync adopt --confirm-session SESSION` |
 
-Taking over operators that you built by hand is explicit. In the Textport: `install.adopt_preview()`, then
-`install.adopt(['noise1', 'null1'])`. On Linux: `tdl snapshot --out live.json`, `tdl import live.json --out imported`, use the source,
-then `tdl sync adopt --existing --confirm-session SESSION`. It succeeds only if program and network agree. `install.unadopt([...])` takes the marks off again.
+Taking over operators that you built by hand is explicit and needs nothing on the Windows side: `tdl plan --adopt '*'`, see
+[USAGE.md](USAGE.md#people-in-the-same-network). It needs version 2.17 of the bridge. `install.unadopt([...])` in the Textport takes the marks off again. The earlier way
+still works: `install.adopt_preview()` and `install.adopt(['noise1', 'null1'])` in the Textport, then `tdl sync adopt --existing --confirm-session SESSION`.
 
 ## 5. Maintenance on Windows
 
@@ -180,7 +180,7 @@ In the Textport, after the two import lines of section 1.
 | `did not take the request in time` | TouchDesigner is blocked by a dialog or a long cook |
 | `E401` | The build differs from the catalog. Make the catalog of your build: `tdl schema generate --install DIR`, see [USAGE.md](USAGE.md#a-new-touchdesigner-build) |
 | `E702` with `channel export` | TouchDesigner cannot assign CHOP exports. Read the channel in an expression |
-| `E731` without a base | The component already has content that is not from this project. Empty it, choose another `root`, or adopt it as in section 4 |
+| `E731` without a base | The component already has content that is not from this project. Empty it, choose another `root`, or take it over with `tdl plan --adopt '*'`, see section 4 |
 | `401`, `authentication is off` | Token on one side only. Appendix A |
 
 The log is `%LOCALAPPDATA%\tdl-bridge\bridge.log`, the request record is `journal.sqlite` next to it.

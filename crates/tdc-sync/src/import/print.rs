@@ -113,7 +113,8 @@ impl<'a> Importer<'a> {
     /// The form of one operator, for a component with everything in it. `resource` says that its target outside gets a name of its own.
     fn constructor(&self, i: usize, resource: bool, pad: usize) -> String {
         let o = &self.ops[i];
-        let id = quote(leaf(&o.object.name));
+        let path = self.own_path(&o.object.name);
+        let id = quote(&if path.contains(['/', '%', '@', ':']) { format!("/{path}") } else { path });
         let mut s = match o.open {
             false => format!("(td/{} :id {id}", o.object.class),
             true => format!("(component :id {id}"),
@@ -123,6 +124,9 @@ impl<'a> Importer<'a> {
         }
         if o.open && self.names_itself(i) {
             let _ = write!(s, " :as {}", self.itself(i));
+        }
+        if let Some(n) = self.other_name(&o.object.name) {
+            let _ = write!(s, " :named {}", quote(n));
         }
         s += &self.inputs(i);
         s += &self.params_of(i);

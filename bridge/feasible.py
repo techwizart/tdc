@@ -8,7 +8,7 @@ from .rules import CONTROLS, DELAYS, EMPTY, FLAG, INITIAL, INSIDE, ROOT, SWITCHE
 from .settings import folder, valid_path
 
 # Kinds of operations in the order of the protocol.
-ORDER = ("CreateNode", "SetParam", "SetContent", "SetInput", "RenameNode", "DeleteNode")
+ORDER = ("AdoptNode", "CreateNode", "SetParam", "SetContent", "SetInput", "RenameNode", "DeleteNode")
 
 # From the strictest to the one without limits.
 POLICIES = ("native", "references", "declared", "open")
@@ -123,15 +123,17 @@ class Check:
                 if o["id"] in self.gone:
                     raise Denied("E701", "the plan deletes %s twice" % o["id"])
                 self.gone.add(o["id"])
+        for o in self.ops:
+            # The component around an operator that is taken over is one of the program as well.
+            if o["kind"] == "AdoptNode" and folder(o["name"]) != self._home(o["id"]):
+                raise Denied("E731", "%s cannot become %s: another component holds it" % (o["name"], o["id"]))
         order = [ORDER.index(o["kind"]) for o in self.ops]
         if order != sorted(order):
             raise Denied("E701", "the operations are not in the order of the protocol")
 
     def _name_new(self, o, taken):
         i, name = o["id"], o["name"]
-        # The id says which component holds the operator. That component comes earlier in the plan or exists.
-        home = i.rpartition("/@/")
-        if folder(name) != (self.final.get(home[0] + "/@") if home[1] else ""):
+        if folder(name) != self._home(i):
             raise Denied("E731", "%s cannot be created: its component does not exist" % name)
         root = i.count("/") == 1 and i.endswith(INSIDE)
         usable = root == (name == ROOT) and (root or valid_path(name)) and i and not i.startswith(EXTERNAL)
@@ -141,6 +143,11 @@ class Check:
             raise Denied("E701", "%s has no usable position" % name)
         taken.add(name)
         self.created[i], self.final[i] = o, name
+
+    def _home(self, i):
+        """Name of the component that holds the operator with this id. It comes earlier in the plan or exists; None if it does not."""
+        home = i.rpartition("/@/")
+        return self.final.get(home[0] + "/@") if home[1] else ""
 
     def _rename(self, o, obj, taken):
         i, before, after = o["id"], o["before"], o["after"]

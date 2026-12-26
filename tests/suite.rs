@@ -15,6 +15,7 @@ mod drivers;
 mod extract;
 mod foreign;
 mod histories;
+mod identity;
 mod instances;
 mod interfaces;
 mod inventory;

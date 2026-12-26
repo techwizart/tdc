@@ -1,8 +1,7 @@
 //! Components that the source takes apart, and the operators at their borders, which the compiler makes itself.
-use super::{Importer, Par};
+use super::{Importer, Par, leaf};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write;
 use tdc_backend::lower::Level;
 use tdc_backend::snapshot::{Object, local};
 use tdc_ir::graph::{CLONE, CONTROLS, ENTER, EXTERNAL, FLAG, INITIAL, INSIDE, LEAVE, LogicalDriver, ROOT_NAME, folder_of, valid_path};
@@ -96,12 +95,14 @@ impl<'a> Importer<'a> {
         let s = self.snapshot;
         let sides = self.border_classes();
         let mut found: BTreeMap<(&str, &'static str), Vec<(f64, &Object)>> = BTreeMap::new();
-        for o in s.objects.iter().filter(|o| self.open.contains(folder_of(&o.name))) {
+        for o in s.objects.iter().filter(|o| self.open.contains(folder_of(&o.name)) && !self.of_others(o)) {
             let Some((side, order)) = sides.get(o.class.as_str()) else { continue };
             let place = o.params.get(*order).map_or(Some(0.0), |v| v["value"].as_f64()).unwrap_or(-1.0);
             found.entry((folder_of(&o.name), *side)).or_default().push((place, o));
         }
-        let read: BTreeSet<(&str, u64)> = s.objects.iter().flat_map(|o| &o.inputs).filter_map(|w| self.origin(w)).collect();
+        // A connector that only operators outside of the source read is made by nothing in it, so its operator has to be there itself.
+        let read: BTreeSet<(&str, u64)> =
+            s.objects.iter().filter(|o| !self.of_others(o)).flat_map(|o| &o.inputs).filter_map(|w| self.origin(w)).collect();
         for ((home, side), mut list) in found {
             // Equal places count by name.
             list.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.name.cmp(&b.1.name)));
@@ -185,21 +186,49 @@ impl<'a> Importer<'a> {
         Par::Ref { ids: ids.into_iter().map(real).collect(), seen }
     }
 
-    /// Identity that the source gives to an operator.
+    /// Identity that the source gives to an operator: the one that it has, as far as the source can say that, or else one from its name.
     pub(super) fn program_id(&self, name: &str) -> String {
         if name == ROOT_NAME {
             return format!("{}/{INSIDE}", self.patch);
         }
-        let mut id = self.patch.to_string();
-        let mut at = 0;
-        for part in name.split('/') {
-            at += part.len();
-            let _ = write!(id, "/{part}");
-            if self.open.contains(&name[..at]) {
-                let _ = write!(id, "/{INSIDE}");
-            }
-            at += 1;
+        let home = self.home_id(name);
+        let end = if self.open.contains(name) { format!("/{INSIDE}") } else { String::new() };
+        format!("{home}/{}{end}", self.own_path(name))
+    }
+
+    fn home_id(&self, name: &str) -> String {
+        match folder_of(name) {
+            "" => self.patch.to_string(),
+            up => self.program_id(up),
         }
-        id
+    }
+
+    /// What the identity of an operator adds to that of the component around it. A document gives identities only by name.
+    pub(super) fn own_path(&self, name: &str) -> String {
+        let home = self.home_id(name);
+        let id = self.snapshot.object(name).filter(|_| !self.snapshot.synthetic_identity).and_then(|o| self.snapshot.by_logical(o));
+        let rest = id.and_then(|i| i.strip_prefix(home.as_str())?.strip_prefix('/'));
+        let rest = if self.open.contains(name) { rest.and_then(|r| r.strip_suffix("/@")) } else { rest };
+        let plain = |r: &&str| r.split('/').all(|p| !p.is_empty() && p != INSIDE);
+        rest.filter(plain).unwrap_or(leaf(name)).to_string()
+    }
+
+    /// What the host calls an operator, where the compiler would find another name for its identity.
+    pub(super) fn other_name(&self, name: &str) -> Option<&'a str> {
+        let made = tdc_backend::lower::node_name(&self.program_id(name));
+        let own = leaf(&self.snapshot.object(name)?.name);
+        (leaf(&made) != own).then_some(own)
+    }
+
+    /// Whether an operator stays outside of the source: it belongs to somebody else in a network that a program manages, or it is made by another one.
+    /// A network without a program belongs to nobody yet, so all of it can become source, or only what is to be taken over.
+    pub(super) fn of_others(&self, o: &Object) -> bool {
+        let s = self.snapshot;
+        if s.synthetic_identity || s.by_logical(o).is_some() || o.name == ROOT_NAME {
+            return false;
+        }
+        let managed = s.objects.iter().any(|x| s.by_logical(x).is_some());
+        let made = || crate::sync::made_by(o, s).is_some();
+        if managed || !s.adopting.is_empty() { !s.covers(&o.name) || made() } else { o.opaque["replicator"].is_string() }
     }
 }

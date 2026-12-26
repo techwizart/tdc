@@ -302,6 +302,10 @@ queue; the main thread takes it from there, once per frame and from a wall-clock
   any number of inputs cannot hold the gaps in between.
 - **Identity.** A managed operator carries a tag and a storage entry with its number in this session. A copy or a replacement has another
   number and is not managed. After reopening the project only unique marks are accepted, and the client asks for `tdl sync adopt`.
+- **Taking over.** `sync/adopt.rs` finds the operators that the program describes and gives the merge a base in which their present state is confirmed and a snapshot in which they are marked. From there on
+  nothing is special: the same merge, plan and read-back. The plan begins with one `AdoptNode` for each, and its revision is that of the network without marks. `opened` names the components of people that the
+  snapshot shows from inside; the bridge opens no clone, no component from a file and no private one, whatever a plan says.
+- **Operators of others.** A manual wire from one of them makes it an external operator of the merged graph (`Overrides::apply_in`), so families, networks and loops are checked as for `external`.
 - **Journal.** The request is recorded before the first change and every operation after it took effect. A request found `running` after a
   crash is `unknown`. A status question about an unseen request records that it will never run, which makes `not_applied` safe.
 - **Deadlines.** A request that the main thread did not start in time is canceled and cannot start later.

@@ -1,6 +1,6 @@
 //! Checks of a finished graph: classes, slots, components and time.
 use super::{
-    CLONE, CONTROLS, Driver, ENTER, EXTERNAL, FLAG, Graph, INITIAL, LEAVE, Node, ROOT_NAME, TOX, UNDER, Wire, container, folder_of,
+    CLONE, CONTROLS, Driver, ENTER, EXTERNAL, FLAG, Graph, INITIAL, LEAVE, NAMED, Node, ROOT_NAME, TOX, UNDER, Wire, container, folder_of,
     is_component, is_custom, is_root, valid_path,
 };
 use crate::flow::{Flow, Need, Place, Uses};
@@ -197,6 +197,7 @@ impl Graph {
         let controls = n.own_params();
         for (p, d) in &n.params {
             let own = p.starts_with(FLAG)
+                || p == NAMED
                 || (p == CONTROLS || p == INITIAL) && n.id.ends_with("/@")
                 || p == CONTROLS && n.params.contains_key(CLONE)
                 || is_custom(p) && tdc_schema::controls::find(&controls, p).is_some()
@@ -228,7 +229,12 @@ impl Graph {
                     format!("{} belongs into {folder:?}; a component that was renamed by hand needs its old name back", n.name),
                 );
             }
-            if let Some(w) = n.inputs.iter().flatten().find(|w| container(&w.src) != home) {
+            // One outside the program is known by its name alone, which says in which network it stands.
+            let near = |src: &str| match src.strip_prefix(EXTERNAL) {
+                Some(name) => home.is_none() || folder_of(name) == folder,
+                None => container(src) == home,
+            };
+            if let Some(w) = n.inputs.iter().flatten().find(|w| !near(&w.src)) {
                 return fail("E320", format!("the wire {} -> {} crosses the border of a component", w.src, n.id));
             }
             self.check_above(n)?;
@@ -250,7 +256,7 @@ impl Graph {
     }
 
     /// Rejects instantaneous cycles through wires and parameter drivers of concrete operators.
-    fn check_time(&self, t: &Target) -> Res<()> {
+    pub fn check_time(&self, t: &Target) -> Res<()> {
         let index: BTreeMap<&str, usize> = self.nodes.iter().enumerate().map(|(i, n)| (n.id.as_str(), i)).collect();
         let borders = self.borders();
         let mut all: Vec<Uses> = self.nodes.iter().map(|n| Uses { class: &n.class, ..Uses::default() }).collect();

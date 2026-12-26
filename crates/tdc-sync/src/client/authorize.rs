@@ -121,9 +121,10 @@ pub(super) fn authorize(client: &mut Client, prior: Prior, c: &Change, a: &Appro
         return err("E712", "the plan was made from a document; plan again from a snapshot of the host");
     }
     p.require_approvals()?;
-    let live = observe(client, p, t)?;
+    let live = observe_opened(client, p, &p.opened, t)?;
     let f = facts(pool, c, a, Some(&live), &client.info);
-    let mut ts = targets(p, &live, t, pool);
+    // What the plan takes over counts as ours for the steps after that.
+    let mut ts = targets(p, &live.claim(&p.adopted()), t, pool);
     let scope = in_scope(p, a);
     ts.iter_mut().for_each(|x| x.in_scope = scope);
     let o = decide(prior, hash, &f, &ts);
@@ -142,9 +143,13 @@ pub(super) fn authorize(client: &mut Client, prior: Prior, c: &Change, a: &Appro
 /// Fresh observation for a plan. The only way to one, so that plan, catalog and host always agree before a
 /// write is authorized or the base moves.
 pub(super) fn observe(client: &mut Client, p: &Plan, t: &Target) -> Res<Snapshot> {
+    observe_opened(client, p, &[], t)
+}
+
+fn observe_opened(client: &mut Client, p: &Plan, opened: &[String], t: &Target) -> Res<Snapshot> {
     p.compatible(t)?;
     client.compatible(t)?;
-    let live = client.snapshot(&p.project, &p.root, t)?;
+    let live = client.snapshot_opened(&p.project, &p.root, opened, t)?;
     plan::compatible_host(&live.build, live.platform.as_deref(), t)?;
     Ok(live)
 }

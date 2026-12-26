@@ -106,6 +106,8 @@ class Scope:
 
     project: str
     root: str
+    # Components of people that this request looks into, because a plan may take them over. Names from the root.
+    opened: tuple = dataclasses.field(default=(), compare=False)
 
     def __post_init__(self):
         parts = self.root.split("/")

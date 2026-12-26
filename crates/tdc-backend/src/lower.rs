@@ -11,7 +11,8 @@ pub use borders::components;
 pub use policy::{AssetRule, Assets, Dir, Level, Policy};
 pub use source::{interface, one_expression};
 
-use layout::{arrange, node_name};
+use layout::arrange;
+pub use layout::node_name;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::rc::Rc;

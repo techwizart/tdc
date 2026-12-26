@@ -10,7 +10,7 @@ TOOLS = {
     "tdl_hello": ("Protocol, session, build, capabilities and present permissions. Reads only.", {"protocol": TEXT}, ["protocol"]),
     "tdl_snapshot": (
         "The managed root as tdl.snapshot/1. Evaluates and cooks nothing.",
-        {"session": TEXT, "project": TEXT, "root": TEXT},
+        {"session": TEXT, "project": TEXT, "root": TEXT, "opened": {"type": "array", "items": TEXT, "maxItems": 1000}},
         ["session", "project", "root"],
     ),
     "tdl_apply": (

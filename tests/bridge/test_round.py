@@ -186,11 +186,22 @@ class RoundTrip(Rig):
         mine = self.op("deck/inner").create("mathCHOP", "mine")
         mine.inputConnectors[0].connect(self.op("deck/inner/knee").outputConnectors[0])
         mine.par.gain.val = 0.25
+        # It belongs to the person until they hand it over, so the source leaves it out and the next plan has nothing to do.
         text, report = self.imported()
+        self.assertNotIn('"mine"', text)
+        self.assertTrue(any(r.startswith("deck/inner/mine: not managed") for r in report), report)
+        self.settled()
+        live, out = os.path.join(self.tmp, "live.json"), os.path.join(self.tmp, "handed")
+        self.ok("snapshot", "--adopt", "deck/inner/mine", "--out", live)
+        with open(self.ok("import", live, "--out", out)["source"], encoding="utf-8") as f:
+            text = f.read()
         self.assertIn('(td/mathCHOP :id "mine" :inputs [knee] :gain 0.25)', text)
-        self.assertTrue(any("no confirmed identity" in r for r in report), report)
-        # It still belongs to the person until they hand it over.
-        self.fails(3, "mine", "plan")
+        self.write_file("src/main.tdl", text)
+        p = self.plan("--adopt", "deck/inner/mine")
+        self.assertEqual([(o["kind"], o["name"]) for o in p["operations"]], [("AdoptNode", "deck/inner/mine")])
+        self.ok("send", "--adopt", "deck/inner/mine", *approving(p["approvals_missing"]))
+        self.settled()
+        self.assertEqual((mine.par.gain.val, mine.valid), (0.25, True))
 
     def test_a_new_reader_leaves_the_other_wires_alone(self):
         self.deck()

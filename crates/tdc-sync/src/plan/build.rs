@@ -110,6 +110,7 @@ impl<'a> Draft<'a> {
             notes: vec![],
             result: BTreeMap::new(),
             removed: vec![],
+            opened: vec![],
         };
         if live.synthetic_identity {
             plan.notes.push("identities were derived from names in a document; this plan is a preview and cannot be applied".into());

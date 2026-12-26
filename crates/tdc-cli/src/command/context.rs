@@ -71,18 +71,20 @@ impl Ctx {
     }
 
     pub(super) fn live(&self, against: Option<&Path>) -> Res<Snapshot> {
-        Ok(self.observe(against)?.0)
+        Ok(self.observe(against, &[])?.0)
     }
 
-    /// Observation, and what is known about the host that gave it.
-    pub(super) fn observe(&self, against: Option<&Path>) -> Res<(Snapshot, Option<tdl::client::Info>)> {
+    /// Observation, and what is known about the host that gave it. `adopt` names what is to be taken over.
+    pub(super) fn observe(&self, against: Option<&Path>, adopt: &[String]) -> Res<(Snapshot, Option<tdl::client::Info>)> {
         let Some(path) = against else {
             let i = self.p.info();
             let mut client = self.p.connect()?;
-            let s = client.snapshot(&self.p.manifest.project.id, &i.root, &self.p.target)?;
+            let s = client.snapshot_adopting(&self.p.manifest.project.id, &i.root, adopt, &self.p.target)?;
             return Ok((s, Some(client.info)));
         };
-        Ok((self.read_snapshot(path)?, None))
+        let mut s = self.read_snapshot(path)?;
+        s.adopting.extend(adopt.iter().cloned());
+        Ok((s, None))
     }
 
     pub(super) fn read_snapshot(&self, path: &Path) -> Res<Snapshot> {
@@ -124,6 +126,9 @@ pub(super) fn conflicts(all: &[tdl::sync::Conflict]) -> Vec<Value> {
         .map(|c| {
             let mut v = serde_json::to_value(c).expect("serializable");
             v["address"] = json!(c.address());
+            if let Some(h) = c.help() {
+                v["help"] = json!(h);
+            }
             v
         })
         .collect()

@@ -148,6 +148,9 @@ impl Job<'_> {
             finish(&logical.program, &mut graph, &mut origins, self.target, o, r)?;
         }
         components(&mut graph, &mut origins, self.target)?;
+        if graph.settle_names()? && graph.blockers.is_empty() {
+            graph.check(self.target)?;
+        }
         Ok(Native { logical, graph, origins, assets: read.files.into_inner() })
     }
 }

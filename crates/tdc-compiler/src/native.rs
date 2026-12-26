@@ -10,7 +10,7 @@ use tdc_types::types::*;
 
 mod parameter;
 
-pub const RESERVED: [&str; 8] = ["id", "inputs", "pars", "flags", "after", "resource", "content", "under"];
+pub const RESERVED: [&str; 9] = ["id", "inputs", "pars", "flags", "after", "resource", "content", "under", "named"];
 
 /// Explains how to reach a parameter whose name is a word of the language, after a value did not fit that word.
 fn reserved(d: Box<Diagnostic>, class: &str, c: &Class, k: &str) -> Box<Diagnostic> {
@@ -43,6 +43,7 @@ impl Checker<'_> {
                 "inputs" => inputs = Some(self.inputs(v).map_err(near)?),
                 "flags" => more.extend(self.flags(class, v).map_err(near)?),
                 "under" => more.push(self.under(class, v).map_err(near)?),
+                "named" => more.push(self.named(v).map_err(near)?),
                 "content" => content = Some(self.content(class, v).map_err(near)?),
                 "after" => after = Some(self.want(v, &Ty::List(Box::new(Ty::Fam("OP".into())))).map_err(near)?),
                 "resource" => resource = Some(self.want_static(v, &Ty::Str, "a resource name").map_err(near)?),
@@ -62,6 +63,11 @@ impl Checker<'_> {
         params.extend(more);
         let args = OpArgs { id, inputs, params, after, resource, content };
         Ok(self.expr(s, Kind::Op(class.into(), Box::new(args)), Ty::Op(class.into())))
+    }
+
+    /// `:named "filter1"`: what TouchDesigner calls the operator, where that differs from its identity.
+    pub(crate) fn named(&mut self, v: &Syn) -> Res<(String, Expr)> {
+        Ok((tdc_ir::graph::NAMED.into(), self.want_static(v, &Ty::Str, "the name of an operator")?))
     }
 
     /// `:under (ref above)`: the component whose bottom connector leads to the top of this one. It becomes a field beside the parameters.
@@ -267,6 +273,10 @@ impl Elab<'_> {
         let id = self.text_at("id", x, env)?;
         match (x, &id) {
             (Some(x), Some(t)) if t.is_empty() => self.fail("E202", empty, &x.origin),
+            (Some(x), Some(t)) if t.starts_with('/') && t[1..].split('/').any(|p| p.is_empty() || p == tdc_ir::graph::INSIDE) => {
+                let m = format!("{t:?} is no path of an identity: its parts between `/` are not empty and none of them is `@`");
+                self.fail("E202", m, &x.origin)
+            }
             _ => Ok(id),
         }
     }

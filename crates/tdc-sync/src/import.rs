@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_backend::lower::Level;
 use tdc_backend::snapshot::{Object, Snapshot};
-use tdc_ir::graph::{EXTERNAL, LogicalDriver};
+use tdc_ir::graph::{EXTERNAL, LogicalDriver, folder_of, leaf};
 use tdc_schema::schema::{Class, Contract, Target};
 use tdc_syntax::diag::{Diagnostic, Res};
 use tdc_syntax::expand::{Budget, SPECIAL};
@@ -212,10 +212,6 @@ fn plain_path(n: &str) -> bool {
     !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '/')
 }
 
-fn leaf(name: &str) -> &str {
-    name.rsplit('/').next().unwrap_or(name)
-}
-
 impl<'a> Importer<'a> {
     /// The source, or nothing if something was learned that changes it from the start.
     fn attempt(&mut self, module: &str) -> Option<String> {
@@ -269,7 +265,7 @@ impl<'a> Importer<'a> {
             return Place::Sibling(*i);
         }
         // An operator in a component has no name outside of it.
-        if !id.starts_with(EXTERNAL) || name.contains('/') {
+        if !id.starts_with(EXTERNAL) || name.contains('/') && !self.open.contains(folder_of(name)) {
             return Place::Lost(name);
         }
         let class = self.snapshot.object(name).map(|o| o.class.as_str()).filter(|c| self.target.catalog.classes.contains_key(*c));

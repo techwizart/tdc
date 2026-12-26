@@ -28,6 +28,9 @@ pub(super) struct PlanArgs {
     /// Approval listed by an earlier plan, for example state:main/lag1
     #[arg(long)]
     pub(super) approve: Vec<String>,
+    /// Take over an operator that people made and that the program describes, with everything in it, or '*'. Repeat for more
+    #[arg(long)]
+    pub(super) adopt: Vec<String>,
     /// Conflict decision ADDRESS=source|live|pin
     #[arg(long)]
     pub(super) decide: Vec<String>,
@@ -67,7 +70,7 @@ pub(super) fn plan_in(x: &Ctx, a: PlanArgs) -> Res<Planned> {
     // A program with an error needs no host, so it is compiled first, for the network that was confirmed last.
     let expected = x.p.network_optimizer(&decisions)?;
     let mut n = placed(x, a.file.as_deref(), &expected)?;
-    let (mut live, host) = x.observe(a.against.as_deref())?;
+    let (mut live, host) = x.observe(a.against.as_deref(), &a.adopt)?;
     let start = Start::find(x, &live, host.is_some())?;
     // The optimizer has to know the same network as the merge.
     let found = optimizer_options(expected.level, Some(&start.overrides), start.base.as_ref(), &decisions);

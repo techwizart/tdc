@@ -350,6 +350,7 @@ impl Host {
             return refuse("E712", "other project, root or build");
         }
         let owner = owner_tag(&s.project);
+        let claimed = s.claim(&p.adopted());
         for op in &p.operations {
             let good = match op {
                 plan::Operation::CreateNode { name, .. } => {
@@ -358,7 +359,7 @@ impl Host {
                         && s.root_object.as_ref().is_some_and(|r| r.owner.as_ref() == Some(&owner))
                         && s.object(name).is_none()
                 }
-                _ => s.by_id(op.id()).is_some_and(|o| {
+                _ => claimed.by_id(op.id()).is_some_and(|o| {
                     p.preconditions.get(op.id()).is_some_and(|c| {
                         c.handle == o.handle && c.class == o.class && c.owner == o.owner && o.owner.as_ref() == Some(&owner)
                     })

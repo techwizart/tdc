@@ -1,14 +1,14 @@
 //! The walk of a merge over all operators of the program, the base and the network.
 use super::fields::{Merge, Origins, Row, Values};
 use super::names::Names;
-use super::overrides::INPUTS;
+use super::overrides::{INPUTS, others};
 use super::sides::Sides;
 use super::{Base, Choice, Decisions, Known, Merged, steady};
 use crate::plan::{default_value, observed, split, switch};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use tdc_backend::snapshot::{Object, Snapshot};
-use tdc_ir::graph::{CONTROLS, Driver, Fields, Graph, Node, TOX, UNDER, container, is_custom, is_state};
+use tdc_backend::snapshot::{Object, Snapshot, local};
+use tdc_ir::graph::{CONTROLS, Driver, EXTERNAL, Fields, Graph, Node, TOX, UNDER, Wire, container, is_custom, is_state, leaf};
 use tdc_schema::canon::canonical;
 use tdc_schema::schema::Target;
 use tdc_syntax::diag::{Diagnostic, Res};
@@ -36,15 +36,60 @@ pub fn merge(base: &Base, author: &Graph, live: &Snapshot, decisions: &Decisions
     for (id, was) in &sides.old {
         m.dropped(id, was);
     }
-    let graph = m.overrides.apply(&m.program);
+    let lost = m.overrides.drop_lost(&m.program, live);
+    m.notes.extend(lost);
+    m.note_wires_of_others();
+    let graph = m.overrides.apply_in(&m.program, live, t);
     if m.conflicts.is_empty()
-        && let Err(e) = graph.check(t)
+        && let Err(e) = graph.check(t).and_then(|()| with_others(&graph, live, t).check_time(t))
     {
         // Independent edits can be valid alone and invalid together.
         let id = e.logical_path.clone().unwrap_or_default();
-        m.conflict("E510", "invalid_result", &id, None, Values { base: Value::Null, source: json!(e.message), live: Value::Null }, &[]);
+        let manual: Vec<String> = m.overrides.addresses(Some(&id)).or_else(|| m.overrides.addresses(None)).unwrap_or_default();
+        m.conflict(
+            "E510",
+            "invalid_result",
+            &id,
+            None,
+            Values { base: Value::Null, source: json!(e.message), live: json!({"manual": manual}) },
+            &[],
+        );
     }
     Ok(Merged { graph, author: kept, overrides: m.overrides, conflicts: m.conflicts, deletes: m.deletes, notes: m.notes })
+}
+
+/// The graph with the operators of others through which something flows into it, so that a loop through them is seen as well.
+fn with_others(g: &Graph, live: &Snapshot, t: &Target) -> Graph {
+    let mut g = g.clone();
+    let ids = live.ids();
+    let mut open: Vec<String> = g.externals.keys().cloned().collect();
+    let mut seen: BTreeSet<String> = open.iter().cloned().collect();
+    while let Some(name) = open.pop() {
+        let Some(o) = live.object(&name).filter(|o| live.by_logical(o).is_none()) else { continue };
+        let lead =
+            |w: Wire| Wire { src: ids.get(local(&w.src, &live.root)).cloned().unwrap_or_else(|| format!("{EXTERNAL}{}", w.src)), ..w };
+        let inputs: Vec<Option<Wire>> = o.wires().map(|w| w.map(lead)).collect();
+        for n in inputs.iter().flatten().filter_map(|w| w.src.strip_prefix(EXTERNAL)) {
+            if seen.insert(n.into()) {
+                open.push(n.into());
+            }
+        }
+        let family = t.catalog.classes.get(&o.class).map_or(String::new(), |c| c.family.clone());
+        g.nodes.push(Node {
+            id: format!("{EXTERNAL}{name}"),
+            name,
+            class: o.class.clone(),
+            family,
+            state_id: None,
+            position: [0, 0],
+            inputs,
+            params: BTreeMap::new(),
+            content: None,
+            after: vec![],
+            effects: vec![],
+        });
+    }
+    g
 }
 
 /// An operator that the program, the base and the network have.
@@ -87,6 +132,18 @@ impl Present<'_> {
 }
 
 impl<'a> Merge<'a> {
+    /// Says where the program reads an operator of somebody else because a person led a wire that way.
+    fn note_wires_of_others(&mut self) {
+        let fields = self.overrides.fields.iter().flat_map(|(id, f)| f.iter().map(move |(k, o)| (id, k, o)));
+        let wires = fields.filter(|x| x.1 == INPUTS || x.1.starts_with("in."));
+        let notes: Vec<String> = wires
+            .flat_map(|(id, k, o)| others(&o.value).into_iter().map(move |n| (id, k, n)))
+            .filter(|x| !self.sides.author.externals.contains_key(&x.2))
+            .map(|(id, k, n)| format!("{id}#{k} reads {n}, which somebody put there; the program does not manage it, and the wire stays"))
+            .collect();
+        self.notes.extend(notes);
+    }
+
     fn chose(&self, id: &str, c: Choice) -> bool {
         self.decisions.get(id) == Some(&c)
     }
@@ -123,14 +180,15 @@ impl<'a> Merge<'a> {
     #[must_use]
     fn deleted_by_hand(&mut self, id: &str, want: &Fields) -> bool {
         let was = self.sides.old.get(id);
+        if self.chose(id, Choice::Source) {
+            return false;
+        }
         if was == Some(want) || self.chose(id, Choice::Live) {
             self.overrides.tombstones.insert(id.into());
             return true;
         }
-        if !self.chose(id, Choice::Source) {
-            let v = Values { base: json!(was), source: json!(want), live: Value::Null };
-            self.conflict("E510", "delete_edit", id, None, v, &[Choice::Source, Choice::Live]);
-        }
+        let v = Values { base: json!(was), source: json!(want), live: Value::Null };
+        self.conflict("E510", "delete_edit", id, None, v, &[Choice::Source, Choice::Live]);
         false
     }
 
@@ -148,7 +206,9 @@ impl<'a> Merge<'a> {
             return;
         }
         if s.live.object(&n.name).is_some() {
-            let v = Values { base: Value::Null, source: json!(n.name), live: json!(n.name) };
+            let o = s.live.object(&n.name).expect("just seen");
+            let who = |name: &str, class: &str| json!({"name": name, "class": class});
+            let v = Values { base: Value::Null, source: who(&n.name, &n.class), live: who(&o.name, &o.class) };
             self.conflict("E510", "name_taken", id, Some("name"), v, &[]);
             return;
         }
@@ -174,7 +234,15 @@ impl<'a> Merge<'a> {
             let v = Values { base: json!(s.old.get(id)), source: json!(want), live: Value::Null };
             self.conflict("E521", "shared", id, None, v, &[Choice::Source, Choice::Live]).shares = with.clone();
         } else if self.deleted_by_hand(id, want) {
-            self.notes.push(format!("{id} was deleted by hand; a tombstone keeps it deleted"));
+            let copy = |o: &&Object| s.live.by_logical(o).is_none() && o.class == known.class && o.opaque["claim"].is_string();
+            let moved = s.live.objects.iter().filter(copy).find(|o| leaf(&o.name) == leaf(&known.name));
+            self.notes.push(match moved {
+                Some(o) => format!(
+                    "{id} is not there any more, and {} is a copy of it: TouchDesigner cannot move an operator, only copy it. To go on with that one, put it there in the program too and take it over: `tdl plan --adopt {}`",
+                    o.name, o.name
+                ),
+                None => format!("{id} was deleted by hand; a tombstone keeps it deleted. `tdl sync resolve {id} source` makes it again with the next send"),
+            });
         }
     }
 

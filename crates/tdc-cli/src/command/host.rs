@@ -12,9 +12,9 @@ use tdl::diag::{Res, err};
 use tdl::files::{publish, write_atomic};
 use tdl::project::read_file;
 
-pub(super) fn snapshot(c: &Common, out: Option<PathBuf>) -> Res<Output> {
+pub(super) fn snapshot(c: &Common, out: Option<PathBuf>, adopt: &[String]) -> Res<Output> {
     let x = Ctx::new(c, None)?;
-    let s = x.live(None)?;
+    let s = x.observe(None, adopt)?.0;
     Ok(match write_or(out.as_ref(), pretty(&json!(s)))? {
         Some(t) => Output::Raw(t),
         None => Output::Json(

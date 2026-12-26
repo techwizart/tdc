@@ -109,6 +109,9 @@ pub struct Caps {
     /// Custom parameters whose values belong to the program, those of clones, sequences and Python.
     #[serde(default)]
     pub driven: bool,
+    /// Marks operators of people as ones of a program, as a step of a plan.
+    #[serde(default)]
+    pub adopt: bool,
     /// Content of tables and of all operators for text, not only of the Text DATs that the compiler makes.
     #[serde(default)]
     pub texts: bool,

@@ -17,6 +17,7 @@ PLAN_KEYS = {
     "approvals_required": list, "approvals": list, "pulses": list, "notes": list, "result": dict, "removed": list,
 }  # fmt: skip
 OP_KEYS = {
+    "AdoptNode": {"id": str, "expected_type": str, "name": str, "handle": (str, type(None))},
     "CreateNode": {"id": str, "name": str, "expected_type": str, "position": list, "inputs": list, "params": dict, "content": (str, type(None))},
     "RenameNode": {"id": str, "expected_type": str, "before": str, "after": str},
     "SetParam": {"id": str, "expected_type": str, "field": str, "mode": str, "before": object, "after": object},

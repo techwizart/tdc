@@ -23,6 +23,15 @@ class View:
         # By any of these a plan may name the network that it was made for.
         self.revisions = {self.revision, revision(dict(snapshot, projection=PROJECTIONS[0]))}
 
+    def claim(self, scope, taken):
+        """From here on the view shows operators that a plan takes over as ones of the program. Its revisions stay those of what is really there."""
+        for o in taken:
+            row = self.objects.get(o["name"])
+            if row is not None:
+                self.owned.pop(row["logical_id"], None)
+                row["logical_id"], row["owner"] = o["id"], scope.tag
+                self.owned[o["id"]] = row
+
     def names(self):
         return {i: o["name"] for i, o in self.owned.items()}
 

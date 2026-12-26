@@ -92,7 +92,7 @@ impl<'a> Importer<'a> {
         let ids = s.ids();
         self.names = s.objects.iter().map(|o| (ids[&o.name].clone(), o.name.as_str())).collect();
         let unowned = ids.values().filter(|i| i.starts_with(EXTERNAL)).count();
-        if unowned > 0 {
+        if unowned > 0 && unowned == ids.len() {
             self.note(format!("{unowned} operators have no confirmed identity; the source manages them only after an explicit adoption"));
         }
         for (id, name) in self.names.clone() {
@@ -120,6 +120,10 @@ impl<'a> Importer<'a> {
                 self.describe_border(o);
                 continue;
             }
+            if self.of_others(o) {
+                self.describe_other(o);
+                continue;
+            }
             self.describe_extras(o);
             let class = match self.writable_class(o) {
                 Ok(c) => c,
@@ -140,6 +144,15 @@ impl<'a> Importer<'a> {
             self.ops.push(Op { object: o, open, class, contract, wires, trouble, params });
         }
         self.reindex();
+    }
+
+    /// An operator in the network of a program that the program does not manage. The source says so as well: where something reads it, it is `external`.
+    fn describe_other(&mut self, o: &Object) {
+        let why = crate::sync::made_by(o, self.snapshot).unwrap_or_else(|| match o.opaque["factory"].is_string() {
+            true => "TouchDesigner put it there".to_string(),
+            false => format!("no program made it; `tdl snapshot --adopt {}` shows it to an import as well", o.name),
+        });
+        self.note(format!("{}: not managed, so it stays outside of the source; {why}", o.name));
     }
 
     /// Data of the host for which the language has no form.

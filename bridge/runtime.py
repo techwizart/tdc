@@ -1,5 +1,6 @@
 """One running bridge per TouchDesigner process: settings, journal, dispatcher, listener and session."""
 import base64
+import dataclasses
 import hashlib
 import os
 import secrets
@@ -119,7 +120,7 @@ class Runtime:
             "platform": facts["platform"],
             "modeled": facts["modeled"],
             "capabilities": {"conditional_write": True, "object_identity": True, "status": True, "components": True, "component_wires": True, "blocks": True, "ownership": True,
-                             "flags": True, "lists": True, "personal": True, "tox": True, "under": True, "texts": True, "detail": True, "driven": True},  # fmt: skip
+                             "flags": True, "lists": True, "personal": True, "tox": True, "under": True, "texts": True, "detail": True, "driven": True, "adopt": True},  # fmt: skip
             "bridge": {
                 "version": VERSION, "authentication": "token" if self.settings.token_env else "none", "listen": self.listener.authority,
                 "dispatcher": self.dispatcher.health(), "limits": self.settings.limits,
@@ -128,6 +129,10 @@ class Runtime:
 
     def _snapshot(self, a):
         s = self._scope(a)
+        if a.get("opened"):
+            if not all(isinstance(n, str) and settings.valid_path(n) for n in a["opened"]):
+                raise protocol.ToolError("`opened` names components of the root")
+            s = dataclasses.replace(s, opened=tuple(a["opened"]))
 
         def work():
             problem = self.host.root_problem(s)

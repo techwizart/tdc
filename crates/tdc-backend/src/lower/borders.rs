@@ -2,7 +2,9 @@
 use super::layout::{arrange, node_name};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
-use tdc_ir::graph::{Driver, ENTER, EXTERNAL, Graph, INSIDE, LEAVE, Node, OriginMap, Wire, container, is_component, relative};
+use tdc_ir::graph::{
+    Driver, ENTER, EXTERNAL, Graph, INSIDE, LEAVE, NAMED, Node, OriginMap, Wire, container, folder_of, is_component, leaf, relative,
+};
 use tdc_schema::rules::Rule;
 use tdc_schema::schema::Target;
 use tdc_syntax::diag::{Diagnostic, Res};
@@ -26,6 +28,15 @@ struct Borders<'a> {
     made: BTreeMap<String, (String, Wire)>,
     /// The first operator that reads each source.
     readers: BTreeMap<String, String>,
+    /// Components of the program by the names that they will have, for operators of others in them.
+    folders: BTreeMap<String, String>,
+}
+
+/// The name that a component of the program gets, with those around it.
+fn called(g: &Graph, id: &str) -> String {
+    let said = g.node(id).and_then(|n| if let Some(Driver::Constant { value }) = n.params.get(NAMED) { value.as_str() } else { None });
+    let own = said.map_or_else(|| leaf(&node_name(id)).to_string(), String::from);
+    container(id).map_or(own.clone(), |home| format!("{}/{own}", called(g, home)))
 }
 
 /// Replaces an operator in an expression, except where a parameter of it is read. Returns the names of those parameters.
@@ -48,12 +59,21 @@ fn lead_data(expr: &mut String, from: &str, to: &str) -> BTreeSet<String> {
 }
 
 impl<'a> Borders<'a> {
-    fn new(g: &Graph, t: &'a Target) -> Borders<'a> {
+    fn new(g: &Graph, t: &'a Target, homes: &BTreeMap<String, usize>) -> Borders<'a> {
         let file = |class: &String| t.tox(class).map(|_| class.clone());
         let own = |n: &Node| (n.id.clone(), Known { family: n.family.clone(), name: n.name.clone(), file: file(&n.class) });
         let external = |(n, f): (&String, &String)| (format!("{EXTERNAL}{n}"), Known { family: f.clone(), name: n.clone(), file: None });
         let known = g.nodes.iter().map(own).chain(g.externals.iter().map(external)).collect();
-        Borders { t, known, sides: BTreeMap::new(), made: BTreeMap::new(), readers: BTreeMap::new() }
+        let folders = homes.keys().map(|id| (called(g, id), id.clone())).collect();
+        Borders { t, known, sides: BTreeMap::new(), made: BTreeMap::new(), readers: BTreeMap::new(), folders }
+    }
+
+    /// The component in which an operator stands. One of others says that with its name.
+    fn home_of(&self, id: &str) -> Option<String> {
+        match id.strip_prefix(EXTERNAL) {
+            Some(name) => self.folders.get(folder_of(name)).cloned(),
+            None => container(id).map(String::from),
+        }
     }
 
     /// An operator at a border. The same source uses it again.
@@ -75,9 +95,14 @@ impl<'a> Borders<'a> {
         let within = |c: Option<&str>| c.is_none_or(|c| dest.is_some_and(|d| d == c || d.starts_with(&format!("{c}/"))));
         let part = if w.out > 0 { format!("/{}", w.out) } else { String::new() };
         let short = |id: &str| id.split('/').filter(|s| *s != INSIDE && !s.is_empty()).collect::<Vec<_>>().join("/") + &part;
-        let (mut now, mut level) = (w.clone(), container(&w.src));
+        let first = self.home_of(&w.src);
+        let place = match (&first, w.src.strip_prefix(EXTERNAL)) {
+            (Some(home), Some(name)) => format!("{home}/{}", leaf(name)),
+            _ => w.src.clone(),
+        };
+        let (mut now, mut level) = (w.clone(), first.as_deref());
         while let Some(home) = level.filter(|_| !within(level)) {
-            now = self.cross(home, LEAVE, &short(&w.src[home.len() + 1..]), kind, now, reader)?;
+            now = self.cross(home, LEAVE, &short(&place[home.len() + 1..]), kind, now, reader)?;
             level = container(home);
         }
         // The level is around the destination now.
@@ -114,7 +139,9 @@ impl<'a> Borders<'a> {
     fn lead_named(&mut self, id: &mut String, reader: &str) -> Res<Option<(String, String)>> {
         let Some(Known { family, name, .. }) = self.known.get(id.as_str()) else { return Ok(None) };
         let dest = container(reader);
-        let away = dest.is_some_and(|d| !id.starts_with(&format!("{d}/")));
+        let home = self.home_of(id);
+        let inside = |d: &str| home.as_deref().is_some_and(|h| h == d || h.starts_with(&format!("{d}/")));
+        let away = dest.is_some_and(|d| !id.starts_with(&format!("{d}/")) && !inside(d));
         if !away || !self.t.adapters.lowering.contains_key(&format!("enter {family}")) {
             return Ok(None);
         }
@@ -174,8 +201,10 @@ impl<'a> Borders<'a> {
         }
         for Node { id, name, class, inputs, params, .. } in &mut g.nodes {
             let dest = container(id);
-            for w in inputs.iter_mut().flatten().filter(|w| container(&w.src) != dest) {
-                *w = self.lead_input(w, dest, id)?;
+            for w in inputs.iter_mut().flatten() {
+                if self.home_of(&w.src).as_deref() != dest {
+                    *w = self.lead_input(w, dest, id)?;
+                }
             }
             for (_, d) in params.iter_mut().filter(|p| !self.t.delays(class, p.0)) {
                 self.lead_driver(d, id, name)?;
@@ -270,7 +299,7 @@ pub fn components(g: &mut Graph, m: &mut OriginMap, t: &Target) -> Res<()> {
         made.insert(id.clone(), new_node(t, id, &rule(t, "component", id)?.class));
         copy_origin(m, &g.nodes[*i].id, id, "lower.component");
     }
-    let mut b = Borders::new(g, t);
+    let mut b = Borders::new(g, t, &homes);
     b.lead_all(g)?;
     // Those of the program are taken only now, because their references were led through borders as well.
     let mut first: Vec<Node> = homes.keys().map(|id| made.remove(id).or_else(|| g.node(id).cloned()).expect("one of both")).collect();
@@ -305,6 +334,7 @@ pub fn components(g: &mut Graph, m: &mut OriginMap, t: &Target) -> Res<()> {
     g.nodes.retain(|n| !homes.contains_key(&n.id));
     g.nodes = first.into_iter().chain(std::mem::take(&mut g.nodes)).chain(last).collect();
     arrange(&mut g.nodes);
+    g.settle_names()?;
     g.check(t)?;
     g.check_components()
 }

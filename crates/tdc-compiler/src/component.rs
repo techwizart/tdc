@@ -164,6 +164,7 @@ impl Checker<'_> {
                 }
                 "flags" => more.extend(self.flags(class, v)?),
                 "under" => more.push(self.under(class, v)?),
+                "named" => more.push(self.named(v)?),
                 "initial" => {
                     if v.kw() != Some(EMPTY) {
                         let m = "`:initial :empty` removes what TouchDesigner itself puts into a new component; there is no other value";
@@ -302,6 +303,7 @@ impl Checker<'_> {
         for (k, at, v) in kw {
             match (k, &v.node) {
                 ("under", _) => more.push(self.under(&class, v)?),
+                ("named", _) => more.push(self.named(v)?),
                 ("flags", _) => more.extend(self.flags(&class, v)?),
                 ("pars", Node::Record(r)) => fields.extend(r.iter().map(|(k, _, x)| (k.as_str(), x, x))),
                 ("pars", _) => return Err(v.error("E103", "`:pars` is a record of parameter values")),
@@ -372,7 +374,7 @@ impl Elab<'_> {
     pub(crate) fn component(&mut self, c: &Component, e: &Expr, env: &mut Vec<V>) -> Res<V> {
         let at = &e.origin;
         let base = match self.id(c.id.as_ref(), "the id of a component cannot be empty", env)? {
-            Some(t) => format!("{}/{}", self.scope.prefix, escape(&t)),
+            Some(t) => below(&self.scope.prefix, &t),
             None => self.base(),
         };
         let home = Home { path: format!("{base}/{INSIDE}"), class: c.class.clone(), origin: at.clone() };

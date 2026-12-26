@@ -8,6 +8,7 @@ use tdc_ir::graph::{Driver, Graph};
 use tdc_optimizer::{OptLevel, Options};
 use tdc_syntax::diag::{Diagnostic, Res};
 
+mod adopt;
 mod base;
 mod fields;
 mod merge;
@@ -15,6 +16,8 @@ mod names;
 mod overrides;
 mod sides;
 
+pub use adopt::{Adoption, adopt, roots};
+pub(crate) use adopt::{borders, made_by, openable};
 pub use base::{Base, Known};
 pub use merge::merge;
 use overrides::INPUTS;
@@ -117,7 +120,71 @@ impl Conflict {
         address(&self.id, self.field.as_deref())
     }
 
+    /// What a person can do about it, where the choices alone do not say that.
+    pub fn help(&self) -> Option<String> {
+        let id = &self.id;
+        let other = |v: &Value| Some((v["name"].as_str()?.to_string(), v["class"].as_str().unwrap_or("operator").to_string()));
+        Some(match (self.reason.as_str(), other(&self.live)) {
+            ("name_taken", Some((name, class))) if self.source["class"] == class.as_str() => format!(
+                "a {class} that no program manages has the name {name} there. `tdl plan --adopt {name}` shows what it means to take it over; or give yours \
+                 another `:id` or `:named`, or rename theirs in TouchDesigner"
+            ),
+            ("name_taken", Some((name, class))) => format!(
+                "a {class} that no program manages has the name {name} there, and the program wants a {} with it. Give yours another `:id` or `:named`, or \
+                 rename theirs in TouchDesigner",
+                self.source["class"].as_str().unwrap_or("operator")
+            ),
+            ("identity", _) if self.live.is_string() => format!(
+                "it was replaced by another object since the last send. Look at it, then go on with `tdl sync adopt --confirm-session SESSION`, after a \
+                 replacement within the session with `--replaced {id}` as well"
+            ),
+            ("identity", Some((name, _))) if self.base.is_null() => format!(
+                "{name} carries the mark of this project, but its last state is not known here, for example because `.tdl` was deleted or the project was \
+                 sent from another computer. `tdl plan --adopt {name}` shows what going on with it means"
+            ),
+            ("identity", Some((name, class))) => format!(
+                "the operator is gone, and {name}, a {class} of somebody else, stands in its place. Rename or delete that one, or take it over with `tdl plan \
+                 --adopt {name}`"
+            ),
+            ("protected", _) if self.field.as_deref() == Some("class") => format!(
+                "an operator cannot change its class and keep its identity. Give the new one another `let` name or `:id`: the plan then makes it and asks \
+                 before it removes {id}"
+            ),
+            ("delete_edit", _) if self.live.is_null() => format!(
+                "somebody deleted it, and the program changed it since. `tdl sync resolve {id} source` makes it again, `live` leaves it deleted"
+            ),
+            ("delete_edit", _) => format!(
+                "somebody changed it since the last send, and the program has no use for it any more. `tdl sync resolve {id} source` removes it"
+            ),
+            ("invalid_result", _) => {
+                let all: Vec<String> = self.live["manual"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(|x| x.replacen('#', " ", 1))
+                    .collect();
+                if all.is_empty() {
+                    return None;
+                }
+                format!(
+                    "the program and what was changed by hand do not fit together. To take the program there: `tdl sync release {}`",
+                    all.join("`, `tdl sync release ")
+                )
+            }
+            _ => return None,
+        })
+    }
+
     pub fn diagnostic(&self) -> Box<Diagnostic> {
+        let d = self.said();
+        match self.help().filter(|_| d.fixes.is_empty()) {
+            Some(h) => d.fix(h, None),
+            None => d,
+        }
+    }
+
+    fn said(&self) -> Box<Diagnostic> {
         if !self.shares.is_empty() {
             let m = format!("{} was changed by hand, but this operator also computes {}", self.address(), self.shares.join(", "));
             return Diagnostic::error(&self.code, m)

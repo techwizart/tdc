@@ -85,6 +85,9 @@ pub(super) enum Cmd {
     Snapshot {
         #[arg(long)]
         out: Option<PathBuf>,
+        /// Operator that people made and that the program is to take over, with everything in it, or '*'. Repeat for more
+        #[arg(long)]
+        adopt: Vec<String>,
     },
     /// Turn a snapshot or a TDXN document into low-level source and an overlay
     Import(ImportArgs),
@@ -97,6 +100,9 @@ pub(super) enum Cmd {
         /// Approval that an earlier `send` asked for, for example state:main/lag1. Repeat for more
         #[arg(long)]
         approve: Vec<String>,
+        /// Take over an operator that people made and that the program describes, with everything in it, or '*'. Repeat for more
+        #[arg(long)]
+        adopt: Vec<String>,
         /// Only say what would change
         #[arg(long)]
         dry_run: bool,

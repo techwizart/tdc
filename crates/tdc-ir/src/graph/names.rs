@@ -35,6 +35,10 @@ pub const TOX: &str = "@tox";
 /// a panel. Its value is a reference, and its default is no wire.
 pub const UNDER: &str = "@under";
 
+/// Field with the name of an operator in the host, where the program says it apart from the identity. The compiler takes it away when it gives the
+/// names, so no finished graph has it.
+pub const NAMED: &str = "@named";
+
 /// Whether a field is a switch or a state of the operator and not a parameter. The host has no default to go back to.
 pub fn is_state(param: &str) -> bool {
     param.starts_with(FLAG) || param == INITIAL || param == TOX

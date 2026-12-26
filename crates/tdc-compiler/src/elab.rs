@@ -180,7 +180,7 @@ impl Elab<'_> {
     /// Name of a value that has its own identity: explicit id, direct binder, or role.
     pub(crate) fn named(&self, id: Option<&str>, role: &str) -> Label {
         match id {
-            Some(id) => Label::Exact(format!("{}/{}", self.scope.prefix, escape(id))),
+            Some(id) => Label::Exact(below(&self.scope.prefix, id)),
             None if self.pos.is_empty() && self.scope.binder.is_some() => Label::Exact(self.base()),
             None => self.role(role),
         }

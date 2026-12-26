@@ -29,6 +29,13 @@ pub const FORMAT: &str = "tdl.plan/1";
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind")]
 pub enum Operation {
+    /// Marks an operator that a person made as one of the program. Nothing else about it changes.
+    AdoptNode {
+        id: String,
+        expected_type: String,
+        name: String,
+        handle: Option<String>,
+    },
     CreateNode {
         id: String,
         name: String,
@@ -77,7 +84,8 @@ pub enum Operation {
 impl Operation {
     pub fn id(&self) -> &str {
         match self {
-            Operation::CreateNode { id, .. }
+            Operation::AdoptNode { id, .. }
+            | Operation::CreateNode { id, .. }
             | Operation::RenameNode { id, .. }
             | Operation::SetParam { id, .. }
             | Operation::SetInput { id, .. }
@@ -88,7 +96,8 @@ impl Operation {
 
     pub fn class(&self) -> &str {
         match self {
-            Operation::CreateNode { expected_type, .. }
+            Operation::AdoptNode { expected_type, .. }
+            | Operation::CreateNode { expected_type, .. }
             | Operation::RenameNode { expected_type, .. }
             | Operation::SetParam { expected_type, .. }
             | Operation::SetInput { expected_type, .. }
@@ -167,6 +176,9 @@ pub struct Plan {
     /// Controlled fields after a successful application.
     pub result: BTreeMap<String, Fields>,
     pub removed: Vec<String>,
+    /// Components of people that the snapshot of this plan shows from inside.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opened: Vec<String>,
 }
 
 pub fn default_value() -> Value {
@@ -206,6 +218,12 @@ impl Plan {
         digest(&serde_json::to_value(self).expect("serializable"))
     }
 
+    /// Operators of people that this plan takes over, logical id and name.
+    pub fn adopted(&self) -> Vec<(String, String)> {
+        let one = |o: &Operation| if let Operation::AdoptNode { id, name, .. } = o { Some((id.clone(), name.clone())) } else { None };
+        self.operations.iter().filter_map(one).collect()
+    }
+
     /// Operators that this plan creates.
     pub fn created(&self) -> BTreeSet<String> {
         self.operations.iter().filter(|o| matches!(o, Operation::CreateNode { .. })).map(|o| o.id().to_string()).collect()
@@ -217,6 +235,7 @@ impl Plan {
         let mut touched = BTreeSet::new();
         for o in &self.operations {
             let k = match o {
+                Operation::AdoptNode { .. } => "adopt",
                 Operation::CreateNode { .. } => "create",
                 Operation::DeleteNode { .. } => "delete",
                 Operation::RenameNode { .. } => "rename",
@@ -224,7 +243,7 @@ impl Plan {
                 Operation::SetInput { .. } => "wire",
                 Operation::SetContent { .. } => "text",
             };
-            *m.get_mut(k).expect("listed") += 1;
+            *m.entry(k).or_default() += 1;
             touched.insert(o.id());
         }
         m.insert("kept", self.preconditions.keys().filter(|k| !touched.contains(k.as_str())).count());

@@ -246,6 +246,12 @@ fn what_a_program_cannot_say_stays_in_the_overlay() {
     });
     let i = again(&odd);
     assert!(i.source.contains("(component :id \"box\""), "{}", i.source);
+    // Nobody but a person can have made it, so it is no loss that the source leaves it out.
+    assert!(i.report.iter().any(|l| l.starts_with("box/plugin: not managed")), "{:#?}", i.report);
+    let ours = odd.objects.iter().find(|o| o.name == "box/x").unwrap().clone();
+    let plugin = odd.objects.last_mut().unwrap();
+    (plugin.logical_id, plugin.owner) = (Some("main/box/@/plugin".into()), ours.owner);
+    let i = again(&odd);
     assert!(i.report.iter().any(|l| l.starts_with("box/plugin: class strangeCHOP")), "{:#?}", i.report);
 }
 

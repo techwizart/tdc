@@ -107,11 +107,24 @@ class Host:
         found, open_ = {o.name: o for o in root.children}, {}
         while True:
             good, doubt = self._claims(found.values(), scope)
-            more = {n: o for n, o in found.items() if n not in open_ and o.isCOMP and good.get(o.id, "").endswith(INSIDE)}
+            shown = lambda n, o: good.get(o.id, "").endswith(INSIDE) or n in scope.opened and o.id not in good and self.closed(o) is None  # noqa: E731
+            more = {n: o for n, o in found.items() if n not in open_ and o.isCOMP and shown(n, o)}
             if not more:
                 return found, good, doubt, open_
             open_.update(more)
             found.update({"%s/%s" % (n, x.name): x for n, o in more.items() for x in o.children})
+
+    def closed(self, o):
+        """Why nobody but its maker decides about what is in a component, or None. Such a one can only be taken over as one operator."""
+        if o.isPrivate:
+            return "it is private"
+        if (self.record(o) or {}).get("tox"):
+            return "it comes from a file"
+        for name, why in (("clone", "it is a clone"), ("externaltox", "TouchDesigner loads it from a file")):
+            p = o.par[name]
+            if p is not None and (p.mode != self.modes().CONSTANT or str(p.val or "").strip()):
+                return why
+        return None
 
     # ---- root
 
@@ -202,9 +215,33 @@ class Host:
             r["assigned"] = assigned
             o.store(KEY, r)
 
-    # ---- adoption, only from the local console
+    # ---- adoption
+
+    def owner_of(self, o, scope):
+        """Who has a claim to an operator that a plan wants to take over, or None. Reads only. The mark on a copy of one of ours counts for nothing."""
+        if o.replicator is not None:
+            return "the Replicator %s, which makes it again" % o.replicator.path
+        if o.dock is not None:
+            return "%s, at which it is docked" % o.dock.path
+        r = self.record(o)
+        project = r.get("project") if r else next((t[4:] for t in o.tags if t.startswith("tdl:")), None)
+        return None if project in (None, scope.project) else "the project %s" % project
+
+    def take_over(self, scope, name, handle, logical):
+        """Makes an operator of a person one of the program, as a step of a plan. Only its mark changes."""
+        o = self.child(scope, name, handle)
+        owner = self.owner_of(o, scope)
+        if owner:
+            raise HostError("%s belongs to %s" % (name, owner))
+        r = self.record(o) or {}
+        if r.get("id") != logical or r.get("session") != self.session or r.get("op") != o.id:
+            # What the program had set on it before, in an earlier session, stays noted. A copy starts without such notes.
+            kept = {k: v for k, v in r.items() if k in ("assigned", "controls", "blocks", "kids")} if r.get("id") == logical else {}
+            self.mark(o, scope, dict(kept, id=logical, adopted=True))
+        return self.bind(scope, logical, o)
 
     def adopt(self, scope, name, logical):
+        """The same from the local console, for one operator without contents."""
         o = self.child(scope, name)
         if self.record(o) is not None or any(t.startswith("tdl:") for t in o.tags):
             raise HostError("%s already carries an owner" % name)

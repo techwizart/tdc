@@ -257,8 +257,14 @@ class Open(Rig):
         self.settled()
         # One missing operator is a decision, not an accident.
         self.op("result1").destroy()
-        self.fails(3, "main/result1 was deleted by hand", "sync", "pull")
-        self.assertIsNone(self.op("result1"))
+        self.assertIn("main/result1 was deleted by hand", json.dumps(self.ok("sync", "pull")["notes"]))
+        for _ in range(2):
+            self.settled()
+            self.assertIsNone(self.op("result1"))
+        # It comes back when somebody says so.
+        self.ok("sync", "resolve", "main/result1", "source")
+        self.assertEqual([(o["kind"], o["id"]) for o in self.sync()], [("CreateNode", "main/result1")])
+        self.settled()
 
     def test_joints_and_merges_can_be_taken_apart(self):
         full = '''  (let [%s all (td/mergeCHOP :id "all" :inputs [%s]) base (td/nullCOMP :id "base") arm (td/nullCOMP :id "arm" :parentobject (ref base))]

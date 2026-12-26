@@ -3,29 +3,7 @@ use super::Base;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use tdc_backend::snapshot::Snapshot;
-use tdc_ir::graph::{Graph, LogicalDriver, container, folder_of, relative, resolve};
-
-pub(super) fn leaf(name: &str) -> &str {
-    name.rsplit('/').next().unwrap_or(name)
-}
-
-/// Prints the operators that code names by `op('NAME')` again, for an operator that was called `from` and is called `to` now. `new` gives the
-/// present name of an operator by its earlier one.
-pub(super) fn readdress(code: &str, from: &str, to: &str, new: &dyn Fn(&str) -> Option<String>) -> String {
-    const CALL: &str = "op('";
-    let (mut out, mut rest) = (String::new(), code);
-    while let Some((before, after)) = rest.split_once(CALL) {
-        let (name, tail) = after.split_at(after.find('\'').unwrap_or(after.len()));
-        out.push_str(before);
-        out.push_str(CALL);
-        match new(&resolve(from, name)) {
-            Some(n) => out.push_str(&relative(to, &n)),
-            None => out.push_str(name),
-        }
-        rest = tail;
-    }
-    out + rest
-}
+use tdc_ir::graph::{Graph, LogicalDriver, container, folder_of, leaf, readdress};
 
 /// Which names the operators had and have, to tell what follows from a new name of a component.
 pub(super) struct Names<'a> {

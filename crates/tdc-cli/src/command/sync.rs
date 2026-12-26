@@ -219,7 +219,7 @@ fn adopt_existing(x: &Ctx, s: &mut Store, session: &str) -> Res<Output> {
     }
     let initial = x.p.overrides(None)?;
     let author = tdl::sync::steady(&n.graph, None, &live);
-    let mut graph = initial.apply(&author);
+    let mut graph = initial.apply_in(&author, &live, &x.p.target);
     graph.nodes.iter_mut().for_each(|n| n.params.retain(|k, _| !x.p.target.is_personal(k)));
     let extra: Vec<&String> =
         live.objects.iter().filter_map(|o| o.logical_id.as_ref()).filter(|i| live.by_id(i).is_some() && graph.node(i).is_none()).collect();
