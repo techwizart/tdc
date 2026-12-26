@@ -8,7 +8,7 @@ use reader::{Reader, agree};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use tdc_ir::graph::{Driver, EXTERNAL, FLAG, Graph, Node, container};
+use tdc_ir::graph::{Driver, EXTERNAL, FLAG, Graph, Node, UNDER, container};
 use tdc_ir::kernel::cook::{Link, Tri, both};
 
 /// How the contracts are read.
@@ -232,9 +232,10 @@ impl Network {
 
     /// `names` are the ids of all operators by name.
     fn parameters(&mut self, g: &Graph, e: &mut Reader, to: &Dependent, names: &HashMap<&str, &str>) {
-        for (p, d) in to.node.params.iter().filter(|p| !p.0.starts_with('@')) {
+        for (p, d) in to.node.params.iter().filter(|p| p.0 == UNDER || !p.0.starts_with('@')) {
             match d {
                 Driver::KeepObserved => e.unknown.push(format!("par.{p}: set by hand")),
+                Driver::Opaque { .. } => e.unknown.push(format!("par.{p}: opaque")),
                 Driver::Expression { source, .. } if source != "channel" && source != "td-expr" => {
                     e.unknown.push(format!("par.{p}: free expression"));
                 }
@@ -245,7 +246,12 @@ impl Network {
                 sources.retain(|id| *id != to.node.id);
             }
             let delayed = kind == Kind::Reference && to.late.iter().any(|d| d.params.contains(p));
-            let (asks, tells) = if to.through { (Tri::No, Tri::No) } else { e.reference(p, kind, delayed) };
+            let (asks, tells) = match p.as_str() {
+                // Whether a component cooks because of the one above it is not known.
+                UNDER => (Tri::Maybe, Tri::Maybe),
+                _ if to.through => (Tri::No, Tri::No),
+                _ => e.reference(p, kind, delayed),
+            };
             let mut seen = BTreeSet::new();
             for s in sources.into_iter().filter(|s| seen.insert(*s)) {
                 let from = self.source(g, s);
@@ -278,7 +284,7 @@ fn reads<'a>(d: &'a Driver, names: &HashMap<&str, &'a str>) -> Option<(Kind, Vec
             let last = s.split_whitespace().filter_map(|w| w.rsplit('/').next());
             return Some((Kind::Text, last.filter_map(|w| names.get(w).copied()).collect()));
         }
-        Driver::Constant { .. } | Driver::KeepObserved | Driver::ResetToDefault => return None,
+        Driver::Constant { .. } | Driver::Opaque { .. } | Driver::KeepObserved | Driver::ResetToDefault => return None,
     };
     Some((kind, d.sources()))
 }

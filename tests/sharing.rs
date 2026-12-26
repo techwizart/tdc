@@ -1,6 +1,5 @@
 //! Combined and shared operators: exact arithmetic on the native graph, and the meaning of manual edits.
-mod common;
-use common::*;
+use crate::common::*;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tdl::compiler::{Job, Native};
@@ -443,9 +442,18 @@ fn changing_the_level_is_a_reviewed_migration() {
     let mut w = World::start(&a.graph, true);
     let none = Default::default();
     let n = at(&w, OptLevel::O1, body, &Decisions::new());
-    let c = ok(tdl::client::plan_change(&n.graph, Some(&w.base), &w.live, &none, &Decisions::new(), &BTreeSet::new(), target()))
-        .change
-        .unwrap();
+    let c = ok(tdl::client::plan_change(
+        &n.graph,
+        Some(&w.base),
+        &w.live,
+        &none,
+        &Decisions::new(),
+        &BTreeSet::new(),
+        &Default::default(),
+        target(),
+    ))
+    .change
+    .unwrap();
     assert!(c.plan.missing_approvals().iter().any(|x| *x == "optimizer:O1/2"), "{:?}", c.plan.approvals_required);
     assert!(c.plan.missing_approvals().iter().any(|x| x.starts_with("delete:")));
     assert!(c.plan.notes.iter().any(|x| x.contains("from O0") || x.contains("optimizer O0")));
@@ -463,12 +471,30 @@ fn changing_the_level_is_a_reviewed_migration() {
     }
     // Neither does an empty network, where nothing can change its shape.
     let empty = World::start(&Graph { nodes: vec![], outputs: vec![], ..a.graph.clone() }, true);
-    let c = ok(tdl::client::plan_change(&b.graph, Some(&empty.base), &empty.live, &none, &Decisions::new(), &BTreeSet::new(), target()));
+    let c = ok(tdl::client::plan_change(
+        &b.graph,
+        Some(&empty.base),
+        &empty.live,
+        &none,
+        &Decisions::new(),
+        &BTreeSet::new(),
+        &Default::default(),
+        target(),
+    ));
     assert!(c.change.unwrap().plan.approvals_required.is_empty());
     // The same level needs no such approval.
-    let c = ok(tdl::client::plan_change(&n.graph, Some(&w.base), &w.live, &none, &Decisions::new(), &BTreeSet::new(), target()))
-        .change
-        .unwrap();
+    let c = ok(tdl::client::plan_change(
+        &n.graph,
+        Some(&w.base),
+        &w.live,
+        &none,
+        &Decisions::new(),
+        &BTreeSet::new(),
+        &Default::default(),
+        target(),
+    ))
+    .change
+    .unwrap();
     assert!(c.plan.operations.is_empty() && c.plan.approvals_required.is_empty());
 }
 
@@ -739,7 +765,7 @@ fn edits_and_migrations_keep_the_meaning_of_the_network() {
 }
 
 #[test]
-#[ignore = "extended run: cargo test --release --test sharing -- --ignored"]
+#[ignore = "extended run: cargo test --release --test suite sharing::extended -- --ignored"]
 fn extended_histories() {
     let get = |k: &str, d: u64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
     let (seed, n) = (get("TDL_SEED", 33550), get("TDL_PROGRAMS", 10_000));
@@ -828,7 +854,7 @@ fn measured_operators_and_links() {
 }
 
 #[test]
-#[ignore = "prints times: cargo test --release --test sharing benchmark -- --ignored --nocapture"]
+#[ignore = "prints times: cargo test --release --test suite sharing::benchmark -- --ignored --nocapture"]
 fn benchmark() {
     println!("| Program | Build at O0, ms | Build at O1, ms | of that the optimizer, ms |");
     for (name, text, patch) in workloads() {

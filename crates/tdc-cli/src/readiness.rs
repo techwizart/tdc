@@ -1,8 +1,9 @@
 //! What a successful compilation does and does not show. Each status answers one question.
 use crate::client::Info;
 use crate::compiler::Native;
+use crate::graph::{Driver, EXPORTS, Graph};
 use crate::plan::Plan;
-use crate::schema::Target;
+use crate::schema::{Params, Target};
 use crate::snapshot::Snapshot;
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -28,6 +29,37 @@ pub struct Readiness {
     pub reasons: Vec<String>,
     #[serde(skip)]
     pub unresolved: Vec<String>,
+}
+
+/// Most inputs, outputs and operators in one parameter that the bridge takes. The same as `MOST` in `rules.py`.
+pub const MOST: usize = 1000;
+
+/// Why a program that compiles cannot be sent, as far as that is known without a host.
+pub fn unsendable(g: &Graph, t: &Target) -> Vec<String> {
+    let mut out: Vec<String> = g.blockers.iter().map(|b| b.message.clone()).collect();
+    for n in &g.nodes {
+        if n.inputs.len() > MOST || n.inputs.iter().flatten().any(|w| w.out as usize >= MOST) {
+            out.push(format!("{}: a plan holds at most {MOST} inputs and outputs of an operator; join them in several steps", n.id));
+        }
+        for (k, d) in &n.params {
+            if matches!(d, Driver::References { targets } if targets.len() > MOST) {
+                out.push(format!("{}.{k}: a plan holds at most {MOST} operators in one parameter", n.id));
+            }
+            if let Driver::Export { source, .. } = d
+                && g.node(source).is_some_and(|s| !s.params.contains_key(EXPORTS))
+            {
+                out.push(format!(
+                    "{}.{k}: a signal needs an expression here, which policy `{}` does not permit; write `(export ...)`",
+                    n.id, g.policy
+                ));
+            }
+            let counts = t.catalog.classes.get(&n.class).and_then(|c| c.params.get(k)).is_some_and(|p| p.ty == Params::SEQUENCE);
+            if counts && !matches!(d, Driver::KeepObserved | Driver::ResetToDefault) {
+                out.push(format!("{}.{k}: the host counts the numbered blocks itself; write only the blocks", n.id));
+            }
+        }
+    }
+    out
 }
 
 impl Readiness {

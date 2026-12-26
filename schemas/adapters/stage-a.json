@@ -1,5 +1,6 @@
 {
  "builds": [
+  "2025.33230",
   "2025.33550"
  ],
  "classes": {
@@ -116,6 +117,17 @@
    "outputs": 1
   },
   "glslTOP": {
+   "capability": "structural_rules",
+   "effects": [
+    "GpuCode"
+   ],
+   "evidence": "model hypothesis from the offline help; live conformance pending",
+   "input_family": "TOP",
+   "max_inputs": null,
+   "min_inputs": 0,
+   "outputs": 1
+  },
+  "glslmultiTOP": {
    "capability": "structural_rules",
    "effects": [
     "GpuCode"
@@ -432,86 +444,6 @@
    "file"
   ]
  },
- "foreign": {
-  "glsl-compute": {
-   "callbacks": {},
-   "classes": [
-    "glslTOP"
-   ],
-   "code_param": "computedat",
-   "evidence": "menu names from the offline help; model hypothesis from the offline help; live conformance pending",
-   "language": "glsl",
-   "required_options": [
-    "dispatch"
-   ],
-   "values": {
-    "mode": "compute"
-   }
-  },
-  "glsl-material": {
-   "callbacks": {},
-   "classes": [
-    "glslMAT"
-   ],
-   "code_param": "pdat",
-   "evidence": "model hypothesis from the offline help; live conformance pending",
-   "language": "glsl",
-   "required_options": [],
-   "values": {}
-  },
-  "glsl-pixel": {
-   "callbacks": {},
-   "classes": [
-    "glslTOP"
-   ],
-   "code_param": "pixeldat",
-   "evidence": "menu names from the offline help; model hypothesis from the offline help; live conformance pending",
-   "language": "glsl",
-   "required_options": [
-    "alpha",
-    "color-space",
-    "resolution"
-   ],
-   "values": {
-    "mode": "vertexpixel"
-   }
-  },
-  "python-callback": {
-   "callbacks": {
-    "onCook": "scriptOp",
-    "onGetCookLevel": "scriptOp",
-    "onPulse": "par",
-    "onSetupParameters": "scriptOp"
-   },
-   "classes": [
-    "scriptCHOP",
-    "scriptTOP",
-    "scriptSOP",
-    "scriptDAT"
-   ],
-   "code_param": "callbacks",
-   "evidence": "offline help, Script*_Class pages; model hypothesis from the offline help; live conformance pending",
-   "language": "python",
-   "required_options": [],
-   "values": {}
-  },
-  "python-events": {
-   "callbacks": {},
-   "classes": [
-    "chopexecuteDAT",
-    "datexecuteDAT",
-    "parameterexecuteDAT",
-    "opexecuteDAT",
-    "panelexecuteDAT",
-    "executeDAT"
-   ],
-   "code_param": null,
-   "evidence": "model hypothesis from the offline help; live conformance pending",
-   "language": "python",
-   "required_options": [],
-   "values": {}
-  }
- },
  "format": "tdl.adapters/2",
  "inputs": {
   "CHOP": {
@@ -679,6 +611,20 @@
    },
    "values": {}
   },
+  "export": {
+   "class": "selectCHOP",
+   "evidence": "offline help, CHOP Export: with this method a channel is exported if its name resolves to path:parameter; live conformance pending",
+   "notes": [],
+   "operands": {
+    "channel": "channames",
+    "name": "renameto",
+    "source": "chops"
+   },
+   "values": {
+    "exportmethod": "autoname",
+    "renamefrom": "*"
+   }
+  },
   "frame-delay": {
    "class": "feedbackTOP",
    "evidence": "model hypothesis from the offline help; live conformance pending",
@@ -836,18 +782,5 @@
    "gain"
   ],
   "nullCHOP": []
- },
- "uniform_bindings": {
-  "glslTOP": {
-   "evidence": "names and values of the vec sequence from the catalog; adding blocks observed in build 2025.33230",
-   "max": 32,
-   "name_param": "vec{n}name",
-   "value_params": [
-    "vec{n}valuex",
-    "vec{n}valuey",
-    "vec{n}valuez",
-    "vec{n}valuew"
-   ]
-  }
  }
 }

@@ -57,8 +57,14 @@ impl<'a> Lower<'a> {
             }
             "channel" => self.channel(b, args),
             _ if is_scalar(&b.ty) => self.scalar(b, op, args),
-            _ => Err(self.unsupported(b, &format!("`{op}` of type {}", b.ty))),
+            _ => Err(self.no_operator(b, &format!("`{op}` of type {}", b.ty))),
         }
+    }
+
+    /// No operator of the adapter calculates this, but the host has Python.
+    fn no_operator(&self, b: &Binding, what: &str) -> Box<tdc_syntax::diag::Diagnostic> {
+        let fix = "let TouchDesigner calculate it where it is used, `:param (opaque :expression \"math.sqrt({x})\" :reads {:x x})`, or name an operator with `td/CLASS` that does it";
+        self.unsupported(b, what).fix(fix, None)
     }
 
     fn cross(&mut self, b: &Binding, args: &[Atom]) -> Res<()> {
@@ -72,15 +78,27 @@ impl<'a> Lower<'a> {
         }
     }
 
-    /// The first channel needs no operator: the value is its source.
+    /// The first channel needs no operator: the value is its source. Another one is only a note for the parameter that reads it.
     fn channel(&mut self, b: &Binding, args: &[Atom]) -> Res<()> {
-        let [Atom::Val(v), Atom::Lit(Lit::Int(0), _)] = args else { return Err(self.unsupported(b, "selection of this channel")) };
+        let (v, other) = match args {
+            [Atom::Val(v), Atom::Lit(Lit::Int(0), _)] => (v, None),
+            [Atom::Val(v), Atom::Lit(Lit::Int(i), _)] if *i > 0 => (v, Some(i.to_string())),
+            // A text of digits would be read as a number.
+            [Atom::Val(v), Atom::Lit(Lit::Str(s), _)] if s.contains(|c: char| !c.is_ascii_digit()) => (v, Some(s.clone())),
+            _ => return Err(self.unsupported(b, "selection of this channel")),
+        };
         let w = self.wire(*v);
+        if let Some(other) = other {
+            self.picked.insert(b.id, other);
+        }
         if !w.src.starts_with(EXTERNAL) {
             self.origin(b, &w.src, None, &b.origin, "lower.alias");
         }
         self.phys.insert(b.id, w);
-        self.map.eliminated.push((b.path.clone(), "alias of the first channel".into()));
+        self.map.eliminated.push((
+            b.path.clone(),
+            (if self.picked.contains_key(&b.id) { "read by parameters only" } else { "alias of the first channel" }).into(),
+        ));
         Ok(())
     }
 
@@ -189,7 +207,7 @@ impl<'a> Lower<'a> {
                     ("max", 2) => ("maximum", "lower.scalar.extremum"),
                     ("abs", 1) => ("absolute", "lower.scalar.abs"),
                     ("neg", 1) => ("negate", "lower.scalar.neg"),
-                    _ => return Err(self.unsupported(b, &format!("`{op}` with these operands"))),
+                    _ => return Err(self.no_operator(b, &format!("`{op}` with these operands"))),
                 };
                 self.math(b, &args.iter().collect::<Vec<_>>(), operation, pass).map(|_| ())
             }

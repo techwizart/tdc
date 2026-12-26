@@ -6,7 +6,7 @@
     "expected": {
       "classes": 692,
       "fields": 20704,
-      "ParMenuWithHint": 4271
+      "ParMenuWithHint": 4581
     }
   },
   {
@@ -149,8 +149,8 @@
   {
     "id": "F16",
     "stage": "A7",
-    "case": "declared GLSL uniform without supported binding contract",
-    "expected": "E621"
+    "case": "GLSL uniform is a numbered block of its operator, whatever the operator",
+    "expected": "uGain"
   },
   {
     "id": "F17",

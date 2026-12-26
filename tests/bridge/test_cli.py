@@ -21,12 +21,35 @@ class Everyday(Rig):
         self.assertEqual(before, [self.op(n).id for n in ("source1", "scale1", "result1")])
         self.settled()
 
+    def test_a_value_that_leaves_the_program_goes_back_to_its_default(self):
+        self.edit_file("src/main.tdl", ":gain 2.0", ":gain 2.0 :postoff (channel src 0) :preoff 1.0")
+        self.sync()
+        par, before = self.op("scale1").par, self.op("scale1").id
+        par.preoff.val = 3.0
+        par.align.val = "start"
+        self.edit_file("src/main.tdl", " :gain 2.0 :postoff (channel src 0) :preoff 1.0", "")
+        sent = self.ok("send", "--dry-run")["notes"]
+        p = self.plan()
+        self.assertEqual({(o["kind"], o["field"], o["mode"], o["before_mode"]) for o in p["operations"]},
+                         {("SetParam", "gain", "default", "constant"), ("SetParam", "postoff", "default", "expression")})
+        for note in ("main/scale1.gain goes back to its default, because the program does not set it any more; it was constant 2",
+                     "main/scale1.par.preoff is released: the current value stays and may differ from a clean build"):
+            self.assertTrue(any(n.startswith(note) for n in p["notes"]) and any(n.startswith(note) for n in sent), p["notes"])
+        self.ok(*self.apply_args())
+        # What a person set stays, and nothing is left to do.
+        self.assertEqual((par.gain.val, par.postoff.val, par.postoff.mode), (1.0, 0.0, fake_td.ParMode.CONSTANT))
+        self.assertEqual((par.preoff.val, par.align.val, self.op("scale1").id), (3.0, "start", before))
+        self.settled()
+        self.assertNotIn("goes back", json.dumps(self.plan()["notes"]))
+
     def test_the_host_and_the_program_compute_the_same_revision(self):
         self.sync()
         self.op("scale1").par.postoff.val = 1e-7
         self.op("scale1").par.preop.val = "square"
         other = self.op().create("textDAT", "notes")
         other.text = 'Grüße "\\\n\t\x01 \U00010000 '
+        odd = self.op().create("tableDAT", "odd")
+        odd.rows = lambda val: [["a\tb"]]
         path = os.path.join(self.tmp, "live.json")
         v = self.ok("snapshot", "--out", path)
         host = self.runtime.host
@@ -65,7 +88,7 @@ class Everyday(Rig):
         with open(self.change, encoding="utf-8") as f:
             c = json.load(f)
         a = {k: c["plan"][k] for k in ("session", "project", "root", "target", "base_revision")}
-        a.update(protocol="tdl.host/1", request_id="one", plan_hash=c["plan_hash"], plan=c["plan"])
+        a.update(protocol="tdl.host/2", request_id="one", plan_hash=c["plan_hash"], plan=c["plan"])
         self.assertEqual(self.runtime.applier.run(a), call)
         a["plan_hash"] = "0" * 64
         self.assertEqual(self.runtime.applier.run(a)["code"], "E711")
@@ -179,6 +202,8 @@ class Everyday(Rig):
 
 class Visual(Rig):
     example = "audio-visual"
+    # One everyday test with the catalog as it is.
+    full_catalog = True
 
     def test_a_channel_drives_an_image(self):
         self.sync()
@@ -232,8 +257,14 @@ class Open(Rig):
         self.settled()
         # One missing operator is a decision, not an accident.
         self.op("result1").destroy()
-        self.fails(3, "main/result1 was deleted by hand", "sync", "pull")
-        self.assertIsNone(self.op("result1"))
+        self.assertIn("main/result1 was deleted by hand", json.dumps(self.ok("sync", "pull")["notes"]))
+        for _ in range(2):
+            self.settled()
+            self.assertIsNone(self.op("result1"))
+        # It comes back when somebody says so.
+        self.ok("sync", "resolve", "main/result1", "source")
+        self.assertEqual([(o["kind"], o["id"]) for o in self.sync()], [("CreateNode", "main/result1")])
+        self.settled()
 
     def test_joints_and_merges_can_be_taken_apart(self):
         full = '''  (let [%s all (td/mergeCHOP :id "all" :inputs [%s]) base (td/nullCOMP :id "base") arm (td/nullCOMP :id "arm" :parentobject (ref base))]
@@ -315,6 +346,18 @@ class Open(Rig):
         self.assertEqual((self.op(), self.writes()), (None, 0))
 
 
+class Versions(Rig):
+    def test_a_bridge_of_another_protocol_is_refused_with_the_way_out(self):
+        calls = self.runtime.listener._server.service.calls
+        real = calls["tdl_hello"]
+        self.addCleanup(calls.__setitem__, "tdl_hello", real)
+        calls["tdl_hello"] = lambda a: real(dict(a, protocol="tdl.host/1"))
+        self.fails(4, "install.install()", "plan")
+        calls["tdl_hello"] = lambda a: dict(real(a), protocol="tdl.host/1")
+        self.fails(4, "install.install()", "plan")
+        self.assertIsNone(self.op())
+
+
 class Adoption(Rig):
     def test_existing_operators_are_taken_over_explicitly(self):
         a, b = self.sandbox().create("constantCHOP", "source1"), self.op().create("mathCHOP", "scale1")
@@ -322,24 +365,33 @@ class Adoption(Rig):
         a.par.const0value.val, b.par.gain.val = 0.25, 2.0
         b.inputConnectors[0].connect(a.outputConnectors[0])
         self.fails(3, "E731", "plan")
-        p = quiet(install.adopt_preview)
-        self.assertEqual([(o["name"], o["id"], o["adoptable"]) for o in p["operators"]], [(n, "main/" + n, True) for n in ("mine", "scale1", "source1")])
-        self.assertEqual(a.storage, {})
-        quiet(install.adopt, ["source1", "scale1"])
-        s = self.runtime.host.session
         self.source('  (let [src (td/constantCHOP :id "source1" :const0value 0.25) scaled (td/mathCHOP :id "scale1" :inputs [src] :gain 9.0)] (outputs :v scaled))')
-        self.fails(3, "differences", "sync", "adopt", "--existing", "--confirm-session", s)
         self.edit_file("src/main.tdl", ":gain 9.0", ":gain 2.0")
-        self.ok("sync", "adopt", "--existing", "--confirm-session", s)
+        self.assertEqual(a.storage, {})
+        self.ok("send", "--adopt", "source1", "--adopt", "scale1", "--approve", "adopt:main/source1", "--approve", "adopt:main/scale1")
         self.settled()
         self.edit_file("src/main.tdl", ":gain 2.0", ":gain 5.0")
         self.sync()
         self.assertEqual(b.par.gain.val, 5.0)
+        # State that another version confirmed is refused, and the network taken over again as it stands.
+        path = os.path.join(self.dir, ".tdl/sessions/stage/base.json")
+        with open(path, encoding="utf-8") as f:
+            old = f.read()
+        self.assertIn('"tdl.base/2"', old)
+        self.write_file(".tdl/sessions/stage/base.json", old.replace("tdl.base/2", "tdl.base/1"))
+        self.fails(2, "tdl send --adopt '*'", "plan")
+        os.remove(path)
+        b.par.gain.val = 6.0
+        self.edit_file("src/main.tdl", ":gain 5.0", ":gain 6.0")
+        self.ok("send", "--adopt", "*", *[x for t in self.ok("plan", "--adopt", "*")["approvals_missing"] for x in ("--approve", t)])
+        self.settled()
         quiet(install.unadopt, ["source1", "scale1"])
         self.assertEqual((a.storage, a.tags, a.valid), ({}, set(), True))
 
 
 class Plugins(Rig):
+    # What the bridge has and the catalog lacks is a plugin.
+    full_catalog = True
     PROGRAM = """  (let [clock (td/constantCHOP :id "clock" :const0value 0.5)
         beat (td/beatfinderCHOP :id "beat" :inputs [clock] :Method "flux" :Threshold 0.25 :Hold true)
         out (td/nullCHOP :id "out" :inputs [beat])]
@@ -351,7 +403,10 @@ class Plugins(Rig):
         v = self.ok("schema", "learn", "--list")
         self.assertEqual([c["class"] for c in v["custom"]], ["beatfinderCHOP"])
         self.assertFalse(os.path.exists(os.path.join(self.dir, "custom-operators.json")))
+        # The TouchDesigner project does not use it yet, so somebody has to name it before one is made.
         v = self.ok("schema", "learn")
+        self.assertEqual((v["learned"], v["by_name"]), ([], ["beatfinderCHOP"]))
+        v = self.ok("schema", "learn", "beatfinderCHOP")
         self.assertEqual([c["class"] for c in v["learned"]], ["beatfinderCHOP"])
         self.assertEqual(self.ok("schema", "inspect", "beatfinderCHOP", "Method")["declared"]["menu"]["values"], ["energy", "flux"])
         self.sync()

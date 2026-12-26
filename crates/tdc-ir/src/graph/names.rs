@@ -11,8 +11,19 @@ pub const INSIDE: &str = "@";
 /// Field of a component that lists its controls as JSON text. No parameter of a class can have this name.
 pub const CONTROLS: &str = "@controls";
 
+/// Parameter of a component that names the one whose copy it is. The copy has the custom parameters of that one, with values of its own.
+pub const CLONE: &str = "clone";
+
+/// Whether a parameter is a custom one. Only their names begin with a capital letter.
+pub fn is_custom(param: &str) -> bool {
+    param.starts_with(|c: char| c.is_ascii_uppercase())
+}
+
 /// Beginning of the field for a switch of an operator, followed by its name in the host. A switch that the program does not name has no field.
 pub const FLAG: &str = "@flag.";
+
+/// The switch with which an operator drives the parameters that the names of its channels say.
+pub const EXPORTS: &str = "@flag.export";
 
 /// Field of a component that holds nothing of what the host puts into a new one. Its only value is `EMPTY`.
 pub const INITIAL: &str = "@initial";
@@ -22,6 +33,14 @@ pub const EMPTY: &str = "empty";
 /// parameters, switches and wires, and nothing ever looks at or changes what is inside. The others are managed, if their id ends with `INSIDE`,
 /// or only referenced, if they are externals.
 pub const TOX: &str = "@tox";
+
+/// Field of a component that stands under another one: a wire from the bottom of that one to its top, which makes it the parent of a 3D object or
+/// a panel. Its value is a reference, and its default is no wire.
+pub const UNDER: &str = "@under";
+
+/// Field with the name of an operator in the host, where the program says it apart from the identity. The compiler takes it away when it gives the
+/// names, so no finished graph has it.
+pub const NAMED: &str = "@named";
 
 /// Whether a field is a switch or a state of the operator and not a parameter. The host has no default to go back to.
 pub fn is_state(param: &str) -> bool {
@@ -104,18 +123,81 @@ pub fn called(from: &str, text: &str) -> Option<String> {
     }
 }
 
-/// Inverse of `relative`. Text that leaves the root stays as it is.
-pub fn resolve(from: &str, text: &str) -> String {
-    if text.starts_with('/') {
-        return text.into();
-    }
-    let mut at: Vec<&str> = folder_of(from).split('/').filter(|s| !s.is_empty()).collect();
-    for s in text.split('/') {
-        if s != ".." {
-            at.push(s);
-        } else if at.pop().is_none() {
-            return text.into();
+/// Whether the host reads a word as one operator: `clock`, `../clock`, `./leg//knee`, or dots alone. Patterns are none.
+fn is_way(w: &str) -> bool {
+    !w.is_empty() && w.split('/').all(|s| matches!(s, "" | "." | "..") || valid_name(s))
+}
+
+/// The names from the root after a walk from there. Empty ones and `.` lead nowhere. `None` above the root.
+fn follow<'a>(mut at: Vec<&'a str>, word: &'a str) -> Option<String> {
+    for s in word.split('/') {
+        match s {
+            "" | "." => {}
+            ".." => drop(at.pop()?),
+            s => at.push(s),
         }
     }
-    at.join("/")
+    Some(at.join("/"))
+}
+
+/// Where a path leads from an operator, empty for the root and `None` if it leaves the root or is a full path. `.` in front starts at the
+/// operator itself, and so do dots alone that end with `..`; everything else starts in the network around it. Observed in build 2025.33230,
+/// in parameters and in `op('...')`. `rules.py` has the same rule; tests/fixtures/bridge/paths.json holds cases for both.
+fn walk(from: &str, word: &str) -> Option<String> {
+    if word.is_empty() || word.starts_with('/') {
+        return None;
+    }
+    let dots = word.ends_with("..") && word.split('/').all(|s| s == "." || s == "..");
+    let own = word.split('/').next() == Some(".") || dots;
+    let start = if own && from != ROOT_NAME { from } else { folder_of(from) };
+    follow(start.split('/').filter(|s| !s.is_empty()).collect(), word)
+}
+
+/// The full path to which a word leads from the operator with the full path `at`. `None` if it leads out of the project.
+fn place(at: &str, word: &str) -> Option<String> {
+    let path = if word.starts_with('/') { follow(vec![], word) } else { walk(at.trim_start_matches('/'), word) };
+    path.map(|p| format!("/{p}"))
+}
+
+/// Inverse of `relative`. Text that leaves the root stays as it is. Unlike a parameter, `op` finds nothing by a name with a slash behind it.
+pub fn resolve(from: &str, text: &str) -> String {
+    if text.ends_with('/') && text != "/" && !text.ends_with("../") {
+        return text.into();
+    }
+    match if text.starts_with('/') { place(from, text) } else { walk(from, text) } {
+        Some(root) if root.is_empty() => ROOT_NAME.into(),
+        Some(name) => name,
+        None => text.into(),
+    }
+}
+
+/// The words of an operator parameter, or `None` for a pattern and everything else that stays what it is.
+fn ways(text: &str) -> Option<Vec<&str>> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    (!words.is_empty() && words.iter().all(|w| w.starts_with('/') || is_way(w))).then_some(words)
+}
+
+/// Names from the root for what an operator parameter of the operator with the full path `at` holds. Text of an operator directly in the root is
+/// such a name already.
+pub fn inward(root: &str, at: &str, text: &str) -> String {
+    let Some(words) = ways(text) else { return text.into() };
+    if words.len() == 1 && text.starts_with('/') {
+        return place(at, words[0]).unwrap_or_else(|| text.into());
+    }
+    if folder_of(at) == root && words.iter().all(|w| w.starts_with('/') || place(at, w) == Some(format!("{root}/{w}"))) {
+        return text.into();
+    }
+    let one =
+        |w: &&str| place(at, w).and_then(|f| Some(f.strip_prefix(root)?.strip_prefix('/')?.to_string())).unwrap_or_else(|| w.to_string());
+    words.iter().map(one).collect::<Vec<_>>().join(" ")
+}
+
+/// Inverse of `inward`.
+pub fn outward(root: &str, at: &str, text: &str) -> String {
+    let Some(words) = ways(text).filter(|w| folder_of(at) != root && !w[0].starts_with('.')) else { return text.into() };
+    let one = |w: &&str| {
+        let full = format!("{root}/{w}");
+        if w.starts_with(['/', '.']) { w.to_string() } else { relative(at.trim_start_matches('/'), full.trim_start_matches('/')) }
+    };
+    words.iter().map(one).collect::<Vec<_>>().join(" ")
 }

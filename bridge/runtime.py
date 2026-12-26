@@ -1,5 +1,6 @@
 """One running bridge per TouchDesigner process: settings, journal, dispatcher, listener and session."""
 import base64
+import dataclasses
 import hashlib
 import os
 import secrets
@@ -7,7 +8,7 @@ import sys
 import threading
 import time
 
-from . import PROTOCOL, VERSION, apply, introspect, journal, protocol, server, settings, snapshot
+from . import PROTOCOL, VERSION, apply, introspect, journal, protocol, rules, server, settings, snapshot
 from .dispatcher import Dispatcher
 
 # Survives a reload of the modules, so that a second start finds and stops the first.
@@ -59,6 +60,7 @@ class Runtime:
             "tdl_hello": self._hello,
             "tdl_snapshot": self._snapshot,
             "tdl_apply": self._apply,
+            "tdl_pulse": self._pulse,
             "tdl_status": self._status,
             "tdl_classes": self._classes,
             "tdl_asset": self._asset,
@@ -118,8 +120,7 @@ class Runtime:
             "build": facts["build"],
             "platform": facts["platform"],
             "modeled": facts["modeled"],
-            "capabilities": {"conditional_write": True, "object_identity": True, "status": True, "components": True, "component_wires": True, "blocks": True, "ownership": True,
-                             "flags": True, "lists": True, "personal": True, "tox": True},  # fmt: skip
+            "capabilities": {"conditional_write": True, "object_identity": True, "status": True},
             "bridge": {
                 "version": VERSION, "authentication": "token" if self.settings.token_env else "none", "listen": self.listener.authority,
                 "dispatcher": self.dispatcher.health(), "limits": self.settings.limits,
@@ -128,6 +129,10 @@ class Runtime:
 
     def _snapshot(self, a):
         s = self._scope(a)
+        if a.get("opened"):
+            if not all(isinstance(n, str) and settings.valid_path(n) for n in a["opened"]):
+                raise protocol.ToolError("`opened` names components of the root")
+            s = dataclasses.replace(s, opened=tuple(a["opened"]))
 
         def work():
             problem = self.host.root_problem(s)
@@ -146,6 +151,19 @@ class Runtime:
         try:
             return self._on_main(work)
         except apply.Unresolved as e:
+            raise protocol.ToolError(str(e)) from None
+
+    def _pulse(self, a):
+        s = self._scope(a)
+
+        def work():
+            r = self.applier.pulse(s, a)
+            self.log("request %s: pulse %s.%s%s" % (a["request_id"], a["name"], a["param"], ", known already" if r.get("repeated") else ""))
+            return r
+
+        try:
+            return self._on_main(work)
+        except (apply.Unresolved, apply.Denied) as e:
             raise protocol.ToolError(str(e)) from None
 
     def _status(self, a):
@@ -181,14 +199,25 @@ class Runtime:
         if not 1 <= len(names) <= 16 or not all(isinstance(n, str) and settings.valid_name(n) for n in names):
             raise protocol.ToolError("name 1 to 16 classes")
 
+        # `tdl` says yes for what its rules call harmless, and otherwise only if a person did.
+        missing = [t for t in map(rules.make_token, names) if t not in a.get("approvals", [])]
+        if missing:
+            raise protocol.ToolError("making an operator to describe it needs an approval, here %s" % ", ".join(missing))
+        detail = bool(a.get("detail"))
+        look = self.host.detail if detail else self.host.describe
+
         def work():
-            found, failed = {}, {}
-            for n in names:
+            found, failed, end = {}, {}, time.monotonic() + self.settings.limits["detail_ms"] / 1000
+            for i, n in enumerate(names):
+                # The first one is always described, so whoever asks again for the rest comes to an end.
+                if detail and i and time.monotonic() >= end:
+                    return {"classes": found, "failed": failed, "left": names[i:]}
+                self.log("makes %s to describe it" % n)
                 try:
-                    found[n] = self.host.describe(n)
+                    found[n] = look(n)
                 except introspect.HostError as e:
                     failed[n] = str(e)
-            return {"classes": found, "failed": failed}
+            return dict({"classes": found, "failed": failed}, **({"left": []} if detail else {}))
 
         return self._on_main(work)
 
@@ -216,7 +245,7 @@ class Runtime:
         """Loads a file that was given before into the throw-away component and describes what came. Its code may run, so it needs a yes."""
         if a["session"] != self.host.session:
             raise protocol.ToolError("the session has ended")
-        if a["approval"] != introspect.load_token(a["path"], a["sha256"]):
+        if a["approval"] != rules.load_token(a["path"], a["sha256"]):
             raise protocol.ToolError("loading %s is not approved" % a["path"])
 
         def work():

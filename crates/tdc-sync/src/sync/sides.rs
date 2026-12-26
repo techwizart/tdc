@@ -13,6 +13,8 @@ pub(super) struct Sides<'a> {
     pub(super) live: &'a Snapshot,
     pub(super) t: &'a Target,
     pub(super) ids: Ids,
+    /// The operators of the program in the network, by logical id.
+    pub(super) owned: BTreeMap<&'a str, &'a Object>,
     /// Fields of the program that was confirmed.
     pub(super) old: BTreeMap<String, Fields>,
     pub(super) names: Names<'a>,

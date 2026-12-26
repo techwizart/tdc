@@ -3,16 +3,21 @@
 //! The catalog keeps every declaration as it was found. `schemas/contracts.json` holds reviewed corrections, each with its evidence and only
 //! for the builds that it names. `Target::reference` joins both, and everything that looks at a reference asks there.
 mod contracts;
+mod creation;
 mod findings;
+mod values;
 
 pub use contracts::{
-    Black, Contents, Contracts, Correction, FILE, FORMAT, Flag, Keeps, Length, LengthRule, Loads, Memory, NameRule, Names, Proof, Setting,
-    Several, Stateless, Style, When,
+    Black, Contents, Contracts, Correction, Custom, Delays, FILE, FORMAT, Flag, Gives, Keeps, Length, LengthRule, Loads, Memory, NameRule,
+    Names, Proof, Reads, Risk, Setting, Several, Stateless, Style, Texts, When,
 };
+pub use creation::Creation;
 pub use findings::Finding;
+pub use values::{Ends, Item, Limit, Wires, switch};
 
 use crate::schema::{ParKind, Target};
 use serde::Serialize;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 /// Corrections that apply to one catalog. Not part of the fingerprint of a target: they decide which programs are accepted, never what an
@@ -28,9 +33,20 @@ pub struct Resolved {
     names: Vec<Names>,
     lengths: Vec<Length>,
     stateless: Vec<Stateless>,
+    pub(crate) custom: Vec<Custom>,
     memory: Vec<Memory>,
     loads: Vec<Loads>,
     black: Option<Black>,
+    outputs: Vec<Gives>,
+    delays: Vec<Delays>,
+    reads: Vec<Reads>,
+    hierarchy: Vec<Gives>,
+    texts: Vec<Texts>,
+    creation: Vec<Risk>,
+    plain: Vec<Stateless>,
+    /// The builds that somebody compared with the corrections, where this one is not among them. Then a correction only makes a declaration
+    /// doubtful.
+    elsewhere: Option<String>,
     /// Somebody compared the corrections with this build.
     reviewed: bool,
 }
@@ -59,7 +75,81 @@ pub enum Fit {
     No,
 }
 
+impl Resolved {
+    /// Everything here that decides what a program may contain, without the words that explain it.
+    fn facts(&self) -> Value {
+        // Styles only sort the report of conflicts.
+        let Resolved {
+            references,
+            styles: _,
+            components,
+            flags,
+            several,
+            settings,
+            names,
+            lengths,
+            stateless,
+            custom,
+            memory,
+            loads,
+            black,
+            outputs,
+            delays,
+            reads,
+            hierarchy,
+            texts,
+            // These decide what is asked, not what is accepted.
+            creation: _,
+            plain: _,
+            elsewhere,
+            reviewed,
+        } = self;
+        let references: BTreeMap<String, &Correction> = references.iter().map(|((c, p), r)| (format!("{c}.{p}"), r)).collect();
+        let mut v = json!({"references": references, "components": components, "flags": flags, "several": several, "settings": settings, "names": names,
+            "lengths": lengths, "stateless": stateless, "custom": custom, "memory": memory, "loads": loads, "black": black, "outputs": outputs,
+            "delays": delays, "reads": reads, "hierarchy": hierarchy, "texts": texts, "doubtful": elsewhere.is_some(), "reviewed": reviewed});
+        for rows in v.as_object_mut().into_iter().flat_map(|m| m.values_mut()) {
+            // Only of a row itself: deeper down such a name may be a parameter.
+            let plain = |row: &mut Value| {
+                if let Some(m) = row.as_object_mut() {
+                    ["source", "about", "brings"].iter().for_each(|k| drop(m.remove(*k)));
+                }
+            };
+            match rows {
+                Value::Array(a) => a.iter_mut().for_each(plain),
+                Value::Object(m) if m.contains_key("source") => m.retain(|k, _| k != "source"),
+                Value::Object(m) => m.values_mut().for_each(plain),
+                _ => plain(rows),
+            }
+        }
+        v
+    }
+    pub(crate) fn unreviewed(&self, build: &str) -> Option<String> {
+        let from = self.elsewhere.as_ref()?;
+        Some(format!(
+            "the contracts of parameters were reviewed for {from}, not for {build}; there a correction only makes a declaration doubtful"
+        ))
+    }
+}
+
 impl Target {
+    /// Digests of the facts that the fingerprint does not cover, by name: they decide which programs are accepted, never what an accepted one
+    /// becomes. `tdl lock` pins them.
+    pub fn facts(&self) -> BTreeMap<String, String> {
+        let digest = |v: Value| crate::canon::digest(&v);
+        let ports = self.ports();
+        let mut out = BTreeMap::from([
+            ("contracts".to_string(), digest(self.contracts().facts())),
+            ("ports".to_string(), digest(json!([ports.build, ports.platform, ports.classes]))),
+        ]);
+        let tox: BTreeMap<&String, Value> =
+            self.sources().iter().map(|(n, x)| (n, json!([x.tox.path, x.tox.sha256, x.tox.class, x.tox.inputs, x.tox.outputs]))).collect();
+        if !tox.is_empty() {
+            out.insert("components".into(), digest(json!(tox)));
+        }
+        out
+    }
+
     pub fn with_contracts(self, c: &Contracts) -> Target {
         let resolved = c.resolve(&self.catalog);
         self.resolved(resolved)
@@ -68,6 +158,11 @@ impl Target {
     /// Who fills components of this class, if anybody reviewed that.
     pub fn contents(&self, class: &str) -> Option<&Keeps> {
         self.sourced(class).map(|x| &x.keeps).or_else(|| self.contracts().components.get(class))
+    }
+
+    /// Custom parameters that the host gives to every operator of this class.
+    pub fn custom(&self, class: &str) -> BTreeMap<String, crate::schema::Param> {
+        self.contracts().custom.iter().filter(|c| c.class == class).flat_map(|c| c.params.clone()).collect()
     }
 
     /// Switches that a program may set.
@@ -106,6 +201,57 @@ impl Target {
                 && (s.needs.is_empty() || s.needs.iter().any(has))
         };
         self.contracts().settings.iter().filter(move |s| s.params.iter().any(|p| names(p, &class, &first))).filter(whole)
+    }
+
+    /// Why operators of a class are known to have an output, if they are.
+    pub fn gives(&self, class: &str) -> Option<&str> {
+        let own = self.adapters.classes.get(class).filter(|c| c.outputs > 0).map(|c| &c.evidence);
+        let rule = || self.contracts().outputs.iter().find(|g| g.classes.iter().any(|w| self.catalog.is_a(class, w))).map(|g| &g.source);
+        own.or_else(rule).map(String::as_str)
+    }
+
+    /// Whether a reference reads what the other operator had one frame before.
+    pub fn delays(&self, class: &str, param: &str) -> bool {
+        let named = |l: &[String], x: &str| l.iter().any(|y| y == x);
+        self.adapters.classes.get(class).is_some_and(|k| named(&k.delayed_params, param))
+            || self.contracts().delays.iter().any(|d| named(&d.classes, class) && named(&d.params, param))
+    }
+
+    /// What a reference reads of the operator that it names, where that is not all of it.
+    pub fn reads(&self, class: &str, param: &str) -> Option<&Reads> {
+        let class = self.host_class(class);
+        self.contracts().reads.iter().find(|r| r.params.iter().any(|p| names(p, class, param)))
+    }
+
+    /// The parameter that the help calls by another name.
+    pub(crate) fn called(&self, class: &str, name: &str) -> Option<&str> {
+        let class = self.host_class(class);
+        let mut all = self.contracts().references.iter().filter(|((c, _), r)| c == class && r.called.iter().any(|x| x == name));
+        all.next().map(|((_, p), _)| p.as_str())
+    }
+
+    /// Whether wires bring what the other operator had one frame before.
+    pub fn delays_wires(&self, class: &str) -> bool {
+        self.contracts().delays.iter().any(|d| d.wires && d.classes.iter().any(|c| c == class))
+    }
+
+    /// Whether a component of `class` can stand under one of `above`, a class or a family, by a wire from the bottom of that one to its top.
+    /// Without `above`: whether it can stand under any.
+    pub fn stands_under(&self, class: &str, above: Option<&str>) -> Fit {
+        let is = |c: &str, g: &&Gives| g.classes.iter().any(|w| self.catalog.is_a(c, w));
+        let Some(kind) = self.contracts().hierarchy.iter().find(|g| is(class, g)) else { return Fit::No };
+        match above {
+            Some(a) if is(a, &kind) => Fit::Yes,
+            // A general component may be one of that kind.
+            Some(a) if !["COMP", "OP"].contains(&a) => Fit::No,
+            Some(_) => Fit::Open,
+            None => Fit::Yes,
+        }
+    }
+
+    /// How the content of an operator is written, if somebody writes it.
+    pub fn text(&self, class: &str) -> Option<&Texts> {
+        self.contracts().texts.iter().find(|t| t.classes.iter().any(|c| c == class))
     }
 
     /// How the channels of an operator get their names, if that is known.
@@ -155,8 +301,9 @@ impl Target {
         let declared = self.catalog.reference(k.params.get(name)?)?.to_string();
         let first = k.params.block(name).map_or(name.to_string(), |b| b.first);
         let class = self.host_class(class);
-        let several = self.contracts().several.iter().find(|s| s.params.iter().any(|p| names(p, class, &first))).map(|s| s.source.clone());
-        Some(match self.contracts().references.get(&(class.to_string(), first)) {
+        let c = self.contracts();
+        let several = c.several.iter().find(|s| s.params.iter().any(|p| names(p, class, &first))).map(|s| s.source.clone());
+        Some(match c.references.get(&(class.to_string(), first)).filter(|_| c.elsewhere.is_none()) {
             Some(r) => Reference {
                 declared,
                 accepts: r.accepts.clone(),
@@ -184,10 +331,25 @@ impl Target {
         self.catalog.classes.get(class).and_then(|k| k.params.get(name)).map_or(ParKind::Unknown, |p| self.catalog.kind(p))
     }
 
+    /// A correction that nobody compared with this build.
+    fn other_builds(&self, class: &str, name: &str) -> Option<&Correction> {
+        let k = self.catalog.classes.get(class)?;
+        let first = k.params.block(name).map_or(name.to_string(), |b| b.first);
+        let c = self.contracts();
+        c.references.get(&(self.host_class(class).to_string(), first)).filter(|_| c.elsewhere.is_some())
+    }
+
     /// Whether an operator of `source`, a class or a family, may stand in the reference parameter `class.name`.
     pub fn fit(&self, class: &str, name: &str, source: &str) -> Fit {
         let Some(r) = self.reference(class, name) else { return Fit::No };
         let is = |l: &[String]| l.iter().any(|w| self.catalog.is_a(source, w));
+        if let Some(c) = self.other_builds(class, name) {
+            return match (self.catalog.is_a(source, &r.declared), is(&c.accepts) && !is(&c.refuses)) {
+                (true, true) => Fit::Yes,
+                (false, false) => Fit::No,
+                _ => Fit::Open,
+            };
+        }
         if is(&r.refuses) {
             return Fit::No;
         }

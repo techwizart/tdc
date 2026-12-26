@@ -1,11 +1,8 @@
-(extern grade
-  :kind :glsl-pixel
-  :operator :glslTOP
-  :asset "shaders/grade.frag"
-  :inputs [TOP] :outputs [TOP]
-  :uniforms {:uGain F32}
-  :alpha :preserve :color-space :linear
-  :resolution :input0
-  :reason "Single-pass pixel grade")
+; A shader from a file. A macro gives it the form of a function, with the uniforms as arguments.
+(define-syntax grade
+  (syntax-rules ()
+    ((_ image :id name :uGain gain)
+     (td/glslTOP :id name :inputs [image] :vec [{:name "uGain" :valuex gain}]
+       :pixeldat (ref (td/textDAT :id (str "/" name "/code") :content (asset "shaders/grade.frag")))))))
 
 (outputs :image (grade image :id "grade" :uGain gain))

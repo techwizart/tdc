@@ -1,6 +1,5 @@
 //! Components from `.tox` files: what the compiler knows about them without TouchDesigner.
-mod common;
-use common::*;
+use crate::common::*;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tdl::custom::{Custom, Tox, class_name};
@@ -151,9 +150,8 @@ fn a_policy_covers_files_with_components() {
 
 #[test]
 fn lists_from_other_versions_and_builds() {
-    // The form from before.
-    ok(ok(Custom::parse(&json!({"format": "tdl.custom/1", "build": target().catalog.build, "classes": {}}).to_string()))
-        .extend(target().clone()));
+    let e = refused(Custom::parse(&json!({"format": "tdl.custom/1", "build": target().catalog.build, "classes": {}}).to_string()));
+    assert!(e.code == "E401" && e.fixes[0].message.contains("delete the list"), "{e:?}");
     let text = list("one", "baseCOMP", &["CHOP"], usual());
     let old = text.replace(&target().catalog.build, "2020.1");
     assert_eq!(code(ok(Custom::parse(&old)).extend(target().clone())), "E401");
@@ -246,7 +244,7 @@ fn an_import_and_a_document_treat_it_as_one_operator() {
     assert!(i.source.contains("(td/pulseCOMP :id \"b\" :inputs [a] :Speed 2.0)"), "{}", i.source);
     let again = ok(at(&i.source, &t, Level::Open, vec![], &files("one"), OptLevel::O0)).graph;
     assert_eq!(again.all_fields(), g.all_fields());
-    let e = refused(tdl::tdxn::snapshot_of(&g).and_then(|s| tdl::tdxn::document(&s, "test")));
+    let e = refused(tdl::tdxn::snapshot_of(&g).and_then(|s| tdl::tdxn::export(&s, "test", target())));
     assert!(e.code == "E460" && e.message.contains(".tox"), "{e:?}");
 }
 

@@ -15,7 +15,10 @@ mod operators;
 mod signals;
 mod units;
 
-pub(crate) use operators::component;
+pub(crate) use operators::{component, own_of};
+
+/// Keywords that the function checks itself.
+const ANY: &[&str] = &["*"];
 
 type Check = fn(&mut Checker, &Call) -> Res<Expr>;
 type Eval = fn(&mut Elab, Use, &mut Vec<V>) -> Res<V>;
@@ -97,6 +100,7 @@ const TABLE: &[Builtin] = &[
     row("port", 2, 2, &[], operators::port, operators::eval_port),
     Builtin { lazy: true, ..row("ref", 1, 1, &[], operators::reference, operators::eval_reference) },
     row("param", 2, 2, &[], operators::param, operators::eval_param),
+    Builtin { lazy: true, ..row("with", 1, 1, ANY, operators::with, operators::eval_with) },
     row("channel", 2, 2, &[], signals::channel, signals::eval_channel),
     row("reduce", 1, 1, &["policy"], signals::reduce, signals::eval_policy),
     row("cross", 2, 2, &["amount"], operators::cross, operators::eval_image),
@@ -106,6 +110,8 @@ const TABLE: &[Builtin] = &[
     row("keep-observed", 0, 0, &[], operators::parameter_state, operators::eval_parameter_state),
     row("reset-to-default", 0, 0, &[], operators::parameter_state, operators::eval_parameter_state),
     row("bind", 1, 1, &[], operators::bind, operators::eval_bind),
+    row("opaque", 0, 0, &["expression", "bind", "reads"], operators::opaque, operators::eval_opaque),
+    row("export", 1, 1, &[], operators::export, operators::eval_export),
     row("pulse", 0, 0, &[], operators::pulse, operators::eval_pulse),
     row("separate-ports", 1, 1, &[], operators::separate_ports, operators::eval_separate_ports),
     row("op-class", 1, 1, &[], operators::op_text, operators::eval_op_text),
@@ -126,6 +132,16 @@ pub const NAMES: &[&str] = &{
     }
     names
 };
+
+/// Least and greatest number of positional arguments.
+pub fn arity(name: &str) -> Option<(usize, usize)> {
+    find(name).map(|b| b.arity)
+}
+
+/// The keywords of a function, or nothing where it checks them itself.
+pub fn keywords(name: &str) -> Option<&'static [&'static str]> {
+    find(name).map(|b| b.keywords).filter(|k| *k != ANY)
+}
 
 pub(crate) fn find(name: &str) -> Option<&'static Builtin> {
     TABLE.iter().find(|b| b.name == name)
@@ -193,7 +209,7 @@ impl Builtin {
     pub(crate) fn check(&self, c: &mut Checker, s: &Syn, args: &[Syn], hint: Option<&Ty>) -> Res<Expr> {
         let name = self.name;
         let a = split_args(args)?;
-        if let Some((k, at, _)) = a.kw.iter().find(|k| !self.keywords.contains(&k.0)) {
+        if let Some((k, at, _)) = a.kw.iter().find(|k| self.keywords != ANY && !self.keywords.contains(&k.0)) {
             let d = Diagnostic::error("E211", format!("`{name}` has no keyword argument `:{k}`"));
             return Err(at.locate(match nearest(k, self.keywords.iter().copied()) {
                 Some(x) => d.fix(format!("did you mean `:{x}`?"), Some(format!(":{x}"))),

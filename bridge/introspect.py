@@ -12,7 +12,6 @@ except ImportError as e:
     # An installer that was loaded before an upgrade copies the new files, but only those that it knows.
     raise ImportError("modules of the bridge are missing (%s); restart TouchDesigner, then run install.install() again" % e) from e
 from .rules import INSIDE, KEY, ROOT, HostError
-from .rules import carries, fate, gift, load_token  # noqa: F401 - used from here by the runtime and the tests
 
 # Handle of a managed component that does not exist yet.
 NEW = "new"
@@ -73,14 +72,15 @@ class Host:
         r = o.storage.get(KEY)
         return dict(r) if isinstance(r, dict) else None
 
-    def _claims(self, objects, scope):
+    def _claiming(self, objects, scope):
+        """The operators that say of themselves that they belong to the program, with their records."""
+        rows = ((o, self.record(o)) for o in objects)
+        return [(o, r) for o, r in rows if r is not None and r.get("project") == scope.project and scope.tag in o.tags and isinstance(r.get("id"), str)]
+
+    def _claims(self, rows, scope):
         """Logical id per operator, for claims that are beyond doubt, and the reason for every other claim."""
-        rows, by_id = [], {}
-        for o in objects:
-            r = self.record(o)
-            if r is None or r.get("project") != scope.project or scope.tag not in o.tags or not isinstance(r.get("id"), str):
-                continue
-            rows.append((o, r))
+        by_id = {}
+        for o, r in rows:
             by_id.setdefault(r["id"], []).append((o, r))
         good, doubt = {}, {}
         for o, r in rows:
@@ -105,13 +105,30 @@ class Host:
         """Every operator of the root by name, and the claims. The contents of a component that the program made belong
         to it, with the name `component/operator`. What is inside other components is not followed."""
         found, open_ = {o.name: o for o in root.children}, {}
+        rows = self._claiming(found.values(), scope)
         while True:
-            good, doubt = self._claims(found.values(), scope)
-            more = {n: o for n, o in found.items() if n not in open_ and o.isCOMP and good.get(o.id, "").endswith(INSIDE)}
+            # Again with everything found deeper, because a rival of an earlier claim may be there.
+            good, doubt = self._claims(rows, scope)
+            shown = lambda n, o: good.get(o.id, "").endswith(INSIDE) or n in scope.opened and o.id not in good and self.closed(o) is None  # noqa: E731
+            more = {n: o for n, o in found.items() if n not in open_ and o.isCOMP and shown(n, o)}
             if not more:
                 return found, good, doubt, open_
             open_.update(more)
-            found.update({"%s/%s" % (n, x.name): x for n, o in more.items() for x in o.children})
+            deeper = {"%s/%s" % (n, x.name): x for n, o in more.items() for x in o.children}
+            found.update(deeper)
+            rows += self._claiming(deeper.values(), scope)
+
+    def closed(self, o):
+        """Why nobody but its maker decides about what is in a component, or None. Such a one can only be taken over as one operator."""
+        if o.isPrivate:
+            return "it is private"
+        if (self.record(o) or {}).get("tox"):
+            return "it comes from a file"
+        for name, why in (("clone", "it is a clone"), ("externaltox", "TouchDesigner loads it from a file")):
+            p = o.par[name]
+            if p is not None and (p.mode != self.modes().CONSTANT or str(p.val or "").strip()):
+                return why
+        return None
 
     # ---- root
 
@@ -161,6 +178,11 @@ class Host:
                     raise HostError("TouchDesigner named the new component %s instead of %s" % (got, part))
             up = o
 
+    def exists(self, path):
+        """Whether an operator stands at this full path, wherever in the project."""
+        self.main()
+        return self.td.op(path) is not None
+
     def child(self, scope, name, handle=None):
         """The operator itself. Stays inside this call; the caller must not keep it."""
         root = self.root(scope)
@@ -192,31 +214,46 @@ class Host:
 
     def assign(self, o, name, value):
         """Notes in the record that the program sets a field, or with None that it does not any more."""
+        self.assign_all(o, {name: value})
+
+    def assign_all(self, o, fields):
         r = self.record(o)
-        assigned = dict(r.get("assigned") or {})
-        if value is None:
-            assigned.pop(name, None)
-        else:
-            assigned[name] = value
+        assigned = {k: v for k, v in {**(r.get("assigned") or {}), **fields}.items() if v is not None}
         if assigned != r.get("assigned"):
             r["assigned"] = assigned
             o.store(KEY, r)
 
-    # ---- adoption, only from the local console
+    # ---- adoption
 
-    def adopt(self, scope, name, logical):
-        o = self.child(scope, name)
-        if self.record(o) is not None or any(t.startswith("tdl:") for t in o.tags):
-            raise HostError("%s already carries an owner" % name)
-        # Its present values become explicit, so that they read back even where they equal a default.
-        self.mark(o, scope, {"id": logical, "adopted": True})
-        return self.handle(o)
+    def owner_of(self, o, scope):
+        """Who has a claim to an operator that a plan wants to take over, or None. Reads only. The mark on a copy of one of ours counts for nothing."""
+        if o.replicator is not None:
+            return "the Replicator %s, which makes it again" % o.replicator.path
+        if o.dock is not None:
+            return "%s, at which it is docked" % o.dock.path
+        r = self.record(o)
+        project = r.get("project") if r else next((t[4:] for t in o.tags if t.startswith("tdl:")), None)
+        return None if project in (None, scope.project) else "the project %s" % project
+
+    def take_over(self, scope, name, handle, logical):
+        """Makes an operator of a person one of the program, as a step of a plan. Only its mark changes."""
+        o = self.child(scope, name, handle)
+        owner = self.owner_of(o, scope)
+        if owner:
+            raise HostError("%s belongs to %s" % (name, owner))
+        r = self.record(o) or {}
+        if r.get("id") != logical or r.get("session") != self.session or r.get("op") != o.id:
+            # What the program had set on it before, in an earlier session, stays noted. A copy starts without such notes.
+            kept = {k: v for k, v in r.items() if k in ("assigned", "controls", "blocks", "made", "who")} if r.get("id") == logical else {}
+            self.mark(o, scope, dict(kept, id=logical, adopted=True))
+        return self.bind(scope, logical, o)
 
     # ---- the rest of the interface: functions of these modules with the host as first argument
 
     children, notes_of_people, look = reading.children, reading.notes_of_people, reading.look
     consumers = uses.consumers
-    shape, probe, switches, classes, describe = shapes.shape, shapes.probe, shapes.switches, shapes.classes, shapes.describe
+    shape, probe, switches, classes = shapes.shape, shapes.probe, shapes.switches, shapes.classes
+    describe, detail = shapes.describe, shapes.detail
     keep, release, probe_tox, public = toxfile.keep, toxfile.release, toxfile.probe_tox, toxfile.public
     upgrade_needs, replace = upgrade.upgrade_needs, upgrade.replace
     ownership, control_needs = panel.ownership, panel.control_needs

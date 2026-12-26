@@ -56,7 +56,8 @@ pub(crate) enum Format {
 
 #[derive(Subcommand)]
 pub(super) enum Cmd {
-    /// Make a project directory with a first program, instructions for agents and their skill. In an existing project: bring the skill up to date
+    /// Make a project directory with a first program, instructions for agents and their skill. In an existing project: bring the skill up to date.
+    /// With `--catalog KEY` the project gets its own copy of these declarations
     New {
         dir: PathBuf,
         /// Address that the bridge printed. Not needed in an existing project
@@ -66,7 +67,7 @@ pub(super) enum Cmd {
     Check { file: Option<PathBuf> },
     /// Compile to a native graph or a document. Never connects to a host
     Build(BuildArgs),
-    /// Trace a node or field to its source, a source position to nodes, or explain a diagnostic code
+    /// Trace a node or field to its source, a source position to nodes, or explain a diagnostic code or a word of the language, such as `component`, `slider` or `:under`
     Explain(ExplainArgs),
     /// Evaluate the CPU reference model
     Sim(SimArgs),
@@ -84,6 +85,9 @@ pub(super) enum Cmd {
     Snapshot {
         #[arg(long)]
         out: Option<PathBuf>,
+        /// Operator that people made and that the program is to take over, with everything in it, or '*'. Repeat for more
+        #[arg(long)]
+        adopt: Vec<String>,
     },
     /// Turn a snapshot or a TDXN document into low-level source and an overlay
     Import(ImportArgs),
@@ -96,9 +100,22 @@ pub(super) enum Cmd {
         /// Approval that an earlier `send` asked for, for example state:main/lag1. Repeat for more
         #[arg(long)]
         approve: Vec<String>,
+        /// Take over an operator that people made and that the program describes, with everything in it, or '*'. Repeat for more
+        #[arg(long)]
+        adopt: Vec<String>,
         /// Only say what would change
         #[arg(long)]
         dry_run: bool,
+    },
+    /// Press a pulse that the program declares with `(pulse)`, once
+    Pulse {
+        /// Logical id or name of the operator, such as main/timer1
+        operator: String,
+        /// The parameter, such as start
+        param: String,
+        /// Ask again for an earlier request whose answer was lost. It is never pressed twice
+        #[arg(long)]
+        request_id: Option<String>,
     },
     /// Ask the host about every operator: errors, warnings, images without a source, and what moves. Takes a few seconds and cooks the operators
     Verify {
@@ -137,7 +154,7 @@ pub(super) enum Cmd {
     },
     /// Read-only report: connection, authentication, target, root, permissions, open requests
     Doctor,
-    /// Errors, cook facts and samples of a few operators, if the host permits it
+    /// Errors, cook facts and samples of a few operators
     Observe(ObserveArgs),
     /// Sort the operators of the project in the network editor and write notes from the comments of the source
     Layout {

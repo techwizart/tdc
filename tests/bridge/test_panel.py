@@ -423,11 +423,6 @@ class Paint(Rig):
         self.assertEqual(self.ok("recover")["requests"][0]["phase"], "confirmed")
         self.settled()
 
-    def test_an_earlier_bridge_is_named_for_the_active_viewer(self):
-        with self.bridge_without("personal"):
-            self.fails(4, "version 2.11", "plan")
-            self.edit_file("src/main.tdl", " :flags {:active-viewer true}", "")
-            self.plan()
 
 
 if __name__ == "__main__":

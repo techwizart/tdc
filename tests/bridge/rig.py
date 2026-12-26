@@ -1,8 +1,11 @@
 """The production bridge inside the stand-in for TouchDesigner, driven by the real `tdl` program over HTTP."""
 import contextlib
+import functools
 import io
 import json
 import os
+import pathlib
+import re
 import shutil
 import socket
 import subprocess
@@ -26,10 +29,38 @@ PROJECT = "cd86f61b-83ca-442d-ac85-3c21fdd3410a"
 SANDBOX = "/project1/tdl_sandbox"
 
 
+RESERVED = []
+
+
 def free_port():
-    with socket.socket() as s:
-        s.bind((ADDRESS, 0))
-        return s.getsockname()[1]
+    """A port for this process alone. Linux gives a bound port to nobody else, but lets the bridge listen there once both sockets allow it."""
+    s = socket.socket()
+    s.bind((ADDRESS, 0))
+    port = s.getsockname()[1]
+    if sys.platform == "linux":
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        RESERVED.append(s)
+    else:
+        s.close()
+    return port
+
+
+@functools.lru_cache(None)
+def small_schemas():
+    """The schemas with a default catalog of only the classes that a test, a program or a reviewed file names. `tdl` reads the catalog with every
+    command, and a small one costs a third of the time. The temporary directory lives as long as the process."""
+    full = pathlib.Path(ROOT, "schemas")
+    made = tempfile.TemporaryDirectory(prefix="tdl schemas ")
+    small = pathlib.Path(made.name, "schemas")
+    shutil.copytree(full, small)
+    texts = [p.read_text("utf-8") for d in ("tests/bridge", "examples", "stdlib", "scripts") for p in pathlib.Path(ROOT, d).rglob("*") if p.suffix in (".py", ".tdl")]
+    texts += [(full / f).read_text("utf-8") for f in ("contracts.json", "adapters/stage-a.json")]
+    named = set(re.findall(r"\w+", "\n".join(texts)))
+    file = small / "td-2025.33550-windows.json"
+    catalog = json.loads(file.read_text("utf-8"))
+    catalog["classes"] = {k: v for k, v in catalog["classes"].items() if k in named}
+    file.write_text(json.dumps(catalog), "utf-8")
+    return made
 
 
 def quiet(f, *a, **k):
@@ -44,6 +75,8 @@ def approving(tokens):
 
 class Rig(unittest.TestCase):
     example = "touchdesigner"
+    # Whether `tdl` gets the catalog as it is, for tests about the catalog itself.
+    full_catalog = False
     environment = {}
     token_env = ""
 
@@ -61,7 +94,7 @@ class Rig(unittest.TestCase):
         self.port = free_port()
         self.url = "http://%s:%d/mcp" % (ADDRESS, self.port)
         self.edit_file("tdl.toml", "http://192.168.1.100:9876/mcp", self.url)
-        self.env = {"HOME": self.tmp, "PATH": "/nowhere", "TDL_SCHEMAS": os.path.join(ROOT, "schemas")}
+        self.env = {"HOME": self.tmp, "PATH": "/nowhere", "TDL_SCHEMAS": os.path.join(ROOT if self.full_catalog else small_schemas().name, "schemas")}
         self.env.update(self.environment)
         self.state = os.path.join(self.tmp, "state")
         self.prepare()
@@ -198,23 +231,6 @@ class Rig(unittest.TestCase):
         service.calls["tdl_apply"] = lost
         self.addCleanup(service.calls.__setitem__, "tdl_apply", real)
         return calls, lambda: service.calls.__setitem__("tdl_apply", real)
-
-    @contextlib.contextmanager
-    def bridge_without(self, capability):
-        """The bridge says hello as an earlier version did, which had no such capability."""
-        calls = self.runtime.listener._server.service.calls
-        real = calls["tdl_hello"]
-
-        def earlier(a):
-            v = real(a)
-            v["capabilities"].pop(capability)
-            return v
-
-        calls["tdl_hello"] = earlier
-        try:
-            yield
-        finally:
-            calls["tdl_hello"] = real
 
 
 __all__ = ["ADDRESS", "PROJECT", "ROOT", "TDL", "Rig", "SANDBOX", "approving", "fake_td", "free_port", "install", "manage", "quiet", "td"]

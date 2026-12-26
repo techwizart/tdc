@@ -4,7 +4,6 @@
 //! function calls and keyed loops add an instance prefix. Anonymous pure operations use a role
 //! (`h/mul`); only when a role repeats under one binder is it qualified by its operand position.
 //! Line numbers and iteration counts are never part of an identity.
-use crate::component::Home;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use tdc_ir::ir::*;
@@ -15,8 +14,11 @@ use tdc_syntax::syntax::Origin;
 use tdc_types::scalar::Lit;
 use tdc_types::types::*;
 
+mod component;
 mod finish;
 mod forms;
+
+pub(crate) use component::Home;
 
 #[derive(Clone, Debug)]
 pub(crate) enum V {
@@ -95,7 +97,6 @@ pub(crate) struct Elab<'a> {
     used: HashMap<String, Span>,
     globals: HashMap<Gid, V>,
     forwards: HashMap<VId, V>,
-    pub(crate) externs: BTreeMap<String, Extern>,
     /// Operators of components, by path.
     pub(crate) homes: HashMap<String, VId>,
     /// Paths of all components so far, and whether they have options or controls.
@@ -126,7 +127,6 @@ pub fn elaborate(unit: &Unit, patch: &Gid, target: &Target, budget: &Budget) -> 
         used: HashMap::new(),
         globals: HashMap::new(),
         forwards: HashMap::new(),
-        externs: BTreeMap::new(),
         homes: HashMap::new(),
         places: HashMap::new(),
         in_region: false,
@@ -180,7 +180,7 @@ impl Elab<'_> {
     /// Name of a value that has its own identity: explicit id, direct binder, or role.
     pub(crate) fn named(&self, id: Option<&str>, role: &str) -> Label {
         match id {
-            Some(id) => Label::Exact(format!("{}/{}", self.scope.prefix, escape(id))),
+            Some(id) => Label::Exact(below(&self.scope.prefix, id)),
             None if self.pos.is_empty() && self.scope.binder.is_some() => Label::Exact(self.base()),
             None => self.role(role),
         }

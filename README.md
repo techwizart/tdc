@@ -54,13 +54,18 @@ tdl check examples/stage.tdl
    ```
 
    It prints an address; you need it in step 3. Firewall and password: [docs/BRIDGE.md](docs/BRIDGE.md).
-2. **Catalog.** `tdl` must know the operators of your TouchDesigner build. Build 2025.33550 is included. For another one make the catalog from your own
-   installation, with the source of this repository, Python 3.12 and `lxml`. If TouchDesigner is on another computer, copy its folders `bin/lib/tdi`,
-   `Config` and the offline help first:
+2. **Catalog.** `tdl` must know the operators of your TouchDesigner build. Builds 2025.33550 and, for Windows, 2025.33230 are included. For 2025.33230 add
+   `--catalog 2025.33230-windows` in step 3 and leave out the next command; [docs/USAGE.md](docs/USAGE.md#catalogs-that-come-with-tdl) says where its facts come from. For another build `tdl` reads the files of your own
+   installation. TouchDesigner does not have to run, and the only thing needed beside `tdl` is Python 3.9 or newer, for this one command. If TouchDesigner is on
+   another computer, copy its folders `bin/lib/tdi`, `Config` and the one with the offline help (`https.docs.derivative.ca`) first:
 
    ```sh
-   python3 tools/schema/from_install.py "/path/to/TouchDesigner" --build 2025.33230
+   tdl schema generate --install "/path/to/TouchDesigner"
    ```
+
+   It says when the files do not tell the build or the platform, and prints the name of the catalog, such as `2099.10002-windows`. Add that name in step 3:
+   `tdl new ... --catalog 2099.10002-windows`. For a build that nobody reviewed the result is more careful: `tdl check` names what it only assumes, and refuses or
+   simplifies nothing because of it. Updating a project to a newer TouchDesigner: [docs/USAGE.md](docs/USAGE.md#a-new-touchdesigner-build).
 
 3. **Project.** Give the address that the bridge printed:
 
@@ -78,12 +83,12 @@ tdl check examples/stage.tdl
    tdl verify           # errors, warnings, what moves and what stands still
    ```
 
-[examples/rings](examples/rings) shows five pulsing rings with sliders, [examples/instances](examples/instances) thousands of moving boxes drawn by hardware instancing,
-[examples/paint](examples/paint) a panel to draw on with the mouse. [examples/tox](examples/tox) uses a component from a `.tox` file. [editors/nvim](editors/nvim) has a plugin for Neovim.
+[examples/rings](examples/rings) shows five pulsing rings with sliders, [examples/mixer](examples/mixer) one component used several times with settings of its own, [examples/instances](examples/instances) thousands of moving boxes drawn by hardware instancing,
+[examples/paint](examples/paint) a panel to draw on with the mouse. [examples/tox](examples/tox) uses a component from a `.tox` file. The single files `examples/*.tdl` are for `tdl check`, `sim` and `cook`; some have inputs that you connect in TouchDesigner. [editors/nvim](editors/nvim) has a plugin for Neovim.
 
 ## Let an agent write it
 
-`tdl new` also puts instructions for coding agents into the project: `AGENTS.md` and a skill in `.agents/skills/tdl`. Start your agent in the project
+`tdl new` also puts instructions for coding agents into the project: `AGENTS.md` and a skill in `.agents/skills/tdl`, three files of which the agent reads `SKILL.md` first and the others when it needs them. Start your agent in the project
 directory and say what you want, for example "make a control panel that mixes two videos, with a crossfader". The agent looks up operators, writes
 the program, sends it, looks at the result and repairs it. All it needs are the `tdl` command and files; it runs no scripts, so this does not depend on the
 operating system. To judge an image it must be able to open image files.
@@ -111,14 +116,13 @@ operating system. To judge an image it must be able to open image files.
 The checks need bash; the bridge tests also need Python 3.11:
 
 ```sh
-cargo fmt --check
-cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked
-cargo test --locked --release --test histories -- --ignored   # extended merge histories
-cargo test --locked --release --test review -- --ignored      # extended protocol histories
-scripts/check-tdxn.sh                                         # independent TDXN schema check (Python)
+cargo test -p tdc-schema                                      # one crate alone
+cargo test --test suite sync::                                # one file of tests/, or any part of the name of a test
+scripts/test.sh sync:: test_cli                               # the same, also for modules of tests/bridge/
+scripts/test.sh                                               # everything but the lines below: format, Clippy, Rust, the bridge in a stand-in for TouchDesigner
 scripts/e2e.sh                                                # a full round against a simulated TouchDesigner
-scripts/bridge-test.sh                                        # the bridge in a stand-in for TouchDesigner
+scripts/check-tdxn.sh                                         # independent TDXN schema check (Python)
+cargo test --release --test suite -- --ignored histories:: review::   # extended histories of merges and of the protocol
 scripts/bootstrap-verifiers.sh && scripts/verify-all.sh       # Kani, Verus, negative controls
 ```
 
@@ -126,8 +130,9 @@ scripts/bootstrap-verifiers.sh && scripts/verify-all.sh       # Kani, Verus, neg
 
 MIT, see [LICENSE](LICENSE). `schemas/tdxn/` comes from Embody and is MIT too, with its license beside it.
 
-The catalogs `schemas/td-*.json` are generated from an installed TouchDesigner: names, types and menu values. `schemas/cook/offline.json`
-also holds short quotes from its help, each with the name of the page. TouchDesigner and its help belong to Derivative Inc.; no original
+The catalogs `schemas/td-*.json` are generated from an installed TouchDesigner: names, types, labels and menu values. `schemas/td-*.help.json` holds the
+first sentences of its descriptions of operators, parameters and menu items; `tdl` works without these files. `schemas/td-*.learned.json` holds what a running TouchDesigner answered about its operators: names, labels, menu values,
+defaults, limits and numbers of inputs. `schemas/cook/offline.json` also holds short quotes from its help, each with the name of the page. TouchDesigner and its help belong to Derivative Inc.; no original
 files of it are part of this repository.
 
 TouchDesigner is a trademark of Derivative Inc. This project is not affiliated with Derivative.

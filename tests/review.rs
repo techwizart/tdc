@@ -1,7 +1,6 @@
 //! Regressions for the stage A code review. Each test names its finding. Hosts are simulated.
-mod common;
-use common::rig::*;
-use common::*;
+use crate::common::rig::*;
+use crate::common::*;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -99,11 +98,11 @@ fn r01_a_replacement_needs_a_named_decision() {
     ok(r.host.borrow_mut().substitute("source1"));
     let live = r.live();
     let base = r.store().base.clone().unwrap();
-    assert_eq!(code(base.rebind(&live)), "E712", "the same session does not make a new handle acceptable");
-    assert_eq!(code(base.rebind_accepting(&live, &BTreeSet::from(["main/scale1".to_string()]))), "E712");
-    let next = ok(base.rebind_accepting(&live, &BTreeSet::from(["main/source1".to_string()])));
+    assert_eq!(code(base.rebind(&live, &Default::default())), "E712", "the same session does not make a new handle acceptable");
+    assert_eq!(code(base.rebind(&live, &BTreeSet::from(["main/scale1".to_string()]))), "E712");
+    let next = ok(base.rebind(&live, &BTreeSet::from(["main/source1".to_string()])));
     assert_eq!(next.objects["main/source1"].handle, live.object("source1").unwrap().handle);
-    assert_eq!(code(base.rebind_accepting(&live, &BTreeSet::from(["main/ghost".to_string()]))), "E201");
+    assert_eq!(code(base.rebind(&live, &BTreeSet::from(["main/ghost".to_string()]))), "E201");
 }
 
 #[test]
@@ -111,7 +110,7 @@ fn r01_lost_ownership_is_not_a_deletion() {
     let mut r = Rig::ready();
     r.host.borrow_mut().state.snapshot.objects[0].owner = None;
     let base = r.store().base.clone().unwrap();
-    assert_eq!(code(base.rebind(&r.live())), "E712");
+    assert_eq!(code(base.rebind(&r.live(), &Default::default())), "E712");
 }
 
 #[test]
@@ -421,8 +420,8 @@ fn r06_unknown_operators_survive_import_plan_and_reexport() {
     assert!(v["report"].to_string().contains("futureCHOP"), "{}", v["report"]);
     let overlay: Value = serde_json::from_slice(&std::fs::read(d.path().join("out/overlay.json")).unwrap()).unwrap();
     assert_eq!(overlay["original"], json!(text), "comments and notation are kept");
-    let back = ok(tdl::import::reexport(&overlay));
-    let again = ok(tdxn::document(&back, "someone"));
+    let back = ok(restored(&overlay));
+    let again = ok(tdxn::export(&back, "someone", target()));
     let first = ok(tdxn::parse(&text));
     for (a, b) in first["operators"].as_array().unwrap().iter().zip(again["operators"].as_array().unwrap()) {
         assert_eq!(a, b);
@@ -604,7 +603,7 @@ fn r10_the_old_lock_survives_until_the_new_one_is_complete() {
     assert_eq!(text.as_bytes(), good, "the old file was never truncated");
     // An outdated or damaged lock does not prevent a new one, but every other command refuses it.
     std::fs::write(&lock, "abi = 3").unwrap();
-    assert_eq!(tdl(d.path(), &["--target", "a", "check"]).code, 2);
+    assert_eq!(tdl(d.path(), &["--target", "a", "check"]).diag(), "E401");
     assert_eq!(tdl(d.path(), &["--target", "a", "lock"]).code, 0);
     assert_eq!(tdl(d.path(), &["--target", "a", "check"]).code, 0);
 }
@@ -750,7 +749,7 @@ fn protocol_history(steps: &[Step], seen: &mut Seen) -> Result<(), String> {
                     .filter(|(id, k)| live.by_id(id).is_some_and(|o| o.handle != k.handle))
                     .map(|x| x.0.clone())
                     .collect();
-                if let Ok(b) = before.rebind_accepting(&live, &changed) {
+                if let Ok(b) = before.rebind(&live, &changed) {
                     r.store().save_base(b).map_err(|e| e.to_string())?;
                     for id in &changed {
                         accepted.borrow_mut().insert(id.clone(), live.by_id(id).unwrap().handle.clone());

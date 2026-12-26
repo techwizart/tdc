@@ -17,7 +17,7 @@ import check_package  # noqa: E402
 BRIDGE = pathlib.Path(ROOT, "bridge")
 # A piece of the interface that TouchDesigner declares, in the form of `check_api.declared`.
 CALLS = {"destroy": [(0, 0, set())], "create": [(1, 3, {"OPtype", "name", "initialize"})], "sort": [(0, 99, set())], "find": [(0, 2, {"pattern"})], "connect": [(1, 1, {"target"})]}
-NAMES = set(CALLS) | {"op", "app", "isMainThread", "run", "families", "passive"}
+NAMES = set(CALLS) | {"op", "app", "isMainThread", "run", "families", "passive", "project"}
 
 
 class Copy(unittest.TestCase):
@@ -139,7 +139,7 @@ class Selection(unittest.TestCase):
 
     def test_the_script_runs_what_is_selected(self):
         text = pathlib.Path(ROOT, "scripts", "bridge-test.sh").read_text("utf-8")
-        self.assertEqual(re.findall(r"-m unittest (\S+)", text), ["$all", '$both"'])
+        self.assertEqual(re.findall(r"run (?:loopback|private) (\$\S+)", text), ["$all", '$both"'])
         self.assertNotIn("test_", re.sub(r"test_\*", "", text))
 
 

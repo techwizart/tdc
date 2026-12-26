@@ -38,12 +38,10 @@ impl Checker<'_> {
                     .fix("write `(ref ...)` in the place that uses it, or let the component give a record, such as `{:out x}`", None));
             }
             if let (Ty::Op(c), Ty::Fam(_)) = (&e.ty, t)
-                && !self.target.adapters.classes.contains_key(c)
+                && self.target.gives(c).is_none()
             {
-                self.warnings.push(*s.locate(Diagnostic::warning(
-                    "W312",
-                    format!("the outputs of {c} are not described by the adapter; output 0 is assumed"),
-                )));
+                self.warnings
+                    .push(*s.locate(Diagnostic::warning("W312", format!("whether {c} has an output is not known; output 0 is assumed"))));
             }
             // One external operator has one type, whatever its uses expect.
             if !matches!(e.kind, Kind::Builtin("external", ..)) {
@@ -66,6 +64,9 @@ impl Checker<'_> {
         let family = |c: &str| self.target.catalog.classes.get(c).map(|k| k.family.clone());
         match (a, b) {
             _ if a == b => true,
+            (Ty::Comp { class: c, custom: m, own: p, value: x }, Ty::Comp { class: d, custom: n, own: q, value: y }) => {
+                m <= n && q.iter().all(|(k, v)| p.get(k) == Some(v)) && self.target.catalog.is_a(c, d) && self.fits(x, y)
+            }
             (Ty::Comp { value, .. }, b) => self.fits(value, b),
             (a, Ty::Sig(t, _)) if a == &**t && !matches!(a, Ty::Sig(..)) => true,
             (Ty::Channel(x), Ty::Sig(y, d)) => x == y && d == FRAME,
@@ -84,7 +85,7 @@ impl Checker<'_> {
     /// Whether a list or record that was made earlier holds references to components for which both meanings fit.
     fn undecided(&self, a: &Ty, b: &Ty) -> bool {
         match (a, b) {
-            (Ty::Comp { class, named: true, value }, Ty::Ref(w)) => matches!(&**value, Ty::Ref(_)) && self.target.catalog.is_a(class, w),
+            (Ty::Comp { class, value, .. }, Ty::Ref(w)) => matches!(&**value, Ty::Ref(_)) && self.target.catalog.is_a(class, w),
             (Ty::List(x), Ty::List(y)) | (Ty::Vec(_, x), Ty::Vec(_, y)) => self.undecided(x, y),
             (Ty::Rec(x), Ty::Rec(y)) => y.iter().any(|(k, t)| x.get(k).is_some_and(|u| self.undecided(u, t))),
             _ => false,
@@ -98,7 +99,16 @@ impl Checker<'_> {
         if self.fits(b, a) {
             return Some(a.clone());
         }
-        // Values of different components have only what they give in common.
+        // One of two components is still a component, so a reference to it can still mean either.
+        if let (Ty::Comp { class: c, custom: m, own: p, value: x }, Ty::Comp { class: d, custom: n, own: q, value: y }) = (a, b)
+            && let Some(value) = self.join(x, y)
+        {
+            let class = if c == d { c.clone() } else { "COMP".into() };
+            // Only what both have can be meant for whichever it is.
+            let own = p.iter().filter(|(k, v)| q.get(*k) == Some(v)).map(|(k, v)| (k.clone(), v.clone())).collect();
+            return Some(Ty::Comp { class, custom: *m || *n, own: std::rc::Rc::new(own), value: Box::new(value) });
+        }
+        // Other values that hold components have only what those give in common.
         let bare = (a.bare(), b.bare());
         if (&bare.0, &bare.1) != (a, b) {
             return self.join(&bare.0, &bare.1);

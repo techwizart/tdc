@@ -1,9 +1,10 @@
 """Components hold operators: what goes into them, how they are wired, updated, removed, sorted and looked at."""
 import json
 import os
+import shutil
 import unittest
 
-from rig import td
+from rig import ROOT, td
 from scenes import Scenes
 
 WALK = """  (let [clock (td/constantCHOP :id "clock" :const0value 0.5)
@@ -94,11 +95,11 @@ class Components(Scenes):
         self.settled()
         self.assertEqual([self.op(n).id for n in ("stage", "stage/ball", "stage/ball/shape")], ids)
         self.assertEqual((stage.par.w.val, ball.par.tx.val, ball.par.Lift.val, ball.op("torus1") is None), (800, 2.0, 1.5, False))
-        # A parameter that the program no longer names is left alone, as at every operator.
+        # A parameter that the program no longer names goes back to its default, as at every operator.
         self.source(self.SCENE.replace("WIDTH", "800").replace(":tx SHIFT", ""))
         self.sync()
         self.settled()
-        self.assertEqual(ball.par.tx.val, 2.0)
+        self.assertEqual((ball.par.tx.val, ball.par.Lift.val), (0.0, 1.5))
 
     def test_a_parameter_of_a_component_changed_by_hand_is_kept(self):
         self.scene()
@@ -161,24 +162,61 @@ class Components(Scenes):
         v = self.ok("new", at, self.url)
         self.assertEqual(v["component"], "/project1/my_first_project")
         self.assertIn("tdl.toml", v["written"])
-        skill = os.path.join(at, ".agents", "skills", "tdl", "SKILL.md")
-        with open(skill, "a") as f:
-            f.write("old")
+        home = os.path.join(at, ".agents", "skills", "tdl")
+        names = ["SKILL.md", "LANGUAGE.md", "REFERENCE.md"]
+        ours = [".agents/skills/tdl/" + n for n in names]
+        self.assertEqual([w for w in v["written"] if "skills" in w], ours)
+        self.skill_is_whole(home)
+        for n in names[:2]:
+            with open(os.path.join(home, n), "a") as f:
+                f.write("old")
+        # As a project of a `tdl` that knew one file only.
+        os.remove(os.path.join(home, names[2]))
         self.edit_new = os.path.join(at, "src", "main.tdl")
         with open(self.edit_new, "a") as f:
             f.write("; mine\n")
         # Again: only the skill is brought up to date.
-        self.assertEqual(self.ok("new", at)["written"], [".agents/skills/tdl/SKILL.md"])
-        with open(self.edit_new) as f:
-            self.assertTrue(f.read().endswith("; mine\n"))
-        with open(skill) as f:
-            self.assertFalse(f.read().endswith("old"))
+        with open(os.path.join(at, "AGENTS.md"), "a") as f:
+            f.write("mine\n")
+        rest = {n: self.bytes_of(at, n) for n in ("AGENTS.md", "tdl.toml", ".gitignore", "src/main.tdl")}
+        self.assertTrue(rest["src/main.tdl"].endswith(b"; mine\n"))
+        self.assertEqual(self.ok("new", at)["written"], ours)
+        self.skill_is_whole(home)
+        self.assertEqual({n: self.bytes_of(at, n) for n in rest}, rest)
         self.dir = at
         self.assertEqual(self.ok("check")["can_be_sent"], True)
         found = self.ok("schema", "find", "NOISE", "top")
         self.assertIn("noiseTOP", found["classes"])
         self.assertNotIn("noiseCHOP", found["classes"])
         self.assertEqual(json.loads(json.dumps(self.ok("build")))["ok"], True)
+
+    @staticmethod
+    def bytes_of(*path):
+        with open(os.path.join(*path), "rb") as f:
+            return f.read()
+
+    def skill_is_whole(self, home):
+        """Every file of the repository, byte by byte, and nothing else."""
+        source = os.path.join(ROOT, "skills", "tdl")
+        self.assertEqual({n: self.bytes_of(home, n) for n in os.listdir(home)}, {n: self.bytes_of(source, n) for n in os.listdir(source)})
+
+    def test_links_to_a_skill_stay(self):
+        """The whole directory, or one file in it."""
+        own = os.path.join(self.tmp, "own")
+        os.mkdir(own)
+        with open(os.path.join(own, "LANGUAGE.md"), "w") as f:
+            f.write("mine")
+        at = os.path.join(self.tmp, "linked")
+        self.ok("new", at, self.url)
+        home = os.path.join(at, ".agents", "skills", "tdl")
+        os.remove(os.path.join(home, "LANGUAGE.md"))
+        os.symlink(os.path.join(own, "LANGUAGE.md"), os.path.join(home, "LANGUAGE.md"))
+        self.assertEqual(self.ok("new", at)["written"], [".agents/skills/tdl/SKILL.md", ".agents/skills/tdl/REFERENCE.md"])
+        self.assertTrue(os.path.islink(os.path.join(home, "LANGUAGE.md")))
+        shutil.rmtree(home)
+        os.symlink(own, home)
+        self.assertEqual(self.ok("new", at)["written"], [])
+        self.assertEqual((os.path.islink(home), os.listdir(own), self.bytes_of(own, "LANGUAGE.md")), (True, ["LANGUAGE.md"], b"mine"))
 
     def test_send_says_what_happened(self):
         self.source('(let [k (td/constantCHOP :id "k" :const0value 1.0)] (outputs :v k))')

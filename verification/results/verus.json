@@ -4,7 +4,7 @@
  "command": "scripts/verify-verus.sh",
  "tool_command": ".tools/verus/verus-x86-linux/verus --crate-type=lib --edition=2024 --no-cheating --triggers-mode silent --output-json --time-expanded crates/tdc-ir/src/kernel/mod.rs",
  "kind": "general theorem",
- "elapsed_s": 2.6,
+ "inputs": "2e9d1796aa84930832f39279ced89543622da55f34b2a58d97d18e51b5798765",
  "verified": 139,
  "errors": 0,
  "audit": {
@@ -46,32 +46,26 @@
    "scope": "all u64 encodings of comparable values; known, writable, unpinned fields (further clauses cover pins, overrides and protection)",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 0.014,
    "functions": [
     {
      "function": "merge::merge_field",
-     "outcome": "verified",
-     "elapsed_s": 0.001998
+     "outcome": "verified"
     },
     {
      "function": "merge::merged_value",
-     "outcome": "verified",
-     "elapsed_s": 0.003448
+     "outcome": "verified"
     },
     {
      "function": "merge::resolve_field",
-     "outcome": "verified",
-     "elapsed_s": 0.004245
+     "outcome": "verified"
     },
     {
      "function": "merge::table_is_total_and_exclusive",
-     "outcome": "verified",
-     "elapsed_s": 0.002126
+     "outcome": "verified"
     },
     {
      "function": "merge::encoding_preserves_table",
-     "outcome": "verified",
-     "elapsed_s": 0.002342
+     "outcome": "verified"
     }
    ]
   },
@@ -88,42 +82,34 @@
    "scope": "unbounded length, identical domain, known writable values, no topology change",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 0.671,
    "functions": [
     {
      "function": "edits::diff_checked",
-     "outcome": "verified",
-     "elapsed_s": 0.003626
+     "outcome": "verified"
     },
     {
      "function": "edits::diff_core",
-     "outcome": "verified",
-     "elapsed_s": 0.025594
+     "outcome": "verified"
     },
     {
      "function": "edits::diff_entries",
-     "outcome": "verified",
-     "elapsed_s": 0.106374
+     "outcome": "verified"
     },
     {
      "function": "edits::apply_entries",
-     "outcome": "verified",
-     "elapsed_s": 0.511146
+     "outcome": "verified"
     },
     {
      "function": "edits::is_comparable",
-     "outcome": "verified",
-     "elapsed_s": 0.014279
+     "outcome": "verified"
     },
     {
      "function": "edits::sorted_edits_are_unique",
-     "outcome": "verified",
-     "elapsed_s": 0.003226
+     "outcome": "verified"
     },
     {
      "function": "edits::sound_edits_skip_unchanged",
-     "outcome": "verified",
-     "elapsed_s": 0.006673
+     "outcome": "verified"
     }
    ]
   },
@@ -138,37 +124,30 @@
    "scope": "any facts, any number of targets",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 0.032,
    "functions": [
     {
      "function": "authz::decide",
-     "outcome": "verified",
-     "elapsed_s": 0.003374
+     "outcome": "verified"
     },
     {
      "function": "authz::authorize_fresh",
-     "outcome": "verified",
-     "elapsed_s": 0.012119
+     "outcome": "verified"
     },
     {
      "function": "authz::check_request",
-     "outcome": "verified",
-     "elapsed_s": 0.005262
+     "outcome": "verified"
     },
     {
      "function": "authz::check_target",
-     "outcome": "verified",
-     "elapsed_s": 0.003102
+     "outcome": "verified"
     },
     {
      "function": "authz::each_missing_predicate_denies",
-     "outcome": "verified",
-     "elapsed_s": 0.003816
+     "outcome": "verified"
     },
     {
      "function": "authz::valid_request_is_accepted",
-     "outcome": "verified",
-     "elapsed_s": 0.004064
+     "outcome": "verified"
     }
    ]
   },
@@ -184,47 +163,38 @@
    "scope": "any number of nodes and dependencies",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 0.087,
    "functions": [
     {
      "function": "rank::check_ranks",
-     "outcome": "verified",
-     "elapsed_s": 0.01278
+     "outcome": "verified"
     },
     {
      "function": "rank::instantaneous",
-     "outcome": "verified",
-     "elapsed_s": 0.015232
+     "outcome": "verified"
     },
     {
      "function": "rank::accept_temporal",
-     "outcome": "verified",
-     "elapsed_s": 0.00666
+     "outcome": "verified"
     },
     {
      "function": "rank::rank_increases",
-     "outcome": "verified",
-     "elapsed_s": 0.017968
+     "outcome": "verified"
     },
     {
      "function": "rank::accepted_implies_acyclic",
-     "outcome": "verified",
-     "elapsed_s": 0.003835
+     "outcome": "verified"
     },
     {
      "function": "rank::self_loop_has_no_certificate",
-     "outcome": "verified",
-     "elapsed_s": 0.002252
+     "outcome": "verified"
     },
     {
      "function": "rank::accepts_witness",
-     "outcome": "verified",
-     "elapsed_s": 0.009572
+     "outcome": "verified"
     },
     {
      "function": "rank::produce_ranks",
-     "outcome": "verified",
-     "elapsed_s": 0.018945
+     "outcome": "verified"
     }
    ]
   },
@@ -240,32 +210,26 @@
    "scope": "any number of values and dependencies",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 0.058,
    "functions": [
     {
      "function": "live::live_set",
-     "outcome": "verified",
-     "elapsed_s": 0.004783
+     "outcome": "verified"
     },
     {
      "function": "live::check_live",
-     "outcome": "verified",
-     "elapsed_s": 0.012948
+     "outcome": "verified"
     },
     {
      "function": "live::needs_are_live",
-     "outcome": "verified",
-     "elapsed_s": 0.014842
+     "outcome": "verified"
     },
     {
      "function": "live::renumber",
-     "outcome": "verified",
-     "elapsed_s": 0.016389
+     "outcome": "verified"
     },
     {
      "function": "live::mark",
-     "outcome": "verified",
-     "elapsed_s": 0.008756
+     "outcome": "verified"
     }
    ]
   },
@@ -279,17 +243,14 @@
    "scope": "any reachable entry",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 0.01,
    "functions": [
     {
      "function": "journal::step",
-     "outcome": "verified",
-     "elapsed_s": 0.008238
+     "outcome": "verified"
     },
     {
      "function": "journal::start",
-     "outcome": "verified",
-     "elapsed_s": 0.001969
+     "outcome": "verified"
     }
    ]
   },
@@ -304,27 +265,22 @@
    "scope": "any number of values; equality of keys is given, not proved to mean equality of computations",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 0.036,
    "functions": [
     {
      "function": "share::share",
-     "outcome": "verified",
-     "elapsed_s": 0.015613
+     "outcome": "verified"
     },
     {
      "function": "share::choose_best",
-     "outcome": "verified",
-     "elapsed_s": 0.018038
+     "outcome": "verified"
     },
     {
      "function": "share::best_is_unique",
-     "outcome": "verified",
-     "elapsed_s": 0.001969
+     "outcome": "verified"
     },
     {
      "function": "share::ambiguous_edit",
-     "outcome": "verified",
-     "elapsed_s": 0.000311
+     "outcome": "verified"
     }
    ]
   },
@@ -340,52 +296,42 @@
    "scope": "any number of operators and dependencies in a verified order. Delayed and cyclic dependencies are added by the caller, which is tested, not proved. About the model, not about TouchDesigner",
    "outcome": "verified",
    "counterexample": null,
-   "elapsed_s": 0.679,
    "functions": [
     {
      "function": "cook::demand",
-     "outcome": "verified",
-     "elapsed_s": 0.019182
+     "outcome": "verified"
     },
     {
      "function": "cook::demand_step",
-     "outcome": "verified",
-     "elapsed_s": 0.041925
+     "outcome": "verified"
     },
     {
      "function": "cook::pass",
-     "outcome": "verified",
-     "elapsed_s": 0.075154
+     "outcome": "verified"
     },
     {
      "function": "cook::pass_step",
-     "outcome": "verified",
-     "elapsed_s": 0.161446
+     "outcome": "verified"
     },
     {
      "function": "cook::demand_covers",
-     "outcome": "verified",
-     "elapsed_s": 0.036335
+     "outcome": "verified"
     },
     {
      "function": "cook::pass_covers",
-     "outcome": "verified",
-     "elapsed_s": 0.303296
+     "outcome": "verified"
     },
     {
      "function": "cook::left_covers",
-     "outcome": "verified",
-     "elapsed_s": 0.004371
+     "outcome": "verified"
     },
     {
      "function": "cook::cooks_are_justified",
-     "outcome": "verified",
-     "elapsed_s": 0.023876
+     "outcome": "verified"
     },
     {
      "function": "cook::in_order",
-     "outcome": "verified",
-     "elapsed_s": 0.013779
+     "outcome": "verified"
     }
    ]
   }

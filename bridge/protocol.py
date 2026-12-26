@@ -7,10 +7,10 @@ from .dispatcher import Busy, Expired
 VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 TEXT, OBJECT = {"type": "string"}, {"type": "object"}
 TOOLS = {
-    "tdl_hello": ("Protocol, session, build, capabilities and present permissions. Reads only.", {"protocol": TEXT}, ["protocol"]),
+    "tdl_hello": ("Protocol, session, build and capabilities. Reads only.", {"protocol": TEXT}, ["protocol"]),
     "tdl_snapshot": (
-        "The managed root as tdl.snapshot/1. Evaluates and cooks nothing.",
-        {"session": TEXT, "project": TEXT, "root": TEXT},
+        "The managed root as tdl.snapshot/2. Evaluates and cooks nothing.",
+        {"session": TEXT, "project": TEXT, "root": TEXT, "opened": {"type": "array", "items": TEXT, "maxItems": 1000}},
         ["session", "project", "root"],
     ),
     "tdl_apply": (
@@ -20,6 +20,11 @@ TOOLS = {
             "plan_hash": TEXT, "plan": OBJECT,
         },
         ["protocol", "request_id", "session", "project", "root", "target", "base_revision", "plan_hash", "plan"],
+    ),
+    "tdl_pulse": (
+        "Presses one pulse parameter of an operator of the project. The same request id never presses twice, also after a restart.",
+        {"request_id": TEXT, "session": TEXT, "project": TEXT, "root": TEXT, "name": TEXT, "handle": TEXT, "param": TEXT},
+        ["request_id", "session", "project", "root", "name", "handle", "param"],
     ),
     "tdl_status": (
         "Recorded outcome of a request. Never executes it.",
@@ -35,8 +40,10 @@ TOOLS = {
         ["session", "project", "root", "names"],
     ),
     "tdl_classes": (
-        "Operator classes of this TouchDesigner. With names: parameters, menus and inputs of at most 16 of them, learned from throw-away operators.",
-        {"session": TEXT, "names": {"type": "array", "items": TEXT, "maxItems": 16}},
+        "Operator classes of this TouchDesigner. With names: parameters, menus and inputs of at most 16 of them, learned from throw-away operators. "
+        "Each needs `create:CLASS` in approvals, because making some of them opens devices, uses the network or runs code. With detail: "
+        "also what differs from one operator to the next; `left` names those for which the time was too short, to be asked for again.",
+        {"session": TEXT, "names": {"type": "array", "items": TEXT, "maxItems": 16}, "detail": {"type": "boolean"}, "approvals": {"type": "array", "items": TEXT, "maxItems": 16}},
         ["session"],
     ),
     "tdl_asset": (
@@ -157,7 +164,7 @@ class Service:
 
 def hello(a):
     if a["protocol"] != PROTOCOL:
-        raise ToolError("this bridge speaks %s" % PROTOCOL)
+        raise ToolError("this bridge has version %s and speaks %s" % (VERSION, PROTOCOL))
 
 
 def session_name(text):

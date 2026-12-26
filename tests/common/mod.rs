@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 pub mod rig;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -133,6 +132,12 @@ pub fn graph(text: &str) -> tdl::graph::Graph {
     ok(native_with(text, tdl::lower::Level::Native, &[], BTreeMap::new())).graph
 }
 
+/// What stands in the network of a graph, by names. Ids, places in the editor and the order of the operators are left out.
+pub fn network(g: &tdl::graph::Graph) -> BTreeMap<String, tdl::snapshot::Object> {
+    let plain = |o: tdl::snapshot::Object| (o.name.clone(), tdl::snapshot::Object { logical_id: None, position: None, ..o });
+    ok(tdl::tdxn::snapshot_of(g)).objects.into_iter().map(plain).collect()
+}
+
 #[track_caller]
 pub fn named<'a>(g: &'a tdl::graph::Graph, name: &str) -> &'a tdl::graph::Node {
     g.nodes
@@ -150,6 +155,16 @@ pub fn inputs(kv: &[(&str, f32)]) -> BTreeMap<String, Lit> {
 }
 
 /// Author, base and host of one synchronized project. The host is a model.
+/// The first conflict of a merge as an error.
+pub fn clean(m: &tdl::sync::Merged) -> Res<()> {
+    m.conflicts.first().map_or(Ok(()), |c| Err(c.diagnostic()))
+}
+
+/// The snapshot that an import started from, out of its overlay.
+pub fn restored(overlay: &serde_json::Value) -> Res<tdl::snapshot::Snapshot> {
+    tdl::snapshot::Snapshot::parse(&overlay["snapshot"].to_string())
+}
+
 pub struct World {
     pub live: tdl::snapshot::Snapshot,
     pub base: tdl::sync::Base,
@@ -183,7 +198,7 @@ impl World {
     /// Pull, plan, modeled apply and read-back. All approvals are granted.
     pub fn sync(&mut self, g: &tdl::graph::Graph, d: &tdl::sync::Decisions) -> Res<tdl::plan::Plan> {
         let m = self.merge(g, d);
-        m.require_clean()?;
+        clean(&m)?;
         let none = Default::default();
         let r = tdl::plan::Request { graph: &m.graph, live: &self.live, target: target(), deletes: &m.deletes, approvals: &none };
         let first = tdl::plan::build(&r)?;
@@ -231,8 +246,13 @@ impl World {
 pub fn workspace() -> &'static Path {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
-        let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join(concat!("workspace-", env!("CARGO_CRATE_NAME")));
-        let _ = std::fs::remove_dir_all(&d);
+        // One for each run, because several may go on at the same time. Those of earlier runs are removed.
+        let all = Path::new(env!("CARGO_TARGET_TMPDIR"));
+        let old = |p: &Path| p.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e.as_secs() > 600));
+        for p in std::fs::read_dir(all).unwrap().map(|e| e.unwrap().path()).filter(|p| old(p)) {
+            let _ = std::fs::remove_dir_all(p);
+        }
+        let d = all.join(format!("workspace-{}", std::process::id()));
         for k in ["stdlib", "examples", "schemas", "tests/suites"] {
             copy_dir(&root().join(k), &d.join(k));
         }

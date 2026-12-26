@@ -1,15 +1,18 @@
 //! The last confirmed state: how it is made after a read-back, and how it moves to another session.
 use super::Overrides;
-use super::overrides::set_field;
+use super::overrides::{INPUTS, set_field};
 use crate::plan::{default_value, observed};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_backend::snapshot::{Object, Snapshot};
-use tdc_ir::graph::{EXTERNAL, FLAG, Fields, Graph, Node};
+use tdc_ir::graph::{FLAG, Fields, Graph, Node};
 use tdc_schema::canon::canonical;
 use tdc_schema::schema::Target;
 use tdc_syntax::diag::{Diagnostic, Res};
+
+const FORMAT: &str = "tdl.base/2";
+const REPAIR: &str = "delete this file. `tdl plan --adopt '*'` then lists where the network differs from the program, also what people changed by hand; bring what should stay into the program, then `tdl send --adopt '*'` with the approvals that it names";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Known {
@@ -20,6 +23,8 @@ pub struct Known {
     /// person moved it in between.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub flags: BTreeMap<String, bool>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub looks: BTreeMap<String, String>,
 }
 
 /// Last state that was confirmed by a read-back. Replaced as a whole and never edited.
@@ -42,44 +47,14 @@ pub struct Base {
 }
 
 impl Base {
-    /// Earlier versions kept a list or a pattern as one reference to an operator with that strange name. Read again today, the same text has
-    /// another form, which must not look like an edit.
-    pub(super) fn modern(&self, t: &Target) -> Option<Base> {
-        let ids: BTreeMap<&str, &str> = self.objects.iter().map(|(id, k)| (k.name.as_str(), id.as_str())).collect();
-        let seen = self.confirmed.iter().flat_map(|(id, f)| f.iter().map(move |(k, v)| (id, k, v)));
-        let confirmed: Vec<_> = seen.filter_map(|(id, k, v)| Some((id, k, self.modern_value(&ids, id, k, v, t)?))).collect();
-        let manual = self.overrides.fields.iter().flat_map(|(id, f)| f.iter().map(move |(k, o)| (id, k, o)));
-        let overrides: Vec<_> =
-            manual.filter_map(|(id, k, o)| Some((id, k, self.modern_value(&ids, id, k, &o.value, t)?, o.pin))).collect();
-        if confirmed.is_empty() && overrides.is_empty() {
-            return None;
+    /// From the text of the file that keeps it.
+    pub fn parse(text: &str) -> Res<Base> {
+        let bad = |m: String| Diagnostic::error("E801", m).fix(REPAIR, None);
+        let v: Value = serde_json::from_str(text).map_err(|e| bad(format!("the confirmed state is damaged: {e}")))?;
+        if v["format"] != FORMAT {
+            return Err(bad(format!("the confirmed state has the format {}, this version reads \"{FORMAT}\"", v["format"])));
         }
-        let mut b = self.clone();
-        for (id, k, v) in confirmed {
-            b.confirmed.entry(id.clone()).or_default().insert(k.clone(), v);
-        }
-        for (id, k, v, pin) in overrides {
-            b.overrides.set(id, k, v, pin);
-        }
-        Some(b)
-    }
-
-    /// The present form of such a value, if it is one. `ids` are the operators by name.
-    fn modern_value(&self, ids: &BTreeMap<&str, &str>, id: &str, key: &str, v: &Value, t: &Target) -> Option<Value> {
-        let text = v["target"].as_str().filter(|_| v["mode"] == "reference")?.strip_prefix(EXTERNAL)?;
-        let class = &self.objects.get(id)?.class;
-        if !t.several(class, key.strip_prefix("par.")?) {
-            return None;
-        }
-        if tdc_schema::resolve::is_pattern(text) {
-            return Some(json!({"mode": "constant", "value": text}));
-        }
-        let one = |w: &str| {
-            let w = w.strip_prefix(&self.root).and_then(|r| r.strip_prefix('/')).unwrap_or(w);
-            ids.get(w).map_or_else(|| format!("{EXTERNAL}{w}"), |i| i.to_string())
-        };
-        let all: Vec<String> = text.split_whitespace().map(one).collect();
-        (all.len() > 1).then(|| json!({"mode": "references", "targets": all}))
+        serde_json::from_value(v).map_err(|e| bad(format!("the confirmed state is damaged: {e}")))
     }
 
     pub fn confirm(author: &Graph, overrides: &Overrides, live: &Snapshot, t: &Target) -> Base {
@@ -87,9 +62,10 @@ impl Base {
         // An operator that carries our tag but is not part of the program stays unknown, so a later program
         // cannot take it over silently.
         let program = overrides.apply(author);
-        let managed: Vec<&Object> = live.objects.iter().filter(|o| program.node(&ids[&o.name]).is_some()).collect();
+        let known: BTreeSet<&str> = program.nodes.iter().map(|n| n.id.as_str()).collect();
+        let managed: Vec<&Object> = live.objects.iter().filter(|o| known.contains(ids[&o.name].as_str())).collect();
         Base {
-            format: "tdl.base/1".into(),
+            format: FORMAT.into(),
             root: live.root.clone(),
             project: live.project.clone(),
             session: live.session.clone(),
@@ -109,7 +85,13 @@ impl Base {
                 .map(|o| {
                     (
                         ids[&o.name].clone(),
-                        Known { name: o.name.clone(), class: o.class.clone(), handle: o.handle.clone(), flags: o.flags.clone() },
+                        Known {
+                            name: o.name.clone(),
+                            class: o.class.clone(),
+                            handle: o.handle.clone(),
+                            flags: o.flags.clone(),
+                            looks: o.looks.clone(),
+                        },
                     )
                 })
                 .collect(),
@@ -134,13 +116,16 @@ impl Base {
 
     /// The base for the plan that follows an interrupted request. `made` are the handles of the operators that the host created for it, `author` and
     /// `result` its program and what it promised. Such an operator counts as ours as far as it got: what still rests is set by the next plan, and
-    /// a value that is neither at rest nor promised is somebody's edit. `None` if nothing of the request is there. Never saved as it is.
+    /// a value that is neither at rest nor promised is somebody's edit. `untouched` says that the network is as the request left it: then such a value
+    /// is one that TouchDesigner gave to the new operator, and the program still has to replace it. `None` if nothing of the request is there. Never
+    /// saved as it is.
     pub fn resume(
         base: Option<&Base>,
         (author, overrides): (&Graph, &Overrides),
         result: &BTreeMap<String, Fields>,
         made: &BTreeMap<String, String>,
         live: &Snapshot,
+        untouched: bool,
         t: &Target,
     ) -> Option<Base> {
         let ids = live.ids();
@@ -159,12 +144,23 @@ impl Base {
         for n in &author.nodes {
             let Some(o) = live.by_id(&n.id).filter(|o| o.handle.is_some() && o.handle.as_ref() == made.get(&n.id)) else { continue };
             let Some(want) = result.get(&n.id).filter(|_| !b.objects.contains_key(&n.id)) else { continue };
-            let (node, mut seen) = as_far_as_set(n, o, want, live.fields(o, &ids, t));
-            let name = want.get("name").and_then(Value::as_str).unwrap_or(&o.name).to_string();
+            let (mut node, mut seen) = as_far_as_set(n, o, want, live.fields(o, &ids, t), overrides, untouched);
+            let promised = want.get("name").and_then(Value::as_str).filter(|_| !untouched);
+            let name = promised.unwrap_or(&o.name).to_string();
+            if untouched && overrides.get(&n.id, "name").is_none() {
+                node.name.clone_from(&name);
+            }
+            // Those of an operator that the base does not know are known to the request alone.
+            if let Some(manual) = overrides.fields.get(&n.id) {
+                b.overrides.fields.insert(n.id.clone(), manual.clone());
+            }
             seen.insert("name".into(), json!(name));
             seen.insert("defaults_observed".into(), json!(o.defaults_observed));
             b.confirmed.insert(n.id.clone(), seen);
-            b.objects.insert(n.id.clone(), Known { name, class: o.class.clone(), handle: o.handle.clone(), flags: o.flags.clone() });
+            b.objects.insert(
+                n.id.clone(),
+                Known { name, class: o.class.clone(), handle: o.handle.clone(), flags: o.flags.clone(), looks: o.looks.clone() },
+            );
             let sets = [
                 (&author.generated, &mut b.author.generated),
                 (&author.edges, &mut b.author.edges),
@@ -181,6 +177,12 @@ impl Base {
         found.then_some(b)
     }
 
+    /// Whether nothing of the confirmed network is left: somebody emptied the component, or the host project was opened without saving. One
+    /// missing operator is a decision of a person, a missing network is none.
+    pub fn lost(&self, live: &Snapshot) -> bool {
+        !self.objects.is_empty() && live.complete && live.objects.is_empty()
+    }
+
     /// Whether a person changed a setting of an operator that the program does not control.
     pub(super) fn by_hand(&self, n: &Node, want: &Fields) -> bool {
         let Some(have) = self.confirmed.get(&n.id) else { return false };
@@ -193,14 +195,9 @@ impl Base {
 
     /// Moves the base to a new host session. Handles never survive a session, so the caller must have
     /// asked a person. Logical ids, owner tags and classes must all still agree. Confirmed values stay,
-    /// so edits made in between remain visible.
-    pub fn rebind(&self, live: &Snapshot) -> Res<Base> {
-        self.rebind_accepting(live, &BTreeSet::new())
-    }
-
-    /// Like `rebind`. Within one session a new handle means that the operator was replaced, so each
-    /// replacement has to be named.
-    pub fn rebind_accepting(&self, live: &Snapshot, replaced: &BTreeSet<String>) -> Res<Base> {
+    /// so edits made in between remain visible. Within one session a new handle means that the operator
+    /// was replaced, so each replacement has to be named.
+    pub fn rebind(&self, live: &Snapshot, replaced: &BTreeSet<String>) -> Res<Base> {
         live.validate()?;
         if live.synthetic_identity || !live.complete || live.root != self.root || live.project != self.project {
             return Err(Diagnostic::error("E712", "only a complete snapshot of the same project and root can carry a base over"));
@@ -239,7 +236,9 @@ impl Base {
 }
 
 /// How far an interrupted request got with a new operator: the program with what still rests, and the observation with what somebody edited since.
-fn as_far_as_set(n: &Node, o: &Object, want: &Fields, have: Fields) -> (Node, Fields) {
+/// If it is `untouched`, nobody edited anything, and every field that the revision covers rests as it stands.
+fn as_far_as_set(n: &Node, o: &Object, want: &Fields, have: Fields, overrides: &Overrides, untouched: bool) -> (Node, Fields) {
+    let manual = |k: &str| overrides.get(&n.id, k).is_some() || k.starts_with("in.") && overrides.get(&n.id, INPUTS).is_some();
     let same = |a: Option<&Value>, b: &Value| a.is_some_and(|a| canonical(a) == canonical(b));
     let (mut node, mut seen) = (n.clone(), have.clone());
     for (k, w) in want.iter().filter(|x| x.0 != "class" && x.0 != "name") {
@@ -250,12 +249,16 @@ fn as_far_as_set(n: &Node, o: &Object, want: &Fields, have: Fields) -> (Node, Fi
         let rest = match k.split_once('.') {
             // Nobody knows how the switches of a new operator stood, so the program decides.
             Some(("par", p)) if p.starts_with(FLAG) => now.clone().unwrap_or_default(),
+            Some(_) if untouched => now.clone().unwrap_or_default(),
             Some(("par", _)) => default_value(),
             Some(_) => Value::Null,
-            None => json!(""),
+            // Some operators come with a text of TouchDesigner. Nobody can tell that from an edit, and the program was to replace it anyway.
+            None => now.clone().unwrap_or_else(|| json!("")),
         };
         if now.is_some() && !same(now.as_ref(), &rest) {
             seen.insert(k.clone(), w.clone());
+        } else if manual(k) {
+            // The program says what it said before. The manual value still waits to be written, see `Merge::field`.
         } else if let Some(p) = k.strip_prefix("par.") {
             node.params.remove(p);
         } else {

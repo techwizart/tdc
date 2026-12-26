@@ -170,7 +170,9 @@ pub(super) fn conversion(c: &mut Checker, x: &Call) -> Res<Expr> {
         "f64" => Ty::F64,
         _ => Ty::Int,
     };
-    let (v, _, d) = numeric(c, &x.pos, None)?;
+    // A number that stands there itself is read with all its digits.
+    let hint = (to == Ty::F64).then_some(&to);
+    let (v, _, d) = numeric(c, &x.pos, hint)?;
     x.done(c, v, in_domain(to, d))
 }
 

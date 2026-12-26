@@ -17,21 +17,26 @@ pub(super) struct Ctx {
 impl Ctx {
     /// A project whose learned operators may come from an earlier TouchDesigner.
     pub(super) fn learning(c: &Common) -> Res<Ctx> {
-        Ctx::open(c, None, true)
+        Ctx::open(c, None, true, true)
+    }
+
+    /// A project whose declarations are to be looked at, whether they are those of the lock file or not.
+    pub(super) fn unlocked(c: &Common) -> Res<Ctx> {
+        Ctx::open(c, None, false, true)
     }
 
     pub(super) fn new(c: &Common, file: Option<&Path>) -> Res<Ctx> {
-        Ctx::open(c, file, false)
+        Ctx::open(c, file, false, false)
     }
 
-    fn open(c: &Common, file: Option<&Path>, learning: bool) -> Res<Ctx> {
+    fn open(c: &Common, file: Option<&Path>, learning: bool, ignore_lock: bool) -> Res<Ctx> {
         let mut o = Options {
             dir: c.project.clone(),
             schemas: c.schemas.clone(),
             target: c.target.clone(),
             catalog: c.catalog.clone(),
             adapters: c.adapters.clone(),
-            ignore_lock: learning,
+            ignore_lock,
             learning,
         };
         // A file given from elsewhere belongs to the project around it.
@@ -45,14 +50,19 @@ impl Ctx {
             p.manifest.optimization.level = level;
         }
         let patch = c.patch.clone().unwrap_or_else(|| p.manifest.project.patch.clone());
-        let mut x = Ctx { p, patch };
-        x.p.decisions = x.decisions(&[])?;
-        Ok(x)
+        Ok(Ctx { p, patch })
     }
 
+    /// The program as an ordinary build gives it.
     pub(super) fn native(&self, file: Option<&Path>) -> Res<Native> {
         let (name, text) = self.p.source(file)?;
         self.p.native_without_baseline(&name, &text, &self.patch)
+    }
+
+    /// The program for the confirmed network, with the decisions that a person made about it.
+    pub(super) fn native_for_network(&self, file: Option<&Path>, decisions: &Decisions) -> Res<Native> {
+        let (name, text) = self.p.source(file)?;
+        self.p.native_for_network(&name, &text, &self.patch, decisions)
     }
 
     pub(super) fn layout(&self, n: &Native, file: Option<&Path>) -> Res<Option<tdl::layout::Layout>> {
@@ -60,22 +70,20 @@ impl Ctx {
         Ok(tdl::layout::layout(n, &name, &text))
     }
 
-    pub(super) fn live(&self, against: Option<&Path>, graph: Option<&tdl::graph::Graph>) -> Res<Snapshot> {
-        Ok(self.observe(against, graph)?.0)
+    pub(super) fn live(&self, against: Option<&Path>) -> Res<Snapshot> {
+        Ok(self.observe(against, &[])?.0)
     }
 
-    /// Observation, and what is known about the host that gave it.
-    pub(super) fn observe(&self, against: Option<&Path>, graph: Option<&tdl::graph::Graph>) -> Res<(Snapshot, Option<tdl::client::Info>)> {
+    /// Observation, and what is known about the host that gave it. `adopt` names what is to be taken over.
+    pub(super) fn observe(&self, against: Option<&Path>, adopt: &[String]) -> Res<(Snapshot, Option<tdl::client::Info>)> {
         let Some(path) = against else {
             let i = self.p.info();
             let mut client = self.p.connect()?;
-            let s = client.snapshot(&self.p.manifest.project.id, &i.root, &self.p.target)?;
+            let s = client.snapshot_adopting(&self.p.manifest.project.id, &i.root, adopt, &self.p.target)?;
             return Ok((s, Some(client.info)));
         };
         let mut s = self.read_snapshot(path)?;
-        if let Some(g) = graph.filter(|_| s.synthetic_identity) {
-            tdl::tdxn::assume_identity(&mut s, g);
-        }
+        s.adopting.extend(adopt.iter().cloned());
         Ok((s, None))
     }
 
@@ -93,6 +101,7 @@ impl Ctx {
         self.p.session_dir().join("decisions.json")
     }
 
+    /// Decisions of this computer about conflicts, and those of the command line.
     pub(super) fn decisions(&self, extra: &[String]) -> Res<Decisions> {
         let path = self.decisions_path();
         let mut d: Decisions = if path.is_file() {
@@ -112,12 +121,14 @@ pub(super) fn choice(c: &str) -> Res<Choice> {
     serde_json::from_value(json!(c)).map_err(|_| Diagnostic::error("E801", format!("unknown choice {c:?}; use source, live or pin")))
 }
 
-pub(super) fn conflicts(m: Option<&tdl::sync::Merged>) -> Vec<Value> {
-    m.into_iter()
-        .flat_map(|m| &m.conflicts)
+pub(super) fn conflicts(all: &[tdl::sync::Conflict]) -> Vec<Value> {
+    all.iter()
         .map(|c| {
             let mut v = serde_json::to_value(c).expect("serializable");
             v["address"] = json!(c.address());
+            if let Some(h) = c.help() {
+                v["help"] = json!(h);
+            }
             v
         })
         .collect()

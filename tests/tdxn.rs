@@ -1,12 +1,11 @@
 //! TDXN documents and snapshot import. Every host state here is written by hand or generated; none was
 //! observed in TouchDesigner.
-mod common;
-use common::*;
+use crate::common::*;
 use proptest::prelude::*;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tdl::graph::Graph;
-use tdl::import::{Imported, import, reexport};
+use tdl::import::{Imported, import};
 use tdl::plan::{Request, build};
 use tdl::schema::ParKind;
 use tdl::snapshot::{Object, Snapshot, owner_tag};
@@ -18,7 +17,7 @@ fn fixture(name: &str) -> Value {
 
 fn stage(gain: &str) -> Value {
     let g = graph(&read("examples/stage.tdl").replace(":gain 2.0", &format!(":gain {gain}")));
-    ok(tdxn::document(&ok(tdxn::snapshot_of(&g)), "tdl-spec/0.2"))
+    ok(tdxn::export(&ok(tdxn::snapshot_of(&g)), "tdl-spec/0.2", target()))
 }
 
 fn doc(operators: Value) -> Value {
@@ -95,16 +94,18 @@ fn constant_strings_never_become_code() {
     for text in ["=op('x').par.y", "~op('x').par.y", "=", "~"] {
         let src =
             format!("(module t)\n(defpatch main [] (outputs :v (td/constantCHOP :id \"a\" :const0name {})))", tdl::syntax::quote(text));
-        assert_eq!(code(native_with(&src, tdl::lower::Level::Native, &[], BTreeMap::new())), "E610", "{text}");
+        // A program may say such a text, and the bridge takes it as one. Only a document cannot hold it.
+        let g = ok(native_with(&src, tdl::lower::Level::Native, &[], BTreeMap::new())).graph;
+        assert_eq!(code(tdxn::snapshot_of(&g).and_then(|s| tdxn::export(&s, "t", target()))), "E610", "{text}");
         let mut s = host(vec![object("a", "constantCHOP")]);
         s.objects[0].params.insert("const0name".into(), json!({"mode": "constant", "value": text}));
-        assert_eq!(code(tdxn::document(&s, "t")), "E610", "{text}");
+        assert_eq!(code(tdxn::export(&s, "t", target())), "E610", "{text}");
     }
     let mut s = host(vec![object("a", "constantCHOP")]);
     s.objects[0].params.insert("const0name".into(), json!({"mode": "constant", "value": " =1"}));
-    assert_eq!(ok(tdxn::document(&s, "t"))["operators"][0]["parameters"]["const0name"], " =1");
+    assert_eq!(ok(tdxn::export(&s, "t", target()))["operators"][0]["parameters"]["const0name"], " =1");
     s.objects[0].params.insert("const0name".into(), json!({"mode": "export", "source": "b", "channel": 0}));
-    assert_eq!(code(tdxn::document(&s, "t")), "E460");
+    assert_eq!(code(tdxn::export(&s, "t", target())), "E460");
 }
 
 #[test]
@@ -265,8 +266,7 @@ fn reading_interprets_known_parts_and_preserves_the_rest() {
     assert_eq!(o("null1").inputs, [json!({"src": "math2", "out": 0})]);
     assert_eq!(o("text1").content.as_deref(), Some("a = 1\nprint(a)\n"));
     assert_eq!(o("text2").content.as_deref(), Some("l1\nl2"));
-    assert_eq!(o("table1").content, None);
-    assert_eq!(o("table1").opaque["tdxn"]["dat_content"], json!([["a", "b"], ["1", "2"]]));
+    assert_eq!((o("table1").content.as_deref(), &o("table1").opaque), (Some("a\tb\n1\t2"), &Value::Null));
     assert_eq!(o("math2").opaque["tdxn"]["color"], json!([0, 0.5, 1]));
     for k in ["custom_pars", "storage", "startup_storage", "annotations", "flags"] {
         assert_eq!(o("ctl").opaque["tdxn"][k], d["operators"][1][k], "{k}");
@@ -283,10 +283,32 @@ fn reading_interprets_known_parts_and_preserves_the_rest() {
     assert!(s.synthetic_identity && s.objects.iter().all(|o| o.handle.is_none() && o.owner.is_none()));
 }
 
+/// A document holds the text of a parameter, so dots mean what they mean in the host: they start at the operator itself.
+#[test]
+fn dots_in_a_component_name_the_component_around() {
+    let read = |text: &str| {
+        let m = json!([{"name": "m", "type": "infoCHOP", "parameters": {"op": text}}]);
+        let d = doc(json!([{"name": "leg", "type": "baseCOMP", "children": [{"name": "knee", "type": "baseCOMP", "children": m}]}]));
+        let s = parsed(&d);
+        let name = s.object("leg/knee/m").unwrap().params["op"]["value"].as_str().unwrap().to_string();
+        let again = ok(tdxn::export(&s, "t", target()));
+        (name, again["operators"][0]["children"][0]["children"][0]["parameters"]["op"].as_str().unwrap().to_string())
+    };
+    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+    assert_eq!(read(".."), pair("leg/knee", "../knee"));
+    assert_eq!(read("../.."), pair("leg", "../../leg"));
+    assert_eq!(read("../knee"), pair("leg/knee", "../knee"));
+    assert_eq!(read("../.. n"), pair("leg leg/knee/n", "../../leg n"));
+    // What leaves the document, and patterns, stay as they are.
+    for text in ["../../..", "../../../x", "/other/x", "geo* ^geo7"] {
+        assert_eq!(read(text), pair(text, text));
+    }
+}
+
 #[test]
 fn documents_survive_reading_and_the_second_round_is_a_fixed_point() {
     for d in [rich(), fixture("stage.json"), doc(json!([])), with(rich(), "format", json!("tdn"))] {
-        let document = |s: &Snapshot| ok(tdxn::export(s, "round", Some(target())));
+        let document = |s: &Snapshot| ok(tdxn::export(s, "round", target()));
         let one = document(&parsed(&d));
         assert_eq!(meaning(&one), meaning(&d));
         let two = document(&parsed(&one));
@@ -352,9 +374,9 @@ fn malformed_input_is_an_error_and_never_a_panic() {
             *d.pointer_mut(p).unwrap() = bad;
             let _ = tdxn::check(&d, target());
             if let Ok(s) = tdxn::read(&d, "main", target()) {
-                let _ = tdxn::export(&s, "t", Some(target()));
+                let _ = tdxn::export(&s, "t", target());
                 let i = ok(import(&s, "m", "main", target()));
-                assert_eq!(ok(reexport(&i.overlay)), s, "{p}");
+                assert_eq!(ok(restored(&i.overlay)), s, "{p}");
             }
         }
     }
@@ -398,10 +420,10 @@ fn host(objects: Vec<Object>) -> Snapshot {
 fn accept(s: &Snapshot) -> (Imported, Graph) {
     let i = ok(import(s, "imported", "main", target()));
     assert_eq!(i, ok(import(s, "imported", "main", target())), "import is deterministic");
-    let back = ok(reexport(&i.overlay));
+    let back = ok(restored(&i.overlay));
     assert_eq!(&back, s);
     let text = serde_json::to_string(&i.overlay).unwrap();
-    assert_eq!(&ok(reexport(&serde_json::from_str(&text).unwrap())), s);
+    assert_eq!(&ok(restored(&serde_json::from_str(&text).unwrap())), s);
     let g = ok(native_with(&i.source, tdl::lower::Level::Native, &[], BTreeMap::new()).map_err(|mut d| {
         d.message += &format!("\n{}", i.source);
         d
@@ -515,7 +537,8 @@ fn values_without_an_exact_form_are_kept() {
         o = set(o, k, v);
     }
     let (i, _) = accept(&host(vec![set(o, "Custom", json!(1))]));
-    for k in ["const0value", "rate", "first", "snap", "const0name", "exporttable", "left"] {
+    assert!(i.source.contains(":const0name \"=1\""), "{}", i.source);
+    for k in ["const0value", "rate", "first", "snap", "exporttable", "left"] {
         assert!(i.source.contains(&format!(":{k} (keep-observed)")), "{k}\n{}", i.source);
         reported(&i, &format!("a.{k}: "), "original in the overlay");
     }
@@ -555,7 +578,7 @@ fn code_is_kept_as_observed_and_never_printed() {
 }
 
 #[test]
-fn operators_that_run_code_stay_outside_under_every_policy() {
+fn operators_that_run_code_come_in_only_from_the_declared_policy_on() {
     let s = host(vec![
         set(object("glsl1", "glslTOP"), "pixeldat", json!("frag")),
         object("frag", "textDAT"),
@@ -571,6 +594,12 @@ fn operators_that_run_code_stay_outside_under_every_policy() {
     );
     reported(&i, "glsl1: ", "runs user code");
     reported(&i, "ev.callbacks: ", "selects code");
+    // From here on the policy of the project takes them, and the source that comes out compiles under the same one.
+    for (level, part) in [(tdl::lower::Level::Declared, ":pixeldat (keep-observed)"), (tdl::lower::Level::Open, ":pixeldat (ref frag)")] {
+        let i = ok(tdl::import::import_for(&s, "imported", "main", target(), level, &Default::default()));
+        let g = ok(native_with(&i.source, level, &[], BTreeMap::new())).graph;
+        assert!(g.nodes.len() == 4 && i.source.contains(part), "{}", i.source);
+    }
 }
 
 #[test]
@@ -678,8 +707,7 @@ fn cycles_without_a_delay_are_opened_or_left_out() {
 }
 
 #[test]
-fn rec_limits_open_the_cycle_instead_of_losing_operators() {
-    // `rec` erases the class, which a second output and an object reference both need.
+fn a_loop_keeps_the_second_output_of_an_operator_in_it() {
     let s = host(vec![
         set(object("fb", "feedbackTOP"), "top", json!("mix")),
         wired(object("sw", "switchTOP"), &[Some(("fb", 0))]),
@@ -687,7 +715,7 @@ fn rec_limits_open_the_cycle_instead_of_losing_operators() {
     ]);
     let (i, g) = accept(&s);
     assert_eq!(g.nodes.len(), 3);
-    assert!(i.source.contains(":top (keep-observed)") && i.source.contains("(port sw 1)"), "{}", i.source);
+    assert!(i.source.contains(":top (ref mix)") && i.source.contains("(port sw 1)"), "{}", i.source);
 }
 
 #[test]
@@ -704,6 +732,16 @@ fn reserved_names_do_not_capture_forms() {
     for part in [":channel \"1\" :pars {:id \"7\"}", ":pars {:after pars.after}", "ref-op (td/noiseCHOP :id \"ref\")", "(port ref-op 1)"] {
         assert!(i.source.contains(part), "{part}\n{}", i.source);
     }
+}
+
+#[test]
+fn every_input_that_leads_to_nothing_is_reported() {
+    let mut s = parsed(&rich());
+    let m = s.objects.iter_mut().find(|o| o.name == "math1").unwrap();
+    m.inputs = vec![json!({"src": "ctl", "out": 3}), json!({"src": "ctl", "out": 4})];
+    let (i, _) = accept(&s);
+    reported(&i, "math1: ", "input 0 reads a connector of ctl");
+    reported(&i, "math1: ", "input 1 reads a connector of ctl");
 }
 
 #[test]
@@ -725,7 +763,7 @@ fn unknown_and_opaque_data_stays_in_the_overlay() {
         ("ctl: `storage`", ""),
         ("ctl: `custom_pars`", ""),
         ("null1: `flags`", ""),
-        ("table1: `dat_content`", ""),
+        ("table1: text content", ""),
         ("text1: text content", ""),
     ] {
         reported(&i, prefix, text);
@@ -765,9 +803,6 @@ fn invalid_requests_are_errors() {
         assert_eq!(code(import(&s, m, p, target())), "E103", "{m:?} {p:?}");
     }
     assert_eq!(code(import(&host(vec![object("a", "nullTOP"), object("a", "nullTOP")]), "m", "main", target())), "E701");
-    for bad in [json!(null), json!({}), json!({"format": "tdl.import/1"}), json!({"format": "tdl.import/1", "snapshot": {"format": "x"}})] {
-        assert_eq!(code(reexport(&bad)), "E701");
-    }
     assert!(accept(&s).0.report.iter().any(|l| l.contains("the program is empty")));
 }
 
@@ -889,10 +924,10 @@ proptest! {
         let s = host(objects);
         accept(&s);
         // The same network as a document, when TDXN can state it.
-        if let Ok(d) = tdxn::export(&s, "t", Some(target())) {
+        if let Ok(d) = tdxn::export(&s, "t", target()) {
             prop_assert_eq!(&ok(tdxn::parse(&tdxn::yaml(&d))), &d);
             let r = parsed(&d);
-            prop_assert_eq!(meaning(&ok(tdxn::export(&r, "t", Some(target())))), meaning(&d));
+            prop_assert_eq!(meaning(&ok(tdxn::export(&r, "t", target()))), meaning(&d));
             accept(&r);
         }
     }

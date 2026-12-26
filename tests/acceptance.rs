@@ -1,9 +1,8 @@
 //! Executable coverage matrix for `tests/fixtures/acceptance.json`.
 //! Every entry runs here and takes its expected value from the fixture. A3 outcomes are modeled on the
 //! simulated host. F20 needs the optimizer. F28 needs TouchDesigner and stays pending.
-mod common;
-use common::rig::*;
-use common::*;
+use crate::common::rig::*;
+use crate::common::*;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tdl::client::{Approval, plan_change, recover};
@@ -64,7 +63,7 @@ fn check(id: &str, e: &Value) -> Evidence {
         }
         "F02" => {
             let s = "; Комментарий\r\n(module m)\r\n(def x 1.50) ; хвост\r\n";
-            assert_eq!(ok(tdl::syntax::Cst::from_bytes("a.tdl", s.as_bytes())).print().as_bytes(), s.as_bytes());
+            assert_eq!(ok(tdl::syntax::Cst::parse("a.tdl", s)).print().as_bytes(), s.as_bytes());
             assert_eq!(text, "byte identical");
             Offline
         }
@@ -184,14 +183,10 @@ fn check(id: &str, e: &Value) -> Evidence {
             Offline
         }
         "F16" => {
-            // glslMAT has no confirmed uniform layout in the adapter file.
-            assert!(!target().adapters.uniform_bindings.contains_key("glslMAT"));
-            let src = "(module t)\n(extern shade :kind :glsl-material :operator :glslMAT :asset \"a.frag\" :inputs [] :outputs [MAT] :uniforms {:uGain F32} :reason \"r\")\n(defpatch main [] (outputs :m (shade :id \"s\" :uGain 1.0)))";
-            let assets = BTreeMap::from([(
-                "a.frag".to_string(),
-                "uniform float uGain;\nout vec4 c;\nvoid main() { c = vec4(uGain); }\n".to_string(),
-            )]);
-            assert_eq!(code(native_with(src, Level::Declared, &["a.frag"], assets).and_then(|n| n.graph.require_applicable())), text);
+            let src = "(module t)\n(defpatch main [] (outputs :m (td/glslMAT :id \"s\" :vec [{:name \"uGain\" :valuex 1.0}] :pdat (ref (td/textDAT :id \"c\" :content (asset \"a.frag\"))))))";
+            let assets = BTreeMap::from([("a.frag".to_string(), "uniform float uGain;\n".to_string())]);
+            let g = ok(native_with(src, Level::Declared, &["a.frag"], assets)).graph;
+            assert_eq!(g.node("main/s").unwrap().params["vec0name"].logical().unwrap()["value"], text);
             Offline
         }
         "F17" => {
@@ -206,7 +201,7 @@ fn check(id: &str, e: &Value) -> Evidence {
         }
         "F18" => {
             let g = |body: &str| {
-                let src = "(module t)\n(extern f :kind :python-callback :operator :scriptCHOP :asset \"cb.py\" :entry \"onCook\" :inputs [CHOP] :outputs [CHOP] :state :none :effects [:host-code] :reason \"r\")\n(defpatch main [] (outputs :v (f (td/constantCHOP :id \"c\") :id \"s\")))";
+                let src = "(module t)\n(defpatch main [] (outputs :v (td/scriptCHOP :id \"s\" :inputs [(td/constantCHOP :id \"c\")] :callbacks (ref (td/textDAT :id \"/s/code\" :content (asset \"cb.py\"))))))";
                 ok(native_with(
                     src,
                     Level::Declared,
@@ -254,7 +249,7 @@ fn check(id: &str, e: &Value) -> Evidence {
             let mut w = World::new(&g);
             w.edit("main/a/mul", "gain", 3.0);
             let m = w.merge(&g, &Default::default());
-            assert_eq!(m.require_clean().unwrap_err().code, e["expected"].as_str().unwrap());
+            assert_eq!(clean(&m).unwrap_err().code, e["expected"].as_str().unwrap());
             assert_eq!(m.conflicts[0].shares, ["main/b/mul"]);
             Offline
         }
@@ -263,7 +258,7 @@ fn check(id: &str, e: &Value) -> Evidence {
             let after: Value = serde_json::from_str(&read("tests/fixtures/stage_after.json")).unwrap();
             let live = ok(tdl::tdxn::read(&doc, "main", target()));
             let g = stage(3.0);
-            assert_eq!(ok(tdl::tdxn::document(&ok(tdl::tdxn::snapshot_of(&g)), "tdl-spec/0.2")), after);
+            assert_eq!(ok(tdl::tdxn::export(&ok(tdl::tdxn::snapshot_of(&g)), "tdl-spec/0.2", target())), after);
             let none = Default::default();
             let plan = |s: &tdl::snapshot::Snapshot| {
                 ok(tdl::plan::build(&tdl::plan::Request { graph: &g, live: s, target: target(), deletes: &none, approvals: &none }))
@@ -381,7 +376,7 @@ fn check(id: &str, e: &Value) -> Evidence {
             Offline
         }
         "F33" => {
-            let free = graph("(module t)\n(defpatch main [] (outputs :s (td/boxSOP :id \"col\")))");
+            let free = graph("(module t)\n(defpatch main [] (outputs :s (td/boxSOP :id \"col\" :sizez (keep-observed))))");
             let mut w = World::new(&depth(2.0));
             assert!(ok(w.sync(&free, &Default::default())).operations.is_empty());
             w.edit("main/col", "sizez", 5.0);
@@ -400,7 +395,7 @@ fn check(id: &str, e: &Value) -> Evidence {
         }
         "F35" => {
             let g = |t: &str| {
-                let src = "(module t)\n(extern f :kind :python-callback :operator :scriptCHOP :asset \"cb.py\" :entry \"onCook\" :inputs [CHOP] :outputs [CHOP] :state :none :effects [:host-code] :reason \"r\")\n(defpatch main [] (outputs :v (f (td/constantCHOP :id \"c\") :id \"s\")))";
+                let src = "(module t)\n(defpatch main [] (outputs :v (td/scriptCHOP :id \"s\" :inputs [(td/constantCHOP :id \"c\")] :callbacks (ref (td/textDAT :id \"/s/code\" :content (asset \"cb.py\"))))))";
                 ok(native_with(
                     src,
                     Level::Declared,
@@ -531,10 +526,11 @@ fn changes_from_the_document_need_a_real_snapshot() {
     let doc: Value = serde_json::from_str(&read("tests/fixtures/stage.json")).unwrap();
     let live = ok(tdl::tdxn::read(&doc, "main", target()));
     let mut r = Rig::ready();
-    let c = plan_change(&stage(3.0), None, &live, &Default::default(), &Default::default(), &BTreeSet::new(), target())
-        .unwrap()
-        .change
-        .unwrap();
+    let c =
+        plan_change(&stage(3.0), None, &live, &Default::default(), &Default::default(), &BTreeSet::new(), &Default::default(), target())
+            .unwrap()
+            .change
+            .unwrap();
     assert_eq!(code(r.apply(&c)), "E712");
 }
 
@@ -549,18 +545,23 @@ fn choices_are_spelled_as_documented() {
 #[test]
 fn traceability_names_existing_tests() {
     let doc = read("docs/TRACEABILITY.md");
-    let suites: BTreeMap<String, String> = std::fs::read_dir(root().join("tests"))
-        .unwrap()
-        .filter_map(|e| {
-            let p = e.unwrap().path();
-            (p.extension()? == "rs").then(|| (p.file_stem().unwrap().to_str().unwrap().to_string(), std::fs::read_to_string(&p).unwrap()))
-        })
-        .collect();
+    let in_dir = |d: &str| {
+        let files = std::fs::read_dir(root().join(d)).unwrap().map(|e| e.unwrap().path());
+        let tests = files.filter(|p| p.extension().is_some_and(|e| e == "rs"));
+        tests.map(|p| (p.file_stem().unwrap().to_str().unwrap().to_string(), std::fs::read_to_string(&p).unwrap())).collect::<Vec<_>>()
+    };
+    let mut suites: BTreeMap<String, String> = in_dir("tests").into_iter().collect();
+    // A file that the program does not name would be tests that never run.
+    let program = suites.remove("suite").unwrap();
+    assert!(suites.keys().all(|s| program.contains(&format!("\nmod {s};\n"))), "tests/suite.rs does not name every file of tests/");
+    for (name, text) in in_dir("crates/tdc-schema/tests") {
+        assert!(suites.insert(name.clone(), text).is_none(), "two files are called {name}.rs");
+    }
     let mut seen = 0;
     for word in doc.split('`').skip(1).step_by(2) {
         let Some((suite, name)) = word.split_once("::") else { continue };
         // `schema::diff` and the like name library modules. Tests never share a name with them.
-        let Some(text) = suites.get(suite).filter(|_| word != "schema::diff" && word != "suite::name") else { continue };
+        let Some(text) = suites.get(suite).filter(|_| word != "schema::diff" && word != "file::name") else { continue };
         let at = text.find(&format!("fn {name}()")).unwrap_or_else(|| panic!("{word} does not exist"));
         assert!(
             text[..at].trim_end().ends_with(']') && text[..at].rsplit("\n\n").next().unwrap().contains("#[test]"),

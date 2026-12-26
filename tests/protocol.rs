@@ -1,7 +1,6 @@
 //! A3 against the simulated host. Every outcome here is modeled; live conformance is pending.
-mod common;
-use common::rig::*;
-use common::*;
+use crate::common::rig::*;
+use crate::common::*;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -179,11 +178,12 @@ fn f36_occupied_root_is_not_imported_into() {
     r.host.borrow_mut().state.snapshot.objects.push(serde_json::from_value(mine).unwrap());
     assert_eq!(code(r.try_change(&stage(2.0))), "E731");
     let live = Snapshot::empty(ROOT, PROJECT, "s", "2025.33550");
-    let p = plan_change(&stage(2.0), None, &live, &Default::default(), &Default::default(), &BTreeSet::new(), target())
-        .unwrap()
-        .change
-        .unwrap()
-        .plan;
+    let p =
+        plan_change(&stage(2.0), None, &live, &Default::default(), &Default::default(), &BTreeSet::new(), &Default::default(), target())
+            .unwrap()
+            .change
+            .unwrap()
+            .plan;
     assert_eq!(code(tdl::client::embody_calls(&p, &r.live(), "x", target())), "E731");
     let calls = ok(tdl::client::embody_calls(&p, &live, "tdl-spec/0.2", target()));
     assert_eq!(calls, vec![serde_json::from_str::<Value>(&read("tests/fixtures/create.mcp.json")).unwrap()]);
@@ -216,7 +216,16 @@ fn f36_no_request_asks_for_a_destructive_import() {
     let other = graph("(module t)\n(defpatch main [] (outputs :v (td/constantCHOP :id \"other\")))");
     let live = r.live();
     let none = BTreeSet::new();
-    let unasked = ok(plan_change(&other, r.store().base.as_ref(), &live, &Default::default(), &Default::default(), &none, target()));
+    let unasked = ok(plan_change(
+        &other,
+        r.store().base.as_ref(),
+        &live,
+        &Default::default(),
+        &Default::default(),
+        &none,
+        &Default::default(),
+        target(),
+    ));
     let unasked = unasked.change.unwrap();
     assert!(!unasked.plan.missing_approvals().is_empty());
     assert!(r.apply(&unasked).is_err());
@@ -230,7 +239,7 @@ fn f36_no_request_asks_for_a_destructive_import() {
     assert_eq!(ok(recover(&mut r.client(), r.store(), target()))[0].phase, "confirmed");
     r.host.borrow_mut().restart(false);
     let live = r.live();
-    let moved = ok(r.store().base.clone().unwrap().rebind(&live));
+    let moved = ok(r.store().base.clone().unwrap().rebind(&live, &Default::default()));
     ok(r.store().save_base(moved));
     let c = r.change(&stage(5.0));
     ok(r.apply(&c));
@@ -247,17 +256,18 @@ fn f36_no_request_asks_for_a_destructive_import() {
         *tool = Some("tdl_sim_status".into());
     }
     let mut bridge = ok(r.connect_as(p));
-    bridge.info.capabilities.tox = true;
     let before = r.calls.borrow().len();
     let _ = bridge.observe(PROJECT, ROOT, &["scale1".into()], 1, true, true);
-    let _ = bridge.classes(Some(&["nullCHOP".into()]));
+    let _ = bridge.describe(&["nullCHOP".into()], false);
     let _ = bridge.layout(PROJECT, ROOT, json!({}), json!([]));
     let _ = bridge.asset("a.tox", b"data");
     let _ = bridge.component("a.tox", "0", "load:a.tox#0");
     let controls = "(module t)\n(defpatch main []\n (component [much (slider 0.5 0.0 1.0)]\n  (let [c (td/constantCHOP :id \"c\" :const0value (td-expr F32 :body much))] (outputs :c c))))";
     let controls = ok(native_with(controls, tdl::lower::Level::References, &[], Default::default())).graph;
     let empty = Snapshot::empty(ROOT, PROJECT, "s", "2025.33550");
-    let c = ok(plan_change(&controls, None, &empty, &Default::default(), &Default::default(), &none, target())).change.unwrap();
+    let c = ok(plan_change(&controls, None, &empty, &Default::default(), &Default::default(), &none, &Default::default(), target()))
+        .change
+        .unwrap();
     let _ = bridge.control_approvals(PROJECT, ROOT, &c.plan);
     assert_eq!(r.calls.borrow().len(), before + 6, "each of them was sent");
 
@@ -315,10 +325,11 @@ fn f37_no_write_without_host_guarantees() {
     assert_eq!(e.info.capabilities, Default::default());
     let live = ok(e.snapshot(PROJECT, ROOT, target()));
     assert!(live.synthetic_identity && live.objects.len() == 3 && live.objects.iter().all(|o| o.handle.is_none()));
-    let preview = plan_change(&stage(3.0), None, &live, &Default::default(), &Default::default(), &BTreeSet::new(), target())
-        .unwrap()
-        .change
-        .unwrap();
+    let preview =
+        plan_change(&stage(3.0), None, &live, &Default::default(), &Default::default(), &BTreeSet::new(), &Default::default(), target())
+            .unwrap()
+            .change
+            .unwrap();
     assert_eq!(preview.plan.operations.len(), 1);
     let a = r.approval(&preview);
     assert_eq!(code(apply(&mut e, r.store(), &preview, &a, target())), "E712");
@@ -345,7 +356,7 @@ fn f38_ambiguous_timeout_stays_unknown() {
     assert_eq!(r.base_gain(), json!(2.0));
     assert_eq!(code(r.try_change(&stage(3.0))), "E712");
     let live = r.live();
-    let moved = ok(r.store().base.clone().unwrap().rebind(&live));
+    let moved = ok(r.store().base.clone().unwrap().rebind(&live, &Default::default()));
     ok(r.store().save_base(moved));
     assert!(r.change(&stage(3.0)).plan.operations.is_empty());
     assert_eq!(r.writes(), 4);

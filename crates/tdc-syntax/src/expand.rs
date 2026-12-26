@@ -28,6 +28,11 @@ impl Default for Budget {
 /// Resolves module names to source text from fixed local roots.
 pub trait Sources {
     fn module(&self, name: &str) -> Option<(String, String)>;
+
+    /// Name and text of a file with data of the project.
+    fn data(&self, path: &str) -> Res<(String, String)> {
+        Err(Diagnostic::error("E104", format!("{path:?} cannot be read here")))
+    }
 }
 
 impl Sources for BTreeMap<String, String> {
@@ -78,12 +83,12 @@ pub const SPECIAL: &[&str] = &[
     "defn",
     "defpatch",
     "deftype",
-    "extern",
     "define-syntax",
     "begin",
     "td-expr",
     "py-expr",
     "asset",
+    "asset-data",
 ];
 
 pub fn load(root_file: &str, text: &str, sources: &dyn Sources, budget: &Budget) -> Res<Modules> {
@@ -124,6 +129,7 @@ impl Loader<'_> {
         }
         self.open.pop();
         let mut x = Expander {
+            sources: self.sources,
             done: &mut self.done,
             budget: self.budget,
             nodes: self.nodes,
@@ -167,6 +173,7 @@ impl Loader<'_> {
 }
 
 struct Expander<'a> {
+    sources: &'a dyn Sources,
     done: &'a mut Modules,
     budget: &'a Budget,
     nodes: usize,
@@ -202,7 +209,7 @@ impl Expander<'_> {
     fn note_definition(&mut self, f: &Syn) -> Res<()> {
         if let Some([h, n, ..]) = f.list()
             && let (Some(h), Some(name)) = (h.sym(), n.sym())
-            && matches!(h.text.as_str(), "def" | "defn" | "defpatch" | "deftype" | "extern" | "define-syntax")
+            && matches!(h.text.as_str(), "def" | "defn" | "defpatch" | "deftype" | "define-syntax")
         {
             if name.text.contains('/') || SPECIAL.contains(&name.text.as_str()) {
                 return Err(n.error("E202", format!("`{}` is reserved", name.text)));
@@ -288,7 +295,7 @@ impl Expander<'_> {
             "define-syntax" => self.define_syntax(f)?,
             "begin" => self.top_all(&f.list().expect("has a head")[1..], depth, out)?,
             "defn" | "defpatch" => out.push(self.function(f, &h.text, depth)?),
-            "def" | "extern" => out.push(self.children(f, 2, &env, depth)?),
+            "def" => out.push(self.children(f, 2, &env, depth)?),
             "deftype" => out.push(f.clone()),
             other => return Err(f.error("E103", format!("`{other}` is not a top-level form"))),
         }
@@ -405,9 +412,43 @@ impl Expander<'_> {
                 let inner = env.iter().chain(binders(ps)).cloned().collect();
                 self.children(s, 2, &inner, depth)
             }
+            "asset-data" => self.data(s, items),
             "define-syntax" => Err(s.error("E103", "`define-syntax` is only allowed at module top level")),
             _ => self.children(s, 1, env, depth),
         }
+    }
+
+    /// `(asset-data "scenes.json")` stands for what the file holds, as if it were written here: JSON as records, lists and values, anything else
+    /// as one text.
+    fn data(&mut self, s: &Syn, items: &[Syn]) -> Res<Syn> {
+        let [_, Syn { node: Node::Str(path), .. }] = items else {
+            return Err(s.error("E103", "expected `(asset-data \"relative/path\")`"));
+        };
+        let (_, text) = self.sources.data(path).map_err(|d| d.at(s.span()))?;
+        if !path.ends_with(".json") {
+            return Ok(s.with(Node::Str(text)));
+        }
+        let v = serde_json::from_str(&text).map_err(|e| s.error("E101", format!("{path:?} is no JSON: {e}")))?;
+        self.json(s, path, v)
+    }
+
+    fn json(&mut self, s: &Syn, path: &str, v: serde_json::Value) -> Res<Syn> {
+        use serde_json::Value;
+        self.count(s)?;
+        Ok(s.with(match v {
+            Value::Bool(b) => Node::Bool(b),
+            Value::String(t) => Node::Str(t),
+            Value::Number(n) => match (n.as_i64(), n.as_f64()) {
+                (Some(i), _) => Node::Int(i),
+                (_, Some(d)) => Node::Dec(d, n.to_string()),
+                _ => return Err(s.error("E212", format!("{path:?} holds the number {n}, which is too large"))),
+            },
+            Value::Array(v) => Node::Vector(v.into_iter().map(|x| self.json(s, path, x)).collect::<Res<_>>()?),
+            Value::Object(m) => {
+                Node::Record(m.into_iter().map(|(k, x)| Ok((k, s.span().clone(), self.json(s, path, x)?))).collect::<Res<_>>()?)
+            }
+            Value::Null => return Err(s.error("E101", format!("{path:?} holds `null`, which is no value of the language"))),
+        }))
     }
 
     fn component(&mut self, s: &Syn, items: &[Syn], env: &Env, depth: usize) -> Res<Syn> {

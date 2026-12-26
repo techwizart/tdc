@@ -4,10 +4,11 @@ use super::{Choice, Conflict, Decisions, Overrides, address};
 use crate::plan::{default_value, observed};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-use tdc_ir::graph::{Graph, Place};
+use tdc_backend::snapshot::opaque_bind;
+use tdc_ir::graph::{Graph, LogicalDriver, Place};
 use tdc_ir::kernel::merge::{FieldFacts, Resolution, resolve_field};
 use tdc_ir::kernel::share::ambiguous_edit;
-use tdc_schema::canon::Interner;
+use tdc_schema::canon::{Interner, canonical};
 
 pub(super) struct Merge<'a> {
     pub(super) sides: &'a Sides<'a>,
@@ -103,7 +104,7 @@ impl<'a> Merge<'a> {
         let s = self.sides;
         let Some(was) = &s.base.author.optimized else { return };
         for (id, fields) in &was.fused {
-            let have = s.live.by_id(id).map(|o| (o, s.live.fields(o, &s.ids, s.t)));
+            let have = s.owned.get(id.as_str()).map(|o| (*o, s.live.fields(o, &s.ids, s.t)));
             for (key, place) in fields {
                 let from = (id.clone(), key.clone());
                 // Without a new place the field is judged where it is.
@@ -163,7 +164,8 @@ impl<'a> Merge<'a> {
             live: self.pool.optional(live),
             has_override: previous.is_some(),
             pinned,
-            writable: key != "class" && ![base, live].iter().flatten().any(|v| v["mode"] == "opaque"),
+            // An opaque bind is only not understood. Its text is known, so it can be written again.
+            writable: key != "class" && ![base, live].into_iter().flatten().any(unreadable),
         };
         let l = live.unwrap_or(&null).clone();
         let mut keep = |value: Value, pin: bool| {
@@ -171,6 +173,12 @@ impl<'a> Merge<'a> {
                 self.overrides.set(id, key, value, pin);
             }
         };
+        // A confirmed override is what the base holds. Another one was promised by a request that stopped before it wrote it, so it is still to come.
+        let waits = previous.filter(|o| f.writable && f.live == f.base && canonical(&o.value) != canonical(base.unwrap_or(&null)));
+        if let Some(o) = waits.filter(|_| pinned || f.author == f.author_base) {
+            keep(o.value.clone(), pinned);
+            return;
+        }
         let (reason, choices): (&str, &[Choice]) = match resolve_field(&f) {
             Resolution::Value(v) => {
                 if v != f.author {
@@ -197,4 +205,9 @@ impl<'a> Merge<'a> {
             }
         }
     }
+}
+
+/// Whether a value is in a form of the host that nobody here can write again.
+fn unreadable(v: &Value) -> bool {
+    LogicalDriver::read(v).is_some_and(|l| matches!(l, LogicalDriver::Opaque { .. }) && opaque_bind(&l).is_none())
 }

@@ -965,10 +965,8 @@ dependencies = [
 name = "tdc-backend"
 version = "0.1.0"
 dependencies = [
- "jsonschema",
  "serde",
  "serde_json",
- "serde_yaml_ng",
  "tdc-ir",
  "tdc-schema",
  "tdc-syntax",
@@ -1021,7 +1019,6 @@ dependencies = [
  "tdc-schema",
  "tdc-simulator",
  "tdc-syntax",
- "tdc-types",
 ]
 
 [[package]]
@@ -1052,22 +1049,21 @@ dependencies = [
 name = "tdc-schema"
 version = "0.1.0"
 dependencies = [
+ "proptest",
  "serde",
  "serde_json",
  "sha2",
  "tdc-syntax",
+ "tempfile",
 ]
 
 [[package]]
 name = "tdc-simulator"
 version = "0.1.0"
 dependencies = [
- "serde",
  "serde_json",
- "tdc-backend",
  "tdc-ir",
  "tdc-schema",
- "tdc-sync",
  "tdc-syntax",
  "tdc-types",
 ]
@@ -1076,8 +1072,10 @@ dependencies = [
 name = "tdc-sync"
 version = "0.1.0"
 dependencies = [
+ "jsonschema",
  "serde",
  "serde_json",
+ "serde_yaml_ng",
  "tdc-backend",
  "tdc-compiler",
  "tdc-ir",

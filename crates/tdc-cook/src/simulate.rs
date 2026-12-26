@@ -33,7 +33,7 @@ pub enum Reason {
     Open,
 }
 
-pub const REASONS: [Reason; 13] = [
+const REASONS: [Reason; 13] = [
     Reason::First,
     Reason::Time,
     Reason::Wire,

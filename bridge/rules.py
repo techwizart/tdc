@@ -2,6 +2,7 @@
 which approval that needs. Some tables exist in Rust as well; fixtures in `tests/fixtures/bridge` keep both equal."""
 import json
 import math
+import posixpath
 import re
 import struct
 
@@ -13,13 +14,23 @@ INSIDE = "/@"
 CONTROLS = "@controls"
 # Beginning of the field for a switch of an operator, such as `@flag.render`, and the switches that a plan may move.
 FLAG = "@flag."
-SWITCHES = ("render", "display", "viewer", "bypass", "lock", "allowCooking", "activeViewer")
+SWITCHES = ("render", "display", "viewer", "bypass", "lock", "allowCooking", "activeViewer", "export")
+# Texts beside the switches, with the same kind of field.
+LOOKS = ("comment", "color")
 # Switches that people move while they work. A plan sets them on new operators only, and nothing remembers them.
 PERSONAL = ("activeViewer",)
 # Field of a component that holds nothing of what TouchDesigner puts into a new one, and its only value.
 INITIAL, EMPTY = "@initial", "empty"
 # Field of a component from a file: which file, as JSON text. Its parameters and wires belong to the program, its inside to nobody here.
 TOX = "@tox"
+# Field of a component under another one: a wire from the bottom of that one to its top. Its value is the name of the one above.
+UNDER = "@under"
+# Operators whose wires bring what the other one had one frame before, so a loop through them is no circle. The same as `delays` in
+# `schemas/contracts.json`.
+DELAYS = ("feedbackCHOP",)
+# Most inputs, outputs and operators in one parameter that a plan may name. Most letters of a text and of a parameter name of a control, most controls of
+# a component and of a block. The compiler refuses more with the same numbers.
+MOST, TEXT, NAME, LIST, ROWS = 1000, 999, 81, 500, 100
 # Name of the managed root itself. It is listed only when it has controls.
 ROOT = "."
 # Kind in the list, style in TouchDesigner, last letters of the parameters. A `pick` has the style that it names itself.
@@ -27,9 +38,13 @@ KINDS = {
     "float": ("Float", ""), "int": ("Int", ""), "toggle": ("Toggle", ""), "pulse": ("Pulse", ""), "momentary": ("Momentary", ""), "choice": ("Menu", ""),
     "combo": ("StrMenu", ""), "text": ("Str", ""), "file": ("File", ""), "savefile": ("FileSave", ""), "folder": ("Folder", ""), "header": ("Header", ""),
     "color": ("RGB", "rgb"), "rgba": ("RGBA", "rgba"), "xy": ("XY", "xy"), "xyz": ("XYZ", "xyz"), "xyzw": ("XYZW", "xyzw"), "uv": ("UV", "uv"),
-    "uvw": ("UVW", "uvw"), "wh": ("WH", "wh"),
+    "uvw": ("UVW", "uvw"), "wh": ("WH", "wh"), "python": ("Python", ""), "sequence": ("Sequence", ""),
 }  # fmt: skip
 PICKS = ("OP", "CHOP", "TOP", "SOP", "POP", "DAT", "COMP", "MAT", "Object", "PanelCOMP", "TOPMulti")
+
+
+# A word that TouchDesigner reads as one operator: `clock`, `../clock`, `../leg/knee`, or dots alone. Patterns are none.
+WAY = re.compile(r"(?:[A-Za-z_][A-Za-z0-9_]*|\.\.?)(?:/(?:[A-Za-z_][A-Za-z0-9_]*|\.\.?)?)*", re.ASCII)
 
 
 class HostError(RuntimeError):
@@ -41,7 +56,7 @@ def _number(x):
 
 
 def _word(x):
-    return isinstance(x, str) and len(x) < 1000
+    return isinstance(x, str) and len(x) <= TEXT
 
 
 def _switch(x):
@@ -51,18 +66,22 @@ def _switch(x):
 # Fields of a control, and what each may hold.
 FIELDS = {
     "label": _word, "page": _word, "help": _word, "enable": _word, "line": _switch, "locked": _switch, "clamp": _switch, "min": _number, "max": _number,
-    "of": PICKS.__contains__, "choices": lambda x: isinstance(x, list) and all(map(_word, x)), "default": lambda x: True, "kind": _word, "name": _word,
+    "of": PICKS.__contains__, "choices": lambda x: isinstance(x, list) and all(map(_word, x)), "labels": lambda x: isinstance(x, list) and all(map(_word, x)),
+    "rows": lambda x: isinstance(x, list) and 0 < len(x) <= ROWS and all(_known(r, r"[a-z][a-z0-9]*") and r["kind"] not in ("header", "sequence") for r in x), "default": lambda x: True, "kind": _word, "name": _word,
 }  # fmt: skip
 
 
-def _known(r):
+def _known(r, name=r"[A-Z][a-z0-9]*"):
     """Whether one row is a control that this bridge knows. A row without a field that it needs raises KeyError."""
     kind, d = r["kind"], r.get("default")
     letters = "" if kind == "pick" else KINDS[kind][1]
-    if not all(k in FIELDS and FIELDS[k](v) for k, v in r.items()) or not re.fullmatch(r"[A-Z][a-z0-9]{0,80}", r["name"]) or "label" not in r:
+    if not all(k in FIELDS and FIELDS[k](v) for k, v in r.items()) or not re.fullmatch(name, r["name"]) or len(r["name"]) > NAME or "label" not in r:
         return False
     if kind in ("header", "pulse", "momentary"):
         return "default" not in r
+    if kind == "sequence":
+        fields = [n for x in r["rows"] for n in parts(x)]
+        return type(d) is int and 1 <= d <= 100 and len(set(fields)) == len(fields) and all(x.get("enable", fields[0]) in fields for x in r["rows"])
     if letters:
         return isinstance(d, list) and len(d) == len(letters) and all(map(_number, d))
     if kind in ("float", "int"):
@@ -70,7 +89,7 @@ def _known(r):
         return _number(d) and r["min"] < r["max"] and inside and (kind == "float" or all(type(x) is int for x in (d, r["min"], r["max"])))
     if kind == "toggle":
         return _switch(d)
-    if kind in ("choice", "combo") and not r["choices"]:
+    if kind in ("choice", "combo") and (not r["choices"] or len(r.get("labels", r["choices"])) != len(r["choices"])):
         return False
     return _word(d) and (kind != "pick" or "of" in r) and (kind != "choice" or d in r["choices"])
 
@@ -79,9 +98,10 @@ def controls(text):
     """The checked list of controls in a field, or ValueError."""
     try:
         rows = json.loads(text)
-        fine = isinstance(rows, list) and 0 < len(rows) <= 500 and all(_known(r) for r in rows)
+        fine = isinstance(rows, list) and 0 < len(rows) <= LIST and all(_known(r) for r in rows)
         names = [n for r in rows for n in parts(r)] if fine else []
-        fine = fine and len(set(names)) == len(names) and all(r.get("enable", names[0]) in names for r in rows)
+        numbered = [r["name"] for r in rows if r["kind"] == "sequence"] if fine else []
+        fine = fine and len(set(names)) == len(names) and not any(within(numbered, n) for n in names) and all(r.get("enable", names[0]) in names for r in rows)
     except (KeyError, TypeError, ValueError, AttributeError, IndexError):
         fine = False
     if not fine:
@@ -89,8 +109,30 @@ def controls(text):
     return rows
 
 
+def in_block(r, i):
+    """The controls of block `i` of a sequence, with the names that TouchDesigner gives them there."""
+    name = lambda n: "%s%d%s" % (r["name"], i, n)  # noqa: E731
+    return [dict(x, name=name(x["name"]), **({"enable": name(x["enable"])} if "enable" in x else {})) for x in r["rows"]]
+
+
+def within(sequences, name):
+    """The one of these sequences in whose blocks a parameter stands, or None."""
+    return next((s for s in sequences if re.match(re.escape(s) + "[0-9]+[a-z]", name)), None)
+
+
+def described(rows, name):
+    """The control to which a parameter belongs, in whatever block, or None."""
+    for r in rows:
+        if name in parts(r):
+            return r
+        m = re.match(re.escape(r["name"]) + "([0-9]{1,3})[a-z]", name) if r["kind"] == "sequence" else None
+        if m:
+            return described(in_block(r, int(m[1])), name)
+    return None
+
+
 def parts(r):
-    """Names of the parameters of one control."""
+    """Names of the parameters of one control. A sequence counts as the one that adds and removes its blocks."""
     return [r["name"] + c for c in ("" if r["kind"] == "pick" else KINDS[r["kind"]][1])] or [r["name"]]
 
 
@@ -112,6 +154,80 @@ def block(sequences, name):
     return None
 
 
+
+def _follow(parts, word):
+    """The names from the root after a walk from there. Empty ones and `.` lead nowhere. None above the root."""
+    for p in word.split("/"):
+        if p == "..":
+            if not parts:
+                return None
+            parts.pop()
+        elif p not in ("", "."):
+            parts.append(p)
+    return "/".join(parts)
+
+
+def _walk(at, word):
+    """Where a word leads from the operator named `at`: empty for the root, None if it leaves it or is a full path. `.` in front starts at the
+    operator itself, and so do dots alone that end with `..`; everything else starts in the network around it. Observed in build 2025.33230, in
+    parameters and in `op('...')`. The same as `walk` in `graph/names.rs`; tests/fixtures/bridge/paths.json holds cases for both."""
+    if not word or word.startswith("/"):
+        return None
+    parts = word.split("/")
+    own = parts[0] == "." or parts[-1] == ".." and set(parts) <= {".", ".."}
+    start = at if own and at != ROOT else at.rpartition("/")[0]
+    return _follow([p for p in start.split("/") if p], word)
+
+
+def place(at, word):
+    """The path to which a word leads from the operator with the path `at`, or None if it leads out of the project."""
+    path = _follow([], word) if word.startswith("/") else _walk(at.strip("/"), word)
+    return None if path is None else "/" + path
+
+
+def resolve(at, text):
+    """The operator that `op('text')` in the operator named `at` means, as a name from the root. Inverse of `relative`. Unlike a parameter,
+    `op` finds nothing by a name with a slash behind it."""
+    if text.endswith("/") and text != "/" and not text.endswith("../"):
+        return text
+    name = place(at, text) if text.startswith("/") else _walk(at, text)
+    return text if name is None else name or ROOT
+
+
+def relative(at, name):
+    """How the operator named `at` calls another one, both named from the root. A component around it is called by its name, too."""
+    if name.startswith("/"):
+        return name
+    up, down = [p for p in at.split("/")[:-1] if p], name.split("/")
+    same = len(posixpath.commonprefix([up, down[:-1]]))
+    return "../" * (len(up) - same) + "/".join(down[same:])
+
+
+def _ways(text):
+    words = text.split()
+    return words if words and all(w.startswith("/") or WAY.fullmatch(w) for w in words) else None
+
+
+def inward(root, at, text):
+    """Names from the root for what an operator parameter of the operator with the path `at` holds. Text in the root is such a name already."""
+    words, near = _ways(text), at.rpartition("/")[0] == root
+    if words is not None and len(words) == 1 and text.startswith("/"):
+        return place(at, words[0]) or text
+    if words is None or near and all(w.startswith("/") or place(at, w) == root + "/" + w for w in words):
+        return text
+    out = []
+    for w in words:
+        path = place(at, w)
+        out.append(path[len(root) + 1:] if path is not None and path.startswith(root + "/") else w)
+    return " ".join(out)
+
+
+def outward(root, at, text):
+    """Inverse of `inward`."""
+    words = _ways(text)
+    if words is None or at.rpartition("/")[0] == root or words[0].startswith("."):
+        return text
+    return " ".join(w if w.startswith(("/", ".")) else relative(at.strip("/"), (root + "/" + w).strip("/")) for w in words)
 
 
 def fate(f):
@@ -162,6 +278,11 @@ def same_float(a, b):
         return math.isfinite(b) and struct.unpack("f", struct.pack("f", a))[0] == struct.unpack("f", struct.pack("f", b))[0]
     except (OverflowError, struct.error, TypeError):
         return False
+
+
+def make_token(kind):
+    """The approval without which no operator of this class is made only to describe it."""
+    return "create:" + kind
 
 
 def load_token(path, sha):

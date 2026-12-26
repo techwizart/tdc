@@ -1,7 +1,6 @@
 //! Time, state, cycles and effect order (A6). Traces come from the CPU model with one frame per tick;
 //! they say nothing about the cook order of TouchDesigner.
-mod common;
-use common::*;
+use crate::common::*;
 use proptest::prelude::*;
 use std::collections::BTreeMap;
 use tdl::diag::{Diagnostic, Res};
@@ -64,7 +63,6 @@ fn every_kind_of_reference_counts_as_an_edge() {
         "(td/levelTOP :id \"l\" :inputs [b])",
         "(td/levelTOP :id \"l\" :inputs [ext] :brightness1 (td-expr F32 :reads {:s (ref b)} :body (* 0.5 (property :s :width))))",
         "(td/levelTOP :id \"l\" :inputs [ext] :brightness1 (py-expr F32 :source (asset \"e.py\") :reads [(param (ref b) :opacity)] :reason \"r\"))",
-        "(td/levelTOP :id \"l\" :inputs [ext] :brightness1 (bind (param (ref b) :opacity)))",
         "(td/levelTOP :id \"l\" :inputs [ext] :after [b])",
         "(td/feedbackTOP :id \"l\" :inputs [b])",
         "(td/feedbackTOP :id \"l\" :inputs [ext] :top (ref b) :after [b])",
@@ -72,6 +70,12 @@ fn every_kind_of_reference_counts_as_an_edge() {
     ] {
         assert_eq!(error(two(a, wire)).code, "E410", "{a}");
     }
+    // A bind follows one parameter. Nothing drives that one, so there is no circle, but whether the host agrees is not confirmed.
+    let bound = "(td/levelTOP :id \"l\" :inputs [ext] :brightness1 (bind (param (ref b) :opacity)))";
+    let through = |opacity: &str| format!("(td/levelTOP :id \"n\" :inputs [a] {opacity})");
+    ok(two(bound, &through("")));
+    assert_eq!(error(two(bound, &through(":opacity (bind (param (ref a) :brightness1))"))).code, "E410");
+    assert_eq!(error(two(bound, &through(":opacity (td-expr F32 :reads {:a (ref a)} :body (property :a :width))"))).code, "E410");
     // The reference that a feedback operator reads is one frame old.
     ok(two("(td/feedbackTOP :id \"l\" :inputs [ext] :top (ref b))", wire));
     // A channel that drives a parameter is an edge between families.
@@ -80,6 +84,84 @@ fn every_kind_of_reference_counts_as_an_edge() {
         "(outputs :v (rec [[a CHOP] (td/mathCHOP :id \"m\" :inputs [c] :gain (channel b 0)) [b CHOP] (td/nullCHOP :id \"n\" :inputs [a])] b))",
     );
     assert_eq!(error(r).code, "E410");
+}
+
+#[test]
+fn writers_that_read_parameters_of_each_other_have_no_order() {
+    let r = patch(
+        "[a CHOP]",
+        "(outputs :v (rec [[x CHOP] (td/oscoutCHOP :id \"x\" :inputs [a] :port (td-expr Int :reads {:y (ref y)} :body (param :y :localport))) [y CHOP] (td/oscoutCHOP :id \"y\" :inputs [a] :port (td-expr Int :reads {:x (ref x)} :body (param :x :localport)))] y))",
+    );
+    assert_eq!(error(r).code, "E452");
+}
+
+/// What parameter `k` of one operator reads of another: the value of a parameter, a channel, or nothing.
+#[derive(Clone, Copy, Debug)]
+enum Reads {
+    Nothing,
+    Value(usize, usize),
+    Channel(usize),
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 300, failure_persistence: None, ..ProptestConfig::default() })]
+
+    /// The program, the finished network and a plain search over operators and parameters agree about what is a circle.
+    #[test]
+    fn values_and_operators_are_told_apart_everywhere(
+        rows in prop::collection::vec(prop::collection::vec(prop_oneof![
+            2 => Just(Reads::Nothing),
+            3 => (0usize..4, 0usize..3).prop_map(|(o, p)| Reads::Value(o, p)),
+            1 => (0usize..4).prop_map(Reads::Channel),
+        ], 3), 2..5)
+    ) {
+        const P: [&str; 3] = ["const0value", "const1value", "const2value"];
+        let n = rows.len();
+        let form = |o: usize| {
+            let one = |k: usize| match rows[o][k] {
+                Reads::Value(x, p) if x < n => format!(" :{} (td-expr F32 :reads {{:s (ref o{x})}} :body (param :s :{}))", P[k], P[p]),
+                Reads::Channel(x) if x < n => format!(" :{} (td-expr F32 :reads {{:s (ref o{x})}} :body (channel :s 0))", P[k]),
+                _ => String::new(),
+            };
+            format!("[o{o} CHOP] (td/constantCHOP :id \"o{o}\"{}{}{})", one(0), one(1), one(2))
+        };
+        let all: Vec<String> = (0..n).map(form).collect();
+        let text = format!("(module t)\n(defpatch main []\n (outputs :v (rec [{}] o0)))", all.join(" "));
+        // Operators first, then their parameters.
+        let size = 4 * n;
+        let mut reach = vec![vec![false; size]; size];
+        for (o, row) in rows.iter().enumerate() {
+            for (k, r) in row.iter().enumerate() {
+                let me = n + 3 * o + k;
+                match *r {
+                    Reads::Value(x, p) if x < n => reach[n + 3 * x + p][me] = true,
+                    Reads::Channel(x) if x < n => reach[x][me] = true,
+                    _ => continue,
+                }
+                reach[me][o] = true;
+            }
+        }
+        for k in 0..size {
+            for i in 0..size {
+                for j in 0..size {
+                    reach[i][j] |= reach[i][k] && reach[k][j];
+                }
+            }
+        }
+        let cyclic = (0..size).any(|i| reach[i][i]);
+        match native_with(&text, Level::References, &[], BTreeMap::new()) {
+            Err(d) => prop_assert!(cyclic && d.code == "E410", "{d}\n{text}"),
+            Ok(m) => {
+                prop_assert!(!cyclic, "{text}");
+                prop_assert!(m.graph.check(target()).is_ok());
+                // The same operators with one more read that closes a circle: the network says so without the program.
+                let mut g = m.graph;
+                let last = tdl::graph::Driver::Expression { expr: "op('o0')[0]".into(), reads: vec!["main/o0".into()], values: Default::default(), source: "td-expr".into() };
+                g.nodes.iter_mut().find(|x| x.name == "o0").unwrap().params.insert("const3value".into(), last);
+                prop_assert_eq!(code(g.check(target())), "E410");
+            }
+        }
+    }
 }
 
 #[test]
@@ -409,14 +491,9 @@ fn strict_mode_needs_a_contract_for_dynamic_references() {
     assert_eq!(ok(job.logical()).certificate.unresolved.len(), 1);
     // An operator without an adapter may hide state, effects and references.
     assert_eq!(strict("(module t) (defpatch main [] (outputs :v (td/waveCHOP :id \"w\")))").err().unwrap().code, "W312");
-    // Callback code that does not declare its state is unknown as well.
-    let callback = |state: &str| {
-        format!(
-            "(module t) (extern f :kind :python-callback :operator :scriptCHOP :asset \"f.py\" :entry \"onCook\" :inputs [CHOP] :outputs [CHOP] {state} :reason \"r\") (defpatch main [[c CHOP]] (outputs :v (f c :id \"f\")))"
-        )
-    };
-    assert_eq!(strict(&callback("")).err().unwrap().code, "W312");
-    ok(strict(&callback(":state :none")));
+    // Code may read and keep anything.
+    let callback = "(module t) (defpatch main [[c CHOP]] (outputs :v (td/scriptCHOP :id \"f\" :inputs [c])))";
+    assert_eq!(strict(callback).err().unwrap().code, "W312");
 }
 
 // ---------------------------------------------------------------- effects
@@ -468,9 +545,14 @@ fn effects_are_not_lost_in_loops_or_unused_names() {
     assert_eq!(error(r).code, "E452");
     // Writers in a branch that is not elaborated do not exist.
     ok(patch("[a CHOP]", &format!("(outputs :v (if true {} {}))", send("x", ""), send("y", ""))));
-    let f = "(extern f :kind :python-callback :operator :scriptCHOP :asset \"f.py\" :entry \"onCook\" :inputs [CHOP] :outputs [CHOP] :state :none :effects [:external-write] :reason \"r\")";
-    let r = compile(&format!("(module t) {f} (defpatch main [[a CHOP]] (let [x (f a :id \"x\") y (f a :id \"y\")] (outputs :x x :y y)))"));
-    assert_eq!(error(r).code, "E452");
+    // Whoever names what an operator writes says that it writes, whatever the operator is.
+    let two = |x: &str, y: &str| {
+        let f = |id: &str, more: &str| format!("(td/scriptCHOP :id \"{id}\" :inputs [a] {more})");
+        compile(&format!("(module t) (defpatch main [[a CHOP]] (let [x {} y {}] (outputs :x x :y y)))", f("x", x), f("y", y)))
+    };
+    assert_eq!(error(two(":resource \"log\"", ":resource \"log\"")).code, "E452");
+    ok(two(":resource \"log\"", ":resource \"log\" :after [x]"));
+    ok(two("", ""));
 }
 
 // ---------------------------------------------------------------- loops inside one tick

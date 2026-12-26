@@ -1,10 +1,11 @@
-"""tdl.snapshot/1 of a managed root and its revision, computed here and never taken from the client."""
+"""tdl.snapshot/2 of a managed root and its revision, computed here and never taken from the client."""
 from . import canon
 from .rules import ROOT
 
-FORMAT = "tdl.snapshot/1"
-PROJECTION = "tdl.projection/1"
-HASHED = ("name", "class", "handle", "owner", "logical_id", "inputs", "params", "defaults_observed", "content", "consumers")
+FORMAT = "tdl.snapshot/2"
+# What the revision covers besides `opaque`. Contents are left out, or a script that goes on writing into a table would make each plan stale:
+# `feasible` compares those that a plan promises, writes or removes.
+HASHED = ("name", "class", "handle", "owner", "logical_id", "inputs", "params", "defaults_observed", "consumers")
 
 
 class View:
@@ -17,7 +18,23 @@ class View:
         self.controls = controls
         self.objects = {o["name"]: o for o in snapshot["objects"]}
         self.owned = {o["logical_id"]: o for o in snapshot["objects"] if o["logical_id"] is not None}
-        self.revision = revision(snapshot)
+        self._revision = None
+
+    @property
+    def revision(self):
+        """Made when somebody asks: it is a hash of everything, and an answer to a client needs none."""
+        if self._revision is None:
+            self._revision = revision(self.snapshot)
+        return self._revision
+
+    def claim(self, scope, taken):
+        """From here on the view shows operators that a plan takes over as ones of the program. Ask for its revision before."""
+        for o in taken:
+            row = self.objects.get(o["name"])
+            if row is not None:
+                self.owned.pop(row["logical_id"], None)
+                row["logical_id"], row["owner"] = o["id"], scope.tag
+                self.owned[o["id"]] = row
 
     def names(self):
         return {i: o["name"] for i, o in self.owned.items()}
@@ -31,17 +48,15 @@ def build(host, scope, limits):
     if host.root(scope) is None:
         # Nothing there yet. The first plan creates it, so it reads as an empty component of this project.
         return View(_document(host, scope, facts, []), {}, [], {})
-    objects, utilities = host.children(scope, limits["objects"])
+    objects, utilities, kids = host.children(scope, limits["objects"])
     owned = {o["name"] for o in objects if o["logical_id"] is not None and o["name"] != ROOT}
-    found = host.consumers(scope, owned, limits["scan_operators"])
+    found = host.consumers(scope, kids, owned, limits["scan_operators"])
     for o in objects:
         o["consumers"] = [] if o["name"] == ROOT else None if found is None else sorted(found[0][o["name"]] | found[1][o["name"]])
-    root = host.root(scope)
-    for o in objects:
-        x = root.op(o["name"]) if o["name"] != ROOT else None
-        r = host.record(x) if o["logical_id"] is not None and x is not None else None
-        if r and r.get("tox"):
-            o["interface"] = host.public(x, r, None if found is None else found[2])
+    # Only a component from a file says what is inside.
+    for o in (o for o in objects if "inside" in o):
+        x = kids[o["name"]]
+        o["interface"] = host.public(x, host.record(x), None if found is None else found[2])
     s = _document(host, scope, facts, objects)
     if utilities:
         s["opaque"] = {"utilities": utilities}
@@ -64,14 +79,17 @@ def _document(host, scope, facts, objects):
 
 
 def revision(s):
+    """Of a document as a client gets it."""
     rows = []
     for o in sorted(s["objects"], key=lambda o: o["name"].encode("utf-8")):
         row = {k: o.get(k) for k in HASHED}
         row["opaque"] = o.get("opaque")
+        if row["opaque"]:
+            row["opaque"] = {k: v for k, v in row["opaque"].items() if k != "cells"} or None
         rows.append(row)
     p = {
-        "projection": PROJECTION,
         "build": s["build"],
+        "platform": s.get("platform"),
         "root": s["root"],
         "project": s["project"],
         "complete": s["complete"],
@@ -79,6 +97,4 @@ def revision(s):
         "root_object": s.get("root_object"),
         "objects": rows,
     }
-    if s.get("platform") is not None:
-        p["platform"] = s["platform"]
     return canon.digest(p)

@@ -1,8 +1,7 @@
 //! Generated edit histories against an independent reference model of synchronization.
 //! The oracle below is written from specification sections 12.1 to 12.3 and shares no code with `crates/`.
-//! `cargo test --release --test histories -- --ignored --nocapture` runs the extended target.
-mod common;
-use common::*;
+//! `cargo test --release --test suite histories:: -- --ignored --nocapture` runs the extended target.
+use crate::common::*;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngAlgorithm, TestError, TestRng, TestRunner};
 use serde::{Deserialize, Serialize};
@@ -183,7 +182,14 @@ impl Model {
                     let was = &self.old[n];
                     let mut r = l.clone();
                     for i in 0..3 {
-                        let Some(a) = want.f[i] else { continue };
+                        let Some(a) = want.f[i] else {
+                            // What the program had set, and nobody touched since, goes back to the default.
+                            let ours = was.f[i].is_some() && b.f[i] == was.f[i] && !self.over.contains_key(&(*n, field_name(i)));
+                            if ours && l.f[i] == b.f[i] {
+                                r.f[i] = None;
+                            }
+                            continue;
+                        };
                         let a0 = if was.f[i].is_some() { was.f[i] } else { b.f[i] };
                         let k = (*n, field_name(i));
                         match decide(a0, Some(a), b.f[i], l.f[i], self.over.get(&k).copied(), pick) {
@@ -433,7 +439,7 @@ fn run(acts: &[Act], like: &Graph, tally: &mut Tally) -> Result<(), String> {
                 for o in &mut w.live.objects {
                     o.handle = o.handle.as_ref().map(|h| h.clone() + "'");
                 }
-                w.base = w.base.rebind(&w.live).map_err(|e| e.to_string())?;
+                w.base = w.base.rebind(&w.live, &Default::default()).map_err(|e| e.to_string())?;
             }
             Act::DryRun | Act::Sync(_) => {
                 tally.syncs += 1;

@@ -1,5 +1,4 @@
-//! Lowering to native operators, observed snapshots and TDXN documents.
+//! Lowering to native operators, and observed snapshots.
 #![allow(clippy::result_large_err)]
 pub mod lower;
 pub mod snapshot;
-pub mod tdxn;

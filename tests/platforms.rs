@@ -1,6 +1,5 @@
 //! Catalogs are data: one program, several platforms. Every command here runs the same compiled `tdl`.
-mod common;
-use common::*;
+use crate::common::*;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -180,10 +179,9 @@ fn bad_schema_directories_are_refused() {
     let r = Registry::open(d.path()).unwrap();
     r.target(None, None).unwrap();
     type Edit = fn(&mut Value);
-    let edits: [(&str, Edit); 7] = [
+    let edits: [(&str, Edit); 6] = [
         ("no code rules", |a| drop(a.as_object_mut().unwrap().remove("code"))),
         ("code rules that see nothing", |a| a["code"]["class_prefixes"] = json!([])),
-        ("a driver outside the code rules", |a| a["foreign"]["glsl-pixel"]["classes"] = json!(["nullCHOP"])),
         ("an unknown operator", |a| a["lowering"]["clamp"]["class"] = json!("clampCHOP")),
         ("a missing operand", |a| drop(a["lowering"]["clamp"]["operands"].as_object_mut().unwrap().remove("low"))),
         ("an unknown operation", |a| a["lowering"]["levitate"] = a["lowering"]["text"].clone()),
@@ -240,7 +238,8 @@ fn production_code_names_no_operator_count_or_platform() {
         banned.insert(c.build.split('.').nth(1).unwrap().into());
     }
     banned.extend(["macos", "macOS", "arm64", "windows", "Windows"].map(String::from));
-    let files: Vec<_> = sources().into_iter().filter(|(p, _)| p.extension().is_some_and(|e| e == "rs")).collect();
+    let production = |p: &Path| p.extension().is_some_and(|e| e == "rs") && !p.components().any(|c| c.as_os_str() == "tests");
+    let files: Vec<_> = sources().into_iter().filter(|(p, _)| production(p)).collect();
     assert!(files.len() > 30);
     for (p, text) in &files {
         let production = text.split("#[cfg(test)]").next().unwrap();

@@ -1,16 +1,42 @@
 """One request to apply a plan, on the main thread: answer a repeated one from the journal, check everything, write, record the receipt."""
 import re
 
-from . import canon, form, snapshot
+from . import PROTOCOL, canon, form, snapshot
 from .execute import Execution
 from .feasible import prepare
 from .form import Denied, check_shape
-from .form import writable  # noqa: F401 - used from here by the tests
-from .settings import Scope, SettingsError
+from .settings import Scope, SettingsError, valid_path
 
 
 class Unresolved(RuntimeError):
     """The request is known but has no final receipt. Its outcome must stay open for the client."""
+
+
+def _opened(plan):
+    names = plan.get("opened", [])
+    if not isinstance(names, list) or not all(isinstance(n, str) and valid_path(n) for n in names):
+        raise Denied("E701", "the plan names no usable components in `opened`")
+    return tuple(names)
+
+
+def may_adopt(host, scope, view, taken, approvals):
+    """Whether everything that a plan takes over is still what it was, belongs to nobody else, and was approved."""
+    ids, names = [o["id"] for o in taken], [o["name"] for o in taken]
+    if len(set(ids)) != len(ids) or len(set(names)) != len(names):
+        raise Denied("E701", "the plan takes an operator over twice")
+    for o in taken:
+        row, i, name = view.objects.get(o["name"]), o["id"], o["name"]
+        if row is None or row["handle"] != o["handle"] or row["class"] != o["expected_type"]:
+            raise Denied("E712", "%s is not the operator that was to be taken over" % name)
+        if row["logical_id"] not in (None, i) or i in view.owned and view.owned[i]["name"] != name:
+            raise Denied("E731", "%s or the identity %s belongs to the program already" % (name, i))
+        owner = host.owner_of(host.child(scope, name, o["handle"]), scope)
+        if owner:
+            raise Denied("E731", "%s cannot be taken over: it belongs to %s" % (name, owner))
+        # A yes to a component covers what is in it.
+        homes = [i[:k + 2] for k in range(len(i)) if i.startswith("/@/", k)]
+        if not any("adopt:" + x in approvals for x in [i, *(h for h in homes if h in ids)]):
+            raise Denied("E731", "the plan needs the approval `adopt:%s`" % i)
 
 
 class Applier:
@@ -54,6 +80,31 @@ class Applier:
         finally:
             self.busy = False
 
+    def pulse(self, scope, a):
+        """Presses one pulse parameter of an operator of the program, for each request at most once."""
+        rid, name, param, session = a["request_id"], a["name"], a["param"], self.host.session
+        if not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", rid):
+            raise Denied("E701", "malformed request id")
+        digest = canon.digest([scope.project, scope.root, name, a["handle"], param])
+        row = self.journal.anywhere(rid)
+        if row is not None:
+            return dict(self._repeated(row, rid, digest), repeated=True)
+        if self.busy:
+            raise Denied("E720", "a plan is being applied")
+        o = self.host.child(scope, name, a["handle"])
+        if (self.host.record(o) or {}).get("project") != scope.project:
+            raise Denied("E731", "%s does not belong to this program" % name)
+        p = o.par[param]
+        if p is None or not p.isPulse:
+            raise Denied("E302", "%s has no pulse %s" % (name, param))
+        # Known before it happens: whatever goes wrong now, this request never presses again.
+        if not self.journal.begin(session, rid, digest, scope.project, scope.root, 1)[0]:
+            raise Unresolved("request %s has no final result" % rid)
+        p.pulse()
+        r = {"request_id": rid, "plan_hash": digest, "outcome": "applied", "results": [{"index": 0, "ok": True, "name": name, "param": param}]}
+        self.journal.finish(session, rid, "applied", r)
+        return r
+
     # ---- requests that came before
 
     def _known(self, a):
@@ -92,8 +143,8 @@ class Applier:
 
     def _envelope(self, a, plan):
         """The request and the plan mean the same, and this host. Returns the managed component."""
-        check_shape(plan, form.PLAN_KEYS, "the plan")
-        if plan["format"] != form.PLAN or a["protocol"] != "tdl.host/1":
+        check_shape(plan, form.PLAN_KEYS, "the plan", ("opened",))
+        if plan["format"] != form.PLAN or a["protocol"] != PROTOCOL:
             raise Denied("E701", "unsupported plan format or protocol")
         if canon.digest(plan) != a["plan_hash"]:
             raise Denied("E710", "the plan does not match its hash")
@@ -101,7 +152,7 @@ class Applier:
             if plan[k] != a[k]:
                 raise Denied("E712", "the request and the plan name a different %s" % k)
         try:
-            scope = Scope(plan["project"], plan["root"])
+            scope = Scope(plan["project"], plan["root"], _opened(plan))
         except SettingsError as e:
             raise Denied("E712", str(e)) from None
         facts = self.host.facts()
@@ -131,12 +182,19 @@ class Applier:
         view = snapshot.build(self.host, scope, self.settings.limits)
         if plan["root_object"] != view.snapshot["root_object"]:
             raise Denied("E712", "the managed component is another object now")
+        current = plan["base_revision"] == view.revision
+        taken = [o for o in plan["operations"] if o["kind"] == "AdoptNode"]
+        may_adopt(self.host, scope, view, taken, set(plan["approvals"]))
+        view.claim(scope, taken)
         for i, p in plan["preconditions"].items():
             o, same = view.owned.get(i), ("name", "class", "handle", "owner")
             if o is None or not isinstance(p, dict) or any(p.get(k) != o[k] for k in same):
                 raise Denied("E712", "%s is not the operator that was planned for" % i)
             if p.get("inside") is not None and p["inside"] != o.get("inside"):
                 raise Denied("E710", "somebody added or removed operators inside %s after planning, and they would be lost" % o["name"])
-        if view.revision != plan["base_revision"]:
+            for name, digest in (p.get("content") or {}).items():
+                if name not in view.objects or canon.digest(view.objects[name]["content"]) != digest:
+                    raise Denied("E710", "somebody wrote into %s after planning, and that would be lost" % name)
+        if not current:
             raise Denied("E710", "the network changed after planning")
         return view

@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 
 const FILE: &str = "<repl>";
 const IT: &str = "repl-value";
-const FORMS: &[&str] = &["use", "def", "deftype", "defn", "defpatch", "define-syntax", "extern"];
+const FORMS: &[&str] = &["use", "def", "deftype", "defn", "defpatch", "define-syntax"];
 
 #[derive(Clone, Default)]
 struct Version {
@@ -195,14 +195,29 @@ impl<'a> Repl<'a> {
         let words: Vec<&str> = rest.split_whitespace().collect();
         let word = |i: usize| words.get(i).copied().unwrap_or("");
         match name {
-            "help" => Ok(json!({"commands": [
-                ":type EXPR", ":expand FORM", ":anf [PATCH]", ":graph [PATCH]", ":why ID [FIELD]", ":diff [PATCH]", ":list", ":source",
+            "help" if !rest.is_empty() => {
+                crate::lsp::words::describe(rest).map_or_else(|| err("E201", format!("`{rest}` is no word of the language")), Ok)
+            }
+            "help" => Ok(json!({"words": crate::lsp::words::WORDS.iter().map(|w| w.name).collect::<Vec<_>>(), "commands": [
+                ":help WORD",
+                ":show CLASS... [--all]", ":find WORD [FAMILY]", ":type EXPR", ":expand FORM", ":anf [PATCH]", ":graph [PATCH]", ":why ID [FIELD]", ":diff [PATCH]", ":list", ":source",
                 ":trace PATCH FRAMES [JSON inputs or list of inputs]", ":drop-state [PATCH]", ":test PATCH OUTPUT EXPECTED [JSON inputs]", ":undo", ":reset", ":load FILE",
                 ":look OPERATOR... (reads TouchDesigner)", ":attach", ":edit OPERATOR PARAM JSON", ":pull [PATCH]", ":preview [PATCH]", ":apply [PATCH] [ADDRESS=source|live|pin | state:ID | delete:ID]...", ":restart", ":quit"]})),
             "quit" | "exit" => {
                 self.done = true;
                 Ok(json!({}))
             }
+            "show" => {
+                let all = words.contains(&"--all");
+                let classes: Vec<String> = words.iter().filter(|w| **w != "--all").map(|w| w.to_string()).collect();
+                let (text, known) = crate::show::show(&self.project.target, &classes, all);
+                if known && !classes.is_empty() {
+                    Ok(json!({"text": text}))
+                } else {
+                    err("E301", format!("name operator classes. {}", text.trim()))
+                }
+            }
+            "find" => Ok(crate::show::find(&self.project.target, word(0), Some(word(1)).filter(|f| !f.is_empty()), false)),
             "type" => Ok(json!({"type": self.ty(rest)?.to_string()})),
             "expand" => self.expand(rest),
             "anf" => Ok(json!({"anf": self.program(word(0))?.listing().lines().collect::<Vec<_>>()})),
@@ -380,7 +395,7 @@ pub fn brief(v: &Value) -> Option<String> {
     if let Some(d) = v["defined"].as_array() {
         return Some(format!("defined {}", d.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")));
     }
-    if let Some(s) = v["source"].as_str() {
+    if let Some(s) = v["source"].as_str().or(v["text"].as_str()) {
         return Some(s.trim_end().into());
     }
     let list = |k: &str| v[k].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n"));

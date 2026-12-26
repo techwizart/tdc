@@ -1,6 +1,5 @@
 //! O1 against the reference O0: same values, same state, same operators written by the author, same meaning of edits.
-mod common;
-use common::*;
+use crate::common::*;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -541,7 +540,7 @@ fn generated_programs_behave_the_same() {
     }
 }
 
-/// Reproducible long run: `cargo test --release --test optimizer -- --ignored`.
+/// Reproducible long run: `cargo test --release --test suite optimizer:: -- --ignored`.
 #[test]
 #[ignore = "extended run"]
 fn extended_differential_run() {

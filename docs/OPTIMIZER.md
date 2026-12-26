@@ -32,7 +32,7 @@ Values are compared bit for bit, NaN with NaN. `x` stands for any signal.
 | `absorbing-operand` | `(and b false)`, `(or b true)` | the dropped operand may matter, as above |
 | `idempotent`, `involution`, `sign-ignored` | `abs(abs x)`, a clamp inside a wider clamp, `-(-x)`, `not(not b)`, `abs(-x)` | the inner value has other readers or a manual override |
 | `redundant-conversion` | `f32` of an F32 value, `f32(f64 x)` | `f32(int x)` and `int(f32 i)` lose digits |
-| `dead-value` | a generated computation that nothing needs | operators, lags, foreign code and clock readers stay, connected or not |
+| `dead-value` | a generated computation that nothing needs | operators, lags, clock readers and what code may name stay, connected or not |
 | `unread-operator` | a generated operator that only described the shape of an initial state | a graph with blockers is not trimmed: a missing reader proves nothing |
 
 There is no reassociation, distribution or fused rounding: `(x*0.1)*10` stays. Elaboration folds static expressions and `if` at every level, so
@@ -44,7 +44,7 @@ These rules work on the generated operators, after lowering:
 |---|---|---|
 | `fuse-operators` | `abs(x)*g`, `-x*g`, `(x+y)*g`, `x*y+o`, `max(x,y)*g` in one operator | `x*g+o`, `(x+o)*g`: the operator rounds once, two operators round twice. Also: the first operator has other readers, is an output, or was changed by hand |
 | `negate-and-offset` | `k-x` as `-x+k`, without an operator for `k` | the constant or the operator was changed by hand |
-| `common-subexpression` | equal operation, type, parameters and inputs | outputs keep their own operator; state, operators of the program, foreign code and operators changed by hand are never shared; `x+y` and `y+x` count as different |
+| `common-subexpression` | equal operation, type, parameters and inputs | outputs keep their own operator; state, operators of the program and operators changed by hand are never shared; `x+y` and `y+x` count as different |
 
 Combining runs before sharing. Sharing first would leave `x-y` alone in `(x-y)*2` and `(x-y)*3`, although each product can contain its own difference.
 Whether two operators fit into one never depends on a number, so turning a knob does not change the network.
@@ -62,7 +62,7 @@ The build was measured on one computer; run the script for another one.
 
 ## Guarantees
 
-- **Only computed values.** Candidates are scalar primitives without effects, loops and constants. Native operators, foreign code, lags, state cells,
+- **Only computed values.** Candidates are scalar primitives without effects, loops and constants. Native operators, lags, state cells,
   patch inputs and external operators are never candidates.
 - **All readers or none.** A value goes away only if every reader can use the replacement. If its operator has to stay, because it is an
   output, is wired, is referenced by name, feeds a state cell or carries a manual override, its readers keep reading it. An edit of that
@@ -78,6 +78,10 @@ The build was measured on one computer; run the script for another one.
 
 ## Living with a network
 
+`tdl check`, `build`, `explain`, `sim`, `cook` and the editor give an ordinary build: it depends on the files of the project and nothing else, so it is the same on every computer.
+`plan`, `send`, `layout`, `verify` and `sync` compile for the network that this computer confirmed. Then the optimizer also keeps what is there and what somebody decided, so another one
+of several equal operators may be the shared one. Both graphs compute the same.
+
 | Situation | What happens |
 |---|---|
 | Somebody changes a shared operator | `plan` stops with E521 and names the other values. `tdl sync resolve ID#FIELD live` gives the edit to that value; the others get an operator of their own. `source` restores the program |
@@ -85,23 +89,24 @@ The build was measured on one computer; run the script for another one.
 | A combined operator has to be taken apart | manual values move with their field, and settings of the combined operator go back to their default |
 | An equal value is added | the operator that is already in the network stays the shared one |
 | The level or the version of the rules changes | the plan lists the change and needs the approval `optimizer:O1/2` once, besides `delete:ID` for every operator that goes |
+| The network is lost, or the plan is against a document | nothing is kept: the program is compiled as for an empty network. If a request stops while it builds the network again, the next plan goes on from what it made |
 | Nothing changed | the plan is empty |
 
 The graph, the plan and `tdl.lock` name the rules, for example `O1/2`. `tdl plan` shows `changes` (created, deleted, set, wired, kept) and `optimizer` (network and program).
 
-What counts as "changed by hand": `tdl` remembers the settings that TouchDesigner itself gives a new operator. Networks that were created before this version lack that
-record, so their generated operators stay as they are. Creating them again helps.
+What counts as "changed by hand": `tdl` remembers the settings that TouchDesigner itself gives a new operator. A network that was taken over with `--adopt`
+lacks that record, so its generated operators stay as they are.
 
 ## Evidence
 
 Kani (K7) checks the numeric rules for all F32, F64 and i64 bit patterns. Verus (V5) proves for graphs of any size that removal keeps everything a kept value needs,
 and that renumbering is one to one. That the pass calls these functions with the right facts is tested, not proved: rule tables,
-400 generated programs in the ordinary suite, and 20,000 in `cargo test --release --test optimizer -- --ignored` (`TDL_SEED`, `TDL_PROGRAMS`), each compared
+400 generated programs in the ordinary suite, and 20,000 in `cargo test --release --test suite optimizer:: -- --ignored` (`TDL_SEED`, `TDL_PROGRAMS`), each compared
 with O0 on outputs, state and every surviving value. The comparison uses the CPU reference model, not TouchDesigner.
 
 Kani (K8) shows that a combined operator applies the same steps and rounds at the same places, and that `k-x` equals `-x+k` for all F32 pairs. Verus (V6) proves that sharing
 gives every value an equal representative and never removes one that has to stay. That the key of a value describes it completely is tested, not proved.
-`cargo test --release --test sharing -- --ignored` plays 10,000 histories of source edits, manual edits and changes of the level. After every step the network has to compute what
+`cargo test --release --test suite sharing::extended -- --ignored` plays 10,000 histories of source edits, manual edits and changes of the level. After every step the network has to compute what
 the O0 build computes with the same manual values, and a manual value may disappear only by a decision. The live script repeats that workflow in TouchDesigner.
 
 ## Measured graph sizes
@@ -123,7 +128,7 @@ Values are logical, operators are native. Counts, not speed.
 functions are used with neutral or static arguments. The generated programs contain many removable parts on purpose, so their ratio says nothing about real ones.
 
 The two last programs and the examples are in `sharing::measured_operators_and_links`. `tdl build` at O1 also lowers the program before the passes, for the sizes to compare with; commands that do not show them leave that out. Times on the development machine, median
-of 50 builds in release mode, from `cargo test --release --test sharing benchmark -- --ignored --nocapture`:
+of 50 builds in release mode, from `cargo test --release --test suite sharing::benchmark -- --ignored --nocapture`:
 
 | Program | Build at O0, ms | Build at O1, ms | of that the optimizer, ms |
 |---|---|---|---|

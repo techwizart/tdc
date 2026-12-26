@@ -1,7 +1,7 @@
 """The only place that changes the project for a plan: writes a `PreparedPlan`, reads it back and says exactly what happened."""
 from . import form, snapshot
 from .form import Denied
-from .rules import FLAG, INITIAL, INSIDE, ROOT, TOX
+from .rules import FLAG, INITIAL, INSIDE, ROOT, TOX, UNDER
 
 
 class Execution:
@@ -13,6 +13,8 @@ class Execution:
         # Names and handles by logical id, as they are at this moment.
         self.names, self.handles = dict(plan.names), dict(plan.handles)
         self.results, self.made, self.unlocked = [], [], []
+        # What components stood under before `_lift` took the wire away, until `_change` leads the new one: drivers by logical id.
+        self.lifted = {}
         # The operation that a failure belongs to. The loops below move it.
         self.index = 0
 
@@ -21,9 +23,10 @@ class Execution:
             self._write()
         except Exception as e:  # noqa: BLE001 - reported as a partial result, never as success or as no effect
             self.results.append({"index": self.index, "ok": False, "error": "%s: %s" % (type(e).__name__, str(e)[:500])})
-            shut = self._relock()
-            if shut:
-                self.results[-1]["error"] += "; and not locked again: %s" % "; ".join(shut)
+            # A locked operator would not take the wire.
+            for what, bad in (("not under its component again", self._rehang()), ("not locked again", self._relock())):
+                if bad:
+                    self.results[-1]["error"] += "; and %s: %s" % (what, "; ".join(bad))
             return self._partial()
         try:
             after = snapshot.build(self.host, self.scope, self.limits)
@@ -43,6 +46,7 @@ class Execution:
     def _write(self):
         if self.host.root(self.scope) is None:
             self.host.create_root(self.scope)
+        self._adopt()
         self._unlock()
         # All new operators exist before the first wire or reference to them.
         self._create()
@@ -51,6 +55,7 @@ class Execution:
         self._fill()
         # Wires at a component come last, when all its connectors are there and in order.
         later = {i for i, fields in self.plan.result.items() if at_component(i, fields)}
+        self._lift()
         self._change(later)
         for i in sorted(later):
             slots = sorted((int(k[3:]), v) for k, v in self.plan.result[i].items() if k.startswith("in."))
@@ -59,6 +64,7 @@ class Execution:
             self._follow()
         # Switches come last of all: a locked or stopped operator would not take the rest.
         self._switch()
+        self._exports()
         for i, fields in self.plan.result.items():
             if self.names[i] != ROOT:
                 self.host.manage(self.scope, self.names[i], self.handles[i], {k[4 + len(FLAG):] for k in fields if k.startswith("par." + FLAG)})
@@ -78,6 +84,14 @@ class Execution:
         for i in sorted(locked, key=lambda i: self.names[i].count("/")):
             self.unlocked.append(i)
             self.host.switch(self.scope, self.names[i], self.handles[i], "lock", False)
+
+    def _adopt(self):
+        """Marks what the plan takes over, the outer ones first, so that everything after this finds operators of the program."""
+        for index, step in enumerate(self.plan.steps):
+            if step.op["kind"] == "AdoptNode":
+                self.index, i = index, step.op["id"]
+                self.handles[i] = self.host.take_over(self.scope, self.names[i], self.handles[i], i)
+                self._done(i, name=self.names[i], handle=self.handles[i])
 
     def _create(self):
         for index, step in self._new():
@@ -110,8 +124,16 @@ class Execution:
         for index, step in self._new():
             self.index, i = index, step.op["id"]
             for p, d in step.params.items():
-                if p not in (INITIAL, TOX) and not p.startswith(FLAG):
+                if p not in (INITIAL, TOX) and not p.startswith(FLAG) and d["mode"] != "export":
                     self.host.set_param(self.scope, self.names[i], self.handles[i], p, d)
+
+    def _lift(self):
+        """Two components can change places, so first nothing that moves stands under another one."""
+        for index, step in enumerate(self.plan.steps):
+            self.index, o, i = index, step.op, step.op["id"]
+            if o["kind"] == "SetParam" and o["field"] == UNDER:
+                self.lifted[i] = form.physical(form.join(o.get("before_mode", o["mode"]), o["before"]), self.names, self.names[i])
+                self.host.set_param(self.scope, self.names[i], self.handles[i], UNDER, {"mode": "default"})
 
     def _change(self, later):
         """Texts, parameters, wires, names and removals, in the order of the plan. Wires of the operators in `later` are left out."""
@@ -128,8 +150,12 @@ class Execution:
                     self.host.set_inputs(*at, step.inputs)
                 self._done(i, name=self.names[i], handle=self.handles[i])
             elif kind == "SetParam":
-                if not o["field"].startswith(FLAG) and not self._replaces(o):
-                    self._done(i, field=o["field"], readback=self.host.set_param(*at, o["field"], step.driver))
+                # `_switch`, `_exports` and `_replace` do the others.
+                if o["field"].startswith(FLAG) or o["mode"] == "export" or self._replaces(o):
+                    continue
+                self._done(i, field=o["field"], readback=self.host.set_param(*at, o["field"], step.driver))
+                if o["field"] == UNDER:
+                    self.lifted.pop(i)
             elif kind == "SetInput":
                 if i in rows:
                     self.host.set_inputs(*at, rows.pop(i))
@@ -137,6 +163,8 @@ class Execution:
             elif kind == "SetContent":
                 self.host.set_text(*at, o["after"])
                 self._done(i)
+            elif kind == "AdoptNode":
+                continue
             elif kind == "RenameNode":
                 self.host.rename(*at, o["after"])
                 self.names[i] = o["after"]
@@ -153,7 +181,7 @@ class Execution:
             obj = view.owned.get(i)
             for key, want in fields.items() if obj else ():
                 # Switches have their turn after this.
-                if key.startswith("par.") and not key[4:].startswith(FLAG) and not form.holds(self.scope, obj, key, want, self.names):
+                if key.startswith("par.") and not key[4:].startswith(FLAG) and want.get("mode") != "export" and not form.holds(self.scope, obj, key, want, self.names):
                     self.host.set_param(self.scope, self.names[i], self.handles[i], key[4:], form.physical(want, self.names, self.names[i]))
 
     def _switch(self):
@@ -169,7 +197,28 @@ class Execution:
             if self.plan.steps[index].op["kind"] == "SetParam":
                 self._done(i, field=FLAG + flag, readback={"mode": "constant", "value": value})
 
+    def _exports(self):
+        """Parameters that follow a channel, once the operator that exports it has its name and its switch."""
+        for index, step in enumerate(self.plan.steps):
+            o, self.index = step.op, index
+            drivers = {o["field"]: step.driver} if o["kind"] == "SetParam" else step.params
+            for p, d in drivers.items():
+                if d["mode"] == "export":
+                    got = self.host.set_param(self.scope, self.names[o["id"]], self.handles[o["id"]], p, d)
+                    if o["kind"] == "SetParam":
+                        self._done(o["id"], field=p, readback=got)
+
     # ---- after the steps
+
+    def _rehang(self):
+        """After a failure: leads the wires that were only taken away so far to where they came from. Returns what did not work."""
+        bad = []
+        for i, before in self.lifted.items():
+            try:
+                self.host.set_param(self.scope, self.names[i], self.handles[i], UNDER, before)
+            except Exception as e:  # noqa: BLE001 - the others still have to be tried
+                bad.append("%s: %s" % (self.names[i], str(e)[:100]))
+        return bad
 
     def _relock(self):
         """After a failure: locks them again, the inner ones first. Returns what did not work."""

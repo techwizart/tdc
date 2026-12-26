@@ -1,4 +1,4 @@
-(td/transformTOP :id "offset" :inputs [image]
+(td/transformTOP :id "offset" :inputs [image] :tunit "pixels"
   :tx (td-expr F32
         :reads {:src (ref image)}
         :body (* 0.5 (property :src :width))))

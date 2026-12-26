@@ -1,6 +1,6 @@
 # Acceptance matrix
 
-`cargo test --test acceptance -- --nocapture` runs every entry of `tests/fixtures/acceptance.json` and
+`cargo test --test suite acceptance:: -- --nocapture` runs every entry of `tests/fixtures/acceptance.json` and
 compares this table with the result. Expected values come from the fixture file. "Modeled" means that
 the check ran against the simulated host; it says nothing about TouchDesigner or a deployed server.
 
@@ -21,7 +21,7 @@ the check ran against the simulated host; it says nothing about TouchDesigner or
 | F13 | A6 | instantaneous cycle inside SCC with another delayed edge | offline |
 | F14 | A6 | next=(0.5*prevB,0.5*prevA) | offline |
 | F15 | A2 | native denies new raw Python expression | offline |
-| F16 | A7 | declared GLSL uniform without supported binding contract | offline |
+| F16 | A7 | GLSL uniform is a numbered block of its operator, whatever the operator | offline |
 | F17 | A7 | only evaluated value of expression changed | offline |
 | F18 | A7 | external Python text changed by both authors | offline |
 | F19 | A8 | twice(lag) with macro let and caller variable shared | offline |

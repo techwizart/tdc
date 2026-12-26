@@ -13,6 +13,15 @@ __pycache__/
 /TDL_Stage_A_*.zip
 # Personal projects and plans
 /local/
+# Made with `tdl schema generate` for a build of your own. Only the catalogs named here belong to the repository.
+/schemas/td-*
+!/schemas/td-2025.33230-windows.json
+!/schemas/td-2025.33230-windows.learned.json
+!/schemas/td-2025.33550-macos-arm64.json
+!/schemas/td-2025.33550-windows.json
+/schemas/adapters/20*.json
+# The bridge as `install.export_tox` saves it. Every export has other bytes, and `bridge/` holds the same.
+/tox/
 change.json
 # Local link to skills/tdl, for agents that work in this repository
 /.agents/

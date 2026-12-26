@@ -531,7 +531,8 @@
    "old": "        if s[i].value != t[i].value {\n            let ghost old_e",
    "new": "        if s[i].value < t[i].value {\n            let ghost old_e",
    "regression": "decreasing_values_are_edited",
-   "harness": "k2_edits::k2_smaller_domains"
+   "harness": "k2_edits::k2_smaller_domains",
+   "playback": false
   },
   {
    "id": "K2-stale-old-value",
@@ -900,7 +901,8 @@
    "old": "        Tri::Maybe => Tri::Maybe,\n        Tri::Yes => Tri::No,\n    }\n}\n\n/// `to` depends on `from`.",
    "new": "        Tri::Maybe => Tri::No,\n        Tri::Yes => Tri::No,\n    }\n}\n\n/// `to` depends on `from`.",
    "regression": "an_open_cook_leaves_an_open_reason",
-   "harness": "k9_cook::k9_two_passes_cover_what_can_happen"
+   "harness": "k9_cook::k9_two_passes_cover_what_can_happen",
+   "playback": false
   },
   {
    "id": "V7-certain-instead-of-open",

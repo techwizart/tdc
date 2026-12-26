@@ -1,7 +1,6 @@
 //! Scalar language semantics (A4). `Oracle` is a separate evaluator over its own syntax tree. It shares no
 //! code with the compiler. All traces are results of the CPU model, not of TouchDesigner.
-mod common;
-use common::*;
+use crate::common::*;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};

@@ -5,7 +5,7 @@ use std::rc::Rc;
 use tdc_syntax::diag::Span;
 use tdc_syntax::syntax::Origin;
 use tdc_types::scalar::Lit;
-use tdc_types::types::{Extern, PyAst, Ty};
+use tdc_types::types::{PyAst, Ty};
 
 pub type VId = usize;
 
@@ -44,7 +44,23 @@ pub enum PVal {
         target: VId,
         param: String,
     },
+    /// An expression, or with `bind` a bind, as the host writes it. The compiler passes it on and knows nothing about it but the operators that
+    /// `reads` declares: `{key}` in the text stands for one of them.
+    Opaque {
+        bind: bool,
+        text: String,
+        reads: Vec<(String, VId)>,
+    },
+    /// A channel that the host exports to the parameter.
+    Export(VId),
     Pulse,
+}
+
+/// Content of an operator that the program writes itself. A table has a tab between cells and a line for each row.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Content {
+    Text(String),
+    Asset(String),
 }
 
 #[derive(Clone, Debug)]
@@ -54,6 +70,7 @@ pub struct Native {
     pub params: Vec<(String, PVal, Rc<Origin>)>,
     pub after: Vec<VId>,
     pub resource: Option<String>,
+    pub content: Option<Content>,
 }
 
 #[derive(Clone, Debug)]
@@ -71,11 +88,6 @@ pub enum Rhs {
     },
     ReadPrev(usize),
     Native(Native),
-    Foreign {
-        contract: String,
-        inputs: Vec<PortRef>,
-        uniforms: Vec<(String, Vec<PVal>)>,
-    },
     /// Bounded in-tick loop with block arguments, condition, carry and yield.
     Region {
         max: u32,
@@ -134,7 +146,6 @@ pub struct Program {
     pub bindings: Vec<Binding>,
     pub states: Vec<StateCell>,
     pub outputs: Vec<(String, Out)>,
-    pub externs: BTreeMap<String, Extern>,
     /// External operators that the author declares to read nothing from this program. Not proved.
     pub independent: BTreeSet<String>,
     /// Static evaluation steps spent.
@@ -183,9 +194,9 @@ impl PVal {
         use UseKind::*;
         match self {
             PVal::Set(a) => f(Driver, Slot::Atom(a)),
-            PVal::Ref(v) | PVal::Bind { target: v, .. } => f(Operator, Slot::Id(v)),
+            PVal::Ref(v) | PVal::Bind { target: v, .. } | PVal::Export(v) => f(Operator, Slot::Id(v)),
             PVal::Refs(v) => v.iter_mut().for_each(|v| f(Operator, Slot::Id(v))),
-            PVal::TdExpr { reads, .. } => reads.iter_mut().for_each(|r| f(Operator, Slot::Id(&mut r.1))),
+            PVal::TdExpr { reads, .. } | PVal::Opaque { reads, .. } => reads.iter_mut().for_each(|r| f(Operator, Slot::Id(&mut r.1))),
             PVal::PyExpr { reads, .. } => reads.iter_mut().for_each(|r| f(Operator, Slot::Id(&mut r.0))),
             PVal::KeepObserved | PVal::ResetToDefault | PVal::Pulse => {}
         }
@@ -203,10 +214,6 @@ impl Rhs {
                 n.inputs.iter_mut().flatten().for_each(|p| f(Wire, Slot::Port(p)));
                 n.after.iter_mut().for_each(|v| f(Operator, Slot::Id(v)));
                 n.params.iter_mut().for_each(|p| p.1.visit(f));
-            }
-            Rhs::Foreign { inputs, uniforms, .. } => {
-                inputs.iter_mut().for_each(|p| f(Wire, Slot::Port(p)));
-                uniforms.iter_mut().flat_map(|u| &mut u.1).for_each(|p| p.visit(f));
             }
             Rhs::Region { init, body, cond, yields, .. } => {
                 init.iter_mut().chain(cond).chain(yields).for_each(|a| f(Operand, Slot::Atom(a)));
@@ -329,18 +336,21 @@ impl Program {
                 json!({"lag": at(input), "state": self.states[*state].id, "attack": Lit::F32(*attack).json(), "release": Lit::F32(*release).json()})
             }
             Rhs::ReadPrev(s) => json!({"prev": self.states[*s].id}),
-            Rhs::Native(n) => json!({
-                "op": n.class,
-                "inputs": n.inputs.iter().map(|i| i.as_ref().map(port)).collect::<Vec<_>>(),
-                "params": n.params.iter().map(|(k, v, _)| json!([k, self.pval(v)])).collect::<Vec<_>>(),
-                "after": n.after.iter().map(|v| self.path(*v)).collect::<Vec<_>>(),
-                "resource": n.resource,
-            }),
-            Rhs::Foreign { contract, inputs, uniforms } => json!({
-                "foreign": contract,
-                "inputs": inputs.iter().map(port).collect::<Vec<_>>(),
-                "uniforms": uniforms.iter().map(|(k, v)| json!([k, v.iter().map(|x| if let PVal::Set(a) = x { at(a) } else { self.pval(x) }).collect::<Vec<_>>()])).collect::<Vec<_>>(),
-            }),
+            Rhs::Native(n) => {
+                let mut v = json!({
+                    "op": n.class,
+                    "inputs": n.inputs.iter().map(|i| i.as_ref().map(port)).collect::<Vec<_>>(),
+                    "params": n.params.iter().map(|(k, v, _)| json!([k, self.pval(v)])).collect::<Vec<_>>(),
+                    "after": n.after.iter().map(|v| self.path(*v)).collect::<Vec<_>>(),
+                    "resource": n.resource,
+                });
+                match &n.content {
+                    None => {}
+                    Some(Content::Text(t)) => v["content"] = json!(t),
+                    Some(Content::Asset(a)) => v["content"] = json!({"asset": a}),
+                }
+                v
+            }
             Rhs::Region { max, init, params, body, cond, yields } => json!({
                 "region": {"max": max, "init": init.iter().map(at).collect::<Vec<_>>(), "params": params.iter().map(|p| self.path(*p)).collect::<Vec<_>>(),
                 "body": body.iter().filter(|b| !matches!(b.rhs, Rhs::Argument)).map(|b| self.binding(b)).collect::<Vec<_>>(),
@@ -369,6 +379,14 @@ impl Program {
                 json!({"py-expr": asset, "reason": reason, "reads": reads.iter().map(|(v, p)| json!([self.path(*v), p])).collect::<Vec<_>>()})
             }
             PVal::Bind { target, param } => json!({"bind": [self.path(*target), param]}),
+            PVal::Opaque { bind, text, reads } => {
+                let mut v = json!({"opaque": if *bind { "bind" } else { "expression" }, "text": text});
+                if !reads.is_empty() {
+                    v["reads"] = reads.iter().map(|(k, v)| json!([k, self.path(*v)])).collect();
+                }
+                v
+            }
+            PVal::Export(v) => json!({"export": self.path(*v)}),
             PVal::Pulse => json!("pulse"),
         }
     }
@@ -426,6 +444,14 @@ pub fn escape(s: &str) -> String {
         }
     }
     o
+}
+
+/// Path of the value with this id in a scope. An id that begins with `/` is a path itself, written like the identities in a plan.
+pub fn below(scope: &str, id: &str) -> String {
+    match id.strip_prefix('/') {
+        Some(path) => format!("{scope}/{path}"),
+        None => format!("{scope}/{}", escape(id)),
+    }
 }
 
 pub fn unescape(s: &str) -> String {

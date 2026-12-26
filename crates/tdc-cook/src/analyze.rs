@@ -190,7 +190,7 @@ fn assumptions(r: &Run, c: &Contracts, build: &str) -> Vec<String> {
 }
 
 /// Inferred facts that the prediction uses, by class. Each one is a question for a measurement.
-pub fn to_validate(r: &Run, c: &Contracts) -> BTreeMap<String, Vec<String>> {
+fn to_validate(r: &Run, c: &Contracts) -> BTreeMap<String, Vec<String>> {
     let classes: BTreeSet<(&str, &str)> = r.inside().map(|(_, o, _)| (o.class.as_str(), o.family.as_str())).collect();
     let mut v: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (class, family) in classes {

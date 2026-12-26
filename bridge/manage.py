@@ -1,4 +1,4 @@
-"""Local console functions: start, stop, adopt, report. Used by the installer and stored inside the bridge."""
+"""Local console functions: start, stop, report, take marks off. Used by the installer and stored inside the bridge."""
 import json
 
 from . import VERSION, runtime, settings
@@ -67,43 +67,6 @@ def _scope(root=None):
     if r.host.root(found[0]) is None:
         raise SetupError("%s does not exist" % found[0].root)
     return r, found[0]
-
-
-def adopt_preview(names=None, patch="main", root=None):
-    """What `adopt` would mark, and why some operators are left out. Changes nothing."""
-    r, s = _scope(root)
-    objects, _ = r.host.children(s, r.settings.limits["objects"])
-    rows = []
-    for o in objects:
-        if names is not None and o["name"] not in names:
-            continue
-        why = None
-        if o["logical_id"] is not None:
-            why = "already managed as %s" % o["logical_id"]
-        elif not settings.valid_name(o["name"]):
-            why = "the name cannot be written in a program"
-        elif o.get("opaque"):
-            why = "it holds things a program cannot describe: %s" % ", ".join(sorted(o["opaque"]))
-        elif any(d["mode"] not in ("constant", "expression", "bind") for d in o["params"].values()):
-            why = "it has exported or unknown parameters"
-        rows.append({"name": o["name"], "class": o["class"], "id": "%s/%s" % (patch, o["name"]), "adoptable": why is None, "reason": why})
-    missing = sorted(set(names or ()) - {x["name"] for x in rows})
-    return {"root": s.root, "project": s.project, "operators": rows, "not_found": missing}
-
-
-def adopt(names, patch="main", root=None):
-    """Marks exactly the named operators as managed. Writes a tag and a storage entry, nothing else."""
-    if isinstance(names, str) or not names:
-        raise SetupError("name the operators, for example adopt(['noise1', 'null1'])")
-    v = adopt_preview(list(names), patch, root)
-    bad = ["%s: %s" % (x["name"], x["reason"]) for x in v["operators"] if not x["adoptable"]] + ["%s: not found" % n for n in v["not_found"]]
-    if bad:
-        raise SetupError("nothing was adopted. " + "; ".join(bad))
-    r, s = _scope(root)
-    for x in v["operators"]:
-        x["handle"] = r.host.adopt(s, x["name"], x["id"])
-    r.log("adopted %s" % ", ".join(x["name"] for x in v["operators"]))
-    return v
 
 
 def unadopt(names, root=None):

@@ -1,13 +1,13 @@
 //! Making a plan: the difference between a program and a snapshot of the network, as ordered steps.
 use super::approvals::{check_policy, require_files};
-use super::removal::{UNKNOWN, authorize_removal, companions, companions_of_all, factory, given};
+use super::removal::{UNKNOWN, Uses, authorize_removal, companions, companions_of_all, factory, given};
 use super::replace::{replace, upgrade};
 use super::state::{impact, lost_images, resizes};
 use super::{FORMAT, Operation, Plan, Precondition, compatible_host, default_value, observed, split};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_backend::snapshot::{Ids, Object, Snapshot};
-use tdc_ir::graph::{Driver, Fields, Graph, INITIAL, Node, TOX, border, folder_of, is_state};
+use tdc_ir::graph::{Driver, Fields, Graph, INITIAL, Node, TOX, border, folder_of, is_custom, is_state};
 use tdc_ir::kernel::edits::{Entry, diff_checked};
 use tdc_ir::kernel::own::{Gift, gift};
 use tdc_schema::canon::Interner;
@@ -24,10 +24,11 @@ pub struct Request<'a> {
 
 pub fn build(r: &Request) -> Res<Plan> {
     check(r)?;
-    let mut d = Draft::new(r);
-    d.remove()?;
+    let owned = r.live.owned();
+    let mut d = Draft::new(r, &owned);
+    d.remove(&owned)?;
     for n in &r.graph.nodes {
-        match r.live.by_id(&n.id) {
+        match owned.get(n.id.as_str()) {
             Some(o) => d.update(n, o)?,
             None => d.create(n)?,
         }
@@ -87,7 +88,7 @@ struct Draft<'a> {
 }
 
 impl<'a> Draft<'a> {
-    fn new(r: &'a Request<'a>) -> Draft<'a> {
+    fn new(r: &'a Request<'a>, owned: &BTreeMap<&str, &Object>) -> Draft<'a> {
         let (g, live) = (r.graph, r.live);
         let mut plan = Plan {
             format: FORMAT.into(),
@@ -110,6 +111,7 @@ impl<'a> Draft<'a> {
             notes: vec![],
             result: BTreeMap::new(),
             removed: vec![],
+            opened: vec![],
         };
         if live.synthetic_identity {
             plan.notes.push("identities were derived from names in a document; this plan is a preview and cannot be applied".into());
@@ -123,18 +125,22 @@ impl<'a> Draft<'a> {
             ids: live.ids(),
             plan,
             steps: Steps::default(),
-            along: r.deletes.iter().filter_map(|id| live.by_id(id)).flat_map(along).collect(),
+            along: r.deletes.iter().filter_map(|id| owned.get(id.as_str()).copied()).flat_map(along).collect(),
             emptied: BTreeSet::new(),
             resized: BTreeMap::new(),
         }
     }
 
     /// The operators that the request deletes.
-    fn remove(&mut self) -> Res<()> {
+    fn remove(&mut self, owned: &BTreeMap<&str, &Object>) -> Res<()> {
+        if self.r.deletes.is_empty() {
+            return Ok(());
+        }
+        let uses = Uses::new(self.r, &self.ids, &self.along);
         let p = &mut self.plan;
         for id in self.r.deletes {
-            let Some(o) = self.r.live.by_id(id) else { continue };
-            authorize_removal(self.r, &self.ids, o, id, &self.along)?;
+            let Some(o) = owned.get(id.as_str()).copied() else { continue };
+            authorize_removal(self.r, &uses, o, id)?;
             let mut before = precondition(o);
             if o.params.contains_key(TOX) {
                 before.inside = o.inside.clone();
@@ -154,7 +160,7 @@ impl<'a> Draft<'a> {
     /// An operator that the network does not have yet.
     fn create(&mut self, n: &Node) -> Res<()> {
         let (live, want) = (self.r.live, self.r.graph.fields(n));
-        if live.object(&n.name).is_some_and(|o| !self.r.deletes.contains(&self.ids[&o.name])) {
+        if self.ids.get(&n.name).is_some_and(|id| !self.r.deletes.contains(id)) {
             return Err(
                 Diagnostic::error("E731", format!("name {} is taken by an operator that this project does not manage", n.name)).path(&n.id)
             );
@@ -205,8 +211,9 @@ impl<'a> Draft<'a> {
             replace(&mut self.plan, o, n, t, &files, &desired)?;
         }
         let changes = field_diff(|k| observed(o, &have, k), &desired);
-        // Switches do not touch what an operator remembers.
-        let lasting = |k: &&String| !k.strip_prefix("par.").is_some_and(is_state);
+        // Switches do not touch what an operator remembers, and the content is compared itself.
+        // Nor do custom parameters: what reads them inside is an operator of its own.
+        let lasting = |k: &&String| *k != "content" && !k.strip_prefix("par.").is_some_and(|p| is_state(p) || is_custom(p));
         let touched: Vec<String> = changes.iter().map(|c| &c.0).filter(lasting).cloned().collect();
         for (key, before, after) in changes {
             self.change(n, o, &key, before, after)?;
@@ -317,7 +324,7 @@ impl<'a> Draft<'a> {
 
     /// The plan with all operations in the order in which they run.
     fn finish(self) -> Plan {
-        let Steps { mut creates, params, contents, inputs, renames, mut deletes } = self.steps;
+        let Steps { mut creates, mut params, contents, inputs, renames, mut deletes } = self.steps;
         // A component is made before its contents and removed after them.
         let depth = |o: &Operation| match o {
             Operation::CreateNode { name, .. } | Operation::DeleteNode { name, .. } => name.matches('/').count(),
@@ -325,6 +332,8 @@ impl<'a> Draft<'a> {
         };
         creates.sort_by_key(depth);
         deletes.sort_by_key(|o| std::cmp::Reverse(depth(o)));
+        // A custom parameter exists after the list that defines it and after the master that a clone follows.
+        params.sort_by_key(|o| matches!(o, Operation::SetParam { field, .. } if is_custom(field)));
         // Structure first, then drivers and wires. Renames come late so that previous values still print old names.
         Plan { operations: [creates, params, contents, inputs, renames, deletes].concat(), ..self.plan }
     }
@@ -372,5 +381,12 @@ fn field_diff(have: impl Fn(&str) -> Option<Value>, want: &Fields) -> Vec<(Strin
 }
 
 fn precondition(o: &Object) -> Precondition {
-    Precondition { name: o.name.clone(), class: o.class.clone(), handle: o.handle.clone(), owner: o.owner.clone(), inside: None }
+    Precondition {
+        name: o.name.clone(),
+        class: o.class.clone(),
+        handle: o.handle.clone(),
+        owner: o.owner.clone(),
+        inside: None,
+        content: BTreeMap::new(),
+    }
 }

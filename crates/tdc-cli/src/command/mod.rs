@@ -3,6 +3,8 @@ pub(crate) mod args;
 mod compile;
 mod context;
 mod cook;
+mod enrich;
+mod generate;
 mod host;
 mod learn;
 mod mock;
@@ -13,6 +15,7 @@ mod schema;
 mod send;
 mod simulate;
 mod sync;
+mod upgrade;
 
 use args::{Cli, Cmd};
 use output::Output;
@@ -21,18 +24,22 @@ use tdl::diag::Res;
 pub(crate) fn run(cli: Cli) -> Res<Output> {
     let c = &cli.common;
     match cli.command {
-        Cmd::New { dir, url } => tdl::create::create(&dir, url.as_deref(), c.schemas.as_deref()).map(Output::Json),
+        Cmd::New { dir, url } => {
+            let key = c.catalog.as_ref().map(|p| p.to_string_lossy());
+            tdl::create::create(&dir, url.as_deref(), c.schemas.as_deref(), key.as_deref()).map(Output::Json)
+        }
         Cmd::Check { file } => compile::check(c, file.as_deref()),
         Cmd::Build(a) => compile::build(c, a),
         Cmd::Explain(a) => compile::explain(c, a),
         Cmd::Sim(a) => simulate::sim(c, a),
         Cmd::Cook { command } => cook::cook(c, command),
         Cmd::Schema { command } => schema::schema(c, command),
-        Cmd::Snapshot { out } => host::snapshot(c, out),
+        Cmd::Snapshot { out, adopt } => host::snapshot(c, out, &adopt),
         Cmd::Import(a) => host::import(c, a),
         Cmd::Plan(a) => plan::plan(c, a),
         Cmd::Apply(a) => send::apply(c, a),
-        Cmd::Send { approve, dry_run } => send::send(c, approve, dry_run),
+        Cmd::Send { approve, adopt, dry_run } => send::send(c, approve, adopt, dry_run),
+        Cmd::Pulse { operator, param, request_id } => send::pulse(c, &operator, &param, request_id),
         Cmd::Verify { outputs } => host::verify(c, &outputs),
         Cmd::Status => sync::status(c),
         Cmd::Recover { dismiss, reason } => sync::recover(c, dismiss, reason),

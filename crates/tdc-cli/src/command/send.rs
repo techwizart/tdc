@@ -2,9 +2,9 @@
 use super::args::Common;
 use super::context::{Ctx, finish};
 use super::output::{Output, exit_code};
-use super::plan::{PlanArgs, plan, plan_in};
+use super::plan::{PlanArgs, Planned, plan_in};
 use clap::Args;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use tdl::client::{Approval, Change, Client, Store};
@@ -13,6 +13,7 @@ use tdl::layout::Layout;
 use tdl::lower::{Assets, Dir};
 use tdl::plan::Plan;
 use tdl::project::{read_file, request_id};
+use tdl::sync::Conflict;
 
 #[derive(Args)]
 pub(super) struct ApplyArgs {
@@ -102,7 +103,7 @@ fn give_files(x: &Ctx, client: &mut Client, p: &Plan) -> Res<()> {
 
 pub(super) fn layout(c: &Common, dry_run: bool) -> Res<Output> {
     let x = Ctx::new(c, None)?;
-    let n = x.native(None)?;
+    let n = x.native_for_network(None, &x.decisions(&[])?)?;
     let l = x
         .layout(&n, None)?
         .unwrap_or_else(|| Layout { positions: n.graph.nodes.iter().map(|n| (n.id.clone(), n.position)).collect(), notes: vec![] });
@@ -125,46 +126,88 @@ pub(super) fn layout(c: &Common, dry_run: bool) -> Res<Output> {
     Ok(Output::Json(json!({"ok": true, "moved": v["moved"], "notes": v["notes"], "not_there": l.positions.len() - at.len()})))
 }
 
+/// Presses one pulse that the program declares. Never a part of a plan, because a plan may be sent again.
+pub(super) fn pulse(c: &Common, operator: &str, param: &str, earlier: Option<String>) -> Res<Output> {
+    let x = Ctx::new(c, None)?;
+    let i = x.p.info();
+    if !i.mutations {
+        return err("E703", "writes are disabled for this target; set `mutations = true`");
+    }
+    let g = x.native_for_network(None, &x.decisions(&[])?)?.graph;
+    let named = |id: &str| id == operator || g.node(id).is_some_and(|n| n.name == operator);
+    let Some((id, param)) = g.pulses.iter().find(|p| named(&p.0) && p.1 == param) else {
+        let all: Vec<String> = g.pulses.iter().map(|(id, k)| format!("{id} {k}")).collect();
+        let known = if all.is_empty() { "it declares none".into() } else { format!("it declares: {}", all.join(", ")) };
+        let d = Diagnostic::error("E201", format!("the program declares no pulse {operator} {param}; {known}"));
+        return Err(d.fix(format!("write `:{param} (pulse)` at the operator"), None));
+    };
+    let mut client = x.p.connect()?;
+    client.compatible(&x.p.target)?;
+    let live = client.snapshot(&x.p.manifest.project.id, &i.root, &x.p.target)?;
+    let at = live.by_id(id).ok_or_else(|| Diagnostic::error("E201", format!("{id} is not in TouchDesigner yet; run `tdl send` first")))?;
+    let request = earlier.unwrap_or_else(request_id);
+    let r = client.pulse(&x.p.manifest.project.id, &i.root, &request, at, param).map_err(|d| {
+        d.fix(
+            format!(
+                "whether it was pressed is not certain; `tdl pulse {id} {param} --request-id {request}` asks again and never presses twice"
+            ),
+            None,
+        )
+    })?;
+    Ok(Output::Json(
+        json!({"ok": true, "operator": id, "param": param, "request_id": request, "pressed": r["repeated"] != json!(true), "outcome": r["outcome"]}),
+    ))
+}
+
 /// The usual way from an edited program to the host. Every step is the command of the same name.
-pub(super) fn send(c: &Common, approve: Vec<String>, dry_run: bool) -> Res<Output> {
-    let mut x = Ctx::new(c, None)?;
+pub(super) fn send(c: &Common, approve: Vec<String>, adopt: Vec<String>, dry_run: bool) -> Res<Output> {
+    let x = Ctx::new(c, None)?;
     let dir = x.p.session_dir();
     std::fs::create_dir_all(&dir).map_err(|e| Diagnostic::error("E801", format!("cannot write to {}: {e}", dir.display())))?;
     let change = dir.join("send.json");
     let _ = std::fs::remove_file(&change);
-    let p = match plan_in(&mut x, PlanArgs { out: Some(change.clone()), approve, ..Default::default() })? {
-        Output::Json(v) => v,
-        Output::Failed(mut v, code) => {
-            v["sent"] = json!(false);
-            v["next"] = json!(after_conflicts(c, list(&v["conflicts"]))?);
-            return Ok(Output::Failed(v, code));
+    let (planned, report) = match plan_in(&x, PlanArgs { out: Some(change.clone()), approve, adopt: adopt.clone(), ..Default::default() })?
+    {
+        Planned::Ready { change, report, .. } => (change, report),
+        Planned::Conflicts(all) => {
+            let next = after_conflicts(c, &all)?;
+            let mut o = Planned::Conflicts(all).output();
+            if let Output::Failed(v, _) = &mut o {
+                (v["sent"], v["next"]) = (json!(false), json!(next));
+            }
+            return Ok(o);
         }
-        o => return Ok(o),
     };
-    let mut v = json!({"ok": true, "sent": false, "changes": p["changes"], "notes": p["notes"]});
-    let missing: Vec<&str> = list(&p["approvals_missing"]).iter().filter_map(Value::as_str).collect();
+    let p = &planned.plan;
+    let changes = p.changes();
+    let mut v = json!({"ok": true, "sent": false, "changes": changes, "notes": report["notes"]});
+    if !p.pulses.is_empty() {
+        v["pulses"] = json!(p.pulses.iter().map(|(id, k)| format!("not pressed: tdl pulse {id} {k}")).collect::<Vec<_>>());
+    }
+    let missing = p.missing_approvals();
     if !missing.is_empty() {
         v["ok"] = json!(false);
         v["approvals_missing"] = json!(missing);
         let all: Vec<String> = missing.iter().map(|a| format!("--approve '{a}'")).collect();
         v["next"] = json!(format!(
-            "nothing was sent. `state:` starts an operator again, `delete:` removes something, `reset:` puts a control back to its start value, `adopt:` takes over a parameter that was made by hand, `load:` lets the code in a .tox file run in TouchDesigner: tdl send {}",
-            all.join(" ")
+            "nothing was sent. `state:` starts an operator again, `delete:` removes something, `reset:` puts a control back to its start value, `adopt:` takes over what was made by hand, `load:` lets the code in a .tox file run in TouchDesigner: tdl send {}",
+            adopt.iter().map(|n| format!("--adopt '{n}'")).chain(all).collect::<Vec<_>>().join(" ")
         ));
         return Ok(Output::Failed(v, exit_code("E730")));
     }
     if dry_run {
         return Ok(Output::Json(v));
     }
-    let text = |k: &str| p[k].as_str().unwrap_or_default().to_string();
-    let args =
-        ApplyArgs { change, expect_revision: text("base_revision"), expect_plan: Some(text("plan_hash")), request_id: Some(request_id()) };
+    let (expect_revision, expect_plan) = (p.base_revision.clone(), Some(planned.plan_hash.clone()));
+    let args = ApplyArgs { change, expect_revision, expect_plan, request_id: Some(request_id()) };
     match apply(c, args).map_err(|d| if d.code == "E721" { after_partial(c, d) } else { d })? {
         Output::Json(r) => v["outcome"] = r.get("outcome").or(r["receipt"].get("outcome")).cloned().unwrap_or(json!("applied")),
         o => return Ok(o),
     }
-    v["sent"] = json!(!list(&p["operations"]).is_empty());
-    if ["create", "delete", "rename", "wire"].iter().any(|k| p["changes"][*k] != 0)
+    v["sent"] = json!(!p.operations.is_empty());
+    // Whoever takes over a network that people arranged does not want it sorted.
+    if ["create", "delete", "rename", "wire"].iter().any(|k| changes[k] != 0)
+        && !changes.contains_key("adopt")
         && let Output::Json(l) = layout(c, false)?
     {
         v["layout"] = json!({"moved": l["moved"], "notes": l["notes"]});
@@ -172,16 +215,17 @@ pub(super) fn send(c: &Common, approve: Vec<String>, dry_run: bool) -> Res<Outpu
     Ok(Output::Json(v))
 }
 
-fn list(v: &Value) -> &[Value] {
-    v.as_array().map_or(&[], Vec::as_slice)
-}
-
 /// What to do when a plan stopped at conflicts.
-fn after_conflicts(c: &Common, conflicts: &[Value]) -> Res<String> {
+fn after_conflicts(c: &Common, conflicts: &[Conflict]) -> Res<String> {
     if let Some(say) = replaced_by_hand(c, conflicts)? {
         return Ok(say);
     }
-    let class: Vec<&str> = conflicts.iter().filter(|c| c["field"] == "class").filter_map(|c| c["id"].as_str()).collect();
+    let other: Vec<String> =
+        conflicts.iter().filter(|c| c.choices.is_empty() && c.field.as_deref() != Some("class")).filter_map(Conflict::help).collect();
+    if !other.is_empty() {
+        return Ok(other.join("; "));
+    }
+    let class: Vec<&str> = conflicts.iter().filter(|c| c.field.as_deref() == Some("class")).map(|c| c.id.as_str()).collect();
     if class.is_empty() {
         return Ok("both sides changed; decide with `tdl sync resolve ADDRESS source|live`, then send again".into());
     }
@@ -194,8 +238,8 @@ fn after_conflicts(c: &Common, conflicts: &[Value]) -> Res<String> {
 /// Adds what to do to the message about a request that stopped in the middle.
 fn after_partial(c: &Common, d: Box<Diagnostic>) -> Box<Diagnostic> {
     // The next plan knows which operators are new objects now.
-    let say = match plan(c, PlanArgs::default()) {
-        Ok(Output::Failed(v, _)) => replaced_by_hand(c, list(&v["conflicts"])).ok().flatten(),
+    let say = match Ctx::new(c, None).and_then(|x| plan_in(&x, PlanArgs::default())) {
+        Ok(Planned::Conflicts(all)) => replaced_by_hand(c, &all).ok().flatten(),
         _ => None,
     };
     match say {
@@ -205,11 +249,11 @@ fn after_partial(c: &Common, d: Box<Diagnostic>) -> Box<Diagnostic> {
 }
 
 /// What to do about operators that are other objects than the confirmed ones, for example after a request that stopped in the middle.
-fn replaced_by_hand(c: &Common, conflicts: &[Value]) -> Res<Option<String>> {
-    let ids: BTreeSet<&str> = conflicts.iter().filter(|c| c["reason"] == "identity").filter_map(|c| c["id"].as_str()).collect();
+fn replaced_by_hand(c: &Common, conflicts: &[Conflict]) -> Res<Option<String>> {
+    let ids: BTreeSet<&str> = conflicts.iter().filter(|c| c.reason == "identity").map(|c| c.id.as_str()).collect();
     let x = Ctx::new(c, None)?;
     let Some(base) = Store::read_base(&x.p.session_dir())?.filter(|_| !ids.is_empty()) else { return Ok(None) };
-    let session = x.live(None, None)?.session;
+    let session = x.live(None)?.session;
     let adopt = format!("tdl sync adopt --confirm-session {session}");
     if session != base.session {
         return Ok(Some(format!(
@@ -223,7 +267,17 @@ fn replaced_by_hand(c: &Common, conflicts: &[Value]) -> Res<Option<String>> {
         say.push(format!("{} became new objects. To go on with them as they are now: `{adopt} {}`", known.join(", "), list.join(" ")));
     }
     if !new.is_empty() {
-        say.push(format!("{} were made by a request that did not finish; delete them in TouchDesigner", new.join(", ")));
+        let names: Vec<String> = conflicts
+            .iter()
+            .filter(|c| new.contains(&c.id.as_str()))
+            .filter_map(|c| c.live["name"].as_str())
+            .map(|n| format!("--adopt '{n}'"))
+            .collect();
+        say.push(format!(
+            "{} carry the mark of this project, but no finished request knows them. Delete them in TouchDesigner, or see with `tdl plan {}` what going on with them means",
+            new.join(", "),
+            names.join(" ")
+        ));
     }
     Ok(Some(say.join(". ") + ", then send again"))
 }

@@ -10,6 +10,8 @@ def upgrade_needs(host, scope, name, logical, sha, fields, users, mine):
     r, new = host.record(o), toxfile.probe_tox(host, sha)["about"]
     x = reading.opaque(host, o, r, None, False)
     x.pop("flags", None)
+    if any(c.connections for c in o.inputCOMPConnectors + o.outputCOMPConnectors):
+        x["component_wires"] = True
     if x:
         return "%s cannot be replaced: it has %s" % (name, ", ".join(sorted(x))), []
     if new["class"] != o.OPType:
@@ -73,6 +75,7 @@ def replace(host, scope, name, handle, text, params, yes, mine):
         for o, i, k in _readers(root, old, new, name, mine):
             rewired.append((o, i, k))
             o.inputConnectors[i].connect(new.outputConnectors[k])
+        new.comment, new.color = old.comment, old.color
         for f in SWITCHES:
             have = reading.flag(old, f)
             if have is not None and reading.flag(new, f) != have:

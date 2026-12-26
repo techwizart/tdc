@@ -73,6 +73,12 @@ class Journal:
             row = self._row(session, request_id)
             return None if row is None else dict(row)
 
+    def anywhere(self, request_id):
+        """The row of a request in any session, because a restart must not make an old one new."""
+        with self._lock:
+            row = self._db.execute("SELECT * FROM requests WHERE request_id=? ORDER BY created LIMIT 1", (request_id,)).fetchone()
+            return None if row is None else dict(row)
+
     def step(self, session, request_id, index, state, evidence=None):
         with self._lock:
             self._db.execute(

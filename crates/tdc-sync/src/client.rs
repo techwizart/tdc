@@ -3,6 +3,7 @@
 mod authorize;
 mod change;
 mod profile;
+mod receipt;
 mod request;
 mod store;
 
@@ -17,12 +18,13 @@ use crate::mcp::{Lost, Mcp, Reply};
 use crate::plan::{self, Operation, Plan};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use tdc_backend::snapshot::Snapshot;
+use tdc_backend::snapshot::{Object, Snapshot};
 use tdc_schema::canon::canonical;
 use tdc_schema::schema::Target;
 use tdc_syntax::diag::{Diagnostic, Res, err};
 
-pub const PROTOCOL: &str = "tdl.host/1";
+/// Changes with every change of the messages. A bridge and a client work together only with the same one.
+pub const PROTOCOL: &str = "tdl.host/2";
 
 pub struct Client {
     mcp: Mcp,
@@ -57,7 +59,6 @@ impl Client {
             capabilities: Caps::default(),
             modeled: false,
             unsupported: vec![],
-            authorization: Value::Null,
             bridge: Value::Null,
         };
         if profile.kind == Kind::TdlHost {
@@ -86,20 +87,49 @@ impl Client {
 
     /// Reads the managed root. Never asks the host to evaluate or cook anything.
     pub fn snapshot(&mut self, project: &str, root: &str, t: &Target) -> Res<Snapshot> {
+        self.snapshot_opened(project, root, &[], t)
+    }
+
+    /// The same for somebody who wants to take over `names`, or everything with `*`: also shows what is in the components of people among them.
+    pub fn snapshot_adopting(&mut self, project: &str, root: &str, names: &[String], t: &Target) -> Res<Snapshot> {
+        let mut s = self.snapshot(project, root, t)?;
+        if names.is_empty() {
+            return Ok(s);
+        }
+        let mut opened: Vec<String> = vec![];
+        loop {
+            s.adopting = names.to_vec();
+            let new = |o: &&Object| s.covers(&o.name) && !opened.contains(&o.name) && crate::sync::openable(o, &s, t);
+            let more: Vec<String> = s.objects.iter().filter(new).map(|o| o.name.clone()).collect();
+            if more.is_empty() {
+                return Ok(s);
+            }
+            opened.extend(more);
+            opened.sort();
+            s = self.snapshot_opened(project, root, &opened, t)?;
+        }
+    }
+
+    pub(crate) fn snapshot_opened(&mut self, project: &str, root: &str, opened: &[String], t: &Target) -> Res<Snapshot> {
         let tool = self.offered(&self.profile.tools.snapshot, "the host offers no way to read the network")?;
         match self.profile.kind {
-            Kind::TdlHost => self.host_snapshot(&tool, project, root),
+            Kind::TdlHost => self.host_snapshot(&tool, project, root, opened),
             Kind::TdxnReader => self.document_snapshot(&tool, project, root, t),
         }
     }
 
-    fn host_snapshot(&mut self, tool: &str, project: &str, root: &str) -> Res<Snapshot> {
-        let v = answer(self.mcp.read(tool, json!({"session": self.info.session, "project": project, "root": root})))?;
-        let s: Snapshot = serde_json::from_value(v).map_err(|e| Diagnostic::error("E701", format!("unusable snapshot: {e}")))?;
+    fn host_snapshot(&mut self, tool: &str, project: &str, root: &str, opened: &[String]) -> Res<Snapshot> {
+        let mut args = json!({"session": self.info.session, "project": project, "root": root});
+        if !opened.is_empty() {
+            args["opened"] = json!(opened);
+        }
+        let v = answer(self.mcp.read(tool, args))?;
+        let mut s: Snapshot = serde_json::from_value(v).map_err(|e| Diagnostic::error("E701", format!("unusable snapshot: {e}")))?;
         s.validate()?;
         if s.root != root || s.project != project || s.session != self.info.session {
             return err("E712", "the host answered for another project, root or session");
         }
+        s.opened = opened.to_vec();
         Ok(s)
     }
 
@@ -110,7 +140,7 @@ impl Client {
             return err("E701", format!("{tool}: {e}"));
         }
         let doc = ["tdn", "tdxn"].iter().map(|k| &v[*k]).find(|d| d.is_object()).unwrap_or(&v);
-        let mut s = tdc_backend::tdxn::read(doc, "main", t)?;
+        let mut s = crate::tdxn::read(doc, "main", t)?;
         if s.root != root {
             return err("E712", format!("asked for {root}, the server returned {}", s.root));
         }
@@ -164,35 +194,42 @@ impl Client {
         }
     }
 
-    /// Looks at a few operators. `cook` and `preview` need the permission of the host.
+    /// Looks at a few operators.
     pub fn observe(&mut self, project: &str, root: &str, names: &[String], samples: u32, cook: bool, preview: bool) -> Res<Value> {
         let tool = self.offered(&self.profile.tools.observe, "this host cannot be observed")?;
         let args = json!({"session": self.info.session, "project": project, "root": root, "names": names, "samples": samples, "cook": cook, "preview": preview});
         answer(self.mcp.read(&tool, args))
     }
 
-    /// Operator classes of the host by family, or with names the description of a few.
-    pub fn classes(&mut self, names: Option<&[String]>) -> Res<Value> {
-        let missing = "this host cannot describe its operators; the bridge needs version 2.4: run install.install()";
-        let tool = self.offered(&self.profile.tools.classes, missing)?;
-        let mut args = json!({"session": self.info.session});
-        if let Some(n) = names {
-            args["names"] = json!(n);
-        }
-        answer(self.mcp.read(&tool, args))
+    /// Presses one pulse parameter. Asked once and never repeated; the host refuses to press again for the same `request_id`.
+    pub fn pulse(&mut self, project: &str, root: &str, request_id: &str, at: &Object, param: &str) -> Res<Value> {
+        let tool = self.offered(&self.profile.tools.pulse, "this host presses no pulses")?;
+        let args = json!({"session": self.info.session, "project": project, "root": root, "request_id": request_id, "name": at.name, "handle": at.handle, "param": param});
+        answer(self.mcp.call(&tool, args))
     }
 
-    /// Whether this host can handle components from files.
-    pub fn require_tox(&self) -> Res<()> {
-        if self.info.capabilities.tox {
-            return Ok(());
-        }
-        err("E702", "this bridge cannot load .tox files for a program; it needs version 2.12: run install.install()")
+    /// Operator classes of the host by family, and the plugins in its project. Makes no operator.
+    pub fn classes(&mut self) -> Res<Value> {
+        let tool = self.describing()?;
+        answer(self.mcp.read(&tool, json!({"session": self.info.session})))
+    }
+
+    fn describing(&self) -> Res<String> {
+        self.offered(&self.profile.tools.classes, "this host cannot describe its operators")
+    }
+
+    /// What the host says about some classes, each from throw-away operators. Whoever calls this has a yes for every one of them. With `detail`
+    /// two of each are compared, and `left` in the answer names those for which the time of the request was too short. Making an operator may do
+    /// something, so this is asked only once and never repeated.
+    pub fn describe(&mut self, names: &[String], detail: bool) -> Res<Value> {
+        let tool = self.describing()?;
+        let approvals: Vec<String> = names.iter().map(|n| tdc_schema::resolve::Creation::approval(n)).collect();
+        answer(self.mcp.call(&tool, json!({"session": self.info.session, "names": names, "detail": detail, "approvals": approvals})))
     }
 
     /// Gives a file to the host, which only keeps it. A request that names its hash can then use it.
     pub fn asset(&mut self, path: &str, data: &[u8]) -> Res<String> {
-        self.require_tox()?;
+        let tool = self.offered(&self.profile.tools.asset, NO_FILES)?;
         // The request is JSON with base64 in it, and some room for the rest.
         let most = self.info.bridge["limits"]["body_bytes"].as_u64().unwrap_or(32 << 20).saturating_sub(64 << 10) / 4 * 3;
         if data.len() as u64 > most {
@@ -202,7 +239,6 @@ impl Client {
                 .fix("keep large images, films and sounds outside of the .tox, or put the component into the project by hand and read it with `external`", None));
         }
         let sha = tdc_schema::canon::sha256_hex(data);
-        let tool = self.profile.tools.asset.clone().unwrap_or_default();
         let v = answer(self.mcp.read(&tool, json!({"session": self.info.session, "sha256": sha, "data": base64(data)})))?;
         if v["sha256"] != json!(sha) {
             return err("E701", format!("the bridge received another file than {path}"));
@@ -212,8 +248,7 @@ impl Client {
 
     /// Interface of a component whose file the host has. Its code may run there, so it is asked only once and never repeated.
     pub fn component(&mut self, path: &str, sha256: &str, approval: &str) -> Res<Value> {
-        self.require_tox()?;
-        let tool = self.profile.tools.component.clone().unwrap_or_default();
+        let tool = self.offered(&self.profile.tools.component, NO_FILES)?;
         answer(self.mcp.call(&tool, json!({"session": self.info.session, "path": path, "sha256": sha256, "approval": approval})))
     }
 
@@ -223,17 +258,15 @@ impl Client {
         if lists.is_empty() || self.profile.tools.ownership.is_none() {
             return Ok(vec![]);
         }
-        let missing =
-            "this bridge cannot tell who made a custom parameter, so controls could be lost; it needs version 2.8: run install.install()";
-        let tool = self.offered(&self.profile.tools.ownership, missing)?;
+        let tool =
+            self.offered(&self.profile.tools.ownership, "this host cannot tell who made a custom parameter, so controls could be lost")?;
         let args = json!({"session": self.info.session, "project": project, "root": root, "controls": lists});
-        plan::control_approvals(&answer(self.mcp.read(&tool, args))?["components"])
+        plan::control_approvals(&answer(self.mcp.read(&tool, args))?["components"], &p.taken_controls())
     }
 
     /// Positions per operator name and the complete set of notes. Changes nothing that is calculated, so it may be repeated.
     pub fn layout(&mut self, project: &str, root: &str, positions: Value, notes: Value) -> Res<Value> {
-        let missing = "this host has no layout tool; the bridge needs version 2.3: run install.install()";
-        let tool = self.offered(&self.profile.tools.layout, missing)?;
+        let tool = self.offered(&self.profile.tools.layout, "this host has no layout tool")?;
         let args = json!({"session": self.info.session, "project": project, "root": root, "positions": positions, "notes": notes});
         answer(self.mcp.read(&tool, args))
     }
@@ -273,9 +306,14 @@ fn greet(mcp: &mut Mcp, profile: &Profile, info: &mut Info) -> Res<()> {
     if !offered(mcp, &tools.hello, &["protocol"]) {
         return err("E702", format!("the server has no usable greeting tool for profile {}", profile.name));
     }
-    let h = answer(mcp.read(tools.hello.as_deref().unwrap_or_default(), json!({"protocol": PROTOCOL})))?;
+    let other = |m: String| Diagnostic::error("E702", m).fix("run install.install() with the bridge that comes with this tdl", None);
+    let h = match mcp.read(tools.hello.as_deref().unwrap_or_default(), json!({"protocol": PROTOCOL})) {
+        // A bridge of another version says which protocol it speaks. Any other failure says nothing about versions.
+        Ok(Reply::Error(e)) if e.contains("speaks tdl.host/") => return Err(other(format!("{e}; this tdl speaks {PROTOCOL}"))),
+        r => answer(r)?,
+    };
     if h["protocol"] != PROTOCOL {
-        return err("E702", format!("the host speaks protocol {}, expected {PROTOCOL}", h["protocol"]));
+        return Err(other(format!("the host speaks protocol {}, expected {PROTOCOL}", h["protocol"])));
     }
     for (k, to) in [("session", &mut info.session), ("build", &mut info.build)] {
         *to = h[k]
@@ -286,13 +324,11 @@ fn greet(mcp: &mut Mcp, profile: &Profile, info: &mut Info) -> Res<()> {
     }
     info.platform = h["platform"].as_str().map(str::to_string);
     info.modeled = h["modeled"] == true;
-    (info.authorization, info.bridge) = (h["authorization"].clone(), h["bridge"].clone());
+    info.bridge = h["bridge"].clone();
     info.capabilities = serde_json::from_value(h["capabilities"].clone()).unwrap_or_default();
     // A claim counts only when the tool that would honor it exists with the expected interface.
     info.capabilities.status &= offered(mcp, &tools.status, &["request_id", "session", "plan_hash"]);
     info.capabilities.conditional_write &= offered(mcp, &tools.apply, APPLY_ARGS);
-    info.capabilities.tox &= offered(mcp, &tools.asset, &["session", "sha256", "data"])
-        && offered(mcp, &tools.component, &["session", "path", "sha256", "approval"]);
     Ok(())
 }
 
@@ -308,6 +344,7 @@ fn base64(data: &[u8]) -> String {
     out
 }
 
+const NO_FILES: &str = "this host cannot load .tox files for a program";
 const APPLY_ARGS: &[&str] = &["protocol", "request_id", "session", "project", "root", "target", "base_revision", "plan_hash", "plan"];
 
 /// Tool calls of the Embody profile for a plan. A preview: the calls carry no preconditions, so
@@ -320,7 +357,7 @@ pub fn embody_calls(p: &Plan, live: &Snapshot, generator: &str, t: &Target) -> R
         }
         let mut s = plan::apply_model(live, p, t, &mut 0)?;
         s.synthetic_identity = true;
-        let doc = tdc_backend::tdxn::export(&s, generator, Some(t))?;
+        let doc = crate::tdxn::export(&s, generator, t)?;
         return Ok(vec![json!({"name": "import_network", "arguments": {"target_path": p.root, "tdn": doc, "clear_first": false}})]);
     }
     let name: BTreeMap<String, String> = live.objects.iter().filter_map(|o| Some((o.logical_id.clone()?, o.name.clone()))).collect();

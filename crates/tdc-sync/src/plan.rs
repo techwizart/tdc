@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_backend::snapshot::{Object, ROOT_NEW, RootObject, Snapshot};
-use tdc_ir::graph::{CONTROLS, FLAG, Fields, TOX};
+use tdc_ir::graph::{CONTROLS, FLAG, Fields, LogicalDriver, TOX, is_custom};
 use tdc_schema::canon::{canonical, digest};
 use tdc_schema::custom::Tox;
 use tdc_schema::schema::Target;
@@ -19,7 +19,9 @@ mod state;
 use approvals::UNCHECKED;
 pub use approvals::{check_policy, control_approvals};
 pub use build::{Request, build};
-pub use model::{apply_model, apply_one, names_after};
+pub use model::apply_model;
+pub(crate) use model::{apply_one, names_after};
+pub(crate) use removal::guard_contents;
 pub use replace::carries;
 pub use state::reopen;
 
@@ -28,6 +30,13 @@ pub const FORMAT: &str = "tdl.plan/1";
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind")]
 pub enum Operation {
+    /// Marks an operator that a person made as one of the program. Nothing else about it changes.
+    AdoptNode {
+        id: String,
+        expected_type: String,
+        name: String,
+        handle: Option<String>,
+    },
     CreateNode {
         id: String,
         name: String,
@@ -76,7 +85,8 @@ pub enum Operation {
 impl Operation {
     pub fn id(&self) -> &str {
         match self {
-            Operation::CreateNode { id, .. }
+            Operation::AdoptNode { id, .. }
+            | Operation::CreateNode { id, .. }
             | Operation::RenameNode { id, .. }
             | Operation::SetParam { id, .. }
             | Operation::SetInput { id, .. }
@@ -87,7 +97,8 @@ impl Operation {
 
     pub fn class(&self) -> &str {
         match self {
-            Operation::CreateNode { expected_type, .. }
+            Operation::AdoptNode { expected_type, .. }
+            | Operation::CreateNode { expected_type, .. }
             | Operation::RenameNode { expected_type, .. }
             | Operation::SetParam { expected_type, .. }
             | Operation::SetInput { expected_type, .. }
@@ -111,33 +122,16 @@ impl Operation {
 }
 
 /// Splits a driver value into its mode and payload.
-fn split(v: Option<&Value>) -> (String, Value) {
-    let Some(v) = v else { return ("unknown".into(), Value::Null) };
-    let mode = v["mode"].as_str().unwrap_or("unknown").to_string();
-    let payload = match mode.as_str() {
-        "constant" => v["value"].clone(),
-        "reference" => v["target"].clone(),
-        "references" => v["targets"].clone(),
-        "expression" => v["expr"].clone(),
-        "bind" => json!({"target": v["target"], "param": v["param"]}),
-        "export" => json!({"source": v["source"], "channel": v["channel"]}),
-        "opaque" => v["raw"].clone(),
-        _ => Value::Null,
+pub(crate) fn split(v: Option<&Value>) -> (String, Value) {
+    let (mode, payload) = match v.and_then(LogicalDriver::read) {
+        Some(l) => l.split(),
+        None => (v.and_then(|v| v["mode"].as_str()).unwrap_or("unknown"), Value::Null),
     };
-    (mode, payload)
+    (mode.to_string(), payload)
 }
 
 fn join(mode: &str, p: &Value) -> Value {
-    match mode {
-        "constant" => json!({"mode": mode, "value": p}),
-        "reference" => json!({"mode": mode, "target": p}),
-        "references" => json!({"mode": mode, "targets": p}),
-        "expression" => json!({"mode": mode, "expr": p}),
-        "bind" => json!({"mode": mode, "target": p["target"], "param": p["param"]}),
-        "export" => json!({"mode": mode, "source": p["source"], "channel": p["channel"]}),
-        "opaque" => json!({"mode": mode, "raw": p}),
-        _ => json!({"mode": mode}),
-    }
+    LogicalDriver::join(mode, p).map_or_else(|| json!({"mode": mode}), |l| l.json())
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -149,6 +143,9 @@ pub struct Precondition {
     /// What was inside a component from a file that this plan removes or replaces.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inside: Option<String>,
+    /// Digests of the contents that go with an operator that this plan removes, by name. The revision does not cover them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub content: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -180,23 +177,27 @@ pub struct Plan {
     /// Controlled fields after a successful application.
     pub result: BTreeMap<String, Fields>,
     pub removed: Vec<String>,
+    /// Components of people that the snapshot of this plan shows from inside.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opened: Vec<String>,
 }
 
 pub fn default_value() -> Value {
-    json!({"mode": "default"})
+    LogicalDriver::Default.json()
 }
 
 /// Present value of a switch that the program did not manage so far.
-pub fn switch(flags: &BTreeMap<String, bool>, key: &str) -> Option<Value> {
-    let v = flags.get(key.strip_prefix("par.")?.strip_prefix(FLAG)?)?;
-    Some(json!({"mode": "constant", "value": v}))
+pub fn switch(flags: &BTreeMap<String, bool>, looks: &BTreeMap<String, String>, key: &str) -> Option<Value> {
+    let name = key.strip_prefix("par.")?.strip_prefix(FLAG)?;
+    let value = flags.get(name).map(|v| json!(v)).or_else(|| looks.get(name).map(|v| json!(v)))?;
+    Some(LogicalDriver::Constant { value }.json())
 }
 
 /// Observed value of a field: a listed value, a known default, or unknown.
 pub fn observed(o: &Object, f: &Fields, key: &str) -> Option<Value> {
     f.get(key)
         .cloned()
-        .or_else(|| switch(&o.flags, key))
+        .or_else(|| switch(&o.flags, &o.looks, key))
         .or_else(|| (key.starts_with("par.") && o.defaults_observed).then(default_value))
         .or_else(|| key.starts_with("in.").then_some(Value::Null))
 }
@@ -219,6 +220,12 @@ impl Plan {
         digest(&serde_json::to_value(self).expect("serializable"))
     }
 
+    /// Operators of people that this plan takes over, logical id and name.
+    pub fn adopted(&self) -> Vec<(String, String)> {
+        let one = |o: &Operation| if let Operation::AdoptNode { id, name, .. } = o { Some((id.clone(), name.clone())) } else { None };
+        self.operations.iter().filter_map(one).collect()
+    }
+
     /// Operators that this plan creates.
     pub fn created(&self) -> BTreeSet<String> {
         self.operations.iter().filter(|o| matches!(o, Operation::CreateNode { .. })).map(|o| o.id().to_string()).collect()
@@ -230,6 +237,7 @@ impl Plan {
         let mut touched = BTreeSet::new();
         for o in &self.operations {
             let k = match o {
+                Operation::AdoptNode { .. } => "adopt",
                 Operation::CreateNode { .. } => "create",
                 Operation::DeleteNode { .. } => "delete",
                 Operation::RenameNode { .. } => "rename",
@@ -237,7 +245,7 @@ impl Plan {
                 Operation::SetInput { .. } => "wire",
                 Operation::SetContent { .. } => "text",
             };
-            *m.get_mut(k).expect("listed") += 1;
+            *m.entry(k).or_default() += 1;
             touched.insert(o.id());
         }
         m.insert("kept", self.preconditions.keys().filter(|k| !touched.contains(k.as_str())).count());
@@ -269,7 +277,7 @@ impl Plan {
 
     /// Differences between the promised result and a later observation.
     pub fn verify(&self, live: &Snapshot, t: &Target) -> Vec<String> {
-        let ids = live.ids();
+        let (ids, owned) = (live.ids(), live.owned());
         let replaced = self.replaced();
         let mut out = vec![];
         // A component that the plan had to create first gets its handle only now.
@@ -281,7 +289,7 @@ impl Plan {
             out.push("the managed component is a different object".into());
         }
         for (id, want) in &self.result {
-            let Some(o) = live.by_id(id) else {
+            let Some(o) = owned.get(id.as_str()) else {
                 out.push(format!("{id} is missing"));
                 continue;
             };
@@ -294,7 +302,7 @@ impl Plan {
                 }
             }
         }
-        out.extend(self.removed.iter().filter(|id| live.by_id(id).is_some()).map(|id| format!("{id} still exists")));
+        out.extend(self.removed.iter().filter(|id| owned.contains_key(id.as_str())).map(|id| format!("{id} still exists")));
         out
     }
 
@@ -354,24 +362,22 @@ impl Plan {
         self.operations.iter().filter_map(one).collect()
     }
 
-    /// A parameter with several operators that this plan writes, replaces or compares.
-    pub fn first_list(&self) -> Option<String> {
-        let list = |v: &Value| v["mode"] == "references";
-        let result = self.result.iter().flat_map(|(id, f)| f.iter().map(move |(k, v)| (id, k, v)));
-        let shown = |id: &str, k: &str| format!("{id}.{}", k.trim_start_matches("par."));
-        result.into_iter().find(|x| list(x.2)).map(|x| shown(x.0, x.1)).or_else(|| {
-            self.operations.iter().find_map(|o| match o {
-                Operation::SetParam { id, field, mode, before_mode, .. }
-                    if mode == "references" || before_mode.as_deref() == Some("references") =>
-                {
-                    Some(shown(id, field))
-                }
-                _ => None,
-            })
-        })
+    /// Controls that the program starts to set or drive, by component. Until now their positions belonged to a person.
+    pub(crate) fn taken_controls(&self) -> BTreeSet<(String, String)> {
+        let one = |o: &Operation| match o {
+            Operation::SetParam { id, field, before_mode, .. }
+                if is_custom(field)
+                    && before_mode.as_deref() == Some("default")
+                    && !self.result[id].contains_key(&format!("par.{TOX}")) =>
+            {
+                Some((id.clone(), field.clone()))
+            }
+            _ => None,
+        };
+        self.operations.iter().filter_map(one).collect()
     }
 
-    /// New list of controls per component, or null where all of them go.
+    /// New list of controls per component, or null where all of them go, and the present one where the program takes a position over.
     pub fn control_lists(&self) -> BTreeMap<String, Value> {
         let one = |o: &Operation| match o {
             Operation::CreateNode { id, params, .. } => params.get(CONTROLS).map(|v| (id.clone(), v["value"].clone())),
@@ -380,6 +386,12 @@ impl Plan {
             }
             _ => None,
         };
-        self.operations.iter().filter_map(one).collect()
+        let now = |id: String| {
+            let list = self.result[&id].get(&format!("par.{CONTROLS}"))?["value"].clone();
+            Some((id, list))
+        };
+        let mut lists: BTreeMap<String, Value> = self.taken_controls().into_iter().filter_map(|(id, _)| now(id)).collect();
+        lists.extend(self.operations.iter().filter_map(one));
+        lists
     }
 }

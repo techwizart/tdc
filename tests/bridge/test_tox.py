@@ -101,6 +101,21 @@ class Files(Rig):
 
     # ---- use
 
+    def test_a_control_of_the_component_around_it_drives_a_file(self):
+        _, token = self.learn(pulse())
+        self.source("""(let [level (td/constantCHOP :id "level")
+              deck (component [rate (slider 0.5 0.0 2.0)] (let [p (td/pulseCOMP :id "p" :inputs [level] :Speed rate :Depth 0.25)] p))]
+          (outputs :d deck))""")
+        self.ok("send", "--approve", token)
+        self.settled()
+        self.assertEqual((self.op("deck/p").par.Speed.expr, self.op("deck/p").par.Depth.val), ("parent().par.Rate", 0.25))
+        # What a person sets in the file's own interface stays theirs.
+        self.op("deck/p").par.Shape.val = "saw"
+        self.op("deck").par.Rate.val = 1.5
+        self.ok("send")
+        self.settled()
+        self.assertEqual((self.op("deck/p").par.Shape.val, self.op("deck").par.Rate.val), ("saw", 1.5))
+
     def test_two_components_from_one_file(self):
         _, token = self.learn(pulse())
         td.loaded.clear()
@@ -131,7 +146,7 @@ class Files(Rig):
         host, plan = self.runtime.host, c["plan"]
         for drop in ("approvals", "approvals_required"):
             plan[drop] = []
-        a = {"protocol": "tdl.host/1", "request_id": "r1", "plan_hash": canon.digest(plan), "plan": plan}
+        a = {"protocol": "tdl.host/2", "request_id": "r1", "plan_hash": canon.digest(plan), "plan": plan}
         a.update({k: plan[k] for k in ("session", "project", "root", "target", "base_revision")})
         r = self.runtime.applier.run(a)
         self.assertEqual((r["outcome"], r["code"], token in r["message"], td.loaded, self.op()), ("refused", "E731", True, [], None))
@@ -495,7 +510,7 @@ class Files(Rig):
 
         def run(n, **more):
             p = dict(plan, **more)
-            a = {"protocol": "tdl.host/1", "request_id": n, "plan_hash": canon.digest(p), "plan": p}
+            a = {"protocol": "tdl.host/2", "request_id": n, "plan_hash": canon.digest(p), "plan": p}
             a.update({k: p[k] for k in ("session", "project", "root", "target", "base_revision")})
             return self.runtime.applier.run(a)
 
@@ -511,11 +526,6 @@ class Files(Rig):
             self.write_file("tdl.toml", text + '\n[policy]\nlevel = "%s"\n' % level)
             self.fails(1, "tdl schema learn", "check")
 
-    def test_an_older_bridge_says_so(self):
-        _, token = self.learn(pulse())
-        with self.bridge_without("tox"):
-            self.fails(4, "needs version 2.12", "send", "--approve", token)
-            self.fails(4, "needs version 2.12", "schema", "learn", FILE, "--approve", token)
 
 
 class Part(Rig):

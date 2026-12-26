@@ -1,7 +1,7 @@
 (module examples.workloads)
 (use tdl.workloads :as w)
-; Every generator of lib/tdl/workloads.tdl in one patch. An output name is the instance prefix:
-; the first slider is `main/controls/ui/gain`.
+; Every generator of stdlib/tdl/workloads.tdl in one patch. An output name is the instance prefix:
+; the first slider is `main/controls/ui/gain`. In TouchDesigner it needs a Geometry COMP `/project1/stage` to look at, and something at its inputs.
 
 (def fields (List w/Field)
   [{:key "gain" :kind :float :lo 0.0 :hi 2.0 :init 1.0 :enabled true :tags []}
@@ -25,5 +25,5 @@
       :bank (separate-ports (w/bank live))
       :transition (separate-ports (w/transition live stored progress))
       :mapping (separate-ports (w/mapping fields "/show"))
-      :project (separate-ports (w/project "stage" [{:id "main" :x 0.0 :y 1.5 :zoom 8.0}
+      :project (separate-ports (w/project "/project1/stage" [{:id "main" :x 0.0 :y 1.5 :zoom 8.0}
                                                    {:id "side" :x progress :y 1.5 :zoom 4.0}])))))

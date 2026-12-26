@@ -1,11 +1,12 @@
 //! The simulated host of a session: `:attach`, `:edit`, `:restart`, and plans and changes against it.
-use super::Repl;
+use super::{FILE, Repl};
 use crate::client::{Approval, Client, Profile, Store, apply, plan_change};
 use crate::diag::{Diagnostic, Res};
 use crate::mcp::Mcp;
 use crate::mock::{Host, Local};
+use crate::optimizer::Options;
 use crate::project::request_id;
-use crate::sync::Decisions;
+use crate::sync::{Decisions, optimizer_options};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -25,6 +26,20 @@ impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// `ADDRESS=CHOICE` decides about a conflict. Every other word is an approval.
+fn answers(words: &[&str]) -> Res<(Decisions, BTreeSet<String>)> {
+    let (mut decisions, mut approvals) = (Decisions::new(), BTreeSet::new());
+    for w in words {
+        let Some((address, c)) = w.split_once('=') else {
+            approvals.insert(w.to_string());
+            continue;
+        };
+        let bad = |_| Diagnostic::error("E103", format!("unknown choice {c}; use source, live or pin"));
+        decisions.insert(address.into(), serde_json::from_value(json!(c)).map_err(bad)?);
+    }
+    Ok((decisions, approvals))
 }
 
 impl Repl<'_> {
@@ -53,27 +68,16 @@ impl Repl<'_> {
     /// `what` is `apply`, or anything else for a plan only.
     pub(super) fn sync(&mut self, what: &str, words: &[&str]) -> Res<Value> {
         let named = words.first().copied().filter(|w| !w.contains(['=', ':'])).unwrap_or("");
-        let graph = self.native(&self.now, named)?.graph;
         let (project, target) = (self.project, &self.project.target);
-        let mut decisions = Decisions::new();
-        let mut approvals = BTreeSet::new();
-        for w in words.iter().skip(usize::from(!named.is_empty())) {
-            match w.split_once('=') {
-                Some((a, c)) => {
-                    decisions.insert(
-                        a.into(),
-                        serde_json::from_value(json!(c))
-                            .map_err(|_| Diagnostic::error("E103", format!("unknown choice {c}; use source, live or pin")))?,
-                    );
-                }
-                None => {
-                    approvals.insert(w.to_string());
-                }
-            }
-        }
+        let (decisions, approvals) = answers(&words[usize::from(!named.is_empty())..])?;
+        // The network is the simulated one, so its base counts and not that of the project.
+        let base = self.host()?.store.base.clone();
+        let o = optimizer_options(project.manifest.optimization.level, None, base.as_ref(), &decisions);
+        let (text, patch) = (self.now.text(), self.patch(named)?);
+        let graph = project.native_job(&project.job(FILE, &text, &patch), &Options { skip_baseline: true, ..o })?.graph;
         let a = self.host()?;
         let live = a.client.snapshot(&project.manifest.project.id, &project.info().root, target)?;
-        let p = plan_change(&graph, a.store.base.as_ref(), &live, &Default::default(), &decisions, &approvals, target)?;
+        let p = plan_change(&graph, a.store.base.as_ref(), &live, &Default::default(), &decisions, &approvals, &project.listed(), target)?;
         let conflicts: Vec<Value> = p.merged.iter().flat_map(|m| &m.conflicts).map(|c| json!({"address": c.address(), "reason": c.reason, "base": c.base, "source": c.source, "live": c.live, "choices": c.choices})).collect();
         let Some(c) = p.change else { return Ok(json!({"conflicts": conflicts})) };
         if what != "apply" {

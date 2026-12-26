@@ -1,5 +1,6 @@
 //! The life of one request: sent at most once, confirmed by reading back, or recovered later.
 use super::authorize::{authorize, deny_code, observe};
+use super::receipt::Written;
 use super::{Approval, Change, Client, Sent, Status, Store};
 use crate::journal::Key;
 use crate::plan::{Operation, Plan};
@@ -130,17 +131,17 @@ pub fn phase_name(p: Phase) -> &'static str {
 
 /// A new operator has no earlier identity. Only the receipt of the host can say which object it made.
 fn created(p: &Plan, receipt: &Value, live: &Snapshot, modeled: bool) -> Vec<String> {
-    let results = [&receipt["results"], &receipt["receipt"]["results"]].into_iter().find(|r| r.is_array()).unwrap_or(&Value::Null);
+    let written = Written::read(receipt);
     let mut bad = vec![];
-    let replaced = p.replaced();
+    let (replaced, owned) = (p.replaced(), live.owned());
     for (i, op) in p.operations.iter().enumerate() {
         let id = match op {
             Operation::CreateNode { id, .. } => id,
             Operation::SetParam { id, field, .. } if field == tdc_ir::graph::TOX && replaced.contains(id) => id,
             _ => continue,
         };
-        let now = live.by_id(id).and_then(|o| o.handle.as_deref());
-        match results[i]["handle"].as_str() {
+        let now = owned.get(id.as_str()).and_then(|o| o.handle.as_deref());
+        match written.handle(i) {
             Some(h) if Some(h) == now => {}
             Some(_) => bad.push(format!("{id} is not the object that the host created")),
             None if modeled => {}

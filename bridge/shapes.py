@@ -1,5 +1,7 @@
 """What operators of a class look like: parameters, connectors and switches, learned from throw-away ones inside the bridge."""
 import math
+import re
+import socket
 
 from .rules import SWITCHES, SYSTEM, HostError
 
@@ -39,7 +41,16 @@ def shape_of(o):
         "min_inputs": 0 if o.isCOMP else int(o.minInputs),
         "outputs": len(o.outputConnectors),
         "inside": inside(o) if o.isCOMP else None,
+        # Connectors at the top and at the bottom, which only 3D objects and panels have.
+        "above": len(o.inputCOMPConnectors) if o.isCOMP else 0,
+        "below": len(o.outputCOMPConnectors) if o.isCOMP else 0,
+        "text": None if not written(o) else "table" if o.isTable else "text",
     }
+
+
+def written(o):
+    """Whether a person writes the content of the operator, and not its inputs or parameters. Then it has a button that opens an editor."""
+    return bool(o.isDAT and o.par["edit"] is not None)
 
 
 def shape(host, scope, name):
@@ -69,22 +80,34 @@ def _moves(o, f):
 def pen(host):
     """The component inside the bridge for throw-away operators. Nothing cooks there."""
     host.main()
-    o = host.bridge.op("probe") or host.bridge.create("baseCOMP", "probe")
+    o = host.bridge.op("probe")
+    if o is not None:
+        # What stands here was left by a request that never ended, for example because TouchDesigner was closed in the middle.
+        clean(o)
+    if o is None or not o.valid:
+        o = host.bridge.create("baseCOMP", "probe")
     o.allowCooking = False
     return o
 
 
 def clean(home):
-    for x in list(home.children):
-        if x.valid:
-            x.destroy()
+    """Removes everything in the component for throw-away operators. If one of them cannot be destroyed, the component goes with it."""
+    left = False
+    for x in list(home.ops("*", includeUtility=True)):
+        try:
+            if x.valid and x.parent().path == home.path:
+                x.destroy()
+        except Exception:  # noqa: BLE001 - the others have to go all the same
+            left = True
+    if left and home.valid:
+        home.destroy()
 
 
-def sample(host, kind, look):
+def sample(host, kind, look, name="probe1", initialize=True):
     """What `look` says about a throw-away operator inside the bridge, never inside the project."""
     home = pen(host)
     try:
-        o = home.create(kind, "probe1")
+        o = home.create(kind, name, initialize=initialize)
         if o is None or o.OPType != kind or not o.supported:
             raise HostError("this TouchDesigner cannot create a %s" % kind)
         return look(o)
@@ -159,3 +182,79 @@ def describe(host, kind):
         }  # fmt: skip
 
     return sample(host, kind, look)
+
+
+def detail(host, kind):
+    """Everything that a catalog can hold about a class, from two throw-away operators, one after the other. `varies` names what they do not agree
+    about, and what each of them says is no fact about the class. Their start scripts do not run."""
+    first, second = [sample(host, kind, lambda o: _whole(host, o), n, initialize=False) for n in ("probe1", "probe2")]
+    first["varies"] = _differ(first, second, ("params",))
+    for n, v in first["params"].items():
+        w = second["params"].get(n)
+        v["varies"] = ["parameter"] if w is None else sorted({*v["varies"], *w["varies"], *_differ(v, w, ("varies",))})
+    return first
+
+
+def _ask(p, name, otherwise):
+    """What a parameter says, where not every kind of parameter or every build has an answer."""
+    try:
+        return getattr(p, name)
+    except Exception:  # noqa: BLE001 - then nobody knows it, which is an answer too
+        return otherwise
+
+
+def _differ(a, b, apart):
+    return sorted(k for k in {*a, *b} if k not in apart and a.get(k) != b.get(k))
+
+
+def _whole(host, o):
+    groups = {}
+    for p in o.pars("*"):
+        g = _ask(p, "parGroup", None)
+        if g is not None and len(g) > 1 and not p.isCustom:
+            groups[str(g.name)] = [x.name for x in g]
+    return {
+        "label": str(o.label), "family": o.family, "custom": bool(o.isCustom), "min_inputs": o.minInputs, "max_inputs": o.maxInputs,
+        "outputs": len(o.outputConnectors), "groups": groups,
+        "text": None if not written(o) else "table" if o.isTable else "text",
+        "hangs": bool(o.isCOMP and o.inputCOMPConnectors and o.outputCOMPConnectors),
+        "params": {p.name: _closely(host, p) for p in o.pars("*") if p.style != "Header" and not p.isCustom},
+    }  # fmt: skip
+
+
+def _closely(host, p):
+    """A parameter as `declare` describes it, with everything else that belongs to its class."""
+    v, varies = declare(p), set()
+    series = _ask(p, "sequence", None)
+    v.update(read_only=bool(p.readOnly), hidden=bool(_ask(p, "hidden", False)), sequence=None if series is None else str(series.name))
+    if p.isMenu:
+        v["menu_labels"] = [str(n) for n in p.menuLabels or []]
+        if _ask(p, "menuSource", None):
+            varies.add("menu")
+    if p.style == "Sequence":
+        v.update(type="ParSequence", range=[None, _ask(series, "maxBlocks", None)])
+    elif p.isOP and re.fullmatch("[A-Za-z]+", v["style"]):
+        v["type"] = "Par" + v["style"]
+    if not _constant(host, p) or _elsewhere(host, v["default"]):
+        varies.add("default")
+    v["varies"] = sorted(varies)
+    return v
+
+
+def _constant(host, p):
+    """Whether a new operator simply holds the default, and no expression decides about it."""
+    constant = host.modes().CONSTANT
+    if p.mode != constant or _ask(p, "defaultMode", constant) != constant:
+        return False
+    if p.isOP or p.isPulse or p.isMomentary:
+        return True
+    a, b = p.val, p.default
+    return a == b or isinstance(a, float) and isinstance(b, (int, float)) and math.isclose(a, b, rel_tol=1e-6)
+
+
+def _elsewhere(host, text):
+    """Whether a text names this project or this computer."""
+    if not isinstance(text, str):
+        return False
+    names = (str(host.td.project.name), str(host.td.project.folder), socket.gethostname())
+    return any(len(n) > 2 and n.lower() in text.lower() for n in names)

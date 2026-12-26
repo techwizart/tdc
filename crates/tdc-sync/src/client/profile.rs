@@ -31,23 +31,19 @@ pub struct Tools {
     pub snapshot: Option<String>,
     pub apply: Option<String>,
     pub status: Option<String>,
+    /// Presses one pulse parameter, for each request at most once.
+    pub pulse: Option<String>,
     /// Read-only look at a few operators.
-    #[serde(default)]
     pub observe: Option<String>,
     /// Moves operators of the project in the network editor and keeps its notes.
-    #[serde(default)]
     pub layout: Option<String>,
     /// Lists and describes operator classes.
-    #[serde(default)]
     pub classes: Option<String>,
     /// Says who made the custom parameters of components.
-    #[serde(default)]
     pub ownership: Option<String>,
     /// Takes a file, checks its hash and keeps it for a later request. Runs nothing.
-    #[serde(default)]
     pub asset: Option<String>,
     /// Loads such a file into a throw-away place and says what its component looks like from outside.
-    #[serde(default)]
     pub component: Option<String>,
     /// Name of the path argument of a TDXN reader. Taken from the input schema when absent.
     pub path_argument: Option<String>,
@@ -79,30 +75,6 @@ pub struct Caps {
     pub conditional_write: bool,
     pub object_identity: bool,
     pub status: bool,
-    /// Manages operators inside components that the program made.
-    #[serde(default)]
-    pub components: bool,
-    /// Wires them through their connectors.
-    #[serde(default)]
-    pub component_wires: bool,
-    /// Later blocks of numbered parameters, such as `const1value`.
-    #[serde(default)]
-    pub blocks: bool,
-    /// Tells who made a custom parameter, and refuses to lose what a person made.
-    #[serde(default)]
-    pub ownership: bool,
-    /// Reads and writes the switches of operators, and removes what TouchDesigner puts into a new component.
-    #[serde(default)]
-    pub flags: bool,
-    /// Several operators in one parameter, with names that are read and written relative to the component around it.
-    #[serde(default)]
-    pub lists: bool,
-    /// Switches that are set only on new operators, such as Viewer Active.
-    #[serde(default)]
-    pub personal: bool,
-    /// Components from `.tox` files.
-    #[serde(default)]
-    pub tox: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -117,9 +89,6 @@ pub struct Info {
     /// True when the host says that it is a simulation.
     pub modeled: bool,
     pub unsupported: Vec<String>,
-    /// What the host permits now, as it describes it. Capabilities say what it can do.
-    #[serde(skip_serializing_if = "Value::is_null")]
-    pub authorization: Value,
     /// Facts about the program on the host side.
     #[serde(skip_serializing_if = "Value::is_null")]
     pub bridge: Value,

@@ -6,15 +6,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use tdc_backend::snapshot::Snapshot;
 use tdc_ir::graph::{Driver, Graph};
 use tdc_optimizer::{OptLevel, Options};
-use tdc_syntax::diag::{Diagnostic, Res};
+use tdc_syntax::diag::Diagnostic;
 
+mod adopt;
 mod base;
 mod fields;
 mod merge;
 mod names;
+mod others;
 mod overrides;
 mod sides;
 
+pub use adopt::{Adoption, adopt, roots};
+pub(crate) use adopt::{borders, made_by, openable};
 pub use base::{Base, Known};
 pub use merge::merge;
 use overrides::INPUTS;
@@ -39,13 +43,14 @@ pub fn steady(author: &Graph, before: Option<&Graph>, live: &Snapshot) -> Graph 
     g
 }
 
-/// What the optimizer has to know about manual work and about the confirmed network. `own` are overrides from a file
-/// that no network confirmed yet.
+/// What the optimizer has to know about manual work and about the confirmed network. It has to start from the same state as the merge: with a
+/// base its overrides count and the decisions about it, without one only `own`, the overrides from a file that no network confirmed yet.
 pub fn optimizer_options(level: OptLevel, own: Option<&Overrides>, base: Option<&Base>, decisions: &Decisions) -> Options {
     let mut o = Options { level, ..Default::default() };
     if level == OptLevel::O0 {
         return o;
     }
+    let own = own.filter(|_| base.is_none());
     let was = base.and_then(|b| b.author.optimized.as_ref());
     // Operators with a manual value. A new name alone says nothing about the value.
     let mut valued = BTreeSet::new();
@@ -65,7 +70,7 @@ pub fn optimizer_options(level: OptLevel, own: Option<&Overrides>, base: Option<
         }
     }
     // A person gave a manual value to this one operator, so it needs an operator of its own.
-    for (address, _) in decisions.iter().filter(|d| *d.1 != Choice::Source) {
+    for (address, _) in decisions.iter().filter(|d| base.is_some() && *d.1 != Choice::Source) {
         valued.insert(address.split_once('#').map_or(address.as_str(), |x| x.0).to_string());
     }
     o.named.retain(|id| !valued.contains(id));
@@ -97,7 +102,7 @@ pub enum Choice {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Conflict {
     pub code: String,
-    /// divergent, source_masked, pin_edited, protected, delete_edit, shared, identity or invalid_result.
+    /// divergent, source_masked, pin_edited, protected, unreadable, delete_edit, shared, identity or invalid_result.
     pub reason: String,
     pub id: String,
     pub field: Option<String>,
@@ -116,12 +121,89 @@ impl Conflict {
         address(&self.id, self.field.as_deref())
     }
 
+    /// What a person can do about it, where the choices alone do not say that.
+    pub fn help(&self) -> Option<String> {
+        let id = &self.id;
+        let other = |v: &Value| Some((v["name"].as_str()?.to_string(), v["class"].as_str().unwrap_or("operator").to_string()));
+        Some(match (self.reason.as_str(), other(&self.live)) {
+            ("name_taken", Some((name, class))) if self.source["class"] == class.as_str() => format!(
+                "a {class} that no program manages has the name {name} there. `tdl plan --adopt {name}` shows what it means to take it over; or give yours \
+                 another `:id` or `:named`, or rename theirs in TouchDesigner"
+            ),
+            ("name_taken", Some((name, class))) => format!(
+                "a {class} that no program manages has the name {name} there, and the program wants a {} with it. Give yours another `:id` or `:named`, or \
+                 rename theirs in TouchDesigner",
+                self.source["class"].as_str().unwrap_or("operator")
+            ),
+            ("identity", _) if self.live.is_string() => format!(
+                "it was replaced by another object since the last send. Look at it, then go on with `tdl sync adopt --confirm-session SESSION`, after a \
+                 replacement within the session with `--replaced {id}` as well"
+            ),
+            ("identity", Some((name, _))) if self.base.is_null() => format!(
+                "{name} carries the mark of this project, but its last state is not known here, for example because `.tdl` was deleted or the project was \
+                 sent from another computer. `tdl plan --adopt {name}` shows what going on with it means"
+            ),
+            ("identity", Some((name, class))) => format!(
+                "the operator is gone, and {name}, a {class} of somebody else, stands in its place. Rename or delete that one, or take it over with `tdl plan \
+                 --adopt {name}`"
+            ),
+            ("protected", _) if self.field.as_deref() == Some("class") => format!(
+                "an operator cannot change its class and keep its identity. Give the new one another `let` name or `:id`: the plan then makes it and asks \
+                 before it removes {id}"
+            ),
+            ("delete_edit", _) if self.live.is_null() => format!(
+                "somebody deleted it, and the program changed it since. `tdl sync resolve {id} source` makes it again, `live` leaves it deleted"
+            ),
+            ("delete_edit", _) => format!(
+                "somebody changed it since the last send, or TouchDesigner itself did, and the program has no use for it any more. `tdl sync resolve {id} source` removes it"
+            ),
+            ("invalid_result", _) => {
+                let all: Vec<String> = self.live["manual"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(|x| x.replacen('#', " ", 1))
+                    .collect();
+                let closes: Vec<&str> = self.live["closes"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                if all.is_empty() && !closes.is_empty() {
+                    return Some(format!(
+                        "the program does not manage {}: change it in TouchDesigner, or let the program read something else",
+                        closes.join(", ")
+                    ));
+                }
+                if all.is_empty() {
+                    return None;
+                }
+                format!(
+                    "the program and what was changed by hand do not fit together. To take the program there: `tdl sync release {}`",
+                    all.join("`, `tdl sync release ")
+                )
+            }
+            _ => return None,
+        })
+    }
+
     pub fn diagnostic(&self) -> Box<Diagnostic> {
+        let d = self.said();
+        match self.help().filter(|_| d.fixes.is_empty()) {
+            Some(h) => d.fix(h, None),
+            None => d,
+        }
+    }
+
+    fn said(&self) -> Box<Diagnostic> {
         if !self.shares.is_empty() {
             let m = format!("{} was changed by hand, but this operator also computes {}", self.address(), self.shares.join(", "));
             return Diagnostic::error(&self.code, m)
                 .path(&self.id)
                 .fix("choose `live` to give the edit to this value alone, or `source` to discard it", None);
+        }
+        if self.reason == "unreadable" {
+            let m = format!("{} holds more than a snapshot can show, so nobody can say what the program would replace", self.address());
+            return Diagnostic::error(&self.code, m)
+                .path(&self.id)
+                .fix("make the table smaller by hand, or take `:content` out of the program", None);
         }
         Diagnostic::error(
             &self.code,
@@ -146,10 +228,4 @@ pub struct Merged {
     pub conflicts: Vec<Conflict>,
     pub deletes: BTreeSet<String>,
     pub notes: Vec<String>,
-}
-
-impl Merged {
-    pub fn require_clean(&self) -> Res<()> {
-        self.conflicts.first().map_or(Ok(()), |c| Err(c.diagnostic()))
-    }
 }

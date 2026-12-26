@@ -1,6 +1,5 @@
 //! Interactive components: the library module `tdl.panel`, the example, feedback loops and switches that belong to people.
-mod common;
-use common::*;
+use crate::common::*;
 use serde_json::json;
 use std::collections::BTreeMap;
 use tdl::diag::Res;
@@ -85,6 +84,7 @@ fn a_new_size_of_a_loop_asks() {
             &Default::default(),
             &Decisions::new(),
             &Default::default(),
+            &Default::default(),
             target(),
         ))
         .change
@@ -105,6 +105,7 @@ fn the_size_of_a_loop_is_followed_through_components() {
             &w.live,
             &Default::default(),
             &Decisions::new(),
+            &Default::default(),
             &Default::default(),
             target(),
         ));
@@ -155,6 +156,7 @@ fn a_personal_flag_counts_only_for_new_operators() {
             &w.live,
             &Default::default(),
             &Decisions::new(),
+            &Default::default(),
             &Default::default(),
             target(),
         ));

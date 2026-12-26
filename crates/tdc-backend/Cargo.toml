@@ -11,10 +11,8 @@ tdc-syntax.workspace = true
 tdc-schema.workspace = true
 tdc-types.workspace = true
 tdc-ir.workspace = true
-jsonschema.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-serde_yaml_ng.workspace = true
 
 [lints]
 workspace = true

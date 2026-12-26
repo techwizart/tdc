@@ -12,9 +12,20 @@ use tdl::snapshot::Snapshot;
 
 pub const PROJECT: &str = "5e0f8a52-0000-4000-8000-000000000001";
 
+/// The target of the simulated host. It has no contracts, and every thread has a copy.
 pub fn shared() -> Rc<Target> {
-    thread_local!(static T: Rc<Target> = Rc::new(Target::load(&root().join("schemas/td-2025.33550-windows.json"), &root().join("schemas/adapters/stage-a.json")).unwrap()));
-    T.with(Rc::clone)
+    thread_local!(static COPY: Rc<Target> = Rc::new(host_target().clone()));
+    COPY.with(Rc::clone)
+}
+
+fn host_target() -> &'static Target {
+    static T: OnceLock<Target> = OnceLock::new();
+    T.get_or_init(|| {
+        let t = Target::load(&root().join("schemas/td-2025.33550-windows.json"), &root().join("schemas/adapters/stage-a.json")).unwrap();
+        // A copy keeps a fingerprint that is known.
+        t.fingerprint();
+        t
+    })
 }
 
 /// Forwards to the simulated host and keeps every tool call as it was sent.
@@ -76,10 +87,27 @@ impl Rig {
 
     pub fn try_change(&mut self, g: &Graph) -> Res<Change> {
         let live = self.live();
-        let first =
-            plan_change(g, self.store().base.as_ref(), &live, &Default::default(), &Default::default(), &BTreeSet::new(), target())?;
+        let first = plan_change(
+            g,
+            self.store().base.as_ref(),
+            &live,
+            &Default::default(),
+            &Default::default(),
+            &BTreeSet::new(),
+            &Default::default(),
+            target(),
+        )?;
         let approvals = first.change.as_ref().map(|c| c.plan.approvals_required.clone()).unwrap_or_default();
-        let p = plan_change(g, self.store().base.as_ref(), &live, &Default::default(), &Default::default(), &approvals, target())?;
+        let p = plan_change(
+            g,
+            self.store().base.as_ref(),
+            &live,
+            &Default::default(),
+            &Default::default(),
+            &approvals,
+            &Default::default(),
+            target(),
+        )?;
         match (p.change, p.merged) {
             (Some(c), _) => Ok(c),
             (None, m) => Err(m.unwrap().conflicts[0].diagnostic()),

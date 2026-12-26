@@ -1,10 +1,13 @@
 //! Whether the parameters of one operator agree with each other and with the operators that they name.
 use super::provides::{length, name_of};
+use crate::graph::{CONTROLS, is_custom};
 use crate::ir::*;
 use serde_json::Value;
 use std::collections::BTreeSet;
-use tdc_schema::resolve::{Proof, Setting, When};
-use tdc_schema::schema::Target;
+use tdc_schema::resolve::Item;
+use tdc_schema::resolve::{Ends, Limit, Proof, Setting, When};
+use tdc_schema::schema::Param;
+use tdc_schema::schema::{Fact, Target};
 use tdc_syntax::diag::{Diagnostic, Res, Severity, Span};
 use tdc_types::scalar::Lit;
 
@@ -82,6 +85,9 @@ impl<'a> Operator<'a> {
         // In another mode a value does no harm, whatever it is.
         let asleep: BTreeSet<&str> = idle.iter().flat_map(|i| i.names.iter().copied()).collect();
         for (k, v, at) in self.n.params.iter().filter(|q| !off.contains(q.0.as_str())) {
+            if !asleep.contains(k.as_str()) {
+                self.told(k, v, &at.span, r)?;
+            }
             for s in self.rows(k, v) {
                 if !asleep.contains(k.as_str()) {
                     self.limit(k, v, &at.span, s, r)?;
@@ -154,10 +160,49 @@ impl<'a> Operator<'a> {
         idle
     }
 
+    /// A custom parameter that the program gives this component.
+    fn own(&self, k: &str) -> Option<Param> {
+        let list = self.n.params.iter().filter(|_| is_custom(k)).find(|p| p.0 == CONTROLS)?;
+        let PVal::Set(Atom::Lit(Lit::Str(list), _)) = &list.1 else { return None };
+        tdc_schema::controls::find(&tdc_schema::controls::definitions(list), k).cloned()
+    }
+
     fn open_mode(&self, k: &str, w: &When, at: &Span) -> Box<Diagnostic> {
         let is = either(&w.is);
         let m = format!("`{k}` of {} counts only while `{}` is {is}, and the program leaves that to TouchDesigner", self.n.class, w.param);
         self.at(Diagnostic::note("N330", m), at).fix(format!("set `:{} {is}` if that is meant", w.param), None)
+    }
+
+    /// What the catalog knows about the parameter, most of it from a running TouchDesigner. Reviewed rows know more, so where one gives a range this is silent.
+    fn told(&self, k: &str, v: &PVal, at: &Span, r: &mut Report) -> Res<()> {
+        let class = &self.n.class;
+        let own = self.own(k);
+        let Some(p) = own.as_ref().or_else(|| self.t.catalog.classes.get(class)?.params.get(k)) else { return Ok(()) };
+        if let (Some(_), PVal::Set(Atom::Lit(Lit::Str(word), _))) = (&own, v)
+            && let Item::Refused(m) = self.t.catalog.item(p, word.as_str())
+        {
+            let m = format!("{k} has no choice {word:?}; there are {}", m.values.join(", "));
+            return Err(self.at(Diagnostic::error("E313", m), at));
+        }
+        if p.read_only {
+            let m = format!("{class}.{k} is read-only in TouchDesigner, which refuses the value");
+            r.out.push(*self.at(Diagnostic::warning("W326", m), at));
+        }
+        let Some(x) = number(v).filter(|_| self.rows(k, v).all(|s| !s.ranged())) else { return Ok(()) };
+        let range = |f: &Fact<Value>| in_words(Ends::of(&f.value));
+        match p.limit(x) {
+            // A sentence of the help about a range is no reason to doubt a program.
+            Limit::Inside | Limit::Mentioned(_) => Ok(()),
+            Limit::Moved(f) => {
+                let m = format!("{class}.{k} is {x}, but TouchDesigner keeps it {}", range(f));
+                r.out.push(*self.at(Diagnostic::warning("W324", m), at).contract(&f.source));
+                Ok(())
+            }
+            Limit::Refused(f) => {
+                let m = format!("{class}.{k} is {x}, but it has to be {}", range(f));
+                Err(self.at(Diagnostic::error("E313", m), at).contract(&f.source))
+            }
+        }
     }
 
     /// The range of a number. A range may hold in one mode only, and then the program has to say that this is the mode.
@@ -275,12 +320,16 @@ fn counts(s: &Setting, v: &PVal) -> bool {
 }
 
 fn outside(s: &Setting, x: f64) -> bool {
-    s.min.is_some_and(|m| x < m) || s.max.is_some_and(|m| x > m)
+    !s.ends().holds(x)
 }
 
 fn range(s: &Setting) -> String {
+    in_words(s.ends())
+}
+
+fn in_words(e: Ends) -> String {
     let end = |m: Option<f64>, word: &str| m.map(|m| format!("{word} {m}"));
-    [end(s.min, "at least"), end(s.max, "at most")].into_iter().flatten().collect::<Vec<_>>().join(" and ")
+    [end(e.min, "at least"), end(e.max, "at most")].into_iter().flatten().collect::<Vec<_>>().join(" and ")
 }
 
 /// Values in words: `"a" or "b"`.

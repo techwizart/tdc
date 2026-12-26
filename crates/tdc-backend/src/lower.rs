@@ -9,9 +9,10 @@ mod values;
 
 pub use borders::components;
 pub use policy::{AssetRule, Assets, Dir, Level, Policy};
-pub use source::interface;
+pub use source::one_expression;
 
-use layout::{arrange, node_name};
+use layout::arrange;
+pub use layout::node_name;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -30,6 +31,8 @@ struct Lower<'a> {
     map: OriginMap,
     /// Physical source of each logical value.
     phys: BTreeMap<VId, Wire>,
+    /// Values that are another channel than the first one of their source. A parameter can read one, a wire always brings all of them.
+    picked: BTreeMap<VId, String>,
 }
 
 pub fn lower(p: &Program, t: &Target, policy: &Policy, root: &str, files: BTreeMap<String, String>) -> Res<(Graph, OriginMap)> {
@@ -52,7 +55,7 @@ pub fn lower(p: &Program, t: &Target, policy: &Policy, root: &str, files: BTreeM
         ordered: Default::default(),
         optimized: None,
     };
-    let mut l = Lower { p, t, policy, g, map: OriginMap { files, ..Default::default() }, phys: BTreeMap::new() };
+    let mut l = Lower { p, t, policy, g, map: OriginMap { files, ..Default::default() }, phys: BTreeMap::new(), picked: BTreeMap::new() };
     for b in &p.bindings {
         l.place(b);
     }
@@ -68,6 +71,7 @@ pub fn lower(p: &Program, t: &Target, policy: &Policy, root: &str, files: BTreeM
     for (k, o) in &p.outputs {
         l.output(k, o);
     }
+    l.missing_files();
     l.g.unresolved.sort();
     l.g.unresolved.dedup();
     l.finish_origins();
@@ -79,6 +83,17 @@ pub fn lower(p: &Program, t: &Target, policy: &Policy, root: &str, files: BTreeM
 }
 
 impl<'a> Lower<'a> {
+    /// The host finds an included file only in an operator.
+    fn missing_files(&mut self) {
+        let held: Vec<(String, String)> =
+            self.g.nodes.iter().filter_map(|n| Some((n.id.clone(), n.content.as_ref()?.asset.clone()?))).collect();
+        for (id, path) in &held {
+            for x in self.policy.needs(path).into_iter().filter(|x| !held.iter().any(|h| h.1 == *x)) {
+                self.note(format!("{id}: {path:?} needs {x:?}, which no operator of the program holds"));
+            }
+        }
+    }
+
     /// Decides the physical address of a value before any operator is built, so that references may point forward.
     fn place(&mut self, b: &Binding) {
         let src = match &b.rhs {
@@ -127,7 +142,7 @@ impl<'a> Lower<'a> {
             after: vec![],
             effects: b.effects.clone(),
         });
-        if !matches!(b.rhs, Rhs::Native(_) | Rhs::Foreign { .. }) {
+        if !matches!(b.rhs, Rhs::Native(_)) {
             self.g.generated.insert(id.clone());
         }
         self.origin(b, &id, None, &b.origin, pass);
@@ -149,12 +164,6 @@ impl<'a> Lower<'a> {
 
     /// Writes a constant and remembers whether a source literal can absorb a later edit.
     fn set(&mut self, b: &Binding, n: usize, param: &str, a: &Lit, src: Option<&Rc<tdc_syntax::syntax::Origin>>, pass: &str) -> Res<()> {
-        if let Lit::Str(s) = a
-            && s.starts_with(['=', '~'])
-        {
-            return Err(Diagnostic::error("E610", format!("string {s:?} for `{param}` would become executable code in a TDXN document"))
-                .at(&src.unwrap_or(&b.origin).span));
-        }
         let id = self.g.nodes[n].id.clone();
         self.g.nodes[n].params.insert(param.into(), Driver::Constant { value: a.json() });
         self.origin(b, &id, Some(format!("par.{param}")), src.unwrap_or(&b.origin), pass);
@@ -187,7 +196,22 @@ impl<'a> Lower<'a> {
         Ok(n)
     }
 
+    /// Refuses another channel than the first one where a value goes on through a wire.
+    fn first_channels(&self, b: &Binding, read: &[Atom]) -> Res<()> {
+        let picked = read.iter().any(|a| matches!(a, Atom::Val(v) if self.picked.contains_key(v)));
+        if !picked {
+            return Ok(());
+        }
+        let fix = "give it to a parameter, or select it with an operator first and read the first channel of that one";
+        Err(self.unsupported(b, "a calculation with another channel than the first").fix(fix, None))
+    }
+
     fn binding(&mut self, b: &Binding) -> Res<()> {
+        match &b.rhs {
+            Rhs::Prim(_, args) => self.first_channels(b, args)?,
+            Rhs::Lag { input, .. } => self.first_channels(b, std::slice::from_ref(input))?,
+            _ => {}
+        }
         match &b.rhs {
             Rhs::Input(name) => self.input(b, name),
             Rhs::External(name) => self.external(b, name),
@@ -199,7 +223,6 @@ impl<'a> Lower<'a> {
             }
             Rhs::ReadPrev(s) => self.feedback(b, &self.p.states[*s]),
             Rhs::Native(n) => self.native(b, n),
-            Rhs::Foreign { contract, inputs, uniforms } => self.foreign(b, contract, inputs, uniforms),
             Rhs::Region { .. } => {
                 Err(Diagnostic::error("E451", format!("in-tick loop at {} has no native backend", b.path)).at(&b.origin.span).path(&b.path))
             }
@@ -210,6 +233,10 @@ impl<'a> Lower<'a> {
 
     fn output(&mut self, k: &str, o: &Out) {
         let mut block = |code: &str, m: String| self.g.blockers.push(*Diagnostic::error(code, m).path(&format!("{}:{k}", self.p.patch)));
+        let picked = |v: &VId| self.picked.contains_key(v);
+        if matches!(o, Out::Atom(Atom::Val(v)) if picked(v)) || matches!(o, Out::Ports(v) if v.iter().any(picked)) {
+            return block("E460", format!("output `{k}` is another channel than the first; name the operator, which gives all of them"));
+        }
         let wires = match o {
             Out::Atom(Atom::Val(v)) => vec![self.phys[v].clone()],
             Out::Port(p) => vec![Wire { src: self.phys[&p.node].src.clone(), out: p.out }],

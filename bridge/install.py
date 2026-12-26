@@ -218,14 +218,6 @@ def inspect():
     return manage.show({"installed": False} if comp is None else comp.op("boot").module.manager().report(td, comp))
 
 
-def adopt_preview(names=None, patch="main", root=None):
-    return manage.show(_need(_td()).op("boot").module.manager().adopt_preview(names, patch, root))
-
-
-def adopt(names, patch="main", root=None):
-    return manage.show(_need(_td()).op("boot").module.manager().adopt(names, patch, root))
-
-
 def unadopt(names, root=None):
     return manage.show(_need(_td()).op("boot").module.manager().unadopt(names, root))
 

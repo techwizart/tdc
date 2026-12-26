@@ -1,6 +1,5 @@
 //! Components: a part of the program that stands in a network of its own.
-mod common;
-use common::*;
+use crate::common::*;
 use std::collections::BTreeMap;
 use tdl::graph::{Driver, Graph, container, relative, resolve};
 use tdl::lower::Level;
@@ -334,18 +333,86 @@ fn a_reference_to_a_component_means_what_fits() {
 }
 
 #[test]
-fn a_component_without_options_stands_for_its_value_as_before() {
+fn every_component_is_told_apart_from_its_operator_whatever_its_options() {
     let text = |r: &str| {
         format!(
             "(module t)\n(defpatch main []\n (let [a (component (td/cameraCOMP :id \"c\")) b (component {{:c (td/cameraCOMP :id \"c\")}}) x {r}] (outputs :x x)))"
         )
     };
-    let g = build(&text("(td/opviewerCOMP :id \"x\" :opviewer (ref a))"));
-    assert_eq!(driver(&g, "x", "opviewer"), "main/a/@/c");
-    assert!(g.generated.contains("main/a/@"));
+    // On a wire it still stands for its value, and an operator that nobody refers to is still one that the compiler made.
+    assert!(build(&text("(td/nullCOMP :id \"x\")")).generated.contains("main/a/@"));
+    // Both fit. How the component is written, plain, with controls, a class, a name or flags, says nothing about what is meant.
+    for options in ["", "[gain (slider 1.0 0.0 2.0)]", ":class baseCOMP", ":id \"deck\"", ":flags {:viewer false}"] {
+        for (class, param) in [("replicatorCOMP", "master"), ("infoCHOP", "op"), ("windowCOMP", "winop"), ("opviewerCOMP", "opviewer")] {
+            let d = refused(&format!(
+                "(let [card (component {options} (td/textTOP :id \"t\")) x (td/{class} :id \"x\" :{param} (ref card))] (outputs :x x))"
+            ));
+            assert!(d.code == "E210" && d.message.contains("`(ref card)` may mean the component"), "{options} {class}: {d:?}");
+            assert!(d.fixes[0].message.contains("{:out x}") && d.fixes[0].message.contains("(get card :out)"), "{d:?}");
+        }
+    }
+    // What the message says works, and gives either of the two.
+    let both = |r: &str| {
+        let g = build(&format!(
+            "(module t)\n(defpatch main []\n (let [card (component {{:out (td/textTOP :id \"t\")}}) x (td/replicatorCOMP :id \"x\" :master (ref {r}))] (outputs :x x)))"
+        ));
+        driver(&g, "x", "master")
+    };
+    assert_eq!([both("card"), both("(get card :out)")], ["main/card/@", "main/card/@/t"]);
     // Only a component is left to mean here, so its operator can be named although it has no options.
     let g = build(&text("(td/opviewerCOMP :id \"x\" :opviewer (ref b))"));
     assert_eq!((driver(&g, "x", "opviewer").as_str(), named(&g, "b").class.as_str()), ("main/b/@", "baseCOMP"));
+}
+
+#[test]
+fn a_choice_or_a_list_of_components_still_asks_which_is_meant() {
+    let two = |a: &str, b: &str, use_: &str| {
+        format!("(let [a (component {a} (td/textTOP :id \"t\")) b (component {b} (td/noiseTOP :id \"n\")) {use_}] (outputs :x x))")
+    };
+    for (a, b) in [("", ""), (":class baseCOMP", ":class containerCOMP"), ("", ":class geometryCOMP")] {
+        for one in ["(ref (if true a b))", "(ref (at [a b] 1))", "(ref (get (if true {:c a} {:c a}) :c))"] {
+            let d = refused(&two(a, b, &format!("x (td/replicatorCOMP :id \"x\" :master {one})")));
+            assert!(d.code == "E210" && d.message.contains("may mean the component"), "{a}|{b} {one}: {d:?}");
+        }
+    }
+    let make = |use_: &str| build(&format!("(module t)\n(defpatch main []\n {})", two("", ":class geometryCOMP", use_)));
+    // One meaning is left where only one of them fits, on a wire, and for a parameter that only the operator has.
+    let g = make("x (td/nullTOP :id \"x\" :inputs [(if true a b)])");
+    assert_eq!(named(&g, "x").inputs[0].as_ref().unwrap().src, "main/a/@");
+    let g = make("x (td/selectTOP :id \"x\" :top (ref (if true a b)))");
+    assert_eq!(driver(&g, "x", "top"), "main/a/@/t");
+    let g = make("x (td/constantCHOP :id \"x\" :const0value (td-expr F32 :reads {:r (ref (if true a b))} :body (param :r :resolutionw)))");
+    assert_eq!(driver(&g, "x", "const0value"), "op('a/t').par.resolutionw");
+}
+
+#[test]
+fn a_type_that_hides_a_component_hides_no_ambiguity() {
+    let program = |top: &str, body: &str| format!("(module t)\n{top}\n(defpatch main []\n (let [{body}] (outputs :x x)))");
+    let refused = |t: &str| native_with(t, Level::References, &[], BTreeMap::new()).map(|_| ()).unwrap_err();
+    let use_ = |r: &str| format!("x (td/replicatorCOMP :id \"x\" :master (ref {r}))");
+    for options in ["", ":class baseCOMP"] {
+        let card = format!("(defn card [] TOP (component {options} (td/textTOP :id \"t\")))");
+        for body in [format!("c (card) {}", use_("c")), "c (card) m (ref c) x (td/replicatorCOMP :id \"x\" :master m)".to_string()] {
+            let d = refused(&program(&card, &body));
+            assert!(d.code == "E210" && d.message.contains("may mean the component"), "{options} {body}: {d:?}");
+            assert!(d.fixes[0].message.contains("define-syntax") && d.fixes[0].message.contains("(get box :out)"), "{d:?}");
+        }
+        // Where only the operator fits, and on a wire, a function works as before.
+        let g = build(&program(&card, "c (card) x (td/selectTOP :id \"x\" :top (ref c))"));
+        assert_eq!(driver(&g, "x", "top"), "main/c/@/t");
+        assert_eq!(
+            named(&build(&program(&card, "c (card) x (td/nullTOP :id \"x\" :inputs [c])")), "x").inputs[0].as_ref().unwrap().src,
+            "main/c/@"
+        );
+    }
+    let mixed = "a (component (td/textTOP :id \"t\")) b (td/noiseTOP :id \"n\")";
+    let d = refused(&program("", &format!("{mixed} {}", use_("(if true a b)"))));
+    assert!(d.code == "E210" && d.message.contains("may mean the component"), "{d:?}");
+    // Both ways out that the message names.
+    let record = "(defn card [] {:out TOP} (component {:out (td/textTOP :id \"t\")}))";
+    assert_eq!(driver(&build(&program(record, &format!("c (card) {}", use_("(get c :out)")))), "x", "master"), "main/c/@/t");
+    let syntax = "(define-syntax card (syntax-rules () ((_) (component {:out (td/textTOP :id \"t\")}))))";
+    assert_eq!(driver(&build(&program(syntax, &format!("c (card) {}", use_("c")))), "x", "master"), "main/c/@");
 }
 
 #[test]
@@ -485,6 +552,13 @@ fn components_in_records_and_lists_keep_working() {
         "(module t)\n(defpatch main []\n (let [a (component (external \"ui\" td/containerCOMP)) c (td/constantCHOP :id \"c\" :const0value (td-expr F32 :reads {:p (ref a)} :body (param :p :Speed)))] (outputs :c c)))",
     );
     assert_eq!(driver(&g, "c", "const0value"), "op('ui').par.Speed");
+    // A component with controls may have it as well, however it is written.
+    for options in ["[gain (slider 1.0 0.0 2.0)]", ":class baseCOMP"] {
+        let d = refused(&format!(
+            "(let [a (component {options} (external \"ui\" td/containerCOMP)) c (td/constantCHOP :id \"c\" :const0value (td-expr F32 :reads {{:p (ref a)}} :body (param :p :Speed)))] (outputs :c c))"
+        ));
+        assert!(d.code == "E210" && d.message.contains("may mean the component"), "{options}: {d:?}");
+    }
 }
 
 #[test]
@@ -526,8 +600,13 @@ fn reads_through_a_component_are_checked_and_controls_close_no_circle() {
     };
     let g = build(&format!("(module t)\n(defpatch main []\n {})", wears("hue")));
     assert_eq!((driver(&g, "a", "material").as_str(), driver(&g, "m", "colorr").as_str()), ("main/m", "op('a').par.Hue"));
-    // A parameter that the program drives is another matter.
-    assert_eq!(refused(&wears("(td-expr F32 :reads {:g self} :body (param :g :tx))")).code, "E410");
+    // So may a colour follow another parameter of the object, but not what the object looks like as a whole.
+    build(&format!("(module t)\n(defpatch main []\n {})", wears("(td-expr F32 :reads {:g self} :body (param :g :tx))")));
+    let round = wears("(td-expr F32 :reads {:g self} :body (param :g :ty))").replace(
+        ":tx (td-expr F32 :body hue)",
+        ":ty (td-expr F32 :reads {:g self} :body (param :g :tz)) :tz (td-expr F32 :reads {:g self} :body (param :g :ty))",
+    );
+    assert_eq!(refused(&round).code, "E410");
 }
 
 /// A shape that is drawn, in a component that holds nothing else.
@@ -638,7 +717,7 @@ fn the_other_formats_say_what_they_cannot_hold() {
     let g = build(t);
     let mut w = World::new(&g);
     ok(w.sync(&g, &Decisions::new()));
-    let d = tdl::tdxn::document(&w.live, "test").unwrap_err();
+    let d = tdl::tdxn::export(&w.live, "test", target()).unwrap_err();
     assert!(d.code == "E460" && d.message.contains(":flags"), "{d:?}");
 }
 

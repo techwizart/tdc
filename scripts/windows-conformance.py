@@ -373,10 +373,7 @@ class Run:
         self.act("replace-source1", "Delete source1. Create a new Constant CHOP in the sandbox, name it source1 and set its first value to 0.25.")
         self.fails(5, "main/source1", "recover")
         self.note("recovery refused the replaced operator and kept the old base")
-        self.act("adopt-source1", "In the Textport run:  install.adopt(['source1'])\n(after  import sys; sys.path.insert(0, r'C:\\tdl'); from bridge import install )")
-        session = self.tdl("doctor")[1]["session"]
-        self.ok("sync", "adopt", "--confirm-session", session, "--replaced", "main/source1")
-        self.sync()
+        self.ok("send", "--adopt", "source1", "--approve", "adopt:main/source1")
         self.settled()
         self.act("reopen", "Save this disposable project under a new name, close TouchDesigner and open the saved project.")
         self.fails(3, "earlier host session", "doctor")

@@ -1,16 +1,18 @@
 //! Finds catalogs and adapter files at run time. No catalog is compiled into the program.
 //!
-//! A schema directory holds `default.json`, catalogs `td-KEY.json` and `adapters/NAME.json`. A key contains
-//! build and platform, for example `2025.33550-windows`.
+//! A schema directory holds `default.json`, catalogs `td-KEY.json` with their texts `td-KEY.help.json`, and `adapters/NAME.json`. A key
+//! contains build and platform, for example `2025.33550-windows`. `adapters/KEY.json` is for one catalog only, for a build that the default
+//! file does not cover.
+use crate::learned::LEARNED_ENDING;
 use crate::resolve::{self, Contracts};
-use crate::schema::{Adapters, Catalog, Target};
-use serde::Deserialize;
+use crate::schema::{Adapters, Catalog, TEXTS_ENDING, Target, Texts};
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tdc_syntax::diag::{Diagnostic, Res, err};
 
 pub const FORMAT: &str = "tdl.schemas/1";
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Default {
     format: String,
@@ -53,11 +55,17 @@ impl Registry {
         err("E801", "no schema directory found; pass --schemas DIR or set TDL_SCHEMAS")
     }
 
+    /// File of a catalog, whether it exists or not.
+    pub fn file(&self, key: Option<&str>) -> PathBuf {
+        self.dir.join(format!("td-{}.json", key.unwrap_or(&self.default.catalog)))
+    }
+
     pub fn catalog(&self, key: Option<&str>) -> Res<Catalog> {
+        let p = self.file(key);
         let key = key.unwrap_or(&self.default.catalog);
-        let p = self.dir.join(format!("td-{key}.json"));
         if !plain(key) || !p.is_file() {
-            return err("E401", format!("no catalog `{key}` in {}; available: {}", self.dir.display(), self.keys()?.join(", ")));
+            let m = format!("no catalog `{key}` in {}; available: {}", self.dir.display(), self.keys()?.join(", "));
+            return Err(Diagnostic::error("E401", m).fix("`tdl schema generate --install PATH` makes one from an installation", None));
         }
         let c = Catalog::load(&p)?;
         if c.key() != key {
@@ -72,6 +80,24 @@ impl Registry {
             return err("E401", format!("adapter name {name:?} is not a plain word"));
         }
         Adapters::load(&self.dir.join("adapters").join(format!("{name}.json")))
+    }
+
+    /// The adapters for a catalog: the default ones if somebody reviewed them for its build, else those that were made for this catalog.
+    pub fn adapters_for(&self, c: &Catalog) -> Res<Adapters> {
+        let usual = self.adapters(None)?;
+        let own = c.key();
+        let made = !usual.reviewed(&c.build) && self.dir.join("adapters").join(format!("{own}.json")).is_file();
+        if made { self.adapters(Some(&own)) } else { Ok(usual) }
+    }
+
+    pub fn default_adapters(&self) -> &str {
+        &self.default.adapters
+    }
+
+    /// Text of a `default.json` that selects a catalog. Its adapters follow from the build.
+    pub fn choice(catalog: &str, adapters: &str) -> String {
+        let d = Default { format: FORMAT.into(), catalog: catalog.into(), adapters: adapters.into() };
+        serde_json::to_string_pretty(&d).expect("serializable") + "\n"
     }
 
     /// Reviewed corrections of the catalogs, if the directory has them.
@@ -99,19 +125,25 @@ impl Registry {
     /// Keys of all catalogs in the directory, sorted.
     pub fn keys(&self) -> Res<Vec<String>> {
         let files = std::fs::read_dir(&self.dir).map_err(|e| Diagnostic::error("E801", format!("{}: {e}", self.dir.display())))?;
-        let mut v: Vec<String> =
-            files.filter_map(|f| f.ok()?.file_name().to_str()?.strip_prefix("td-")?.strip_suffix(".json").map(str::to_string)).collect();
+        let mut v: Vec<String> = files.filter_map(|f| key_of(f.ok()?.file_name().to_str()?).map(str::to_string)).collect();
         v.sort();
         Ok(v)
     }
 
     pub fn target(&self, catalog: Option<&str>, adapters: Option<&str>) -> Res<Target> {
-        let t = Target::new(self.catalog(catalog)?, self.adapters(adapters)?)?;
+        let c = self.catalog(catalog)?;
+        let a = if adapters.is_some() { self.adapters(adapters)? } else { self.adapters_for(&c)? };
+        let t = Target::new(c, a)?.with_texts(vec![Texts::beside(&self.file(catalog))]);
         Ok(match self.contracts()? {
             Some(c) => t.with_contracts(&c),
             None => t,
         })
     }
+}
+
+/// Key of a file `td-KEY.json`, but not of the texts and the answers beside it.
+fn key_of(name: &str) -> Option<&str> {
+    name.strip_prefix("td-")?.strip_suffix(".json").filter(|_| ![TEXTS_ENDING, LEARNED_ENDING].iter().any(|e| name.ends_with(e)))
 }
 
 fn plain(s: &str) -> bool {

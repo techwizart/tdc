@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use tdl::client::{Store, phase_name};
 use tdl::diag::{Diagnostic, Res, err};
-use tdl::journal::write_atomic;
+use tdl::files::write_atomic;
 use tdl::plan::Request;
 use tdl::project::read_file;
 use tdl::sync::{Base, Decisions};
@@ -30,11 +30,8 @@ pub(super) enum SyncCmd {
         #[arg(long)]
         confirm_session: String,
         /// Accept that this operator was replaced within the session. Repeat for each one
-        #[arg(long, conflicts_with = "existing")]
-        replaced: Vec<String>,
-        /// First base for operators that were marked on the host. The program must already describe them exactly
         #[arg(long)]
-        existing: bool,
+        replaced: Vec<String>,
     },
 }
 
@@ -51,9 +48,6 @@ pub(super) fn sync(c: &Common, cmd: SyncCmd) -> Res<Output> {
     let file = if let SyncCmd::Pull(a) = &cmd { a.file.clone() } else { None };
     let x = Ctx::new(c, file.as_deref())?;
     let mut s = x.p.store()?;
-    if let SyncCmd::Adopt { confirm_session, existing: true, .. } = &cmd {
-        return adopt_existing(&x, &mut s, confirm_session);
-    }
     let base: Base = s.base.clone().ok_or_else(|| Diagnostic::error("E801", "there is no confirmed base; apply a plan first"))?;
     match cmd {
         SyncCmd::Pull(a) => pull(&x, &mut s, &base, &a),
@@ -61,7 +55,7 @@ pub(super) fn sync(c: &Common, cmd: SyncCmd) -> Res<Output> {
         SyncCmd::Pin { id, field } => pin(&x, &mut s, base, &id, &field),
         SyncCmd::Release { id, field } => release(&x, &mut s, base, &id, &field),
         SyncCmd::WriteBack { id, field } => write_back(&x, &mut s, base, &id, &field),
-        SyncCmd::Adopt { confirm_session, replaced, .. } => adopt(&x, &mut s, &base, &confirm_session, replaced),
+        SyncCmd::Adopt { confirm_session, replaced } => adopt(&x, &mut s, &base, &confirm_session, replaced),
     }
 }
 
@@ -94,10 +88,14 @@ fn save(x: &Ctx, s: &mut Store, base: Base) -> Res<()> {
 }
 
 fn pull(x: &Ctx, s: &mut Store, base: &Base, a: &PullArgs) -> Res<Output> {
-    let n = x.native(a.file.as_deref())?;
-    let live = x.live(a.against.as_deref(), None)?;
-    let m = tdl::sync::merge(base, &n.graph, &live, &x.decisions(&[])?, &x.p.target)?;
-    let report = json!({"ok": m.conflicts.is_empty(), "overrides": m.overrides, "conflicts": conflicts(Some(&m)), "deletes": m.deletes, "notes": m.notes, "dry_run": a.dry_run});
+    let decisions = x.decisions(&[])?;
+    let n = x.native_for_network(a.file.as_deref(), &decisions)?;
+    let live = x.live(a.against.as_deref())?;
+    if base.lost(&live) {
+        return err("E510", "nothing of the network is left, so there is no manual change to record; `tdl plan` creates all of it again");
+    }
+    let m = tdl::sync::merge(base, &n.graph, &live, &decisions, &x.p.target)?;
+    let report = json!({"ok": m.conflicts.is_empty(), "overrides": m.overrides, "conflicts": conflicts(&m.conflicts), "deletes": m.deletes, "notes": m.notes, "dry_run": a.dry_run});
     if !m.conflicts.is_empty() {
         return Ok(Output::Failed(report, 3));
     }
@@ -154,7 +152,7 @@ fn write_back(x: &Ctx, s: &mut Store, mut base: Base, id: &str, field: &str) -> 
     let v = base.overrides.get(id, &k).map(|o| o.value.clone());
     let v = v.ok_or_else(|| Diagnostic::error("E201", format!("{id}#{k} has no override")))?;
     let (name, text) = x.p.source(None)?;
-    let now = x.p.native_without_baseline(&name, &text, &x.patch)?;
+    let now = x.p.native_for_network(&name, &text, &x.patch, &x.decisions(&[])?)?;
     let place = |f: &str| if f == name { PathBuf::from(f) } else { x.p.dir.join(f) };
     // The value is about to live in the source alone. If its operator then disappears, the write is refused.
     let mut after = base.clone();
@@ -189,47 +187,13 @@ fn write_back(x: &Ctx, s: &mut Store, mut base: Base, id: &str, field: &str) -> 
 
 fn adopt(x: &Ctx, s: &mut Store, base: &Base, session: &str, replaced: Vec<String>) -> Res<Output> {
     settled(s)?;
-    let live = x.live(None, None)?;
+    let live = x.live(None)?;
     if live.session != session {
         return err("E712", format!("the host session is {}, not {session}", live.session));
     }
     tdl::plan::compatible_host(&live.build, live.platform.as_deref(), &x.p.target)?;
-    s.save_base(base.rebind_accepting(&live, &replaced.into_iter().collect())?)?;
+    s.save_base(base.rebind(&live, &replaced.into_iter().collect())?)?;
     Ok(Output::Json(json!({"ok": true, "session": live.session, "note": "values changed in the meantime still show up as manual edits"})))
-}
-
-/// First base for a network that a person marked on the host. Nothing is written there, so the program has to
-/// describe every marked operator exactly as it is.
-fn adopt_existing(x: &Ctx, s: &mut Store, session: &str) -> Res<Output> {
-    if s.base.is_some() {
-        return err("E801", "there is a confirmed base already; `tdl sync adopt` without --existing carries it over");
-    }
-    settled(s)?;
-    let n = x.native(None)?;
-    let live = x.live(None, None)?;
-    if live.session != session {
-        return err("E712", format!("the host session is {}, not {session}", live.session));
-    }
-    if live.synthetic_identity || !live.complete {
-        return err("E702", "adoption needs a complete snapshot with real identities");
-    }
-    let initial = x.p.overrides(None)?;
-    let author = tdl::sync::steady(&n.graph, None, &live);
-    let mut graph = initial.apply(&author);
-    graph.nodes.iter_mut().for_each(|n| n.params.retain(|k, _| !x.p.target.is_personal(k)));
-    let extra: Vec<&String> =
-        live.objects.iter().filter_map(|o| o.logical_id.as_ref()).filter(|i| live.by_id(i).is_some() && graph.node(i).is_none()).collect();
-    if !extra.is_empty() {
-        return err("E731", format!("marked on the host, but not part of the program: {extra:?}"));
-    }
-    let none = BTreeSet::new();
-    let p = tdl::plan::build(&Request { graph: &graph, live: &live, target: &x.p.target, deletes: &none, approvals: &none })?;
-    if !p.operations.is_empty() {
-        let note = "the program does not describe the network yet; edit it until this list is empty, nothing was adopted";
-        return Ok(Output::Failed(json!({"ok": false, "differences": p.operations, "note": note}), 3));
-    }
-    save(x, s, Base::confirm(&author, &initial, &live, &x.p.target))?;
-    Ok(Output::Json(json!({"ok": true, "session": live.session, "adopted": graph.nodes.iter().map(|n| &n.id).collect::<Vec<_>>()})))
 }
 
 /// Module sources with one file replaced.
@@ -243,6 +207,10 @@ impl tdl::expand::Sources for Swap<'_> {
     fn module(&self, name: &str) -> Option<(String, String)> {
         let (f, t) = self.inner.module(name)?;
         Some(if f == self.file { (f, self.text.to_string()) } else { (f, t) })
+    }
+
+    fn data(&self, path: &str) -> Res<(String, String)> {
+        self.inner.data(path)
     }
 }
 

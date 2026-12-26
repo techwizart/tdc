@@ -2,7 +2,7 @@
 import re
 
 from . import panel, reading, shapes, toxfile
-from .rules import CONTROLS, FLAG, INITIAL, INSIDE, KEY, PERSONAL, ROOT, SWITCHES, TOX, HostError, block, same_float, tox
+from .rules import CONTROLS, FLAG, INITIAL, KEY, LOOKS, PERSONAL, ROOT, SWITCHES, TOX, UNDER, HostError, block, outward, same_float, tox
 
 
 def create(host, scope, kind, name, logical, position, empty=False, file=None):
@@ -16,14 +16,13 @@ def create(host, scope, kind, name, logical, position, empty=False, file=None):
     o = _make(host, scope, kind, name, file)
     o.nodeX, o.nodeY = position
     if empty:
-        clear(o, list(o.children))
+        clear(o, reading.everything(o))
     if file:
         more = {"tox": toxfile.origin(o, file, kind, toxfile.start_values(host, o), [p.name for p in o.customPars])}
     else:
-        more = {"kids": shapes.inside(o)} if o.isCOMP else {}
-    if o.isCOMP and logical.endswith(INSIDE) and o.children:
-        more["made"] = {c.name: reading.state(host, c) for c in o.children}
-        more["who"] = {c.name: [host.handle(c), reading.tree_digest(host, c)] for c in o.children}
+        # What TouchDesigner puts into a new component, so that work of a person is told apart from it.
+        inside = reading.everything(o)
+        more = {"made": {c.name: reading.state(host, c) for c in inside}, "who": {c.name: [host.handle(c), reading.tree_digest(host, c)] for c in inside}} if inside else {}
     host.mark(o, scope, dict(more, id=logical))
     if empty:
         host.assign(o, INITIAL, True)
@@ -63,9 +62,9 @@ def empty_out(host, o):
     bad = sorted(n for n, how in found.items() if how != "untouched")
     if bad:
         raise HostError("%s may be the work of a person and is not removed" % bad[0])
-    clear(o, [c for c in o.children if c.name in found])
+    clear(o, [c for c in reading.everything(o) if c.name in found])
     r = host.record(o)
-    r.update(made={}, who={}, kids=shapes.inside(o))
+    r.update(made={}, who={})
     o.store(KEY, r)
     host.assign(o, INITIAL, True)
 
@@ -73,6 +72,12 @@ def empty_out(host, o):
 def switch(host, scope, name, handle, flag, value):
     """Moves one switch."""
     o = host.child(scope, name, handle)
+    if flag in LOOKS:
+        if reading.look_of(o, flag) != value:
+            setattr(o, flag, value if flag == "comment" else tuple(int(value[i:i + 2], 16) / 255 for i in (1, 3, 5)))
+        if reading.look_of(o, flag) != value:
+            raise HostError("%s: the %s does not become %r" % (name, flag, value))
+        return
     if flag not in SWITCHES:
         raise HostError("there is no switch %s" % flag)
     if bool(getattr(o, flag)) != value:
@@ -84,30 +89,47 @@ def switch(host, scope, name, handle, flag, value):
 def manage(host, scope, name, handle, flags):
     """Records which switches the program names now. The others belong to the person."""
     o = host.child(scope, name, handle)
-    for f in SWITCHES:
-        host.assign(o, FLAG + f, True if f in flags and f not in PERSONAL else None)
+    host.assign_all(o, {FLAG + f: True if f in flags and f not in PERSONAL else None for f in SWITCHES + LOOKS})
+
+
+def _sequences(o):
+    """Sequences of the class, and those among its custom parameters."""
+    return shapes.sequences(o) + [p.name for p in o.customPars if p.style == "Sequence"] if o.isCOMP else shapes.sequences(o)
+
+
+def _counted(r, name, n):
+    """The program made or removed blocks of one of its controls, so that is no work of a person."""
+    counts = (r.get("controls") or {}).get("sequences") or {}
+    if name in counts:
+        counts[name] = n
 
 
 def grow(host, o, b):
     """Makes the block `b`. The number of blocks from before is kept in the record."""
     q, r = getattr(o.seq, b[0]), host.record(o)
     r.setdefault("blocks", {}).setdefault(b[0], q.numBlocks)
+    if ((r.get("controls") or {}).get("sequences") or {}).get(b[0]) == q.numBlocks:
+        _counted(r, b[0], b[1] + 1)
     o.store(KEY, r)
     q.numBlocks = b[1] + 1
 
 
 def shrink(host, o, name):
     """Takes away the last blocks that `grow` made and that hold nothing any more."""
-    b, r = block(shapes.sequences(o), name), host.record(o)
+    b, r = block(_sequences(o), name), host.record(o)
     least = (r.get("blocks") or {}).get(b[0]) if b else None
     if least is None:
         return
     q = getattr(o.seq, b[0])
+    alone = ((r.get("controls") or {}).get("sequences") or {}).get(b[0]) == q.numBlocks
     while q.numBlocks > least:
         last = [p for p in o.pars(b[0] + "*") if (block([b[0]], p.name) or (0, 0))[1] == q.numBlocks - 1]
         if any(p.name in r["assigned"] or not reading.rests(host, p) for p in last):
             break
         q.numBlocks -= 1
+    if alone:
+        _counted(r, b[0], q.numBlocks)
+        o.store(KEY, r)
 
 
 def set_param(host, scope, name, handle, param, driver):
@@ -121,11 +143,30 @@ def set_param(host, scope, name, handle, param, driver):
         _set_file(host, o, name, driver["value"])
     elif param.startswith(FLAG):
         switch(host, scope, name, handle, param[len(FLAG):], driver["value"])
+    elif param == UNDER:
+        _hang(host, scope, o, name, driver.get("value"))
     elif driver["mode"] == "default":
         _reset(host, o, name, param)
     else:
         return _set_driver(host, host.root(scope), o, name, param, driver)
     return driver
+
+
+def _hang(host, scope, o, name, up):
+    """Leads the wire at the top of a component to the bottom of the one named `up`, or takes it away."""
+    root, top = host.root(scope), o.inputCOMPConnectors
+    if not top:
+        raise HostError("%s has no connector at the top" % name)
+    if [reading.local(root, x) for x in reading.above(o)] != ([] if up is None else [up]):
+        for c in top:
+            if c.connections:
+                c.disconnect()
+        if up is not None:
+            top[0].connect(host.child(scope, up).outputCOMPConnectors[0])
+    got = [reading.local(root, x) for x in reading.above(o)]
+    if got != ([] if up is None else [up]):
+        raise HostError("%s stands under %s instead of %s" % (name, ", ".join(got) or "nothing", up or "nothing"))
+    host.assign(o, UNDER, None if up is None else True)
 
 
 def _set_file(host, o, name, text):
@@ -140,7 +181,7 @@ def _set_file(host, o, name, text):
 def _missing_block(o, param):
     """The block that has to be made before the parameter exists, or None. TouchDesigner answers for parameters of blocks that do not exist
     yet, so the blocks are counted."""
-    b = block(shapes.sequences(o), param)
+    b = block(_sequences(o), param)
     return b if b and getattr(o.seq, b[0]).numBlocks <= b[1] else None
 
 
@@ -156,6 +197,8 @@ def _reset(host, o, name, param):
         host.assign(o, param, None)
         return
     p = _need(o, name, param)
+    if p.mode == host.modes().EXPORT:
+        p.mode = host.modes().CONSTANT
     p.reset()
     host.assign(o, param, None)
     if not p.isDefault and not reading.rests(host, p):
@@ -174,9 +217,14 @@ def _set_driver(host, root, o, name, param, driver):
     elif driver["mode"] == "bind":
         p.bindExpr = driver["expr"]
         p.mode = mode.BIND
+    elif driver["mode"] == "export":
+        # The help: the mode follows by itself once the export exists, and can only be chosen then.
+        root.op(driver["source"]).cook(force=True)
+        if p.exportOP is not None and p.mode != mode.EXPORT:
+            p.mode = mode.EXPORT
     elif driver["mode"] == "constant":
         want = driver["value"]
-        p.val = reading.outward(root, o, want) if p.isOP and isinstance(want, str) else want
+        p.val = outward(root.path, o.path, want) if p.isOP and isinstance(want, str) else want
         if p.mode != mode.CONSTANT:
             p.mode = mode.CONSTANT
         got = p.val
@@ -242,8 +290,14 @@ def _connect(host, scope, o, want, read):
 
 def set_text(host, scope, name, handle, text):
     o = host.child(scope, name, handle)
-    o.text = text
-    if host.td.passive(o).text != text:
+    if o.isTable:
+        # Row by row, because nobody documents what an empty last line of a text becomes.
+        o.clear()
+        for row in text.split("\n") if text else ():
+            o.appendRow(row.split("\t"))
+    else:
+        o.text = text
+    if reading.content(host, o)[0] != text:
         raise HostError("the text of %s reads back differently" % name)
 
 
@@ -263,12 +317,14 @@ def delete(host, scope, name, handle):
         panel.set_controls(host, o, None, name)
         host.unmark(o, scope)
         return
-    logical = (host.record(o) or {}).get("id")
-    if o.isCOMP and (logical or "").endswith(INSIDE):
-        known = reading.factory(host, o)
-        left = [c.name for c in o.children if known.get(c.name) != "untouched"] + reading.notes_of_people(host, scope, name)
+    r = host.record(o) or {}
+    logical = r.get("id")
+    # What is inside a component from a file belongs to the file.
+    if o.isCOMP and not r.get("tox"):
+        # A master may go before its clone, whose copies were compared with it before the first step.
+        left = reading.immune(o) if reading.is_clone(host, o) else reading.strangers(host, o)
         if left:
-            raise HostError("%s still has contents: %s" % (name, ", ".join(sorted(left)[:5])))
+            raise HostError("%s still has contents: %s" % (name, ", ".join(left[:5])))
     host.handle(o)
     o.destroy()
     if host.root(scope).op(name) is not None:
@@ -283,7 +339,8 @@ def arrange(host, scope, positions, notes):
     homes = dict({"": root}, **open_)
     moved = 0
     for name, o in found.items():
-        at = positions.get(name) if o.id in good else None
+        # Where a person put an operator before the program took it over, it stays.
+        at = positions.get(name) if o.id in good and not host.record(o).get("adopted") else None
         if at is not None and [o.nodeX, o.nodeY] != at:
             o.nodeX, o.nodeY = at
             moved += 1

@@ -1,13 +1,17 @@
-//! Whole-program checks on the logical IR: instantaneous acyclicity and effect ordering.
+//! Whole-program checks on the logical IR: instantaneous acyclicity and effect ordering. `flow.rs` finds what depends on what; here are the rules
+//! and the messages.
 mod provides;
 mod settings;
 
 pub use settings::settings;
 
+use crate::contracts::uses;
+use crate::flow::{Flow, Need, Place, Uses, entangled, reached, readers};
 use crate::graph::is_component;
 use crate::ir::*;
-use crate::kernel::rank::{Dep, accept_temporal};
+use crate::kernel::rank::Dep;
 use std::collections::BTreeSet;
+use tdc_schema::resolve::{Fit, Wires};
 use tdc_schema::schema::{Contract, Target};
 use tdc_syntax::diag::{Diagnostic, Res};
 use tdc_types::scalar::Lit;
@@ -47,24 +51,16 @@ fn drives(add: &mut impl FnMut(VId, bool), v: &PVal, late: bool) {
         PVal::Ref(v) => add(*v, late),
         PVal::Refs(v) => v.iter().for_each(|v| add(*v, late)),
         PVal::Bind { target, .. } => add(*target, false),
-        PVal::TdExpr { reads, .. } => reads.iter().for_each(|r| add(r.1, false)),
+        PVal::Export(v) => add(*v, false),
+        PVal::TdExpr { reads, .. } | PVal::Opaque { reads, .. } => reads.iter().for_each(|r| add(r.1, false)),
         PVal::PyExpr { reads, .. } => reads.iter().for_each(|r| add(r.0, false)),
         _ => {}
     }
 }
 
-/// Parameters of `me` that an expression on one of its other parameters reads.
+/// Parameters of `me` that an expression reads.
 fn own_parameters<'b>(reads: &[(String, VId)], body: &'b PyAst, me: VId, out: &mut Vec<&'b str>) {
-    match body {
-        PyAst::Param(k, p) if reads.iter().any(|r| r.0 == *k && r.1 == me) => out.push(p),
-        PyAst::Bin(_, a, b) => {
-            own_parameters(reads, a, me, out);
-            own_parameters(reads, b, me, out);
-        }
-        PyAst::Neg(a) => own_parameters(reads, a, me, out),
-        PyAst::Call(_, v) => v.iter().for_each(|x| own_parameters(reads, x, me, out)),
-        _ => {}
-    }
+    reads.iter().filter(|r| r.1 == me).for_each(|r| uses(body, &r.0, out, &mut false));
 }
 
 /// Whether an expression reads only parameters of a component that nothing in the program drives, such as its controls. They do not change
@@ -79,33 +75,11 @@ fn reads_only_settings(p: &Program, from: VId, v: &PVal) -> bool {
         && x.params.iter().all(|(k, v, _)| matches!(v, PVal::Set(Atom::Lit(..))) || !read.contains(&k.as_str()))
 }
 
-/// Parameters of a component may follow its other parameters, such as its controls, as long as they do not go in a circle.
-fn component_parameters(p: &Program) -> Res<()> {
-    for b in p.bindings.iter().filter(|b| is_component(&b.path)) {
-        let Rhs::Native(x) = &b.rhs else { continue };
-        let mut deps = vec![];
-        let at = |k: &str| x.params.iter().position(|p| p.0 == k);
-        for (to, (_, v, _)) in x.params.iter().enumerate() {
-            let mut read = vec![];
-            if let PVal::TdExpr { reads, body } = v {
-                own_parameters(reads, body, b.id, &mut read);
-            }
-            deps.extend(read.into_iter().filter_map(at).map(|from| Dep { from, to, delayed: false }));
-        }
-        if let Some(path) = find_cycle(x.params.len(), &deps) {
-            let names: Vec<&str> = path.iter().map(|i| x.params[*i].0.as_str()).collect();
-            let m = format!("parameters of the component depend on themselves: {}", names.join(" -> "));
-            return Err(Diagnostic::error("E410", m).at(&x.params[path[0]].2.span).path(&b.path));
-        }
-    }
-    Ok(())
-}
-
 /// What a native operator reads through its wires and parameters.
 fn native_reads(p: &Program, t: &Target, b: &Binding, x: &Native, add: &mut impl FnMut(VId, bool)) {
-    x.inputs.iter().flatten().for_each(|i| add(i.node, false));
+    let late = t.delays_wires(&x.class);
+    x.inputs.iter().flatten().for_each(|i| add(i.node, late));
     x.after.iter().for_each(|v| add(*v, false));
-    let late = t.adapters.classes.get(&x.class).map(|c| c.delayed_params.as_slice()).unwrap_or(&[]);
     for (k, v, _) in &x.params {
         // What a component reads of itself is checked by parameter.
         let mut own = |from: VId, late: bool| {
@@ -114,11 +88,79 @@ fn native_reads(p: &Program, t: &Target, b: &Binding, x: &Native, add: &mut impl
                 add(from, late);
             }
         };
-        drives(&mut own, v, late.contains(k));
+        drives(&mut own, v, t.delays(&x.class, k));
     }
 }
 
-/// Every dependency of the program. Only certified time crossings are marked as delayed.
+/// What the value of a parameter needs.
+fn needs(v: &PVal, late: bool) -> Vec<Need<'_>> {
+    let data = |from: &VId| Need::Data { from: *from, late: false };
+    match v {
+        PVal::Set(Atom::Val(v)) | PVal::Export(v) => vec![data(v)],
+        PVal::Ref(v) => vec![Need::Named { it: *v, late }],
+        PVal::Refs(v) => v.iter().map(|v| Need::Named { it: *v, late }).collect(),
+        PVal::Bind { target, param } => vec![Need::Value { of: *target, param }],
+        PVal::TdExpr { reads, body } => {
+            let one = |(k, of): &(String, VId)| {
+                let (mut params, mut whole) = (vec![], false);
+                uses(body, k, &mut params, &mut whole);
+                let values = params.into_iter().map(|param| Need::Value { of: *of, param });
+                values.chain(whole.then(|| data(of))).collect::<Vec<_>>()
+            };
+            reads.iter().flat_map(one).collect()
+        }
+        // Nobody knows what a file reads of the operators that it declares.
+        PVal::PyExpr { reads, .. } => reads.iter().map(|r| data(&r.0)).collect(),
+        PVal::Opaque { reads, .. } => reads.iter().map(|r| data(&r.1)).collect(),
+        _ => vec![],
+    }
+}
+
+/// What every binding needs, parameter by parameter.
+fn everything<'a>(p: &'a Program, t: &Target, deps: &[Dep]) -> Vec<Uses<'a>> {
+    let mut all: Vec<Uses> = p.bindings.iter().map(|_| Uses::default()).collect();
+    let data = |from: VId, late: bool| Need::Data { from, late };
+    for b in &p.bindings {
+        let u = &mut all[b.id];
+        if let Rhs::Native(x) = &b.rhs {
+            let late = t.delays_wires(&x.class);
+            u.class = &x.class;
+            u.data = x.inputs.iter().flatten().map(|i| data(i.node, late)).chain(x.after.iter().map(|v| data(*v, false))).collect();
+            u.params = x.params.iter().map(|(k, v, _)| (k.as_str(), needs(v, t.delays(&x.class, k)))).collect();
+        }
+        u.params.retain(|p| !p.1.is_empty());
+    }
+    let computed = |i: usize| !matches!(p.bindings[i].rhs, Rhs::Native(_));
+    deps.iter().filter(|d| computed(d.to)).for_each(|d| all[d.to].data.push(data(d.from, d.delayed)));
+    all
+}
+
+/// Warnings about operators that need each other without a circle of values.
+pub fn unconfirmed_loops(p: &Program, t: &Target) -> Vec<Diagnostic> {
+    let one = |g: Vec<VId>| {
+        let d = Diagnostic::warning("W312", loop_text(p, &g)).at(&p.bindings[g[0]].origin.span).path(&p.path(g[0]));
+        let params = |i: &VId| if let Rhs::Native(x) = &p.bindings[*i].rhs { Some((x.class.as_str(), &x.params)) } else { None };
+        let row = g.iter().filter_map(params).flat_map(|(c, v)| v.iter().filter_map(move |v| t.reads(c, &v.0))).next();
+        *match row {
+            Some(r) => d.contract(&r.source),
+            None => d,
+        }
+    };
+    entangled(p.bindings.len(), &dependencies(p, t)).into_iter().map(one).collect()
+}
+
+/// TouchDesigner says only that a change of data or of a parameter makes the readers cook, not that it always tells the two apart, so this stays open.
+fn loop_text(p: &Program, g: &[VId]) -> String {
+    // Reads and calculations between them have no meaning for a reader.
+    let operator = |i: &&VId| matches!(p.bindings[**i].rhs, Rhs::Native(_));
+    let names: Vec<String> = g.iter().filter(operator).map(|i| p.path(*i)).collect();
+    format!(
+        "{} need each other. No value depends on itself, but it is not confirmed that TouchDesigner cooks them without a loop",
+        names.join(", ")
+    )
+}
+
+/// Every dependency between operators as a whole. Only certified time crossings are marked as delayed.
 pub fn dependencies(p: &Program, t: &Target) -> Vec<Dep> {
     let mut d = vec![];
     let n = p.bindings.len();
@@ -138,10 +180,6 @@ pub fn dependencies(p: &Program, t: &Target) -> Vec<Dep> {
                 }
             }
             Rhs::Native(x) => native_reads(p, t, b, x, &mut add),
-            Rhs::Foreign { inputs, uniforms, .. } => {
-                inputs.iter().for_each(|i| add(i.node, false));
-                uniforms.iter().flat_map(|u| &u.1).for_each(|v| drives(&mut add, v, false));
-            }
             Rhs::Region { init, body, cond, yields, .. } => {
                 let mut inner = vec![];
                 atoms(&mut inner, b.id, init);
@@ -162,48 +200,21 @@ pub fn dependencies(p: &Program, t: &Target) -> Vec<Dep> {
     d
 }
 
-/// Shortest instantaneous cycle, for the diagnostic.
-pub fn find_cycle(n: usize, deps: &[Dep]) -> Option<Vec<usize>> {
-    let mut out: Vec<Vec<usize>> = vec![vec![]; n];
-    for d in deps.iter().filter(|d| !d.delayed && d.from < n && d.to < n) {
-        out[d.from].push(d.to);
-    }
-    // The first of several that are equally short.
-    (0..n).filter_map(|start| cycle_from(&out, start)).min_by_key(Vec::len)
-}
-
-/// Shortest way from a value back to itself. `out` lists what reads each value.
-fn cycle_from(out: &[Vec<usize>], start: usize) -> Option<Vec<usize>> {
-    let mut prev = vec![usize::MAX; out.len()];
-    let mut queue = std::collections::VecDeque::from([start]);
-    while let Some(a) = queue.pop_front() {
-        for &b in &out[a] {
-            if b == start {
-                let back = std::iter::successors(Some(a), |x| (*x != start).then(|| prev[*x]));
-                let mut path: Vec<usize> = std::iter::once(start).chain(back).collect();
-                path.reverse();
-                return Some(path);
-            }
-            if prev[b] == usize::MAX {
-                prev[b] = a;
-                queue.push_back(b);
-            }
-        }
-    }
-    None
-}
-
 pub fn validate(p: &Program, t: &Target, strict: bool) -> Res<Certificate> {
     let deps = dependencies(p, t);
-    let Some(ranks) = accept_temporal(p.bindings.len(), &deps) else { return Err(cycle_error(p, &deps)) };
-    component_parameters(p)?;
+    let flow = Flow::of(&everything(p, t, &deps), t);
+    let Some(ranks) = flow.ranks() else { return Err(cycle_error(p, &flow)) };
     effects(p, &deps)?;
-    let mut unresolved = BTreeSet::new();
+    let mut unresolved = BTreeSet::from_iter(t.gaps());
+    unresolved.extend(entangled(p.bindings.len(), &deps).iter().map(|g| loop_text(p, g)));
     for b in &p.bindings {
         unknown_facts(p, t, b, &mut unresolved);
-        host_ports(p, t, b)?;
+        if let Some(d) = host_ports(t, b).filter(Diagnostic::is_error) {
+            return Err(Box::new(d));
+        }
+        // A component of the program gets its connectors from what stands in it.
         if let Rhs::Native(x) = &b.rhs
-            && let Some(c) = t.adapters.classes.get(&x.class)
+            && let Some(c) = t.adapters.classes.get(&x.class).filter(|_| !is_component(&b.path))
         {
             contract_ports(b, x, c)?;
             wire_families(p, t, b, x, c)?;
@@ -216,13 +227,15 @@ pub fn validate(p: &Program, t: &Target, strict: bool) -> Res<Certificate> {
     Ok(c)
 }
 
-fn cycle_error(p: &Program, deps: &[Dep]) -> Box<Diagnostic> {
-    let path = find_cycle(p.bindings.len(), deps).unwrap_or_default();
-    let names: Vec<String> = path.iter().map(|v| p.path(*v)).collect();
+fn cycle_error(p: &Program, flow: &Flow) -> Box<Diagnostic> {
+    let path = flow.cycle().unwrap_or_default();
+    let name = |(v, k): &Place| k.map_or(p.path(*v), |k| format!("{}.{k}", p.path(*v)));
+    let names: Vec<String> = path.iter().map(name).collect();
     let mut d = Diagnostic::error("E410", format!("values depend on themselves within one tick: {}", names.join(" -> ")));
-    for v in path.iter().skip(1) {
-        let o = &p.bindings[*v].origin;
-        d = if d.primary.is_none() { d.at(&o.span) } else { d.label(&o.span, "on the cycle") };
+    let params = |v: usize| if let Rhs::Native(x) = &p.bindings[v].rhs { Some(&x.params) } else { None };
+    for (v, k) in path.iter().skip(1) {
+        let at = k.and_then(|k| params(*v)?.iter().find(|x| x.0 == k)).map_or(&p.bindings[*v].origin, |x| &x.2);
+        d = if d.primary.is_none() { d.at(&at.span) } else { d.label(&at.span, "on the cycle") };
     }
     d.fix("carry the value across frames with `state`/`prev`/`next`", None)
 }
@@ -230,9 +243,6 @@ fn cycle_error(p: &Program, deps: &[Dep]) -> Box<Diagnostic> {
 /// What the catalog and the adapters do not tell about a value.
 fn unknown_facts(p: &Program, t: &Target, b: &Binding, out: &mut BTreeSet<String>) {
     match &b.rhs {
-        Rhs::Foreign { .. } if b.effects.iter().any(|e| e == "Unknown") => {
-            out.insert(format!("{}: the state and dependencies of foreign code are not declared", b.path));
-        }
         Rhs::External(name) if !p.independent.contains(name) => {
             out.insert(format!(
                 "{}: the inputs of external operator {name:?} are not known, so a cycle through it cannot be excluded",
@@ -243,43 +253,54 @@ fn unknown_facts(p: &Program, t: &Target, b: &Binding, out: &mut BTreeSet<String
             for (k, ..) in x.params.iter().filter(|q| matches!(&q.1, PVal::PyExpr { reads, .. } if reads.is_empty())) {
                 out.insert(format!("{}: the expression on `{k}` declares no `:reads`, so a cycle through it cannot be excluded", b.path));
             }
+            for (k, ..) in x.params.iter().filter(|q| matches!(&q.1, PVal::Opaque { reads, .. } if reads.is_empty())) {
+                out.insert(format!("{}: the opaque value of `{k}` is not interpreted, so nobody knows what it reads", b.path));
+            }
+            if b.effects.iter().any(|e| e == "HostCode") {
+                out.insert(format!("{}: {} runs code, so nobody knows its state and what it reads", b.path, x.class));
+            }
             if !t.adapters.classes.contains_key(&x.class) {
-                out.insert(format!("{}: ports, effects and state of {} are unknown", b.path, x.class));
+                // Where a running TouchDesigner of this build was asked for the number of inputs, only the rest is open.
+                let ports = if t.takes(&x.class).is_some_and(|k| k.elsewhere.is_none()) { "" } else { "ports, " };
+                out.insert(format!("{}: {ports}effects and state of {} are unknown", b.path, x.class));
             }
         }
         _ => {}
     }
 }
 
-/// The number of wires that the host itself takes.
-fn host_ports(p: &Program, t: &Target, b: &Binding) -> Res<()> {
+/// Numbers of wires that another build or platform would not take. Nobody asked the one of the program, so they are only warnings.
+pub fn doubtful_ports(p: &Program, t: &Target) -> Vec<Diagnostic> {
+    p.bindings.iter().filter_map(|b| host_ports(t, b)).filter(|d| !d.is_error()).collect()
+}
+
+/// The number of wires that the host itself takes: an error where this build and platform said so, a warning where others did.
+fn host_ports(t: &Target, b: &Binding) -> Option<Diagnostic> {
     let wires = match &b.rhs {
         Rhs::Native(x) => Some((x.class.as_str(), x.inputs.len(), x.inputs.iter().flatten().count())),
-        Rhs::Foreign { contract, inputs, .. } => p.externs.get(contract).map(|e| (e.operator.as_str(), inputs.len(), inputs.len())),
         _ => None,
     };
     // A component has the connectors that the program gives it.
-    let Some((class, slots, filled)) = wires.filter(|_| !is_component(&b.path)) else { return Ok(()) };
-    let Some((least, most, evidence)) = t.takes(class) else { return Ok(()) };
-    let (m, want, found) = if filled < least {
-        (format!("{class} needs at least {least} wire(s), found {filled}"), least, filled)
-    } else if slots > most {
-        (format!("{class} accepts at most {most} wires, found {slots}"), most, slots)
-    } else {
-        return Ok(());
+    let (class, slots, filled) = wires.filter(|_| !is_component(&b.path))?;
+    let takes = t.takes(class)?;
+    let (m, want, found) = match takes.wires(filled, slots)? {
+        Wires::Few(least) => (format!("{class} needs at least {least} wire(s), found {filled}"), least, filled),
+        Wires::Many(most) => (format!("{class} accepts at most {most} wires, found {slots}"), most, slots),
     };
-    Err(Diagnostic::error("E320", m).at(&b.origin.span).path(&b.path).types(want, found).contract(evidence))
+    let d = match takes.elsewhere {
+        None => Diagnostic::error("E320", m),
+        Some(other) => Diagnostic::warning("W312", format!("{m}; that is known for {other}, not for {}", t.catalog.target())),
+    };
+    Some(*d.at(&b.origin.span).path(&b.path).types(want, found).contract(takes.evidence))
 }
 
 /// The number of wires in the contract of the class.
 fn contract_ports(b: &Binding, x: &Native, c: &Contract) -> Res<()> {
     let wires = x.inputs.len();
-    let (m, want) = match c.max_inputs {
-        Some(most) if wires > most as usize => (format!("{} accepts at most {most} wires, found {wires}", x.class), most),
-        _ if x.inputs.iter().flatten().count() < c.min_inputs as usize => {
-            (format!("{} needs at least {} wire(s)", x.class, c.min_inputs), c.min_inputs)
-        }
-        _ => return Ok(()),
+    let (m, want) = match c.takes().wires(x.inputs.iter().flatten().count(), wires) {
+        None => return Ok(()),
+        Some(Wires::Many(most)) => (format!("{} accepts at most {most} wires, found {wires}", x.class), most),
+        Some(Wires::Few(least)) => (format!("{} needs at least {least} wire(s)", x.class), least),
     };
     Err(Diagnostic::error("E320", m).at(&b.origin.span).path(&b.path).types(want, wires).contract(&c.evidence))
 }
@@ -294,9 +315,8 @@ fn wire_families(p: &Program, t: &Target, b: &Binding, x: &Native, c: &Contract)
             (Ty::Fam(f), _) => Some(f.as_str()),
             _ => None,
         };
-        if let (Some(want), Some(got)) = (t.inlet(&x.class, i).or(c.input_family.as_deref()), family)
-            && want != got
-            && got != "OP"
+        if let (Some(want), Some(got)) = (t.input_family(&x.class, i), family)
+            && t.carries_wire(&x.class, i, family) == Fit::No
         {
             return Err(Diagnostic::error("E320", format!("input {i} of {} takes a {want} wire, found {got}", x.class))
                 .at(&b.origin.span)
@@ -356,6 +376,26 @@ pub fn drawn(p: &Program, t: &Target) -> Vec<Diagnostic> {
     out
 }
 
+/// Components that are clones of another one and hold operators of the program: TouchDesigner replaces those by copies of the master's.
+pub fn replaced(p: &Program) -> Vec<Diagnostic> {
+    use crate::graph::{CLONE, container};
+    let mut out = vec![];
+    for b in p.bindings.iter().filter(|b| is_component(&b.path)) {
+        let Rhs::Native(home) = &b.rhs else { continue };
+        let of_another = home.params.iter().any(|q| q.0 == CLONE && !matches!(&q.1, PVal::Ref(v) if *v == b.id));
+        // Whoever says something about cloning itself, such as that it is off, knows.
+        let told = home.params.iter().any(|q| q.0 == "enablecloning");
+        if of_another && !told && p.bindings.iter().any(|x| container(&x.path) == Some(b.path.as_str())) {
+            let name = b.path.trim_end_matches("/@");
+            let m = format!("`{name}` is a clone, so TouchDesigner replaces what the program makes in it by copies from its master");
+            let fix =
+                format!("leave the contents out, `(td/{} :clone ...)`, or leave `:clone` out and use a function for both", home.class);
+            out.push(*Diagnostic::warning("W320", m).at(&b.origin.span).path(&b.path).fix(fix, None));
+        }
+    }
+    out
+}
+
 /// Two writes to the same external resource need an explicit order.
 fn effects(p: &Program, deps: &[Dep]) -> Res<()> {
     // Without a `:resource` the target is unknown: it may be the target of any operator of the same class.
@@ -365,19 +405,19 @@ fn effects(p: &Program, deps: &[Dep]) -> Res<()> {
         .filter(|b| b.effects.iter().any(|e| e == "ExternalWrite"))
         .map(|b| match &b.rhs {
             Rhs::Native(n) => (b, n.resource.as_deref(), n.class.as_str()),
-            Rhs::Foreign { contract, .. } => (b, None, contract.as_str()),
             _ => (b, None, ""),
         })
         .collect();
     if writers.len() < 2 {
         return Ok(());
     }
-    let mut out: Vec<Vec<usize>> = vec![vec![]; p.bindings.len()];
-    deps.iter().filter(|d| !d.delayed).for_each(|d| out[d.from].push(d.to));
+    let out = readers(p.bindings.len(), deps);
+    let leads: Vec<Vec<bool>> = writers.iter().map(|w| reached(&out, w.0.id)).collect();
     for (i, (a, ra, ka)) in writers.iter().enumerate() {
-        for (b, rb, kb) in &writers[..i] {
+        for (j, (b, rb, kb)) in writers[..i].iter().enumerate() {
             let same = if ra.is_some() && rb.is_some() { ra == rb } else { ka == kb };
-            if same && !reaches(&out, a.id, b.id) && !reaches(&out, b.id, a.id) {
+            // In both directions is no order either.
+            if same && leads[i][b.id] == leads[j][a.id] {
                 return Err(Diagnostic::error(
                     "E452",
                     format!("`{}` and `{}` may both write {} without a defined order", b.path, a.path, ra.or(*rb).unwrap_or(ka)),
@@ -390,19 +430,4 @@ fn effects(p: &Program, deps: &[Dep]) -> Res<()> {
         }
     }
     Ok(())
-}
-
-/// Whether something leads from `a` to `b`. `out` lists what reads each value.
-fn reaches(out: &[Vec<usize>], a: usize, b: usize) -> bool {
-    let mut seen = vec![false; out.len()];
-    let mut stack = vec![a];
-    while let Some(x) = stack.pop() {
-        if x == b {
-            return true;
-        }
-        if !std::mem::replace(&mut seen[x], true) {
-            stack.extend(&out[x]);
-        }
-    }
-    false
 }

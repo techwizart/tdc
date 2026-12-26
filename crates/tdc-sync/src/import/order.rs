@@ -10,9 +10,12 @@ pub(super) struct Group {
     pub read: bool,
 }
 
+/// The operators of every network, by the name of its component.
+pub(super) type Groups<'a> = BTreeMap<&'a str, Vec<Group>>;
+
 impl Group {
     /// The operator that stands for a group that nothing reads.
-    pub fn result(&self) -> Option<usize> {
+    pub(super) fn result(&self) -> Option<usize> {
         (!self.read).then(|| *self.members.last().expect("components are not empty"))
     }
 }
@@ -88,13 +91,23 @@ impl<'a> Importer<'a> {
         (a == b && !self.ops[a].open).then_some((a, b))
     }
 
-    /// Dependencies within each network, source to user: all wires and the selected references. A component stands for everything in it,
-    /// because the source writes it as one value.
-    pub(super) fn edges(&self, refs: impl Fn(usize, &str) -> bool) -> Vec<BTreeSet<usize>> {
+    /// Dependencies within each network, source to user: all wires and references. A component stands for everything in it, because the source
+    /// writes it as one value.
+    pub(super) fn edges(&self) -> Vec<BTreeSet<usize>> {
+        self.dependencies(true)
+    }
+
+    /// The same for wires alone, without those that bring the last frame.
+    pub(super) fn within_frame(&self) -> Vec<BTreeSet<usize>> {
+        self.dependencies(false)
+    }
+
+    fn dependencies(&self, all: bool) -> Vec<BTreeSet<usize>> {
         let mut out = vec![BTreeSet::new(); self.ops.len()];
         for (i, o) in self.ops.iter().enumerate() {
-            let named = o.refs().filter(|(k, _)| refs(i, k)).flat_map(|(_, ids)| ids);
-            for id in o.wires.iter().map(|w| &w.id).chain(named) {
+            let named = o.refs().filter(|_| all).flat_map(|(_, ids)| ids);
+            let wires = o.wires.iter().filter(|_| all || !self.target.delays_wires(&o.object.class)).map(|w| &w.id);
+            for id in wires.chain(named) {
                 if let Some((from, to)) = self.place_index(id).and_then(|from| self.meet(from, i)) {
                     out[from].insert(to);
                 }
@@ -103,40 +116,45 @@ impl<'a> Importer<'a> {
         out
     }
 
-    /// Members of one network in an order in which every operator stands after what it reads.
-    pub(super) fn sorted(&self, home: &str) -> Vec<Group> {
-        let edges = self.edges(|_, _| true);
-        let here = |i: usize| folder_of(&self.ops[i].object.name) == home;
-        let parts: Vec<Vec<usize>> = components(&edges).into_iter().filter(|m| here(m[0])).collect();
-        let part_of: BTreeMap<usize, usize> = parts.iter().enumerate().flat_map(|(c, m)| m.iter().map(move |i| (*i, c))).collect();
-        let users: Vec<BTreeSet<usize>> = parts
-            .iter()
-            .enumerate()
-            .map(|(c, m)| m.iter().flat_map(|i| &edges[*i]).filter_map(|j| part_of.get(j).copied()).filter(|d| *d != c).collect())
-            .collect();
-        let mut waiting = vec![0; parts.len()];
-        users.iter().flatten().for_each(|d| waiting[*d] += 1);
-        let mut ready: BTreeSet<usize> = (0..parts.len()).filter(|c| waiting[*c] == 0).collect();
-        let mut out = vec![];
-        while let Some(c) = ready.pop_first() {
-            out.push(Group { members: parts[c].clone(), read: !users[c].is_empty() });
-            for d in &users[c] {
-                waiting[*d] -= 1;
-                if waiting[*d] == 0 {
-                    ready.insert(*d);
-                }
-            }
+    /// The members of every network, by the name of its component, in an order in which every operator stands after what it reads.
+    pub(super) fn groups(&self, edges: &[BTreeSet<usize>]) -> Groups<'a> {
+        let mut parts: BTreeMap<&str, Vec<Vec<usize>>> = BTreeMap::new();
+        for m in components(edges) {
+            parts.entry(folder_of(&self.ops[m[0]].object.name)).or_default().push(m);
         }
-        out
+        parts.into_iter().map(|(home, parts)| (home, sorted(&parts, edges))).collect()
     }
 
     /// All operators in the order of the source.
-    pub(super) fn walk(&self, home: &str, out: &mut Vec<usize>) {
-        for i in self.sorted(home).into_iter().flat_map(|g| g.members) {
-            out.push(i);
-            if self.ops[i].open {
-                self.walk(&self.ops[i].object.name, out);
+    pub(super) fn walk(&self, home: &str, groups: &Groups, out: &mut Vec<usize>) {
+        for i in groups.get(home).into_iter().flatten().flat_map(|g| &g.members) {
+            out.push(*i);
+            if self.ops[*i].open {
+                self.walk(&self.ops[*i].object.name, groups, out);
             }
         }
     }
+}
+
+fn sorted(parts: &[Vec<usize>], edges: &[BTreeSet<usize>]) -> Vec<Group> {
+    let part_of: BTreeMap<usize, usize> = parts.iter().enumerate().flat_map(|(c, m)| m.iter().map(move |i| (*i, c))).collect();
+    let users: Vec<BTreeSet<usize>> = parts
+        .iter()
+        .enumerate()
+        .map(|(c, m)| m.iter().flat_map(|i| &edges[*i]).filter_map(|j| part_of.get(j).copied()).filter(|d| *d != c).collect())
+        .collect();
+    let mut waiting = vec![0; parts.len()];
+    users.iter().flatten().for_each(|d| waiting[*d] += 1);
+    let mut ready: BTreeSet<usize> = (0..parts.len()).filter(|c| waiting[*c] == 0).collect();
+    let mut out = vec![];
+    while let Some(c) = ready.pop_first() {
+        out.push(Group { members: parts[c].clone(), read: !users[c].is_empty() });
+        for d in &users[c] {
+            waiting[*d] -= 1;
+            if waiting[*d] == 0 {
+                ready.insert(*d);
+            }
+        }
+    }
+    out
 }

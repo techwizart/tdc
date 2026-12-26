@@ -1,0 +1,44 @@
+(module mixer)
+; One reusable component, used three times with settings of its own.
+; Wires: tones > bass, voice, sparkle > desk > meter. Open a strip and look at its page Controls.
+
+; A channel strip. Its controls are its interface: whoever uses it sets, drives or binds them with `with`, the rest is free to play with.
+(defn strip [[source CHOP]] component
+  (component [:page "Mix"
+              gain (slider 1.0 0.0 2.0 :help "Volume before the tone controls")
+              mode (choice "multiply" ["multiply" "add"] :labels ["Normal" "Boost"])
+              mute (toggle false)
+              :page "Tone"
+              bands (sequence 2 [level (slider 1.0 0.0 2.0) offset (slider 0.0 -1.0 1.0)])]
+    (let [; The knobs as one channel: silent while muted.
+          volume (td/constantCHOP :id "volume"
+                   :const0value (td-expr F32 :body (* gain (- 1.0 mute))))
+          low (td/mathCHOP :id "low" :inputs [source]
+                :gain (get (at bands 0) :level) :postoff (get (at bands 0) :offset))
+          high (td/mathCHOP :id "high" :inputs [low]
+                 :gain (get (at bands 1) :level) :postoff (get (at bands 1) :offset))
+          out (td/mathCHOP :id "out" :inputs [high volume] :chopop mode)]
+      {:out out :volume volume})))
+
+(defpatch main []
+  (let [; Sources. One slow and one fast wave, and a wave that opens and closes the voice.
+        slow (td/lfoCHOP :id "slow" :frequency 0.25)
+        fast (td/lfoCHOP :id "fast" :frequency 2.0)
+        breath (td/lfoCHOP :id "breath" :wavetype "ramp" :frequency 0.1)
+
+        ; The desk. Its own knobs drive the strips in it, so a person needs only these two.
+        desk (component [master (slider 0.8 0.0 1.0) bright (slider 1.0 0.0 2.0)]
+               (let [bass (with (strip slow) :gain master :bands [{:level 1.5} {:level 0.5 :offset 0.1}])
+                     voice (with (strip fast) :gain (channel breath 0) :mode "add")
+                     ; As loud as the bass, whatever moves it, and with a third band.
+                     sparkle (with (strip fast)
+                               :gain (bind (param (ref bass) :Gain))
+                               :bands [{:level bright} {} {:level 0.5}])
+                     sum (td/mathCHOP :id "sum" :inputs [(get bass :out) (get voice :out) (get sparkle :out)] :chopop "add")]
+                 {:sum sum}))
+
+        ; Read from outside: the meter knows where the master stands.
+        meter (td/constantCHOP :id "meter"
+                :const0value (td-expr F32 :reads {:desk (ref desk) :sum (ref (get desk :sum))}
+                               :body (* (param :desk :Master) (channel :sum 0))))]
+    (outputs :meter meter)))

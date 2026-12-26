@@ -8,11 +8,15 @@ from rig import Rig, approving, td
 
 
 class Components(Rig):
+    full_catalog = True
+
     def test_an_operator_without_the_wire_it_needs_is_found(self):
         loop = """(let [p (td/constantTOP :id "p") r (rec [[t TOP] (td/feedbackTOP :id "t" %s :top (ref m)) [m TOP] (td/compositeTOP :id "m" :inputs [p t] :operand "add")] m)]
                   (outputs :r r))"""
         self.source(loop % "")
-        self.fails(1, "feedbackTOP needs at least 1 wire(s), found 0", "check")
+        # The numbers were asked from another build than the one of the catalog, so they only warn and name both.
+        found = json.dumps(self.ok("check")["diagnostics"])
+        self.assertIn("feedbackTOP needs at least 1 wire(s), found 0; that is known for 2025.33230 Windows, not for 2025.33550 Windows", found)
         # Without the list the program looks right, and the host refuses it before anything changes.
         schemas = os.path.join(self.tmp, "schemas")
         shutil.copytree(self.env["TDL_SCHEMAS"], schemas)
@@ -55,6 +59,27 @@ class Components(Rig):
         self.source(body % ':const1size 2.0')
         self.fails(1, "E302", "check")
 
+    def test_an_operator_elsewhere_in_the_project_is_named_by_its_full_path(self):
+        """The way that the guide shows. Nothing there is changed, and one that does not exist is refused before anything is written."""
+        body = '(let [r (td/renderTOP :id "r" :camera (ref (external "/project1/eye" td/cameraCOMP :reads :none)))] (outputs :v r))'
+        self.source(body)
+        self.fails(3, "cannot refer to /project1/eye", "send")
+        self.assertEqual(self.inside(), [])
+        eye = td.op("/project1").create("cameraCOMP", "eye")
+        self.sync()
+        self.assertEqual((self.op("r").par.camera.val, eye.storage), ("/project1/eye", {}))
+        self.settled()
+
+    def test_a_menu_without_items_refuses_nothing(self):
+        body = '(let [k (td/constantCHOP :id "k") l (td/%s :id "%s" :inputs [k] :%s "%s")] (outputs :l l))'
+        # The host lists no items for the first one, so nobody knows that the word is wrong. For the second one it does.
+        self.source(body % ("lagCHOP", "l", "lagunit", "seconds"))
+        self.sync()
+        self.assertEqual(self.op("l").par.lagunit.val, "seconds")
+        self.settled()
+        self.source(body % ("mathCHOP", "m", "preop", "nonsense"))
+        self.fails(1, "does not take the value 'nonsense'", "send", "--approve", "delete:main/l")
+
     def test_another_class_needs_another_id(self):
         body = '(let [k (td/constantCHOP :id "k") m (td/%s :id "%s" :inputs [k])] (outputs :m m))'
         self.source(body % ("mathCHOP", "m"))
@@ -74,8 +99,11 @@ class Components(Rig):
     # ---- shaders
 
     SHADER = """(module stage)
-(extern shade :kind :glsl-pixel :operator :glslTOP :asset "shade.frag" :inputs [TOP] :outputs [TOP] :uniforms {:uSpeed F32 :uSteps F32 :uTint (Vec 3 F32) :uTime F32}
-  :alpha :opaque :color-space :linear :resolution :input0 :reason "test")
+(define-syntax shade
+  (syntax-rules ()
+    ((_ image :id name :uSpeed s :uSteps n :uTint [r g b] :uTime t)
+     (td/glslTOP :id name :inputs [image] :mode "vertexpixel" :pixeldat (ref (td/textDAT :id (str "/" name "/code") :content (asset "shade.frag")))
+       :vec [{:name "uSpeed" :valuex s} {:name "uSteps" :valuex n} {:name "uTint" :valuex r :valuey g :valuez b} {:name "uTime" :valuex t}]))))
 (defpatch main []
   (component [speed (slider 0.5 0.0 2.0) steps (slider 3 1 8) tint (color 1.0 0.4 0.2)]
     (let [size (td/constantTOP :id "size") clock (td/constantCHOP :id "clock" :const0value 0.5)
@@ -105,7 +133,7 @@ void main() { c = vec4(uTint * uSpeed * uSteps, uTime); }
         self.assertEqual(len(look.docked), 2)
         # One uniform less: the others move up, and the parts of a color return to their defaults one by one.
         self.write_file("shade.frag", "uniform float uSpeed; uniform vec3 uTint; uniform float uTime; out vec4 c;\nvoid main() { c = vec4(uTint * uSpeed, uTime); }\n")
-        self.write_file("src/main.tdl", self.SHADER.replace(" :uSteps F32", "").replace(" :uSteps steps", ""))
+        self.write_file("src/main.tdl", self.SHADER.replace(" :uSteps n", "").replace(' {:name "uSteps" :valuex n}', "").replace(" :uSteps steps", ""))
         self.ok("send")
         self.assertEqual([look.par["vec%dname" % i].val for i in range(look.seq.vec.numBlocks)], ["uSpeed", "uTint", "uTime"])
         self.settled()
@@ -120,14 +148,14 @@ void main() { c = vec4(uTint * uSpeed * uSteps, uTime); }
 
     def test_a_shader_with_too_many_inputs_is_found(self):
         text = """(module stage)
-(extern shade :kind :glsl-pixel :operator :glslTOP :asset "shade.frag" :inputs [%s] :outputs [TOP] :uniforms {} :alpha :opaque :color-space :linear
-  :resolution :input0 :reason "test")
-(defpatch main [] (let [size (td/constantTOP :id "size")] (outputs :v (shade %s :id "look"))))
+(defpatch main []
+  (let [size (td/constantTOP :id "size")]
+    (outputs :v (td/glslTOP :id "look" :inputs [%s] :pixeldat (ref (td/textDAT :id "code" :content (asset "shade.frag")))))))
 """
         self.write_file("shade.frag", "out vec4 c;\nvoid main() { c = vec4(1.0); }\n")
         for n in (4, 3):
-            self.write_file("src/main.tdl", text % (" ".join(["TOP"] * n), " ".join(["size"] * n)))
-            self.fails(1, "glslTOP accepts at most 3 wires, found 4", "check") if n == 4 else self.ok("check")
+            self.write_file("src/main.tdl", text % " ".join(["size"] * n))
+            self.assertEqual("glslTOP accepts at most 3 wires, found 4" in json.dumps(self.ok("check")["diagnostics"]), n == 4)
 
     def test_verify_names_what_is_wrong_and_what_stands_still(self):
         self.fails(2, "send it first", "verify")
@@ -136,6 +164,9 @@ void main() { c = vec4(uTint * uSpeed * uSteps, uTime); }
         self.assertEqual((v["network_is_the_program"], v["errors"], v["warnings"], v["small_images"]), (True, [], [], []))
         self.assertEqual((v["signals"], v["outputs"][0]["moves"]), ({"move": [], "stand_still": ["clock"], "only_zero": []}, False))
         look = self.op("box/look")
+        # An operator may have this size by itself, so it is named and nothing more.
+        look.width = look.height = 256
+        self.assertEqual(self.ok("verify", "box/look")["small_images"][0]["name"], "box/look")
         look.warnings = lambda recurse=False: "Warning: the shader has compile errors"
         look.compileResult = "Pixel Shader Compile Results:\nERROR: %s:2: 'nope' : undeclared identifier\n" % self.op("box/look_code").path
         look.width = look.height = 128
@@ -237,18 +268,6 @@ void main() { c = vec4(uTint * uSpeed * uSteps, uTime); }
         self.approve_all()
         self.assertIsNone(self.op("b"))
 
-    def test_an_earlier_bridge_is_named_for_lists_only(self):
-        with self.bridge_without("lists"):
-            self.staged()
-            self.fails(4, "version 2.10", "plan")
-            body = '(let [a (td/cameraCOMP :id "a") b (td/cameraCOMP :id "b") r (td/renderTOP :id "r" :camera [(ref a)] :geometry "geo*" %s)] (outputs :v r))'
-            self.source(body % "")
-            self.sync()
-            # A list that a person made is as unknown to that bridge as one of the program.
-            self.op("r").par.camera.val = "a b"
-            self.source(body % ":resolutionw 640")
-            self.fails(4, "main/r.camera names several operators", "plan")
-            self.assertEqual(self.op("r").par.camera.val, "a b")
 
 
 if __name__ == "__main__":

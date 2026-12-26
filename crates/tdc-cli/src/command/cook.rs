@@ -9,8 +9,8 @@ use tdl::cook::contract::{Contracts, Level};
 use tdl::cook::scenario::{Arrival, Scenario};
 use tdl::cook::{analyze, simulate};
 use tdl::diag::{Diagnostic, Res, err};
+use tdl::files::write_atomic;
 use tdl::graph::Graph;
-use tdl::journal::write_atomic;
 use tdl::optimizer::OptLevel;
 use tdl::project::read_file;
 

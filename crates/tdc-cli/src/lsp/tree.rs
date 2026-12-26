@@ -145,7 +145,7 @@ pub fn defs<'t>(text: &'t str, items: &'t [Item]) -> Vec<Def<'t>> {
     let mut out = vec![];
     for f in items {
         let (Some(kind), Some(n)) = (f.head(text), f.items.get(1).filter(|n| n.shape == Shape::Atom)) else { continue };
-        if !matches!(kind, "def" | "defn" | "defpatch" | "deftype" | "define-syntax" | "extern") {
+        if !matches!(kind, "def" | "defn" | "defpatch" | "deftype" | "define-syntax") {
             continue;
         }
         let words = |v: &[Item]| v.iter().map(|x| x.text(text).split_whitespace().collect::<Vec<_>>().join(" ")).collect::<Vec<_>>();
@@ -275,6 +275,7 @@ fn follow<'t>(text: &'t str, defs: &[Def<'t>], env: &mut Vec<Local<'t>>, x: &'t 
             follow(text, defs, env, x.items.last()?, depth + 1, whole)
         }
         "component" if whole => Some(x),
+        "with" => follow(text, defs, env, x.items.get(1)?, depth + 1, whole),
         "component" => {
             env.extend(binds(text, x));
             follow(text, defs, env, x.items.last()?, depth + 1, whole)

@@ -1,9 +1,9 @@
 //! Checks of a finished graph: classes, slots, components and time.
 use super::{
-    CONTROLS, Driver, ENTER, EXTERNAL, FLAG, Graph, INITIAL, LEAVE, Node, ROOT_NAME, TOX, Wire, container, folder_of, is_component,
-    is_root, valid_path,
+    CLONE, CONTROLS, Driver, ENTER, EXTERNAL, FLAG, Graph, INITIAL, LEAVE, NAMED, Node, ROOT_NAME, TOX, UNDER, Wire, container, folder_of,
+    is_component, is_custom, is_root, valid_path,
 };
-use crate::kernel::rank::{Dep, accept_temporal};
+use crate::flow::{Flow, Need, Place, Uses};
 use crate::kernel::slice::{NodeRow, SliceError, UNKNOWN, WireRow, validate_slice};
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_schema::schema::Target;
@@ -13,21 +13,34 @@ fn family(f: &str) -> u8 {
     tdc_types::types::FAMILIES.iter().position(|x| *x == f).map_or(UNKNOWN, |i| i as u8)
 }
 
-/// Whether an expression reads only parameters of a component that nothing drives, such as its controls. See the same in `validate`.
-fn reads_only_settings(n: &Node, d: &Driver) -> bool {
-    let Driver::Expression { expr, source, .. } = d else { return false };
-    let reads = |k: &str| {
-        let name = format!(".par.{k}");
-        expr.match_indices(&name).any(|(i, _)| !expr[i + name.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))
-    };
-    let driven = |(k, v): (&String, &Driver)| !matches!(v, Driver::Constant { .. }) && reads(k);
-    is_component(&n.id) && source == "td-expr" && !n.params.iter().any(driven)
+/// What the driver of a parameter needs. `at` knows the numbers of the operators.
+fn needs<'a>(d: &'a Driver, late: bool, at: &dyn Fn(&str) -> Option<usize>) -> Vec<Need<'a>> {
+    let named = |id: &String| at(id).map(|it| Need::Named { it, late });
+    match d {
+        Driver::Reference { target } => named(target).into_iter().collect(),
+        Driver::References { targets } => targets.iter().filter_map(named).collect(),
+        Driver::Bind { target, param } => at(target).map(|of| Need::Value { of, param }).into_iter().collect(),
+        Driver::Expression { reads, values, .. } => {
+            let one = |id: &'a String| match (at(id), values.get(id)) {
+                (None, _) => vec![],
+                (Some(of), Some(params)) => params.iter().map(|param| Need::Value { of, param }).collect(),
+                (Some(from), None) => vec![Need::Data { from, late: false }],
+            };
+            reads.iter().flat_map(one).collect()
+        }
+        _ => d.sources().into_iter().filter_map(at).map(|from| Need::Data { from, late: false }).collect(),
+    }
 }
+
+/// Slots that one row of the kernel can number. It keeps a slot in one byte, and the last value means that nothing is known.
+const ROW: usize = 254;
 
 /// What the kernel checks: interned operators and wires, and the operator, slot and source behind every wire.
 #[derive(Default)]
 struct Slice<'a> {
     index: BTreeMap<&'a str, u32>,
+    /// Number of the row for further slots of an operator, by operator and how many full rows come before it.
+    further: BTreeMap<(u32, usize), u32>,
     rows: Vec<NodeRow>,
     wires: Vec<WireRow>,
     owners: Vec<(&'a Node, usize, Wire)>,
@@ -39,11 +52,13 @@ impl<'a> Slice<'a> {
         let next = self.index.len() as u32;
         let id = *self.index.entry(n.id.as_str()).or_insert(next);
         let k = t.adapters.classes.get(&n.class);
+        // A component of the program gets its connectors from what stands in it, not from its class.
+        let inputs = k.filter(|_| !is_component(&n.id));
         self.rows.push(NodeRow {
             id,
             family: family(&n.family),
-            input_family: k.and_then(|k| k.input_family.as_deref()).map_or(UNKNOWN, family),
-            max_inputs: k.and_then(|k| k.max_inputs).unwrap_or(UNKNOWN),
+            input_family: inputs.and_then(|k| k.input_family.as_deref()).map_or(UNKNOWN, family),
+            max_inputs: inputs.and_then(|k| k.max_inputs).unwrap_or(UNKNOWN),
             outputs: k.map_or(UNKNOWN, |k| k.outputs),
         });
     }
@@ -51,6 +66,29 @@ impl<'a> Slice<'a> {
     /// Something that only gives values, of which nothing but the family is known.
     fn source(&mut self, id: u32, family: u8) {
         self.rows.push(NodeRow { id, family, input_family: UNKNOWN, max_inputs: UNKNOWN, outputs: UNKNOWN });
+    }
+
+    /// A number that no operator has.
+    fn fresh(&self) -> u32 {
+        u32::MAX - 1 - self.rows.len() as u32
+    }
+
+    /// The row and its slot for an input. An operator with more inputs than a row can number gets further rows, which have what it has.
+    fn place(&mut self, id: u32, slot: usize) -> (u32, u8) {
+        let (part, slot) = (slot / ROW, (slot % ROW) as u8);
+        if part == 0 {
+            return (id, slot);
+        }
+        if let Some(row) = self.further.get(&(id, part)) {
+            return (*row, slot);
+        }
+        let own = self.rows.iter().find(|r| r.id == id).copied();
+        let row = NodeRow { id: self.fresh(), family: UNKNOWN, input_family: UNKNOWN, max_inputs: UNKNOWN, outputs: UNKNOWN };
+        // No contract can name a number of inputs that begins only here.
+        let max_inputs = own.map_or(UNKNOWN, |o| if o.max_inputs == UNKNOWN { UNKNOWN } else { 0 });
+        self.rows.push(NodeRow { input_family: own.map_or(UNKNOWN, |o| o.input_family), max_inputs, ..row });
+        self.further.insert((id, part), row.id);
+        (row.id, slot)
     }
 
     fn find(&self, src: &str) -> Option<u32> {
@@ -62,7 +100,7 @@ impl<'a> Slice<'a> {
         tdc_types::types::FAMILIES.get(r.family as usize).copied()
     }
 
-    /// Adds a wire. `from` is its source, if that is a component from a file.
+    /// Adds a wire. `from` is its source, if that is a component without operators of the program in it.
     fn wire(&mut self, t: &Target, n: &'a Node, slot: usize, w: Wire, from: Option<&Node>) -> Res<()> {
         let src = self.find(&w.src).unwrap_or(u32::MAX);
         let gives = from.map_or_else(|| self.family_of(src), |s| t.outlet(&s.class, w.out as usize));
@@ -71,16 +109,20 @@ impl<'a> Slice<'a> {
         {
             return fail("E320", n, format!("input {slot} of {} takes a {want} wire, found {got}", n.class));
         }
-        // A component from a file gives at each connector what the file has there, not what its class says.
-        let listed = from.and_then(|s| t.tox(&s.class)).is_some_and(|x| (w.out as usize) < x.outputs.len());
-        let (src, src_out) = if listed {
-            let id = u32::MAX - 1 - self.rows.len() as u32;
+        // A component gives at each connector what stands behind it. A file lists that, for others nobody knows it here.
+        let known = from.is_some_and(|s| match t.tox(&s.class) {
+            Some(x) => (w.out as usize) < x.outputs.len(),
+            None => t.adapters.classes.get(&s.class).is_none_or(|k| w.out < u32::from(k.outputs)),
+        });
+        let (src, src_out) = if known {
+            let id = self.fresh();
             self.source(id, gives.map_or(UNKNOWN, family));
             (id, 0)
         } else {
             (src, w.out.min(254) as u8)
         };
-        self.wires.push(WireRow { src, src_out, dst: self.index[n.id.as_str()], slot: slot.min(254) as u8 });
+        let (dst, slot_in_row) = self.place(self.index[n.id.as_str()], slot);
+        self.wires.push(WireRow { src, src_out, dst, slot: slot_in_row });
         self.owners.push((n, slot, w));
         Ok(())
     }
@@ -117,7 +159,7 @@ impl Graph {
         for (i, (name, fam)) in self.externals.iter().enumerate() {
             let id = (self.nodes.len() + i) as u32;
             s.index.insert(name, id);
-            s.source(id, family(fam));
+            s.source(id, if fam == "COMP" { UNKNOWN } else { family(fam) });
         }
         let borders = self.borders();
         for n in &self.nodes {
@@ -125,7 +167,7 @@ impl Graph {
                 // A component gives what the operator behind its output gives.
                 let inner = borders.get(&(w.src.as_str(), LEAVE, w.out)).map(|i| Wire { src: self.nodes[*i].id.clone(), out: 0 });
                 let w = inner.unwrap_or_else(|| w.clone());
-                let from = self.node(&w.src).filter(|s| t.tox(&s.class).is_some());
+                let from = self.node(&w.src).filter(|s| s.family == "COMP");
                 s.wire(t, n, slot, w, from)?;
             }
         }
@@ -134,6 +176,9 @@ impl Graph {
             if let Some(w) = v.iter().find(|w| s.find(&w.src).is_none()) {
                 return Err(Diagnostic::error("E320", format!("output `{k}` refers to missing operator {}", w.src)));
             }
+        }
+        if self.nodes.iter().all(|n| container(&n.id).is_none()) {
+            self.nodes.iter().try_for_each(|n| self.check_above(n))?;
         }
         self.check_time(t)
     }
@@ -149,9 +194,17 @@ impl Graph {
         if is_root(&n.id) != (n.name == ROOT_NAME) || !is_root(&n.id) && !valid_path(&n.name) || !unique {
             return fail("E202", n, format!("operator name {:?} is invalid or used twice", n.name));
         }
+        let controls = n.own_params();
         for (p, d) in &n.params {
-            let own =
-                p.starts_with(FLAG) || (p == CONTROLS || p == INITIAL) && n.id.ends_with("/@") || p == TOX && t.tox(&n.class).is_some();
+            let own = p.starts_with(FLAG)
+                || p == NAMED
+                || (p == CONTROLS || p == INITIAL) && n.id.ends_with("/@")
+                || p == CONTROLS && n.params.contains_key(CLONE)
+                || is_custom(p) && (tdc_schema::controls::find(&controls, p).is_some() || t.custom(&n.class).contains_key(p))
+                || p == TOX && t.tox(&n.class).is_some()
+                || p == UNDER
+                    && n.family == "COMP"
+                    && matches!(d, Driver::Reference { .. } | Driver::References { .. } | Driver::ResetToDefault | Driver::KeepObserved);
             if !own && !c.params.contains_key(p) {
                 return fail("E302", n, format!("{} has no parameter `{p}`", n.class));
             }
@@ -176,45 +229,64 @@ impl Graph {
                     format!("{} belongs into {folder:?}; a component that was renamed by hand needs its old name back", n.name),
                 );
             }
-            if let Some(w) = n.inputs.iter().flatten().find(|w| container(&w.src) != home) {
+            // One outside the program is known by its name alone, which says in which network it stands.
+            let near = |src: &str| match src.strip_prefix(EXTERNAL) {
+                Some(name) => home.is_none() || folder_of(name) == folder,
+                None => container(src) == home,
+            };
+            if let Some(w) = n.inputs.iter().flatten().find(|w| !near(&w.src)) {
                 return fail("E320", format!("the wire {} -> {} crosses the border of a component", w.src, n.id));
             }
+            self.check_above(n)?;
         }
         Ok(())
     }
 
+    /// A wire from top to bottom joins two components of one network. Nothing can lead it through a border.
+    fn check_above(&self, n: &Node) -> Res<()> {
+        let above = n.params.get(UNDER).map(Driver::sources).unwrap_or_default();
+        let near = |id: &&str| match id.strip_prefix(EXTERNAL) {
+            Some(name) => container(&n.id).is_none() && !name.contains('/'),
+            None => container(id) == container(&n.id),
+        };
+        let Some(far) = above.into_iter().find(|id| !near(id)) else { return Ok(()) };
+        let m = format!("{} cannot stand under {far}, which is in another network; no wire from top to bottom leaves a component", n.name);
+        let fix = "a component in another one already moves with it; for a 3D object elsewhere use `:parentxformsrc \"specify\" :parentobject (ref ...)`";
+        Err(Diagnostic::error("E320", m).path(&n.id).fix(fix, None))
+    }
+
     /// Rejects instantaneous cycles through wires and parameter drivers of concrete operators.
     fn check_time(&self, t: &Target) -> Res<()> {
+        let Some(path) = self.circle(t, &|_| true) else { return Ok(()) };
+        Err(Diagnostic::error("E410", format!("operators form an instantaneous cycle: {}", way(&path))))
+    }
+
+    /// The shortest instantaneous cycle that leads through one of the operators with such an id: ids, and the parameter where it is only that.
+    pub fn circle(&self, t: &Target, which: &dyn Fn(&str) -> bool) -> Option<Vec<(&str, Option<&str>)>> {
         let index: BTreeMap<&str, usize> = self.nodes.iter().enumerate().map(|(i, n)| (n.id.as_str(), i)).collect();
         let borders = self.borders();
-        let mut deps = vec![];
+        let mut all: Vec<Uses> = self.nodes.iter().map(|n| Uses { class: &n.class, ..Uses::default() }).collect();
+        let at = |id: &str| index.get(id).copied();
         for (to, n) in self.nodes.iter().enumerate() {
-            let delayed = |p: &str| t.adapters.classes.get(&n.class).is_some_and(|k| k.delayed_params.iter().any(|d| d == p));
+            let late = t.delays_wires(&n.class);
             for (slot, w) in n.inputs.iter().enumerate().filter_map(|(i, w)| Some((i as u32, w.as_ref()?))) {
-                let from = borders.get(&(w.src.as_str(), LEAVE, w.out)).or(index.get(w.src.as_str()));
+                let from = borders.get(&(w.src.as_str(), LEAVE, w.out)).copied().or(at(&w.src));
+                // A wire to a component goes to the operator at its border.
                 let to = borders.get(&(n.id.as_str(), ENTER, slot)).copied().unwrap_or(to);
-                if let Some(from) = from {
-                    deps.push(Dep { from: *from, to, delayed: false });
-                }
+                all[to].data.extend(from.map(|from| Need::Data { from, late }));
             }
-            for (p, d) in &n.params {
-                // A component may read its other parameters; `validate` looks at them one by one.
-                let own = is_component(&n.id) && matches!(d, Driver::Expression { .. });
-                let settings = |f: &str| index.get(f).is_some_and(|i| reads_only_settings(&self.nodes[*i], d));
-                deps.extend(
-                    d.sources().iter().filter(|f| !(settings(f) || own && **f == n.id)).filter_map(|f| index.get(f)).map(|from| Dep {
-                        from: *from,
-                        to,
-                        delayed: delayed(p),
-                    }),
-                );
-            }
+            let params = n.params.iter().map(|(p, d)| (p.as_str(), needs(d, t.delays(&n.class, p), &at)));
+            all[to].params = params.filter(|p| !p.1.is_empty()).collect();
         }
-        if accept_temporal(self.nodes.len(), &deps).is_some() {
-            return Ok(());
-        }
-        let path = crate::validate::find_cycle(self.nodes.len(), &deps).unwrap_or_default();
-        let names: Vec<&str> = path.iter().map(|i| self.nodes[*i].id.as_str()).collect();
-        Err(Diagnostic::error("E410", format!("operators form an instantaneous cycle: {}", names.join(" -> "))))
+        let path: Vec<Place> = Flow::of(&all, t).cycle_through(&|i| which(&self.nodes[i].id))?;
+        // A parameter keeps the name that it has in the node.
+        let own = |i: usize, p: &str| self.nodes[i].params.get_key_value(p).map(|x| x.0.as_str());
+        Some(path.into_iter().map(|(i, p)| (self.nodes[i].id.as_str(), p.and_then(|p| own(i, p)))).collect())
     }
+}
+
+/// A cycle as messages show it.
+pub fn way(path: &[(&str, Option<&str>)]) -> String {
+    let name = |(id, p): &(&str, Option<&str>)| p.map_or(id.to_string(), |p| format!("{id}.{p}"));
+    path.iter().map(name).collect::<Vec<_>>().join(" -> ")
 }

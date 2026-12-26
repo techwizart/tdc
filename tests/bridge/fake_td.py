@@ -18,6 +18,8 @@ CLASSES["beatfinderCHOP"] = {"family": "CHOP", "custom": True, "params": {
     "Threshold": {"type": "ParFloat", "style": "Float", "page": "Beat"}, "Source": {"type": "ParCHOP", "style": "CHOP", "page": "Beat"},
     "Reset": {"type": "ParPulse", "style": "Pulse", "page": "Beat"}, "Hold": {"type": "ParToggle", "style": "Toggle", "page": "Beat"},
 }}  # fmt: skip
+# Classes with a connector at the top and one at the bottom, as the help describes them, by the class that they are made of.
+ABOVE = ("ObjectCOMP", "PanelCOMP")
 MAIN = threading.get_ident()
 VIOLATIONS = []
 # Inputs and defaults that the catalog leaves unknown. Invented for the tests.
@@ -49,6 +51,9 @@ class Par:
     def __init__(self, owner, name, info):
         d = self.__dict__
         kind, style = info["type"], info.get("style")
+        if kind == "Par" and info.get("help_style") in ("Float", "XYZ", "anglejack"):
+            # The declarations name no type for it, the help a number. Build 2025.33230 takes 45.0 for the angle of a Transform TOP.
+            kind, style = "ParFloat", "Float"
         d.update(owner=owner, name=name, style=style, readOnly=False, isCustom=False)
         d["isToggle"], d["isMenu"] = kind == "ParToggle", kind in ("ParMenu", "ParStrMenu")
         d["isPulse"], d["isMomentary"] = kind == "ParPulse", kind == "ParMomentary"
@@ -63,6 +68,7 @@ class Par:
         d["default"] = DEFAULTS.get((owner.OPType, name), zero)
         d.update(label=name.capitalize(), page=types.SimpleNamespace(name=info.get("page", "")), min=0.0, max=1.0, clampMin=True, clampMax=False)
         d.update(normMin=0.0, normMax=1.0, menuLabels=None, help="", enableExpr="", startSection=False)
+        d.update(hidden=False, menuSource="", defaultExpr="", defaultMode=ParMode.CONSTANT)
         d.update(_val=d["default"], _expr="", _bind="", _mode=ParMode.CONSTANT, exportOP=None, exportSource=None)
 
     def __getattribute__(self, k):
@@ -124,25 +130,48 @@ class Par:
     def valid(self):
         return self.owner._pars.get(self.name) is self
 
+    @property
+    def parGroup(self):
+        """The parameters of one line."""
+        groups = CLASSES[self.owner.OPType].get("groups") or {}
+        name, names = next((g for g in groups.items() if self.name in g[1]), (self.name, [self.name]))
+        return ParGroup(name, [self.owner._pars[n] for n in names if n in self.owner._pars])
+
+    @property
+    def sequence(self):
+        return next((s for n, s in vars(self.owner.seq).items() if re.match(re.escape(n) + "[0-9]", self.name) or n == self.name), None)
+
     def destroy(self):
         touch()
         # The parts of a color go together.
+        if self.style == "Sequence":
+            delattr(self.owner.seq, self.name)
         for p in [p for p in self.owner.customPars if p is self or self.style in Page.GROUPS and p.style == self.style and p.name[:-1] == self.name[:-1]]:
             self.owner.customPars.remove(p)
             del self.owner._pars[p.name]
 
     def pulse(self, *a, **k):
-        raise AssertionError("the bridge must not send pulses")
+        assert self.isPulse and td.hooks.get("pulse"), "the bridge must not send pulses"
+        td.hooks["pulse"](self)
 
     def reset(self):
         touch()
-        self.__dict__.update(_val=self.default, _expr="", _bind="", _mode=ParMode.CONSTANT)
+        self.__dict__.update(_val=self.default, _expr=self.defaultExpr, _bind="", _mode=self.defaultMode)
         self.owner._changed()
         return True
 
 
+class ParGroup(tuple):
+    def __new__(cls, name, pars):
+        g = super().__new__(cls, pars)
+        g.name = name
+        return g
+
+
 class Sequence:
     """As observed in build 2025.33230: only `numBlocks` changes the number of blocks. Setting the parameter does nothing."""
+
+    maxBlocks = None
 
     def __init__(self, owner, name):
         self.owner, self.name, self._n = owner, name, 1
@@ -162,6 +191,64 @@ class Sequence:
         for i in range(n, self._n):
             for k, _ in rows:
                 del o._pars["%s%d%s" % (self.name, i, k)]
+        self._n = n
+        o._changed()
+
+
+class CustomSequence:
+    """As the help describes it: `blockSize` takes the groups after the header into the first block, and its parameters get the names of the block."""
+
+    maxBlocks = None
+
+    def __init__(self, owner, name):
+        self.owner, self.name, self._n = owner, name, 0
+
+    def _block(self, i):
+        return [p for p in self.owner.customPars if re.match("%s%d[a-z]" % (self.name, i), p.name)]
+
+    @property
+    def blockSize(self):
+        return len({p.name[:-1] if p.style in Page.GROUPS else p.name for p in self._block(0)})
+
+    @blockSize.setter
+    def blockSize(self, n):
+        touch()
+        assert self._n == 0 and n > 0
+        o, taken = self.owner, []
+        page = o._pars[self.name].__dict__["_page"]
+        after = page.pars[page.pars.index(o._pars[self.name]) + 1:]
+        for p in after:
+            key = p.name[:-1] if p.style in Page.GROUPS else p.name
+            if key not in taken:
+                taken.append(key)
+            if len(taken) > n:
+                break
+            del o._pars[p.name]
+            p.__dict__["name"] = "%s0%s" % (self.name, p.name.lower())
+            o._pars[p.name] = p
+        self._n = 1
+        o._changed()
+
+    @property
+    def numBlocks(self):
+        return self._n
+
+    @numBlocks.setter
+    def numBlocks(self, n):
+        touch()
+        assert self._n > 0 and n > 0
+        o, first = self.owner, self._block(0)
+        for i in range(self._n, n):
+            at = o.customPars.index(self._block(i - 1)[-1])
+            for j, p in enumerate(first):
+                x = Par.__new__(Par)
+                x.__dict__.update(p.__dict__, name="%s%d%s" % (self.name, i, p.name[len(self.name) + 1:]), _val=p.default, _expr="", _bind="", _mode=ParMode.CONSTANT)
+                o._pars[x.name] = x
+                o.customPars.insert(at + 1 + j, x)
+        for i in range(n, self._n):
+            for p in self._block(i):
+                o.customPars.remove(p)
+                del o._pars[p.name]
         self._n = n
         o._changed()
 
@@ -225,6 +312,35 @@ class Connector:
             self.owner._trim()
 
 
+class Hanger:
+    """The connector at the top or at the bottom of a component."""
+
+    def __init__(self, owner, is_input):
+        self.owner, self.index, self.isInput, self.inOP, self.outOP = owner, 0, is_input, None, None
+
+    @property
+    def connections(self):
+        touch()
+        if self.isInput:
+            return [] if self.owner._above is None else [Hanger(self.owner._above, False)]
+        return [Hanger(o, True) for o in td.everything() if o._above is self.owner]
+
+    def connect(self, target):
+        touch()
+        assert self.isInput and not target.isInput and target.owner.parent() is self.owner.parent()
+        assert self.owner._kind() == target.owner._kind()
+        up = target.owner
+        while up is not None:
+            if up is self.owner:
+                raise td.tdError("a component cannot stand under itself")
+            up = up._above
+        self.owner._above = target.owner
+
+    def disconnect(self):
+        touch()
+        self.owner._above = None
+
+
 class Page:
     def __init__(self, owner, name):
         self.owner, self.name = owner, name
@@ -250,6 +366,12 @@ class Page:
     appendFileSave, appendFolder = _maker("ParFileSave", "FileSave"), _maker("ParFolder", "Folder")
     for _k in ("OP", "CHOP", "TOP", "SOP", "POP", "DAT", "COMP", "MAT", "Object", "PanelCOMP", "TOPMulti"):
         locals()["append" + _k] = _maker("Par" + _k, _k)
+    appendPython = _maker("ParPython", "Python")
+
+    def appendSequence(self, key, label=None, order=None, replace=True):
+        self._add(key, "ParSequence", "Sequence", label)
+        setattr(self.owner.seq, key, CustomSequence(self.owner, key))
+
     GROUPS = ("RGB", "RGBA", "XY", "XYZ", "XYZW", "UV", "UVW", "WH")
 
     def _group(style):  # noqa: N805
@@ -263,7 +385,11 @@ class Page:
         return [p for p in self.owner.customPars if p.__dict__["_page"] is self]
 
     def sort(self, *names):
-        at = lambda p: next(i for i, n in enumerate(names) if p.name == n or p.style in self.GROUPS and p.name[:-1] == n)  # noqa: E731
+        def at(p):
+            # The blocks of a sequence follow it.
+            own = [s for s in vars(self.owner.seq) if re.match(s + "[0-9]+[a-z]", p.name)] if p.isCustom else []
+            return next(i for i, n in enumerate(names) if n in own or p.name == n or p.style in self.GROUPS and p.name[:-1] == n)
+
         order = sorted(self.pars, key=at)
         self.owner.customPars[:] = [p for p in self.owner.customPars if p not in order] + order
 
@@ -279,17 +405,23 @@ class OP:
         c = CLASSES[kind]
         self.id, self._name, self._parent, self.OPType, self.family = next(ids), name, parent, kind, c["family"]
         self._valid, self._kids, self._wires, self.storage, self._tags = True, [], [], {}, set()
-        self._text, self.nodeX, self.nodeY, self.comment, self.color = "", 0, 0, "", (0.5, 0.5, 0.5)
+        # Operators in this one by name, as far as they were counted. A new name or a removal starts it again.
+        self._names, self._counted = {}, 0
+        self.nodeX, self.nodeY, self.comment, self.color = 0, 0, "", (0.5, 0.5, 0.5)
         self._outer = None
         self.isCustom, self.label, self.minInputs = bool(c.get("custom")), kind, {"feedbackTOP": 1, "crossTOP": 2}.get(kind, 0)
         self.nodeWidth, self.nodeHeight, self.utility = 130, 90, False
         # As the help describes them: which operators have which flag, and that only components can stop cooking.
-        self._flags = dict.fromkeys(("render", "display", "viewer", "bypass", "lock", "activeViewer"), False)
+        self._flags = dict.fromkeys(("render", "display", "viewer", "bypass", "lock", "activeViewer", "cloneImmune"), False)
+        if self.family in ("CHOP", "DAT"):
+            self._flags["export"] = False
         self._flags["allowCooking"], self._kept, self.isPrivate = True, None, False
         self.replicator, self.docked, self.customPars = None, [], []
         self.customPages = []
         self.supported, self.totalCooks, self.cookAbsFrame, self.cpuCookTime = True, 0, 0, 0.0
-        self.inputCOMPConnectors, self.outputCOMPConnectors = [], []
+        self._above = None
+        # A new one of these has a text to begin with.
+        self._text = "# me - this DAT\n" if "execute" in kind else ""
         for f in ("CHOP", "TOP", "SOP", "POP", "DAT", "COMP", "MAT"):
             setattr(self, "is" + f, self.family == f)
         self._pars = {}
@@ -307,7 +439,7 @@ class OP:
             if hook:
                 hook(self, name, v)
             thing = "material" in self._pars or self.OPType in ("cameraCOMP", "lightCOMP")
-            has = {"render": self.isSOP or self.isPOP or thing, "display": self.family in ("CHOP", "TOP", "SOP", "POP") or thing}
+            has = {"export": name in self._flags, "render": self.isSOP or self.isPOP or thing, "display": self.family in ("CHOP", "TOP", "SOP", "POP") or thing}
             if not has.get(name, True):
                 raise td.tdError("%s has no %s flag" % (self.OPType, name))
             if name == "allowCooking" and not self.isCOMP and not v:
@@ -316,11 +448,56 @@ class OP:
             if name == "lock":
                 self._kept = self._value() if v and self._valid and not self.isCOMP else None
             self._flags[name] = bool(v)
+            if name == "export":
+                self._export()
 
         return property(lambda self: self._flags[name], write)
 
     render, display, viewer = _flag("render"), _flag("display"), _flag("viewer")
-    bypass, lock, allowCooking, activeViewer = _flag("bypass"), _flag("lock"), _flag("allowCooking"), _flag("activeViewer")
+    bypass, lock, allowCooking, activeViewer, cloneImmune = _flag("bypass"), _flag("lock"), _flag("allowCooking"), _flag("activeViewer"), _flag("cloneImmune")
+    export = _flag("export")
+
+    def _export(self):
+        """As the help describes the method by name: each channel called `path:parameter` drives that parameter, found from the parent."""
+        for p in [p for o in td.everything() for p in o._pars.values() if p.__dict__["exportOP"] is self]:
+            p.__dict__.update(exportOP=None, exportSource=None, _mode=ParMode.CONSTANT if p.__dict__["_mode"] == ParMode.EXPORT else p.__dict__["_mode"])
+        if not self._valid or not self._flags.get("export") or not self.isCHOP or self._pars["exportmethod"].__dict__["_val"] != "autoname":
+            return
+        for i, name in enumerate(str(self._pars["renameto"].__dict__["_val"]).split() if "renameto" in self._pars else []):
+            path, _, par = name.rpartition(":")
+            o = self._parent.op(path) if path else None
+            if o is not None and par in o._pars:
+                o._pars[par].__dict__.update(exportOP=self, exportSource=types.SimpleNamespace(index=i, name=name), _mode=ParMode.EXPORT)
+
+    def _kind(self):
+        """Whether it is a 3D object or a panel, or None."""
+        k = self.OPType
+        while k in CLASSES and k not in ABOVE:
+            k = CLASSES[k].get("parent")
+        return k if k in ABOVE else None
+
+    @property
+    def inputCOMPConnectors(self):
+        return [Hanger(self, True)] if self._kind() else []
+
+    @property
+    def outputCOMPConnectors(self):
+        return [Hanger(self, False)] if self._kind() else []
+
+    isTable = property(lambda self: self.OPType == "tableDAT")
+    numRows = property(lambda self: len(self.rows(val=True)))
+    numCols = property(lambda self: max(map(len, self.rows(val=True)), default=0))
+
+    def rows(self, *names, val=False):
+        assert val and not names
+        return [r.split("\t") for r in self._text.split("\n")[:-1]]
+
+    def clear(self):
+        self._text = ""
+
+    def appendRow(self, vals):
+        assert self.isTable
+        self._text += "\t".join(vals) + "\n"
 
     @property
     def closes_gaps(self):
@@ -351,10 +528,14 @@ class OP:
 
     @name.setter
     def name(self, v):
-        while any(o is not self and o.name == v for o in self._parent._kids):
+        old, up = self._name, self._parent
+        if v == old and up._find(v) is self:
+            return
+        while any(o is not self and o._name == v for o in up._kids):
             v = re.sub(r"\d*$", lambda m: str(int(m[0] or 0) + 1), v, count=1)
-        old, self._name = self._name, v
-        if td.follow_renames:
+        self._name = v
+        up._names, up._counted = {}, 0
+        if td.follow_renames and v != old:
             for o in self._parent._kids:
                 for p in o._pars.values():
                     d = p.__dict__
@@ -416,7 +597,8 @@ class OP:
 
     @text.setter
     def text(self, v):
-        self._text = v
+        # Every line is a row of a table.
+        self._text = "".join(r + "\n" for r in v.splitlines()) if self.isTable else v
 
     @property
     def module(self):
@@ -443,13 +625,21 @@ class OP:
         # The declared interface requires the pattern.
         return [p for n, p in self._pars.items() if fnmatch.fnmatchcase(n, pattern)]
 
+    def _find(self, name):
+        """The first operator of this name in here. TouchDesigner finds it at once, so a large network must not make the stand-in slow."""
+        kids, names = self._kids, self._names
+        for k in kids[self._counted:]:
+            names.setdefault(k._name, k)
+        self._counted = len(kids)
+        return names.get(name)
+
     def op(self, path):
         o = self
         for part in path.split("/"):
             if part == "..":
                 o = o._parent
             elif part:
-                o = next((x for x in o._kids if x.name == part), None)
+                o = o._find(part)
                 if o is None:
                     return None
         return o
@@ -458,6 +648,8 @@ class OP:
         return list(self._kids)
 
     def create(self, kind, name=None, initialize=True):
+        if not self._valid:
+            raise td.tdError("the component was deleted")
         hook = td.hooks.get("create")
         if hook:
             hook(self, kind, name)
@@ -465,6 +657,8 @@ class OP:
         self._kids.append(o)
         # Observed in build 2025.33230.
         o.name = name + "1" if kind == "buttonCOMP" else name
+        if td.hooks.get("made"):
+            td.hooks["made"](o)
         if kind == "annotateCOMP":
             page = o.appendCustomPage("Text")
             [page.appendStr(k) for k in ("Titletext", "Bodytext", "Mode")]
@@ -492,14 +686,20 @@ class OP:
                     if p.isOP and p.__dict__["_val"] and os.path.normpath(os.path.join(o._parent.path if o._parent else "/", str(p.__dict__["_val"]))) == self.path:
                         p.__dict__["_val"] = ""
         for o in list(self._kids):
-            o.destroy()
+            # One may have gone with another one that it was docked at.
+            if o._valid:
+                o.destroy()
         for d in list(self.docked):
             d.destroy()
         for o in self._parent._kids:
+            o._above = None if o._above is self else o._above
             o._wires[:] = [None if w and w[0] is self else w for w in o._wires]
             o._trim()
         self._parent._kids.remove(self)
+        self._parent._names, self._parent._counted = {}, 0
         self._valid = False
+        if self._flags.get("export"):
+            self._export()
 
     def setInputs(self, ops):
         if self.isCOMP:
@@ -531,6 +731,8 @@ class OP:
     # A deliberately tiny evaluation for the smoke test: constant, gain, null and lag at rest.
     def cook(self, force=False):
         self.totalCooks += 1
+        if self._flags.get("export"):
+            self._export()
 
     def _value(self):
         if self._kept is not None:
@@ -608,6 +810,47 @@ class Finder:
         return td.root if path == "/" else td.root.op(path)
 
 
+def copy(o, up):
+    """An equal operator with new numbers, with everything in it."""
+    n = OP(o.OPType, o._name, up)
+    for x in o.customPages:
+        n.appendCustomPage(x.name)
+    for p in o.customPars:
+        page = next(x for x in n.customPages if x.name == p.page.name)
+        q = Par.__new__(Par)
+        q.__dict__.update(p.__dict__, owner=n, page=page, _page=page, exportOP=None, exportSource=None)
+        n._pars[p.name] = q
+        n.customPars.append(q)
+    for s in vars(o.seq):
+        getattr(n.seq, s).numBlocks = getattr(o.seq, s).numBlocks
+    for k, p in o._pars.items():
+        n._pars[k].__dict__.update({f: p.__dict__[f] for f in ("_val", "_expr", "_bind", "_mode")})
+    n.storage = json.loads(json.dumps({k: v for k, v in o.storage.items() if k != "__module"}))
+    n._tags, n._text, n.nodeX, n.nodeY, n.comment = set(o._tags), o._text, o.nodeX, o.nodeY, o.comment
+    n._flags, n._kept = dict(o._flags), o._kept
+    n._kids = [copy(x, n) for x in o._kids]
+
+    def moved(w):
+        if w is None:
+            return None
+        to = n._kids[o._kids.index(w[0])]
+        return (to, w[1] if isinstance(w[1], int) else to._kids[w[0]._kids.index(w[1])])
+
+    for x, y in zip(o._kids, n._kids):
+        y._wires = [moved(w) for w in x._wires]
+        y._above = n._kids[o._kids.index(x._above)] if x._above else None
+        for a, b in zip(x._kids, y._kids):
+            b._outer = moved(a._outer)
+    return n
+
+
+def fill(clone, master):
+    """What TouchDesigner does with a clone: copies of everything in its master, with their tags and storage."""
+    clone._kids = copy(master, clone._parent)._kids
+    for o in clone._kids:
+        o._parent = clone
+
+
 class TD(types.ModuleType):
     """The module object. `frame()` stands for one frame of the application."""
 
@@ -654,37 +897,6 @@ class TD(types.ModuleType):
     def reopen(self, onstart=True):
         """Saves and opens the project: equal content, new objects, new numbers, nothing left running."""
         old = self.root
-
-        def copy(o, up):
-            n = OP(o.OPType, o._name, up)
-            for x in o.customPages:
-                n.appendCustomPage(x.name)
-            for p in o.customPars:
-                page = next(x for x in n.customPages if x.name == p.page.name)
-                q = Par.__new__(Par)
-                q.__dict__.update(p.__dict__, owner=n, page=page, _page=page, exportOP=None, exportSource=None)
-                n._pars[p.name] = q
-                n.customPars.append(q)
-            for s in vars(o.seq):
-                getattr(n.seq, s).numBlocks = getattr(o.seq, s).numBlocks
-            for k, p in o._pars.items():
-                n._pars[k].__dict__.update({f: p.__dict__[f] for f in ("_val", "_expr", "_bind", "_mode")})
-            n.storage = json.loads(json.dumps({k: v for k, v in o.storage.items() if k != "__module"}))
-            n._tags, n._text, n.nodeX, n.nodeY, n.comment = set(o._tags), o._text, o.nodeX, o.nodeY, o.comment
-            n._flags, n._kept = dict(o._flags), o._kept
-            n._kids = [copy(x, n) for x in o._kids]
-
-            def moved(w):
-                if w is None:
-                    return None
-                to = n._kids[o._kids.index(w[0])]
-                return (to, w[1] if isinstance(w[1], int) else to._kids[w[0]._kids.index(w[1])])
-
-            for x, y in zip(o._kids, n._kids):
-                y._wires = [moved(w) for w in x._wires]
-                for a, b in zip(x._kids, y._kids):
-                    b._outer = moved(a._outer)
-            return n
 
         for o in list(self.everything()):
             o._valid = False

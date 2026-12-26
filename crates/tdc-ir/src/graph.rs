@@ -1,12 +1,17 @@
 //! Native graph: concrete operators, ordered slots, one driver per parameter, and provenance.
 mod check;
 mod connectors;
+mod logical;
 mod names;
+mod rename;
 
+pub use check::way;
+pub use logical::LogicalDriver;
 pub use names::{
-    CONTROLS, EMPTY, ENTER, FLAG, INITIAL, INSIDE, LEAVE, ROOT_NAME, TOX, border, call, called, container, folder_of, is_component,
-    is_root, is_state, relative, resolve, valid_name, valid_path,
+    CLONE, CONTROLS, EMPTY, ENTER, EXPORTS, FLAG, INITIAL, INSIDE, LEAVE, NAMED, ROOT_NAME, TOX, UNDER, border, call, called, container,
+    folder_of, inward, is_component, is_custom, is_root, is_state, outward, relative, resolve, valid_name, valid_path,
 };
+pub use rename::{exported, leaf, readdress};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -21,6 +26,14 @@ pub struct Wire {
     pub src: String,
     #[serde(default)]
     pub out: u32,
+}
+
+impl Wire {
+    /// An input slot as snapshots and plans have it: `{"src": operator, "out": n}`, or null for an empty one.
+    pub fn read(v: &Value) -> Option<Wire> {
+        let out = v["out"].as_u64().unwrap_or(0);
+        Some(Wire { src: v["src"].as_str()?.to_string(), out: out.try_into().unwrap_or(u32::MAX) })
+    }
 }
 
 /// The single writer of one parameter. Modes stay separate: equal values never imply equal drivers.
@@ -42,6 +55,9 @@ pub enum Driver {
         expr: String,
         #[serde(default)]
         reads: Vec<String>,
+        /// Those of `reads` of which it reads only these parameters, and nothing that the operator gives.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        values: BTreeMap<String, BTreeSet<String>>,
         source: String,
     },
     Bind {
@@ -52,6 +68,10 @@ pub enum Driver {
     Export {
         source: String,
         channel: u32,
+    },
+    /// A driver in the form of the host, which the compiler does not interpret. Its logical value is the one that a snapshot shows.
+    Opaque {
+        raw: Value,
     },
     KeepObserved,
     ResetToDefault,
@@ -156,6 +176,16 @@ pub type Fields = BTreeMap<String, Value>;
 
 pub const EXTERNAL: &str = "external:";
 
+impl Node {
+    /// Custom parameters that the program gives this operator, by name.
+    pub fn own_params(&self) -> BTreeMap<String, tdc_schema::schema::Param> {
+        match self.params.get(CONTROLS) {
+            Some(Driver::Constant { value: Value::String(list) }) => tdc_schema::controls::definitions(list),
+            _ => BTreeMap::new(),
+        }
+    }
+}
+
 impl Graph {
     pub fn node(&self, id: &str) -> Option<&Node> {
         self.nodes.iter().find(|n| n.id == id)
@@ -201,7 +231,7 @@ impl Graph {
         match key.split_once('.') {
             None => key == "class" || key == "name" || key == "content" && n.content.is_some(),
             Some(("in", _)) => (0..n.inputs.len()).any(|i| key == format!("in.{i}")),
-            Some(("par", k)) => n.params.get(k).is_some_and(|d| d.logical().is_some()),
+            Some(("par", k)) => n.params.get(k).is_some_and(|d| !matches!(d, Driver::KeepObserved | Driver::ResetToDefault)),
             Some(_) => false,
         }
     }
@@ -225,20 +255,22 @@ impl Graph {
 impl Driver {
     /// Comparable value of the driver, or `None` when it expresses no desired value.
     pub fn logical(&self) -> Option<Value> {
-        Some(match self {
-            Driver::Expression { expr, .. } => json!({"mode": "expression", "expr": expr}),
+        let v = match self.clone() {
+            Driver::Constant { value } => LogicalDriver::Constant { value },
+            Driver::Reference { target } => LogicalDriver::Reference { target },
+            Driver::References { targets } => LogicalDriver::References { targets },
+            Driver::Expression { expr, .. } => LogicalDriver::Expression { expr },
+            Driver::Bind { target, param } => LogicalDriver::Bind { target, param },
+            Driver::Export { source, channel } => LogicalDriver::Export { source, channel: channel.into() },
+            Driver::Opaque { raw } => LogicalDriver::Opaque { raw },
             Driver::KeepObserved | Driver::ResetToDefault => return None,
-            d => serde_json::to_value(d).expect("serializable"),
-        })
+        };
+        Some(v.json())
     }
 
-    /// Inverse of `logical`. Values that no driver represents stay with the host.
+    /// Inverse of `logical`. Values that no driver represents, and those that nobody can read, stay with the host.
     pub fn from_logical(v: &Value) -> Driver {
-        let expr = v["expr"].as_str().filter(|_| v["mode"] == "expression");
-        match expr {
-            Some(e) => Driver::Expression { expr: e.to_string(), reads: vec![], source: "observed".into() },
-            None => Driver::deserialize(v).unwrap_or(Driver::KeepObserved),
-        }
+        LogicalDriver::read(v).map_or(Driver::KeepObserved, Driver::from)
     }
 
     /// Operators whose value or identity the driver uses.
@@ -248,7 +280,7 @@ impl Driver {
             Driver::References { targets } => targets.iter().map(String::as_str).collect(),
             Driver::Export { source, .. } => vec![source],
             Driver::Expression { reads, .. } => reads.iter().map(String::as_str).collect(),
-            Driver::Constant { .. } | Driver::KeepObserved | Driver::ResetToDefault => vec![],
+            Driver::Constant { .. } | Driver::Opaque { .. } | Driver::KeepObserved | Driver::ResetToDefault => vec![],
         }
     }
 
@@ -262,7 +294,7 @@ impl Driver {
     }
 
     pub fn is_code(&self) -> bool {
-        matches!(self, Driver::Expression { .. } | Driver::Bind { .. })
+        matches!(self, Driver::Expression { .. } | Driver::Bind { .. } | Driver::Opaque { .. })
     }
 }
 

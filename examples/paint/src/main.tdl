@@ -3,9 +3,12 @@
 ; the place of a pressed mouse turns the scene behind the drawing. The tools and the brush are parameters of `easel`.
 (use tdl.panel :as mouse)
 
-(extern line :kind :glsl-pixel :operator :glslTOP :asset "shaders/line.frag" :inputs [TOP] :outputs [TOP]
-  :uniforms {:uLine (Vec 4 F32) :uBrush (Vec 4 F32)}
-  :alpha :premultiplied :color-space :linear :resolution :input0 :reason "no operator draws a thick line between two moving points")
+(define-syntax line
+  (syntax-rules ()
+    ((_ in0 :id name :uLine [uLine_x uLine_y uLine_z uLine_w] :uBrush [uBrush_x uBrush_y uBrush_z uBrush_w])
+     (td/glslTOP :id name :inputs [in0] :mode "vertexpixel" :pixeldat (ref (td/textDAT :id (str "/" name "/code") :content (asset "shaders/line.frag")))
+        :vec [{:name "uLine" :valuex uLine_x :valuey uLine_y :valuez uLine_z :valuew uLine_w}
+              {:name "uBrush" :valuex uBrush_x :valuey uBrush_y :valuez uBrush_z :valuew uBrush_w}]))))
 
 (defpatch main []
   (let [easel (component :class containerCOMP :as self :w 1280 :h 720 :sizefromwindow false :flags {:active-viewer true}

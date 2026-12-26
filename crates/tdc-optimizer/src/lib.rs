@@ -2,7 +2,7 @@
 //! every input under the scalar semantics of `tdc_types::scalar` and the operator models of the adapter file.
 //!
 //! Two principles keep manual edits meaningful:
-//! - Only values that the compiler computes itself are rewritten. Operators, foreign code, state, inputs and
+//! - Only values that the compiler computes itself are rewritten. Operators, state, inputs and
 //!   external operators stay as written.
 //! - A value disappears only when every reader can use its replacement. If its operator stays for any reason, all
 //!   readers keep reading that operator, so an edit of it reaches the same places as without optimization.
@@ -15,7 +15,7 @@ mod report;
 mod rules;
 
 pub use physical::finish;
-pub use report::{Applied, Eliminated, Metrics, Report, Skipped};
+pub use report::{Applied, Eliminated, Metrics, Report, Skipped, is_report};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -42,7 +42,7 @@ impl OptLevel {
 }
 
 /// Version of the rules. Raise it whenever a rule changes the graph of some program.
-pub const RULES: u32 = 2;
+const RULES: u32 = 2;
 
 /// Name of the level and its rules, for graphs, plans and lock files. `None` for the reference build.
 pub fn ruleset(level: OptLevel) -> Option<String> {
@@ -60,7 +60,7 @@ impl std::str::FromStr for OptLevel {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Options {
     pub level: OptLevel,
     /// Logical ids with a manual override or tombstone. Their operators stay, and nothing is assumed about their value.
@@ -132,7 +132,7 @@ pub fn optimize_certified(p: &mut Program, t: &Target, o: &Options, strict: bool
     Ok((r, certificate))
 }
 
-/// Everything that no optimization may change: operators, foreign code, state, inputs, external operators and
+/// Everything that no optimization may change: operators, state, inputs, external operators and
 /// outputs. The source of a signal may change to an equal one, so only its presence is recorded.
 fn contract(p: &Program) -> BTreeMap<String, Value> {
     let signal = |v: &mut Value| {
@@ -146,9 +146,6 @@ fn contract(p: &Program) -> BTreeMap<String, Value> {
         let rhs = &mut v["rhs"];
         match &b.rhs {
             Rhs::Native(_) => rhs["params"].as_array_mut().into_iter().flatten().filter_map(|p| p[1].get_mut("set")).for_each(signal),
-            Rhs::Foreign { .. } => {
-                rhs["uniforms"].as_array_mut().into_iter().flatten().filter_map(|u| u[1].as_array_mut()).flatten().for_each(signal)
-            }
             // An operand of a state update may become a literal of the same value.
             Rhs::Lag { .. } => rhs["lag"] = json!("operand"),
             // `resample` and the like read the clock, so the value stays, but its operand may be simplified.

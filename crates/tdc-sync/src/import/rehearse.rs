@@ -1,9 +1,10 @@
 //! Tries the program before it is given out: what the compiler makes of it must be the observed network. What differs is learned for the next attempt.
-use super::{Importer, Op, Par};
+use super::{Importer, Op, PASSES, Par};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_backend::snapshot::Object;
-use tdc_ir::graph::{Driver, EXTERNAL, Graph, Node, Wire, folder_of};
-use tdc_schema::schema::Target;
+use tdc_ir::contracts::uses;
+use tdc_ir::graph::{CONTROLS, Driver, EXTERNAL, Graph, NAMED, Node, Wire, border, folder_of, is_custom};
 use tdc_syntax::diag::Diagnostic;
 
 /// Where the network of a program differs from the observed one.
@@ -15,19 +16,15 @@ struct Differences {
     wrong: BTreeMap<String, String>,
 }
 
+/// What `Graph::name_of` says, with the names of all operators at hand.
+fn called<'x>(names: &BTreeMap<&str, &'x str>, id: &'x str) -> &'x str {
+    id.strip_prefix(EXTERNAL).unwrap_or_else(|| names.get(id).copied().unwrap_or(id))
+}
+
 impl Differences {
     fn say(&mut self, home: &str, why: String) {
         self.wrong.entry(home.into()).or_insert(why);
     }
-}
-
-/// Why the compiler does not take the source. A network can hold values that a program must not have, such as a negative number of copies.
-pub(super) fn refusal(source: &str, patch: &str, t: &Target, root: &str) -> Option<Box<Diagnostic>> {
-    let (libs, assets) = (BTreeMap::new(), BTreeMap::new());
-    let policy = tdc_backend::lower::Policy { level: tdc_backend::lower::Level::Native, rules: vec![], assets: &assets };
-    let budget = tdc_syntax::expand::Budget::default();
-    let job = tdc_compiler::compiler::Job { file: "imported.tdl", text: source, sources: &libs, patch, target: t, budget, strict: false };
-    job.native(&policy, root).err()
 }
 
 impl<'a> Importer<'a> {
@@ -42,19 +39,36 @@ impl<'a> Importer<'a> {
             self.close_refused(&e);
             return false;
         }
+        g.settle_names().expect("names of the network");
+        self.call_borders(&mut g);
         let first = g.clone();
         g.keep_connectors(&|n| {
-            let o = self.snapshot.object(&n.name)?;
+            let o = self.object(&n.name)?;
             o.params.get(n.params.keys().next()?).map_or(Some(0.0), |v| v["value"].as_f64())
         });
         let found = self.compare(&g, &first);
         self.learn_differences(found)
     }
 
+    /// Operators at a border keep the names that people gave them, where the plan will keep them as well: in what is taken over, and where the program
+    /// made the operator under its own identity.
+    fn call_borders(&self, g: &mut Graph) {
+        let known = g.nodes.iter().filter(|n| border(&n.id).is_none()).map(|n| (n.id.clone(), n.name.clone())).collect();
+        let s = self.snapshot;
+        let kept = |id: &str, name: &str| s.covers(name) || self.object(name).and_then(|o| s.by_logical(o)) == Some(id);
+        let new: BTreeMap<String, String> =
+            crate::sync::borders(g, s, &known, self.target).into_iter().filter(|(id, n)| kept(id, n)).collect();
+        for n in &mut g.nodes {
+            if let Some(name) = new.get(&n.id) {
+                n.name = name.clone();
+            }
+        }
+    }
+
     /// The program as a graph, with nothing but what decides about borders: operators, wires and references.
     fn program(&self) -> Graph {
         let mut order = vec![];
-        self.walk("", &mut order);
+        self.walk("", &self.groups(&self.edges()), &mut order);
         let nodes: Vec<Node> = order.iter().map(|i| self.node(&self.ops[*i])).collect();
         let wires = nodes.iter().flat_map(|n| n.inputs.iter().flatten()).map(|w| w.src.as_str());
         let refs = nodes.iter().flat_map(|n| n.params.values()).flat_map(Driver::sources);
@@ -93,16 +107,40 @@ impl<'a> Importer<'a> {
                 inputs[w.slot] = Some(Wire { src: place(&w.id), out: w.out as u32 });
             }
         }
-        let params = o.refs().map(|(k, ids)| (k.clone(), Driver::References { targets: ids.iter().map(|id| place(id)).collect() }));
+        // A bind is not led through a border, everything else is.
+        let params = o.refs().map(|(k, ids)| {
+            let d = match &o.params[k] {
+                Par::Bind { id, param, .. } => Driver::Bind { target: place(id), param: param.clone() },
+                // Only what it reads of data goes through a border.
+                Par::Expression { body, keys, ids, .. } => {
+                    let (mut reads, mut values) = (vec![], BTreeMap::new());
+                    for (key, id) in keys.iter().zip(ids) {
+                        let (mut params, mut whole) = (vec![], false);
+                        uses(body, key, &mut params, &mut whole);
+                        if !whole {
+                            values.insert(place(id), params.into_iter().map(String::from).collect());
+                        }
+                        reads.push(place(id));
+                    }
+                    Driver::Expression { expr: String::new(), reads, values, source: "td-expr".into() }
+                }
+                _ => Driver::References { targets: ids.iter().map(|id| place(id)).collect() },
+            };
+            (k.clone(), d)
+        });
+        // Without the list nobody would know the custom parameters among them.
+        let list = o.object.params.get(CONTROLS).map(|v| (CONTROLS.to_string(), Driver::Constant { value: v["value"].clone() }));
+        let list = list.filter(|_| o.refs().any(|(k, _)| is_custom(k)));
+        let named = self.other_name(&o.object.name).map(|n| (NAMED.to_string(), Driver::Constant { value: Value::from(n) }));
         Node {
             id: self.program_id(&o.object.name),
-            name: o.object.name.clone(),
+            name: tdc_backend::lower::node_name(&self.program_id(&o.object.name)),
             class: o.object.class.clone(),
             family: o.class.family.clone(),
             state_id: None,
             position: [0, 0],
             inputs,
-            params: params.collect(),
+            params: params.chain(list).chain(named).collect(),
             content: None,
             after: vec![],
             effects: vec![],
@@ -127,13 +165,14 @@ impl<'a> Importer<'a> {
     /// `first` is `g` before its connectors were put into the order of the network.
     fn compare(&self, g: &Graph, first: &Graph) -> Differences {
         let mut found = Differences::default();
+        let names: BTreeMap<&str, &str> = g.nodes.iter().map(|n| (n.id.as_str(), n.name.as_str())).collect();
         for (n, before) in g.nodes.iter().zip(&first.nodes) {
             let home = if self.open.contains(n.name.as_str()) { n.name.as_str() } else { folder_of(&n.name) };
-            let Some(o) = self.snapshot.object(&n.name).filter(|o| o.class == n.class) else {
+            let Some(o) = self.object(&n.name).filter(|o| o.class == n.class) else {
                 found.say(home, format!("the program would give it the operator {}, which is not there", n.name));
                 continue;
             };
-            if !self.same_wires(g, n, o) {
+            if !self.same_wires(&names, n, o) {
                 found.say(home, format!("the wires of {} go another way than a program leads them", n.name));
             }
             for (k, d) in &n.params {
@@ -142,41 +181,45 @@ impl<'a> Importer<'a> {
                     if value.as_f64() != have || before.params[k] != *d && self.is_enter(&n.name) {
                         found.say(home, format!("the connector of {} has another place than in a program", n.name));
                     }
-                } else if !self.same_reference(g, n, k, d) {
+                } else if !self.same_reference(&names, n, k, d) {
                     found.refs.push((n.name.clone(), k.clone()));
                 }
             }
         }
-        for b in self.borders.values().filter(|b| g.nodes.iter().all(|n| n.name != **b)) {
+        let made: BTreeSet<&str> = names.into_values().collect();
+        for b in self.borders.values().filter(|b| !made.contains(**b)) {
             found.say(folder_of(b), format!("nothing in the source needs {b}"));
         }
         found
     }
 
-    fn same_wires(&self, g: &Graph, n: &Node, o: &Object) -> bool {
+    fn same_wires(&self, names: &BTreeMap<&str, &str>, n: &Node, o: &Object) -> bool {
         let mut have: Vec<Option<(&str, u64)>> = o.inputs.iter().map(|w| self.origin(w)).collect();
         while have.last().is_some_and(Option::is_none) {
             have.pop();
         }
-        let want: Vec<Option<(String, u64)>> = n.inputs.iter().map(|w| w.as_ref().map(|w| (g.name_of(&w.src), u64::from(w.out)))).collect();
-        want.iter().map(|w| w.as_ref().map(|w| (w.0.as_str(), w.1))).eq(have)
+        let want: Vec<Option<(&str, u64)>> =
+            n.inputs.iter().map(|w| w.as_ref().map(|w| (called(names, &w.src), u64::from(w.out)))).collect();
+        want == have
     }
 
-    fn same_reference(&self, g: &Graph, n: &Node, param: &str, d: &Driver) -> bool {
-        let want: Vec<String> = d.sources().iter().map(|t| g.name_of(t)).collect();
+    fn same_reference(&self, names: &BTreeMap<&str, &str>, n: &Node, param: &str, d: &Driver) -> bool {
+        let want: Vec<&str> = d.sources().iter().map(|t| called(names, t)).collect();
         let i = self.index[n.name.as_str()];
-        matches!(&self.ops[i].params[param], Par::Ref { seen, .. } if *seen == want)
+        match &self.ops[i].params[param] {
+            Par::Ref { seen, .. } | Par::Expression { seen, .. } => *seen == want,
+            _ => true,
+        }
     }
 
     /// Takes one kind of difference at a time into the next attempt. True if there is none.
     fn learn_differences(&mut self, Differences { refs, wrong }: Differences) -> bool {
         // A reference that comes out differently can make the borders differ, so it goes first.
         if !refs.is_empty() {
-            let why = "a program leads this reference through the border of the component";
-            self.learned.kept.extend(refs.into_iter().map(|k| (k, why)));
+            self.learned.kept.extend(refs.into_iter().map(|k| (k, PASSES)));
             return false;
         }
-        let list = |n: &String| self.snapshot.object(n).is_some_and(|o| !o.inputs.is_empty()) && !self.learned.listed.contains(n);
+        let list = |n: &String| self.object(n).is_some_and(|o| !o.inputs.is_empty()) && !self.learned.listed.contains(n);
         let more: Vec<String> = wrong.keys().filter(|n| list(n)).cloned().collect();
         if !more.is_empty() {
             self.learned.listed.extend(more);
@@ -192,23 +235,56 @@ impl<'a> Importer<'a> {
         ok
     }
 
-    /// Keeps the settings of an operator that the compiler refuses. False if nothing can be kept.
+    /// Why nobody could send the source: the compiler does not take it, or its network has something that blocks every plan. A network can hold values
+    /// that a program must not have, such as a negative number of copies.
+    pub(super) fn refusal(&self, source: &str) -> Option<Box<Diagnostic>> {
+        let (libs, assets) = (BTreeMap::new(), BTreeMap::new());
+        let policy = tdc_backend::lower::Policy { level: self.level, rules: vec![], assets: &assets };
+        let (patch, target, budget) = (self.patch, self.target, self.budget.clone());
+        let job = tdc_compiler::compiler::Job { file: "imported.tdl", text: source, sources: &libs, patch, target, budget, strict: false };
+        job.native(&policy, &self.snapshot.root).and_then(|n| n.graph.require_applicable()).err()
+    }
+
+    /// Changes what the source says where the compiler refuses it. False if nothing there can be said in another way. Each time something is said
+    /// with less of its meaning, so this comes to an end.
     pub(super) fn learn(&mut self, d: &Diagnostic) -> bool {
-        // Only a value that the contracts refuse. Any other reason is no fault of a setting.
-        let Some(at) = d.logical_path.as_ref().filter(|_| d.code == "E313") else { return false };
-        let Some(o) = self.ops.iter().find(|o| self.program_id(&o.object.name) == *at) else { return false };
+        // The size of a program is no fault of a parameter.
+        if d.code == "E121" {
+            return false;
+        }
+        let named = |k: &str| d.message.contains(&format!(".{k} ")) || d.message.contains(&format!("`{k}`"));
+        let at = d.logical_path.as_ref().and_then(|p| self.ops.iter().position(|o| self.program_id(&o.object.name) == *p));
+        let here = |i: usize| at == Some(i);
+        self.learn_untyped(|i, k| here(i) && named(k))
+            || d.code == "E313" && at.is_some_and(|i| self.learn_limited(i, named))
+            || self.learn_untyped(|i, _| here(i))
+            || self.learn_untyped(|_, _| true)
+    }
+
+    /// Keeps settings of an operator that the contracts limit: those that the message names, or else all.
+    fn learn_limited(&mut self, i: usize, named: impl Fn(&str) -> bool) -> bool {
+        let o = &self.ops[i];
         let limited = |k: &str| {
             self.target
                 .settings(&o.object.class, k)
                 .any(|s| s.min.is_some() || s.max.is_some() || s.not_above.is_some() || !s.names_from.is_empty())
         };
         let open: Vec<&String> = o.params.iter().filter(|(k, p)| !matches!(p, Par::Keep) && limited(k)).map(|p| p.0).collect();
-        let said = |k: &&&String| d.message.contains(&format!(".{k} ")) || d.message.contains(&format!("`{k}`"));
-        let named: Vec<&String> = open.iter().filter(said).copied().collect();
+        let said: Vec<&String> = open.iter().filter(|k| named(k)).copied().collect();
         let all: Vec<(String, String)> =
-            if named.is_empty() { open } else { named }.into_iter().map(|k| (o.object.name.clone(), k.clone())).collect();
+            if said.is_empty() { open } else { said }.into_iter().map(|k| (o.object.name.clone(), k.clone())).collect();
         let found = !all.is_empty();
         self.learned.kept.extend(all.into_iter().map(|k| (k, "a program must not have this value")));
+        found
+    }
+
+    /// Writes those expressions, binds and controls as the network has them that `which` picks. False if none of them has a typed form any more.
+    fn learn_untyped(&mut self, which: impl Fn(usize, &str) -> bool) -> bool {
+        let typed = |p: &Par| matches!(p, Par::Expression { .. } | Par::Bind { .. } | Par::Control { .. });
+        let all = self.ops.iter().enumerate().flat_map(|(i, o)| o.params.iter().map(move |(k, p)| (i, &o.object.name, k, p)));
+        let all: Vec<(String, String)> = all.filter(|x| typed(x.3) && which(x.0, x.2)).map(|x| (x.1.clone(), x.2.clone())).collect();
+        let found = !all.is_empty();
+        self.learned.untyped.extend(all);
         found
     }
 }

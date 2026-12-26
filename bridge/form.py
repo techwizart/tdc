@@ -2,11 +2,11 @@
 `feasible` hands to `execute`."""
 import ast
 import dataclasses
-import posixpath
+import re
 
 from . import canon
-from .rules import FLAG, ROOT
-from .settings import Scope, folder
+from .rules import FLAG, MOST, ROOT, relative, resolve
+from .settings import Scope, valid_path
 
 PLAN = "tdl.plan/1"
 EXTERNAL = "external:"
@@ -16,6 +16,7 @@ PLAN_KEYS = {
     "approvals_required": list, "approvals": list, "pulses": list, "notes": list, "result": dict, "removed": list,
 }  # fmt: skip
 OP_KEYS = {
+    "AdoptNode": {"id": str, "expected_type": str, "name": str, "handle": (str, type(None))},
     "CreateNode": {"id": str, "name": str, "expected_type": str, "position": list, "inputs": list, "params": dict, "content": (str, type(None))},
     "RenameNode": {"id": str, "expected_type": str, "before": str, "after": str},
     "SetParam": {"id": str, "expected_type": str, "field": str, "mode": str, "before": object, "after": object},
@@ -96,15 +97,28 @@ def bystanders(objects, touched):
     return FixedObject((n, canon.canonical({k: o[k] for k in keys if k in o})) for n, o in objects.items() if o["logical_id"] not in touched)
 
 
-def relative(at, name):
-    """How the operator named `at` calls another one, both named from the root."""
-    return name if name.startswith("/") or not folder(at) else posixpath.relpath("/" + name, "/" + folder(at))
-
-
 def call(at, name):
     """How code in the operator named `at` calls another one. A component around it is its parent. The same as `graph::call`."""
     up = at.count("/") + 1 if name == ROOT else at.count("/") - name.count("/") if at.startswith(name + "/") else 0
     return "op('%s')" % relative(at, name) if not up else "parent()" if up == 1 else "parent(%d)" % up
+
+
+def bound(root, at, text):
+    """The operator, named from the root, and the parameter that the text of a bind names. None for a text that does not name one parameter of an
+    operator. The same as `snapshot::bind`; tests/fixtures/bridge/binds.json holds cases for both."""
+    op, dot, param = str(text).partition(".par.")
+    if not dot or not re.fullmatch(r"[A-Za-z0-9]+", param):
+        return None
+    up = re.fullmatch(r"parent\((?:\+?0*([0-9]{1,9}))?\)", op)
+    if up:
+        parts, n = at.split("/"), int(up[1] or 1)
+        return ("/".join(parts[:-n]) or ROOT, param) if 0 < n <= len(parts) else None
+    if not (op.startswith("op('") and op.endswith("')") and len(op) > 5):
+        return None
+    name = resolve(at, op[4:-2])
+    if name.startswith(root + "/"):
+        name = name[len(root) + 1:]
+    return (name, param) if name == ROOT or valid_path(name[1:] if name.startswith("/") else name) else None
 
 
 class Denied(Exception):
@@ -177,7 +191,7 @@ def physical(v, names, at):
     if mode == "reference":
         return {"mode": "constant", "value": name_of(names, v.get("target"))}
     if mode == "references":
-        if not isinstance(v.get("targets"), list) or not 1 < len(v["targets"]) <= 1000:
+        if not isinstance(v.get("targets"), list) or not 1 < len(v["targets"]) <= MOST:
             raise Denied("E701", "malformed list of operators %r" % (v,))
         return {"mode": "constant", "value": " ".join(name_of(names, t) for t in v["targets"])}
     if mode == "bind":
@@ -192,7 +206,7 @@ def physical(v, names, at):
 def wire(v, names):
     if v is None:
         return None
-    if not isinstance(v, dict) or set(v) != {"src", "out"} or type(v["out"]) is not int or not 0 <= v["out"] < 1000:
+    if not isinstance(v, dict) or set(v) != {"src", "out"} or type(v["out"]) is not int or not 0 <= v["out"] < MOST:
         raise Denied("E701", "malformed wire %r" % (v,))
     return {"src": name_of(names, v["src"]), "out": v["out"]}
 
@@ -222,13 +236,19 @@ def holds(scope, obj, key, want, names):
         have = obj["inputs"][slot] if slot < len(obj["inputs"]) else None
         return canon.same(have, wire(want, names))
     have = obj["params"].get(key[4:])
-    if have is None and key[4:].startswith(FLAG) and key[4 + len(FLAG):] in obj.get("flags", {}):
-        have = {"mode": "constant", "value": obj["flags"][key[4 + len(FLAG):]]}
+    shown = dict(obj.get("flags", {}), **obj.get("looks", {}))
+    if have is None and key[4:].startswith(FLAG) and key[4 + len(FLAG):] in shown:
+        have = {"mode": "constant", "value": shown[key[4 + len(FLAG):]]}
     if have is None:
         have = {"mode": "default"} if obj["defaults_observed"] else None
     planned = physical(want, names, obj["name"])
     if isinstance(want, dict) and want.get("mode") == "references":
         return _words(scope, have) == _words(scope, planned)
+    if isinstance(have, dict) and isinstance(planned, dict) and have.get("mode") == planned.get("mode") == "bind":
+        # A person or TouchDesigner may call the same operator in another way.
+        one, other = (bound(scope.root, obj["name"], v.get("expr")) for v in (have, planned))
+        if one is not None or other is not None:
+            return one == other
     return canon.same(_plain(scope, have), _plain(scope, planned))
 
 

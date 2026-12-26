@@ -1,7 +1,6 @@
 //! The offline cook model. These tests check the model against its own rules and against the wording of the help.
 //! None of them is evidence about TouchDesigner.
-mod common;
-use common::*;
+use crate::common::*;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -880,7 +879,7 @@ fn cases() -> Vec<(&'static str, Graph, Value)> {
     ]
 }
 
-/// `TDL_BLESS=1 cargo test --test cook fixtures` writes them again after a deliberate change of the contracts.
+/// `TDL_BLESS=1 cargo test --test suite cook::fixtures` writes them again after a deliberate change of the contracts.
 #[test]
 fn fixtures_hold_the_current_prediction() {
     for (name, g, s) in cases() {

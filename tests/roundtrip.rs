@@ -1,11 +1,10 @@
 //! Networks that go out and come back: components, their borders, controls, flags and references. The host is a model.
-mod common;
-use common::*;
+use crate::common::*;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tdl::graph::{CONTROLS, Driver, Graph, border};
-use tdl::import::{Imported, import, reexport};
+use tdl::import::{Imported, import};
 use tdl::lower::Level;
 use tdl::optimizer::{OptLevel, Options};
 use tdl::plan::{Operation, Request, build};
@@ -47,7 +46,7 @@ fn round(text: &str) -> (Imported, Snapshot) {
 #[track_caller]
 fn again(live: &Snapshot) -> Imported {
     let i = ok(import(live, "imported", "main", target()));
-    assert_eq!(&ok(reexport(&i.overlay)), live);
+    assert_eq!(&ok(restored(&i.overlay)), live);
     for level in [OptLevel::O0, OptLevel::O1] {
         let g = at(&i.source, level);
         let d = difference(&g, live);
@@ -89,6 +88,44 @@ fn nested_components_come_back_as_components() {
     assert!(!i.source.contains("inCHOP") && !i.source.contains("outCHOP"), "{}", i.source);
 }
 
+/// Every word that the compiler reads as its own can be the name of an operator, of a reader and of a control. The import knows the same words.
+#[test]
+fn words_of_the_language_are_names_in_a_network() {
+    let all = tdl::expand::SPECIAL.iter().chain(tdl::builtins::NAMES).chain(&["slider", "color", "text", "file"]).chain(&["true", "false"]);
+    let words: Vec<&str> = all.copied().filter(|w| tdl::graph::valid_name(w)).collect();
+    assert!(words.len() > 50, "{words:?}");
+    let one = |(i, w): (usize, &&str)| {
+        let from = if i == 0 { "start".to_string() } else { format!("n{}", i - 1) };
+        format!("n{i} (td/mathCHOP :id \"{w}\" :inputs [{from}] :gain (channel {from} 0))")
+    };
+    let chain: Vec<String> = words.iter().enumerate().map(one).collect();
+    let controls: Vec<String> = ["min", "let", "ref", "text"].iter().map(|w| format!("{w} (slider 0.5 0.0 1.0)")).collect();
+    let text = format!(
+        "(let [start (td/constantCHOP :id \"start\") {} box (component :id \"box\" [{}] (td/nullCHOP :id \"in_box\" :inputs [n0]))] (outputs :v n{} :box box))",
+        chain.join(" "),
+        controls.join(" "),
+        words.len() - 1
+    );
+    let (i, live) = round(&program(&text));
+    whole(&i, &live);
+    // Parameters that the compiler reserves are written apart, and come back.
+    let (i, _) = round(&program("(outputs :v (td/midiinCHOP :id \"m\" :pars {:id \"3\"}))"));
+    assert!(i.source.contains(":pars {:id \"3\"}"), "{}", i.source);
+}
+
+#[test]
+fn a_control_never_hides_an_operator_that_the_source_had_to_name_anew() {
+    // `if` is a word of the language and two operators are called `x`, so the source calls them `if-op`, `x` and `box--x`.
+    let text = r#"(let [cond (td/constantCHOP :id "if" :const0value 1.0)
+            x (td/constantCHOP :id "x" :const0value 2.0)
+            box (component :id "box" [if-op (slider 0.5 0.0 1.0) box--x (slider 0.25 0.0 1.0)]
+                  (let [inner (td/mathCHOP :id "x" :inputs [cond x] :gain if-op :postoff box--x)] inner))]
+        (outputs :v (td/nullCHOP :id "out" :inputs [box])))"#;
+    let (i, live) = round(&program(text));
+    whole(&i, &live);
+    assert!(i.source.contains("if-op (td/constantCHOP :id \"if\"") && i.source.contains("box--x (td/mathCHOP"), "{}", i.source);
+}
+
 const STAGE: &str = r#"(let [skin (td/constantMAT :id "skin")
         movie (td/constantTOP :id "movie")
         stage (component :class containerCOMP :w 640 :pars {:h 360} :flags {:viewer true}
@@ -121,6 +158,54 @@ fn class_parameters_controls_flags_and_scenes_come_back() {
     ] {
         assert!(i.source.contains(part), "{part}\n{}", i.source);
     }
+}
+
+#[test]
+fn values_that_a_program_gives_to_controls_come_back() {
+    let (i, live) = round(
+        r#"(module t)
+(defn voice [] component
+  (component [gain (slider 1.0 0.0 2.0) tint (color 1.0 0.5 0.0) look (choice "a" ["a" "b"] :labels ["One" "Two"])
+              points (sequence 2 [pos (xy 0.0 0.0) on (toggle true) weight (slider 1.0 0.0 2.0 :enable on)]) hook (python)]
+    (td/constantCHOP :id "level" :const0value gain :const1value (get (get (at points 1) :pos) :y) :const2value (get tint :g))))
+(defpatch main []
+  (let [src (td/constantCHOP :id "src")
+        a (voice)
+        b (with (voice) :gain 0.25 :look "b" :points [{:weight 0.5} {:pos [1.0 (channel src 0)]} {:on false}])
+        c (with (voice) :gain (bind (param (ref a) :Gain)) :tint [0.5 0.25 (td-expr F32 :reads {:b (ref b)} :body (param :b :Gain))])
+        d (td/baseCOMP :id "d" :clone (ref a) :gain 1.5)
+        deck (component [main-gain (slider 0.5 0.0 1.0)] (let [left (with (voice) :gain main-gain)] left))]
+    (outputs :a a :b b :c c :d d :deck deck)))"#,
+    );
+    whole(&i, &live);
+    for part in ["sequence 2", "(python)", ":labels [\"One\" \"Two\"]", ":Gain 0.25"] {
+        assert!(i.source.contains(part), "{part}\n{}", i.source);
+    }
+}
+
+#[test]
+fn a_clone_with_controls_of_its_own_keeps_them() {
+    let (i, live) = round(
+        r#"(module t) (defpatch main []
+  (let [a (component [gain (slider 1.0 0.0 2.0)] (td/constantCHOP :id "c" :const0value gain))
+        b (component :clone (ref a) [size (slider 3 1 8)] (td/constantCHOP :id "c" :const0value size))
+        c (component :clone (ref (external "/project1/other" COMP)) [size (slider 3 1 8)] (td/constantCHOP :id "c" :const0value size))]
+    (outputs :a a :b b :c c)))"#,
+    );
+    whole(&i, &live);
+    assert_eq!(i.source.matches("(slider 3 1 8)").count(), 2, "{}", i.source);
+}
+
+#[test]
+fn a_clone_without_the_controls_of_its_master_does_not_get_them_by_an_import() {
+    let text = r#"(module t) (defpatch main []
+  (let [a (component [gain (slider 1.0 0.0 2.0)] (td/constantCHOP :id "c" :const0value gain)) b (td/baseCOMP :id "b" :clone (ref a))] (outputs :a a :b b)))"#;
+    let (i, mut live) = round(text);
+    assert!(i.source.contains(":clone (ref a)"), "{}", i.source);
+    live.objects.iter_mut().find(|o| o.name == "b").unwrap().params.remove(CONTROLS);
+    let i = again(&live);
+    assert!(i.source.contains(":clone (keep-observed)"), "{}", i.source);
+    assert!(i.report.iter().any(|l| l.contains("its master has other controls")), "{:?}", i.report);
 }
 
 #[test]
@@ -198,6 +283,12 @@ fn what_a_program_cannot_say_stays_in_the_overlay() {
     });
     let i = again(&odd);
     assert!(i.source.contains("(component :id \"box\""), "{}", i.source);
+    // Nobody but a person can have made it, so it is no loss that the source leaves it out.
+    assert!(i.report.iter().any(|l| l.starts_with("box/plugin: not managed")), "{:#?}", i.report);
+    let ours = odd.objects.iter().find(|o| o.name == "box/x").unwrap().clone();
+    let plugin = odd.objects.last_mut().unwrap();
+    (plugin.logical_id, plugin.owner) = (Some("main/box/@/plugin".into()), ours.owner);
+    let i = again(&odd);
     assert!(i.report.iter().any(|l| l.starts_with("box/plugin: class strangeCHOP")), "{:#?}", i.report);
 }
 
@@ -384,8 +475,9 @@ fn a_stopped_request_goes_on_only_with_what_it_made() {
     let none = BTreeSet::new();
     let p = ok(build(&Request { graph: &g, live: &empty, target: target(), deletes: &none, approvals: &none }));
     let made: BTreeMap<String, String> = done.objects.iter().map(|o| (o.logical_id.clone().unwrap(), o.handle.clone().unwrap())).collect();
-    let resume =
-        |live: &Snapshot, made: &BTreeMap<String, String>| Base::resume(None, (&g, &Default::default()), &p.result, made, live, target());
+    let resume = |live: &Snapshot, made: &BTreeMap<String, String>| {
+        Base::resume(None, (&g, &Default::default()), &p.result, made, live, false, target())
+    };
     // Everything exists, but one wire and one value did not get there, and a person changed another value.
     let mut live = done.clone();
     let m = live.objects.iter_mut().find(|o| o.name == "box/m").unwrap();
@@ -437,19 +529,19 @@ fn every_operator_in_a_component_knows_its_source() {
 fn a_document_holds_components_and_gives_them_back() {
     let g = at(&program(BOX), OptLevel::O0);
     let s = ok(tdxn::snapshot_of(&g));
-    let d = ok(tdxn::export(&s, "test", Some(target())));
+    let d = ok(tdxn::export(&s, "test", target()));
     ok(tdxn::check(&d, target()));
     let top: Vec<&str> = d["operators"].as_array().unwrap().iter().map(|o| o["name"].as_str().unwrap()).collect();
     assert_eq!(top, ["box", "a", "b", "out"]);
     let back = ok(tdxn::read(&ok(tdxn::parse(&tdxn::yaml(&d))), "main", target()));
     assert_eq!(difference(&g, &back), []);
-    assert_eq!(ok(tdxn::export(&back, "test", Some(target()))), d);
+    assert_eq!(ok(tdxn::export(&back, "test", target())), d);
     let i = again(&back);
     assert!(i.source.contains("(component :id \"box\"") && i.source.contains("(component :id \"inner\""), "{}", i.source);
     // References go from where they stand.
     let scene = r#"(let [cam (td/cameraCOMP :id "cam") box (component (let [geo (component :class geometryCOMP (td/sphereSOP :id "s")) r (td/renderTOP :id "r" :geometry (ref geo) :camera (ref cam))] {:r r}))] (outputs :r (get box :r)))"#;
     let g = at(&program(scene), OptLevel::O0);
-    let d = ok(tdxn::export(&ok(tdxn::snapshot_of(&g)), "test", Some(target())));
+    let d = ok(tdxn::export(&ok(tdxn::snapshot_of(&g)), "test", target()));
     let r =
         d.pointer("/operators").unwrap().as_array().unwrap().iter().find(|o| o["name"] == "box").unwrap()["children"].as_array().unwrap();
     let r = &r.iter().find(|o| o["name"] == "r").unwrap()["parameters"];
@@ -461,8 +553,7 @@ fn a_document_holds_components_and_gives_them_back() {
 
 #[test]
 fn a_document_says_what_it_cannot_hold() {
-    let refused =
-        |body: &str| *tdxn::export(&ok(tdxn::snapshot_of(&at(&program(body), OptLevel::O0))), "test", Some(target())).unwrap_err();
+    let refused = |body: &str| *tdxn::export(&ok(tdxn::snapshot_of(&at(&program(body), OptLevel::O0))), "test", target()).unwrap_err();
     let one = |options: &str| format!("(let [box (component {options} {{:k (td/constantCHOP :id \"k\")}})] (outputs :k (get box :k)))");
     for (options, text) in
         [("[a (toggle true)]", "controls"), (":flags {:viewer true}", ":flags"), (":class geometryCOMP :initial :empty", ":initial")]
@@ -470,12 +561,10 @@ fn a_document_says_what_it_cannot_hold() {
         let d = refused(&one(options));
         assert!(d.code == "E460" && d.message.contains(text), "{options}: {d:?}");
     }
-    // The older call knows no catalog and cannot tell a path from a text.
     let s = ok(tdxn::snapshot_of(&at(&program(&one("")), OptLevel::O0)));
-    assert_eq!(code(tdxn::document(&s, "test")), "E460");
     let mut lost = s;
     lost.objects.retain(|o| o.name != "box");
-    assert_eq!(code(tdxn::export(&lost, "test", Some(target()))), "E460");
+    assert_eq!(code(tdxn::export(&lost, "test", target())), "E460");
 }
 
 // ---------------------------------------------------------------- random programs
@@ -567,7 +656,7 @@ proptest! {
         let w = World::new(&g);
         let i = again(&w.live);
         whole(&i, &w.live);
-        if let Ok(d) = tdxn::export(&w.live, "t", Some(target())) {
+        if let Ok(d) = tdxn::export(&w.live, "t", target()) {
             ok(tdxn::check(&d, target()));
             let back = ok(tdxn::read(&d, "main", target()));
             prop_assert_eq!(difference(&g, &back), vec![]);

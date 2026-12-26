@@ -184,11 +184,10 @@ class Components(Rig):
         self.assertEqual((sorted(p.name for p in root.customPars), root.par.Tintg.val), (["Speed", "Tintb", "Tintg", "Tintr"], 0.25))
         self.assertEqual([p.name for p in root.customPages], ["Mine"])
 
-    def test_a_root_from_an_earlier_version_loses_nothing(self):
+    def test_a_root_without_notes_loses_nothing(self):
         self.rooted("speed (slider 0.5 0.0 2.0)", "speed")
         self.ok("send")
         root = self.op()
-        # Earlier versions did not note who made a parameter of the root.
         r = root.storage["tdl_bridge"]
         del r["controls"]["adopted"]
         root.par.Speed.val = 1.5

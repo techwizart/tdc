@@ -23,7 +23,8 @@
   {"params": ["audiondiCHOP.ndiintop"], "accepts": ["ndiinTOP"], "evidence": "inferred", "source": "TouchDesigner help, Audio NDI CHOP: \"Specify which NDI In TOP's NDI stream\""},
   {"params": ["mediafileinfoDAT.topchop"], "accepts": ["audiofileinCHOP", "moviefileinTOP"], "evidence": "confirmed", "source": "TouchDesigner help, Media File Info DAT: \"Reference to a Movie File In TOP or Audio File In CHOP\""},
   {"params": ["*.repocomp", "panelexecuteDAT.panels"], "accepts": ["PanelCOMP"], "evidence": "inferred", "source": "TouchDesigner help, \"the path to the panel component you would like to reposition\"; Panel Execute DAT: \"which Panel COMPs to monitor\""},
-  {"params": ["*.iop0op"], "accepts": ["OP"], "evidence": "confirmed", "source": "TouchDesigner help, Internal Operators: any operator inside the component"}
+  {"params": ["*.iop0op"], "accepts": ["OP"], "evidence": "confirmed", "source": "TouchDesigner help, Internal Operators: any operator inside the component"},
+  {"params": ["depthTOP.op"], "accepts": ["renderTOP", "renderpassTOP", "lightCOMP"], "called": ["rendertop"], "evidence": "inferred", "source": "TouchDesigner help, Depth TOP: \"from a scene described in a specified Render TOP\"; Render Pass TOP: \"To make use of the depth buffer, use the Depth TOP\"; Rendering Shadows: \"by pointing a Depth TOP at the light\". The help calls the parameter rendertop, the interface file op"}
  ],
  "styles": [
   {"declared": "Toggle", "help": ["toggle", "joinpair toggle"]},
@@ -58,7 +59,7 @@
   {"classes": ["actorCOMP"], "contents": "program", "evidence": "confirmed", "source": "TouchDesigner help, Actor COMP: \"the SOPs selected will be all SOPs inside the Actor COMP with display and render flags on\""},
   {"classes": ["bulletsolverCOMP", "nvidiaflexsolverCOMP"], "contents": "program", "evidence": "confirmed", "source": "TouchDesigner help, Bullet Solver COMP and Nvidia Flex Solver COMP: \"contains any number of actors/bodies (Actor COMPs)\""},
   {"classes": ["ambientlightCOMP", "blendCOMP", "boneCOMP", "buttonCOMP", "cameraCOMP", "camerablendCOMP", "constraintCOMP", "environmentlightCOMP", "forceCOMP", "geotextCOMP", "glslCOMP", "handleCOMP", "lightCOMP", "listCOMP", "nullCOMP", "nvidiaflowemitterCOMP", "opviewerCOMP", "parameterCOMP", "sliderCOMP", "tableCOMP", "textCOMP", "widgetCOMP", "windowCOMP"], "contents": "program", "evidence": "inferred", "source": "TouchDesigner help, Common page of every component: \"The path to the Internal OP inside this component\", \"a name you can use anywhere inside the component\". Some of these come with operators of their own"},
-  {"classes": ["animationCOMP"], "contents": "own", "evidence": "confirmed", "source": "TouchDesigner help, Animation COMP: \"The component contains a pre-defined network utilizing a Keyframe CHOP and a number of Table DATs\""},
+  {"classes": ["animationCOMP"], "contents": "program", "brings": "a Keyframe CHOP and tables with channels, keys and attributes", "evidence": "inferred", "source": "TouchDesigner help, Animation COMP: \"The component contains a pre-defined network utilizing a Keyframe CHOP and a number of Table DATs\"; Keyframe CHOP: \"The path to the Animation Component holding the channel and key data\""},
   {"classes": ["timeCOMP"], "contents": "own", "evidence": "confirmed", "source": "TouchDesigner help, Time COMP: \"The Time Component contains a network of operators that can drive a Timeline\""},
   {"classes": ["fieldCOMP"], "contents": "own", "evidence": "confirmed", "source": "TouchDesigner help, Field COMP: \"Internally it contains a Text TOP which points to one cell of a DAT\"; deprecated, use Text COMP"},
   {"classes": ["annotateCOMP"], "contents": "own", "evidence": "confirmed", "source": "TouchDesigner help, Annotate COMP: \"colored rectangles containing user-authored text and graphics\" in the network editor"},
@@ -76,7 +77,30 @@
   {"name": "bypass", "attribute": "bypass", "accepts": ["OP"], "plain": false, "about": "The first input passes through as if the operator were not there. On a component it holds for everything inside", "source": "TouchDesigner help, Bypass Flag: \"one of the Operator state Flags present on every OP in a network\""},
   {"name": "lock", "attribute": "lock", "accepts": ["CHOP", "COMP", "DAT", "SOP", "TOP"], "likely": ["MAT", "POP"], "plain": false, "about": "The operator keeps its data and does not cook. The data is saved in the project file", "source": "TouchDesigner help, Lock Flag: \"If a node is locked, it will not cook\"; pages of CHOP, DAT and Component"},
   {"name": "allow-cooking", "attribute": "allowCooking", "accepts": ["COMP"], "plain": true, "about": "`false` stops everything inside the component. After the project is opened again, what it gives is empty until it may cook", "source": "TouchDesigner help, Cooking Flag: \"on components only\"; OP Class: \"Only COMPs can disable this flag\""},
+  {"name": "export", "attribute": "export", "accepts": ["CHOP", "DAT"], "plain": false, "about": "The operator drives the parameters that its Export Method names. For one parameter write `(export (channel op))` there", "source": "TouchDesigner help, Export Flag: \"found on all CHOPs and DATs\"; CHOP Class: \"Get or set Export Flag\""},
+  {"name": "comment", "attribute": "comment", "accepts": ["OP"], "text": true, "about": "The comment of the operator in the network editor", "source": "TouchDesigner help, OP Class: \"comment: Get or set the operator's comment string\""},
+  {"name": "color", "attribute": "color", "accepts": ["OP"], "text": true, "about": "The color of the operator in the network editor, such as \"#33aa66\"", "source": "TouchDesigner help, OP Class: \"color: Get or set the color value, expressed as a 3-tuple\""},
   {"name": "active-viewer", "attribute": "activeViewer", "accepts": ["OP"], "personal": true, "about": "The mouse works in the viewer of the operator, for example on a panel. Set only when the operator is made; afterwards it belongs to the person", "source": "TouchDesigner help, Viewer Active Flag: \"found in the lower-right corner of every node\"; First Things to Know: \"turn on the Viewer Active flag of container1 and operate the slider\""}
+ ],
+ "custom": [
+  {"class": "annotateCOMP", "params": {
+    "Backcoloralpha": {"type": "ParFloat", "page": "Settings", "style": "Float"},
+    "Backcolorb": {"type": "ParFloat", "page": "Settings", "style": "RGB"},
+    "Backcolorg": {"type": "ParFloat", "page": "Settings", "style": "RGB"},
+    "Backcolorr": {"type": "ParFloat", "page": "Settings", "style": "RGB"},
+    "Bodyfontsize": {"type": "ParFloat", "page": "Text", "style": "Float"},
+    "Bodylimitwidth": {"type": "ParToggle", "page": "Text", "style": "Toggle"},
+    "Bodymaxwidth": {"type": "ParFloat", "page": "Text", "style": "Float"},
+    "Bodytext": {"type": "ParStr", "page": "Text", "style": "Str"},
+    "Bodywordwrap": {"type": "ParToggle", "page": "Settings", "style": "Toggle"},
+    "Mode": {"type": "ParMenu", "page": "Settings", "style": "Menu"},
+    "Opacity": {"type": "ParFloat", "page": "Settings", "style": "Float"},
+    "Opviewer": {"type": "ParOP", "page": "OP Viewer", "style": "OP"},
+    "Opviewerdisplay": {"type": "ParToggle", "page": "OP Viewer", "style": "Toggle"},
+    "Smartquote": {"type": "ParToggle", "page": "Settings", "style": "Toggle"},
+    "Titlealign": {"type": "ParMenu", "page": "Text", "style": "Menu"},
+    "Titleheight": {"type": "ParFloat", "page": "Text", "style": "Float"},
+    "Titletext": {"type": "ParStr", "page": "Text", "style": "Str"}}, "source": "TouchDesigner help, Annotate COMP: the pages Text, Settings and OP Viewer"}
  ],
  "several": [
   {"params": ["actorCOMP.forces", "actorCOMP.sops", "*.lightmask", "*.camlightmask", "*.instancetexs", "bulletsolverCOMP.actors", "bulletsolverCOMP.forces", "lightCOMP.shadowcasters", "nvidiaflexsolverCOMP.actors", "nvidiaflexsolverCOMP.forces", "attributecombinePOP.input0pop", "blendPOP.input0pop", "dmxoutPOP.fixture0pop", "glsladvancedPOP.input0pops", "glslPOP.input0pops", "mathcombinePOP.input0pop", "mergePOP.input0pop", "switchPOP.input0pop", "chopexecuteDAT.chop", "clipDAT.component", "datexecuteDAT.dat", "keyboardinDAT.panels", "mergeDAT.dats", "opexecuteDAT.op", "panelexecuteDAT.panels", "parameterDAT.ops", "parameterexecuteDAT.op", "pargroupexecuteDAT.op", "audiorenderCHOP.mesh0object", "joinCHOP.chops", "keyboardinCHOP.panels", "mouseinCHOP.panels", "parameterCHOP.ops", "selectCHOP.chops", "compositeTOP.tops", "glslTOP.tops", "layoutTOP.tops", "nvidiaflowTOP.emitters", "renderTOP.camera", "renderTOP.geometry", "renderTOP.lights", "mergeSOP.sops", "objectmergeSOP.merge0sop", "selectSOP.sops"], "source": "TouchDesigner help, Pattern Matching Support: the table of node parameters with the pattern type \"Operator\""},
@@ -152,7 +176,8 @@
   {"classes": ["TOP"], "rule": {"fixed": ["r", "g", "b", "a"]}, "evidence": "inferred", "source": "TouchDesigner help, Geometry COMP, Instance page: \"When the instance data is supplied by a TOP, the TOP's RGBA channels are assigned to instance attributes\""}
  ],
  "stateless": [
-  {"classes": ["geometryCOMP", "ambientlightCOMP", "environmentlightCOMP", "lightCOMP", "nullCOMP"], "source": "TouchDesigner help, Geometry COMP, Light COMP, Null COMP: they place and describe objects of a scene; their pages name no data that a cook keeps for the next one"}
+  {"classes": ["geometryCOMP", "ambientlightCOMP", "environmentlightCOMP", "lightCOMP", "nullCOMP"], "source": "TouchDesigner help, Geometry COMP, Light COMP, Null COMP: they place and describe objects of a scene; their pages name no data that a cook keeps for the next one"},
+  {"classes": ["selectCHOP"], "source": "TouchDesigner help, Select CHOP: it selects and renames channels of other CHOPs; its page names no data that a cook keeps for the next one"}
  ],
  "lengths": [
   {"classes": ["patternCHOP"], "rule": {"params": ["length"]}, "source": "TouchDesigner help, Pattern CHOP: \"Set the number of samples for this CHOP\""},
@@ -166,5 +191,43 @@
   {"classes": ["COMP"], "params": ["externaltox"], "source": "TouchDesigner help, Base COMP: \"the external .tox file will be loaded when the .toe starts and the contents of the COMP will match that of the external .tox\""},
   {"classes": ["engineCOMP"], "params": ["file"], "source": "TouchDesigner help, Engine COMP: \"Specify the .tox file to load with TouchEngine\""}
  ],
- "black": {"class": "levelTOP", "values": {"brightness1": 0.0, "opacity": 0.0}, "source": "TouchDesigner help, Level TOP: \"Adjust the opacity, or transparency, of the image\"; Feedback TOP: \"When disabled, the Feedback TOP passes thru the image connected to its input\""}
+ "outputs": [
+  {"classes": ["CHOP", "TOP", "POP", "SOP", "DAT", "MAT"], "source": "TouchDesigner help, Operator: \"they output data to other operators\"; Connector: \"Connectors that let you Wire the output of one Operator to the input of another\". In twelve networks that build 2025.33230 confirmed, all 1046 wires from CHOPs, POPs and TOPs start at output 0"}
+ ],
+ "delays": [
+  {"classes": ["feedbackCHOP"], "wires": true, "source": "TouchDesigner help, Feedback CHOP: \"It allows connecting CHOPs in circular loops without Infinite Recursion errors. It simply copies its input without cooking it first\""},
+  {"classes": ["feedbackPOP"], "params": ["targetpop"], "source": "TouchDesigner help, Feedback POP: \"A reference to a POP node downstream in the network whose data is retrieved one frame later\""},
+  {"classes": ["particlePOP"], "params": ["targetpop"], "source": "TouchDesigner help, Particle POP: \"A reference to a POP node downstream in the network. This reference will cause a feedback loop and re-injects the particles next frame\""},
+  {"classes": ["bulletsolverCOMP"], "params": ["feedback"], "source": "TouchDesigner help, Bullet Solver COMP: \"will take the transform/velocity channels from the CHOP and override the respective actor's transform or velocity at the beginning of the next simulation step\""},
+  {"classes": ["actorCOMP"], "params": ["bulletfb"], "source": "TouchDesigner help, Actor COMP: \"overwrite the current values at the beginning of the next frame. A feedback loop can be created with this parameter and the Bullet Solver CHOP\""}
+ ],
+ "reads": [
+  {"params": ["inversekinCHOP.boneroot"], "without": ["rx", "ry", "rz"], "source": "TouchDesigner help, Inverse Kin CHOP: rotation values of the bones \"will be over-written by the kinematic solver\", which starts from the rest angles; Bone COMP: the movement \"is controlled through an IK CHOP ... through an expression in the Transform channels of the Bone Component\""},
+  {"params": ["inversekinCHOP.boneend"], "without": ["rx", "ry", "rz"], "up_to": "boneroot", "source": "TouchDesigner help, Inverse Kin CHOP: \"This chain includes all bones in between those just chosen\"; the rotations as for the root"},
+  {"params": ["inversecurveCHOP.bonestart"], "without": ["rx", "ry", "rz", "length", "tx", "ty", "tz"], "source": "TouchDesigner help, Inverse Curve CHOP: \"create a set of rotate and bone-length channels for each bone. Additionally, the CHOP will also output 3 translate channels for the first bone in the chain\""},
+  {"params": ["inversecurveCHOP.boneend"], "without": ["rx", "ry", "rz", "length", "tx", "ty", "tz"], "up_to": "bonestart", "source": "TouchDesigner help, Inverse Curve CHOP: \"Specify the first and last bone in the chain with Bone Start / Bone End\""},
+  {"params": ["panelCHOP.component"], "without": ["top", "topfill", "topsmoothness", "composite", "multrgb", "bgcolorr", "bgcolorg", "bgcolorb", "bgalpha", "borderar", "borderag", "borderab", "borderaalpha", "borderbr", "borderbg", "borderbb", "borderbalpha"], "source": "TouchDesigner help, Panel Value: they \"hold the current states of Panel Components\" and \"change based on users interactions with control panels\". The page Look of the panels: background, borders and their colors"}
+ ],
+ "hierarchy": [
+  {"classes": ["ObjectCOMP"], "source": "TouchDesigner help, 3D Parenting: \"The Object Component types (Geometry, Camera, Light, Null...) can be placed in a 3D hierarchy using the top and bottom connectors\"; \"Each Component can have only one parent\""},
+  {"classes": ["PanelCOMP"], "source": "TouchDesigner help, Wire: \"the Hierarchy Wire that connects the connectors on the top/bottom of 3D Components and 2D Panel Components, and forms the parent-child relation of these components\""}
+ ],
+ "texts": [
+  {"classes": ["textDAT", "clipDAT"], "source": "TouchDesigner help, DAT Class: \"text: Get or set contents\"; Text DAT and Clip DAT, Edit: \"Clicking this opens a text editor to add/edit/delete text from the DAT\""},
+  {"classes": ["executeDAT", "chopexecuteDAT", "datexecuteDAT", "opexecuteDAT", "panelexecuteDAT", "parameterexecuteDAT", "pargroupexecuteDAT"], "filled": true, "source": "TouchDesigner help, DAT Class: \"text: Get or set contents\"; the pages of the Execute DATs: \"are created with default python method placeholders\". The page of the ParGroup Execute DAT does not say it, but lists the same kind of methods"},
+  {"classes": ["tableDAT"], "table": true, "source": "TouchDesigner help, DAT Class: \"text: Get or set contents. Tables are treated as tab delimited columns, newline delimited rows. Note: newlines will be removed from cell contents in this format\""}
+ ],
+ "black": {"class": "levelTOP", "values": {"brightness1": 0.0, "opacity": 0.0}, "source": "TouchDesigner help, Level TOP: \"Adjust the opacity, or transparency, of the image\"; Feedback TOP: \"When disabled, the Feedback TOP passes thru the image connected to its input\""},
+ "creation": [
+  {"why": "it may open a device", "params": ["active", "device", "devicesource", "driver", "sensor", "library", "camera", "monitor", "monitors", "handle", "*buttonname", "usage"], "source": "TouchDesigner help, Audio Device In CHOP, Active: \"Turns the audio input on or off\"; RealSense TOP, Sensor: \"Select which device to use\"; ZED TOP, Camera: \"Selects which ZED camera to use\"; Mouse Out CHOP: a channel \"that will drive the mouse's left button state\"; DirectX In TOP: \"the handle pointing to the DirectX texture\""},
+  {"why": "it may use the network or talk to other programs", "params": ["port", "localport", "netport", "commandport", "dataport", "streamport", "*destport", "address", "*address", "protocol", "url", "extraips", "multicast", "memtype", "*sendername"], "source": "TouchDesigner help, OSC In CHOP, Network Port: \"The port which OSC-In will accept packets on\"; Web DAT, URL: \"The url address of the web page to be retrieved\"; Shared Mem In TOP, Memory Share Type: \"Reads from a Local or a Global memory location\""},
+  {"why": "it may read or write a file", "types": ["ParFile", "ParFileSave", "ParFolder"], "source": "TouchDesigner help, Movie File In TOP, File: \"The path and name of the image or movie file to load\". A new operator may name a file already"},
+  {"why": "it works with a device or its driver", "classes": ["nuitrackCHOP", "nuitrackTOP", "midiinmapCHOP", "oculusriftSOP", "zedSOP", "facetrackSOP", "mosysTOP", "stypeTOP", "opticalflowTOP"], "source": "TouchDesigner help, Nuitrack TOP: \"depth and skeleton tracking with a variety of sensors using the Nuitrack SDK\"; MIDI In Map CHOP: \"reads in specified channels from the MIDI Device Mapper\"; ZED SOP: \"uses the ZED to scan\"; Stype TOP: \"works with Stype (RedSpy) camera trackers\"; Face Track SOP: \"uses the Augmented Reality (AR) SDK\"; Optical Flow TOP: \"only works with Nvidia GPUs of the 3000 series or higher\"; Oculus Rift SOP: \"Loads geometry for the Oculus Rift Touch controllers\"; MoSys TOP: \"works with MoSys camera tracking systems\". Their declarations do not show it"},
+  {"why": "it may use the network or talk to other programs", "classes": ["audiondiCHOP"], "source": "TouchDesigner help, Audio NDI CHOP: \"Retrieves the audio from a NDI In TOP's NDI stream\""},
+  {"why": "it evaluates Python", "classes": ["examineDAT"], "source": "TouchDesigner help, Examine DAT, Expression: \"When source is set to Expression, enter your expression in this parameter\""}
+ ],
+ "plain": [
+  {"classes": ["nullDAT", "nullMAT", "nullPOP", "nullSOP", "nullTOP"], "source": "TouchDesigner help, Null DAT, Null MAT, Null SOP, Null TOP: \"has no effect\" on what they get; Null POP: \"does nothing - it passes its input to its output unchanged\""},
+  {"classes": ["transposeDAT", "renameCHOP", "hsvtorgbTOP", "rgbtohsvTOP"], "source": "TouchDesigner help, Transpose DAT: \"converts rows into columns\"; Rename CHOP: \"renames channels\"; HSV to RGB TOP and RGB to HSV TOP convert the colors of their input"}
+ ]
 }

@@ -4,7 +4,7 @@ use tdc_ir::graph::{Driver, Node, ROOT_NAME, container, is_root, valid_name};
 use tdc_schema::canon::sha256_hex;
 
 /// Name of an operator from the root: one name per component on the way.
-pub(super) fn node_name(id: &str) -> String {
+pub fn node_name(id: &str) -> String {
     let Some(home) = container(id) else { return own_name(id, id.split_once('/').map_or(id, |x| x.1)) };
     format!("{}/{}", node_name(home), own_name(id, &id[home.len() + 1..]))
 }

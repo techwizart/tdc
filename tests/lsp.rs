@@ -1,5 +1,5 @@
 //! The language server, driven over standard input and output as an editor does it.
-mod common;
+use crate::common;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
@@ -216,6 +216,26 @@ fn references_and_reserved_names_are_suggested() {
 }
 
 #[test]
+fn options_are_suggested_where_the_language_has_them() {
+    let text = "(module t)\n(defn box [[x CHOP]] component\n  (component [on (toggle true) gain (slider 1.0 0.0 2.0 :clamp false) look (choice \"a\" [\"a\" \"b\"])] (td/nullCHOP :id \"n\" :inputs [x])))\n(defpatch main [[s (Signal F32)]]\n  (let [b (box (td/constantCHOP :id \"c\")) r (resample s :to :control :policy :hold) e (external \"x\" CHOP :reads :none)] (outputs :b b)))\n";
+    let (mut e, _d) = Editor::open(text, &[]);
+    let v = e.labels(&text.replace(":clamp false", ":|"));
+    assert!(
+        ["clamp", "label", "help", "line", "locked", "enable"].iter().all(|k| v.contains(&format!(":{k}")))
+            && !v.contains(&":labels".into()),
+        "{v:?}"
+    );
+    assert!(e.labels(&text.replace("[\"a\" \"b\"])", "[\"a\" \"b\"] :|)")).contains(&":labels".into()));
+    assert_eq!(e.labels(&text.replace("[on (toggle", "[:| on (toggle")), [":header", ":page"]);
+    // A value is no option, also if it is a keyword.
+    assert_eq!(e.labels(&text.replace(":to :control", ":|")), [":policy", ":to"]);
+    assert_eq!(e.labels(&text.replace(":reads :none", ":|")), [":reads"]);
+    assert!(e.labels(&text.replace("]] component", "]] |")).contains(&"component".into()));
+    // Nothing offers a form that is gone.
+    assert!(!e.labels(&text.replace("(outputs :b b)", "(| )")).contains(&"extern".into()));
+}
+
+#[test]
 fn components_offer_classes_and_their_parameters() {
     let text = "(module t)\n(defpatch main []\n  (let [skin (td/phongMAT :id \"skin\")\n        ball (component :class geometryCOMP :as self :material (ref skin) [size (slider 1.0 0.1 3.0)]\n               (td/sphereSOP :id \"shape\" :radx size))\n        view (td/renderTOP :id \"view\" :geometry (ref ball))]\n    (outputs :v view)))\n";
     let (mut e, _d) = Editor::open(text, &[]);
@@ -336,7 +356,7 @@ fn positions_agree_in_both_encodings() {
 }
 
 #[test]
-fn a_list_of_known_names_is_no_mistake() {
+fn a_text_with_a_menu_takes_any_names() {
     let text = |v: &str| {
         format!(
             "(module t)\n(defpatch main [] (let [a (td/constantCHOP :id \"a\") p (td/choptoPOP :id \"p\" :chop (ref a) :attrscope \"{v}\")] (outputs :v p)))\n"
@@ -344,8 +364,9 @@ fn a_list_of_known_names_is_no_mistake() {
     };
     let (mut e, _d) = Editor::open(&text("P N"), &[]);
     assert_eq!(e.problems(), Vec::<Value>::new());
+    // The menu of a text only suggests: every other name is one that the program or a person made.
     e.change(&text("P Q"));
-    assert_eq!(e.problems()[0]["code"], "W311");
+    assert_eq!(e.problems(), Vec::<Value>::new());
 }
 
 #[test]
@@ -364,7 +385,7 @@ fn questions_are_shown_as_information() {
 #[test]
 fn learned_operators_are_suggested() {
     let file = |build: &str| {
-        json!({"format": "tdl.custom/1", "build": build, "classes": {"beatfinderCHOP": {"label": "Beat Finder", "family": "CHOP", "custom": true,
+        json!({"format": "tdl.custom/2", "build": build, "classes": {"beatfinderCHOP": {"label": "Beat Finder", "family": "CHOP", "custom": true,
             "min_inputs": 1, "max_inputs": 1, "outputs": 1, "params": {"Method": {"type": "ParMenu", "label": "Method", "page": "Beat", "style": "Menu",
             "menu": ["energy", "flux"], "default": "energy"}}}}})
         .to_string()

@@ -11,15 +11,14 @@ from rig import PROJECT, ROOT, SANDBOX, Rig, fake_td, td  # isort: skip
 from bridge import apply, canon, execute, feasible, form, settings, snapshot  # isort: skip
 
 PROGRAM = """(module stage)
-(extern shade :kind :glsl-pixel :operator :glslTOP :asset "shade.frag" :inputs [TOP] :outputs [TOP] :uniforms {} :alpha :opaque :color-space :linear
-  :resolution :input0 :reason "test")
 (defpatch main []
   (let [a (td/constantCHOP :id "a" :const0value %s)
         b (td/constantCHOP :id "b" :const0value 2.0)
         x (td/mathCHOP :id "%s" :inputs [%s] :gain 4.0)
         sum (td/mergeCHOP :id "sum" :inputs [%s])
         size (td/constantTOP :id "size")]
-    (outputs :s sum :x x :v (shade size :id "look"))))
+    (outputs :s sum :x x 
+      :v (td/glslTOP :id "look" :inputs [size] :pixeldat (ref (td/textDAT :id "/look/code" :content (asset "shade.frag")))))))
 """
 SHADE = "out vec4 c;\nvoid main() { c = vec4(%s); }\n"
 
@@ -141,6 +140,8 @@ class Prepared(Rig):
             ("E731", lambda p: p["approvals"].clear()), ("E731", lambda p: p["operations"][0].update(name="a")), ("E701", lambda p: p["operations"].reverse()),
             ("E710", lambda p: next(o for o in p["operations"] if o["kind"] == "SetParam").update(before=9.0)), ("E731", lambda p: p["operations"][last].update(name="b")),
             ("E701", lambda p: p["result"].update({"main/zz": {}})), ("E302", lambda p: p["operations"][0]["params"].update(zz={"mode": "constant", "value": 1})),
+            # One operator goes twice, or the plan promises something of one that goes.
+            ("E701", lambda p: p["operations"].append(dict(p["operations"][last]))), ("E701", lambda p: p["result"].update({"main/old": {}})),
         ]  # fmt: skip
         self.prepare_(plan)
         before = look()
@@ -152,7 +153,7 @@ class Prepared(Rig):
                     self.prepare_(bad)
                 self.assertEqual(e.exception.code, code, k)
                 bad["approvals_required"] = []
-                a = {"protocol": "tdl.host/1", "request_id": "r%d" % k, "plan_hash": canon.digest(bad), "plan": bad}
+                a = {"protocol": "tdl.host/2", "request_id": "r%d" % k, "plan_hash": canon.digest(bad), "plan": bad}
                 a.update({key: bad[key] for key in ("session", "project", "root", "target", "base_revision")})
                 r = apply.Applier(self.host, self.runtime.settings, self.runtime.journal).run(a)
                 self.assertEqual((r["outcome"], r["code"], r["results"]), ("refused", code, []), k)

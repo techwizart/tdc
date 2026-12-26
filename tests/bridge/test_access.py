@@ -12,7 +12,7 @@ class Token(Rig):
     environment = {"TDL_BRIDGE_TOKEN": SECRET}
 
     def prepare(self):
-        self.edit_file("tdl.toml", "timeout_ms = 10000", 'timeout_ms = 10000\ntoken_env = "TDL_BRIDGE_TOKEN"')
+        self.edit_file("tdl.toml", "timeout_ms = 60000", 'timeout_ms = 60000\ntoken_env = "TDL_BRIDGE_TOKEN"')
         folder = os.path.join(self.tmp, ".config", "tdl")
         os.makedirs(folder)
         self.hosts = os.path.join(folder, "hosts.toml")
@@ -55,7 +55,7 @@ class Token(Rig):
         td.op("/tdl_bridge").par.Tokenenv.val = ""
         quiet(install.restart)
         self.ok("doctor")
-        self.edit_file("tdl.toml", "timeout_ms = 10000", 'timeout_ms = 10000\ntoken_env = "TDL_BRIDGE_TOKEN"')
+        self.edit_file("tdl.toml", "timeout_ms = 60000", 'timeout_ms = 60000\ntoken_env = "TDL_BRIDGE_TOKEN"')
         self.fails(2, "authentication is off", "doctor")
 
     def test_a_broken_setting_never_means_anonymous(self):

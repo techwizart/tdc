@@ -3,23 +3,29 @@
 //! One operator becomes one constructor, one component with its network one `component` form. Original abstractions are not recovered. Everything that the
 //! language cannot state stays in the overlay, which holds the whole snapshot, and is named in the report.
 mod borders;
+pub(crate) mod expression;
 mod order;
 mod print;
 mod read;
 mod rehearse;
 mod settle;
 
-use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use tdc_backend::snapshot::{Object, Snapshot};
-use tdc_ir::graph::EXTERNAL;
+use tdc_backend::lower::Level;
+use tdc_backend::snapshot::{Ids, Object, Snapshot};
+use tdc_ir::graph::{EXTERNAL, LogicalDriver, folder_of, leaf};
 use tdc_schema::schema::{Class, Contract, Target};
 use tdc_syntax::diag::{Diagnostic, Res};
-use tdc_syntax::expand::SPECIAL;
+use tdc_syntax::expand::{Budget, SPECIAL};
+use tdc_types::types::PyAst;
 
 pub const FORMAT: &str = "tdl.import/1";
 const KEEP: &str = "(keep-observed)";
+/// Said of a driver that the source holds without understanding it.
+const OPAQUE: &str = "written as it is with `opaque`, so nobody knows what it reads";
+/// Why a reference stays as it is that a program could only write in another way.
+const PASSES: &str = "a program leads this reference through the border of the component";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Imported {
@@ -39,6 +45,32 @@ enum Par {
         ids: Vec<String>,
         seen: Vec<String>,
     },
+    /// Bound to a parameter of an operator. `raw` is what the network says.
+    Bind {
+        id: String,
+        param: String,
+        raw: LogicalDriver,
+    },
+    /// Follows a control of a component around it, or is bound to it. With a type it is written as an expression.
+    Control {
+        of: String,
+        param: String,
+        bind: bool,
+        ty: Option<&'static str>,
+    },
+    /// An expression that the compiler prints like this. `names` are the operators in it by their keys, `keys` with `ids` and `seen` those that
+    /// it needs besides controls.
+    Expression {
+        ty: &'static str,
+        body: PyAst,
+        names: BTreeMap<String, String>,
+        keys: Vec<String>,
+        ids: Vec<String>,
+        seen: Vec<String>,
+        raw: LogicalDriver,
+    },
+    /// Source text for a driver that nothing interprets.
+    Opaque(String),
     Keep,
 }
 
@@ -62,14 +94,19 @@ struct Op<'a> {
     params: BTreeMap<String, Par>,
 }
 
-impl Op<'_> {
-    /// Parameters that name operators, with the logical ids.
-    fn refs(&self) -> impl Iterator<Item = (&String, &[String])> {
-        self.params.iter().filter_map(|(k, p)| if let Par::Ref { ids, .. } = p { Some((k, &ids[..])) } else { None })
+impl<'a> Op<'a> {
+    /// The contract about inputs. A component of the program gets its connectors from what stands in it.
+    fn ports(&self) -> Option<&'a Contract> {
+        self.contract.filter(|_| !self.open)
     }
 
-    fn delays(&self, param: &str) -> bool {
-        self.contract.is_some_and(|c| c.delayed_params.iter().any(|p| p == param))
+    /// Parameters that name operators, with the logical ids.
+    fn refs(&self) -> impl Iterator<Item = (&String, &[String])> {
+        self.params.iter().filter_map(|(k, p)| match p {
+            Par::Ref { ids, .. } | Par::Expression { ids, .. } => Some((k, &ids[..])),
+            Par::Bind { id, .. } => Some((k, std::slice::from_ref(id))),
+            _ => None,
+        })
     }
 }
 
@@ -91,27 +128,45 @@ struct Learned {
     listed: BTreeSet<String>,
     /// Operator, parameter and reason, for references that would come out different.
     kept: BTreeMap<(String, String), &'static str>,
+    /// Operator and parameter of expressions and binds that the compiler does not take in a typed form.
+    untyped: BTreeSet<(String, String)>,
 }
 
 struct Importer<'a> {
     snapshot: &'a Snapshot,
     target: &'a Target,
     patch: &'a str,
+    /// What the policy of the project lets the source say.
+    level: Level,
+    budget: &'a Budget,
     learned: Learned,
     /// Components that the source takes apart.
     open: BTreeSet<&'a str>,
-    /// In and Out operators that the compiler makes, by component, side and connector.
+    /// In and Out operators that the compiler makes, by component, side and connector, and the other way round.
     borders: BTreeMap<(&'a str, &'static str, usize), &'a str>,
+    border_at: BTreeMap<&'a str, (&'a str, &'static str, usize)>,
+    /// The operators of the snapshot by name, and their logical ids.
+    objects: BTreeMap<&'a str, &'a Object>,
+    ids: Ids,
     /// Logical id to operator name.
     names: BTreeMap<String, &'a str>,
     ops: Vec<Op<'a>>,
     index: BTreeMap<&'a str, usize>,
+    /// How many operators have the same last part of their name. Made together with `index`.
+    leaves: BTreeMap<&'a str, usize>,
     /// Types of operators outside the program.
     externals: BTreeMap<String, String>,
     report: Vec<String>,
 }
 
+/// Import for a project of the strictest policy and with the usual limits: no code, no expression and no content is written.
 pub fn import(s: &Snapshot, module: &str, patch: &str, t: &Target) -> Res<Imported> {
+    import_for(s, module, patch, t, Level::Native, &Budget::default())
+}
+
+/// Import for a project with this policy and these limits. The source says nothing that the policy refuses. If the compiler refuses the source for
+/// another reason, the report says so.
+pub fn import_for(s: &Snapshot, module: &str, patch: &str, t: &Target, level: Level, budget: &Budget) -> Res<Imported> {
     for (what, name, dots) in [("module", module, true), ("patch", patch, false)] {
         let plain = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-' || (dots && c == '.');
         let start = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
@@ -126,12 +181,18 @@ pub fn import(s: &Snapshot, module: &str, patch: &str, t: &Target) -> Res<Import
             snapshot: s,
             target: t,
             patch,
+            level,
+            budget,
             learned,
             open: BTreeSet::new(),
             borders: BTreeMap::new(),
+            border_at: BTreeMap::new(),
+            objects: s.objects.iter().map(|o| (o.name.as_str(), o)).collect(),
+            ids: s.ids(),
             names: BTreeMap::new(),
             ops: vec![],
             index: BTreeMap::new(),
+            leaves: BTreeMap::new(),
             externals: BTreeMap::new(),
             report: vec![],
         };
@@ -145,23 +206,8 @@ pub fn import(s: &Snapshot, module: &str, patch: &str, t: &Target) -> Res<Import
     Ok(Imported { source, overlay, report: i.report })
 }
 
-/// Restores the snapshot that an import started from.
-pub fn reexport(overlay: &Value) -> Res<Snapshot> {
-    if overlay["format"] != FORMAT {
-        return Err(Diagnostic::error("E701", format!("unsupported import overlay format {}", overlay["format"])));
-    }
-    let s = Snapshot::deserialize(&overlay["snapshot"])
-        .map_err(|e| Diagnostic::error("E701", format!("invalid snapshot in the overlay: {e}")))?;
-    s.validate()?;
-    Ok(s)
-}
-
 fn plain_path(n: &str) -> bool {
     !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '/')
-}
-
-fn leaf(name: &str) -> &str {
-    name.rsplit('/').next().unwrap_or(name)
 }
 
 impl<'a> Importer<'a> {
@@ -179,20 +225,38 @@ impl<'a> Importer<'a> {
             return None;
         }
         let source = self.source(module);
-        let refused = rehearse::refusal(&source, self.patch, self.target, &self.snapshot.root);
-        if refused.is_some_and(|d| self.learn(&d)) { None } else { Some(source) }
+        let Some(d) = self.refusal(&source) else { return Some(source) };
+        if self.learn(&d) {
+            return None;
+        }
+        let at = d.logical_path.as_ref().map_or(String::new(), |p| format!(" at {p}"));
+        self.note(format!(
+            "the compiler refuses this source, which has to be changed before it can be used: {}{at}: {}",
+            d.code, d.message
+        ));
+        Some(source)
     }
 
     fn note(&mut self, m: String) {
         self.report.push(m);
     }
 
+    /// The network may have the operator from the program that this source replaces. Then its absence is a request to remove it. A document
+    /// gives every operator an identity, but no program made them.
     fn leave_out(&mut self, name: &str, why: &str) {
-        self.note(format!("{name}: {why}; the operator stays in the overlay"));
+        let managed = !self.snapshot.synthetic_identity && self.object(name).is_some_and(|o| o.logical_id.is_some());
+        let so = if managed { "; a program made it, so a plan of this source would remove it from the network" } else { "" };
+        self.note(format!("{name}: {why}; the operator stays in the overlay{so}"));
     }
 
     fn reindex(&mut self) {
         self.index = self.ops.iter().enumerate().map(|(i, o)| (o.object.name.as_str(), i)).collect();
+        self.leaves.clear();
+        self.ops.iter().for_each(|o| *self.leaves.entry(leaf(&o.object.name)).or_default() += 1);
+    }
+
+    fn object(&self, name: &str) -> Option<&'a Object> {
+        self.objects.get(name).copied()
     }
 
     fn keep(&mut self, name: &str, param: &str, why: &str) {
@@ -205,10 +269,10 @@ impl<'a> Importer<'a> {
             return Place::Sibling(*i);
         }
         // An operator in a component has no name outside of it.
-        if !id.starts_with(EXTERNAL) || name.contains('/') {
+        if !id.starts_with(EXTERNAL) || name.contains('/') && !self.open.contains(folder_of(name)) {
             return Place::Lost(name);
         }
-        let class = self.snapshot.object(name).map(|o| o.class.as_str()).filter(|c| self.target.catalog.classes.contains_key(*c));
+        let class = self.object(name).map(|o| o.class.as_str()).filter(|c| self.target.catalog.classes.contains_key(*c));
         Place::External(name, class)
     }
 

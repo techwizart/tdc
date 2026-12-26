@@ -32,6 +32,9 @@ impl Dim {
     }
 }
 
+/// Custom parameters of a component. Of a sequence only the first block.
+pub type Own = std::rc::Rc<BTreeMap<String, tdc_schema::schema::Param>>;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ty {
     Bool,
@@ -62,10 +65,12 @@ pub enum Ty {
     Opaque(String),
     /// Parameter driver producing a value of the inner type.
     Driver(Box<Ty>),
-    /// A component with a class, which stands for what its body gives. `named` is one whose options were written out.
+    /// A component with its class, which stands for what its body gives. `custom`: it may have parameters that its class does not have. A plain
+    /// box of the program has none. `own` are those that the program gives it, by name, as far as they are known without a value.
     Comp {
         class: String,
-        named: bool,
+        custom: bool,
+        own: Own,
         value: Box<Ty>,
     },
     /// Explicitly empty input slot.
@@ -187,7 +192,7 @@ pub fn parse_type(s: &Syn, cat: &Catalog, alias: &dyn Fn(&Name) -> Option<Ty>) -
                 "Keyword" => Ty::Kw,
                 "Pulse" => Ty::Pulse,
                 "OP" => Ty::Fam("OP".into()),
-                _ if FAMILIES.contains(&t) => Ty::Fam(t.into()),
+                _ if FAMILIES.contains(&t) || cat.has_family(t) => Ty::Fam(t.into()),
                 _ => match t.strip_prefix("td/") {
                     Some(c) if cat.classes.contains_key(c) => Ty::Op(c.into()),
                     None if cat.classes.contains_key(t) => {
@@ -201,7 +206,7 @@ pub fn parse_type(s: &Syn, cat: &Catalog, alias: &dyn Fn(&Name) -> Option<Ty>) -
         Node::List(v) => {
             let head = v.first().and_then(Syn::sym).map(|n| n.text.as_str()).unwrap_or("");
             let word = |x: &Syn| x.sym().map(|n| n.text.clone()).ok_or_else(bad);
-            Ok(match (head, &v[1..]) {
+            Ok(match (head, v.get(1..).unwrap_or_default()) {
                 ("Signal", [t]) => Ty::sig(sub(t)?),
                 ("Signal", [t, d]) => Ty::Sig(Box::new(sub(t)?), d.kw().ok_or_else(bad)?.into()),
                 ("List", [t]) => Ty::List(Box::new(sub(t)?)),
@@ -273,6 +278,7 @@ pub struct OpArgs {
     pub params: Vec<(String, Expr)>,
     pub after: Option<Expr>,
     pub resource: Option<Expr>,
+    pub content: Option<Expr>,
 }
 
 #[derive(Clone, Debug)]
@@ -305,7 +311,6 @@ pub enum Kind {
     List(Vec<Expr>),
     Get(Box<Expr>, String),
     Op(String, Box<OpArgs>),
-    Foreign(Gid, Vec<Expr>, Option<Box<Expr>>, Vec<(String, Expr)>),
     Prev(usize),
     Outputs(Vec<(String, Expr)>),
     Iterate {
@@ -359,6 +364,8 @@ pub struct Control {
     /// Checked options such as `help`, as the host gets them.
     pub options: Vec<(String, serde_json::Value)>,
     pub page: Option<String>,
+    /// Controls in every block of a sequence.
+    pub rows: Vec<Control>,
     pub span: Span,
 }
 
@@ -388,23 +395,6 @@ pub struct Func {
     pub span: Span,
 }
 
-/// Declared contract of a foreign code resource.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Extern {
-    pub kind: String,
-    pub operator: String,
-    pub asset: String,
-    pub entry: Option<String>,
-    pub inputs: Vec<Ty>,
-    pub outputs: Vec<Ty>,
-    pub uniforms: Vec<(String, Ty)>,
-    /// Remaining declared options, printed form by key.
-    pub options: BTreeMap<String, String>,
-    pub effects: Vec<String>,
-    pub reason: String,
-    pub span: Span,
-}
-
 /// A checked program: every name resolved and every expression typed.
 #[derive(Clone, Debug, Default)]
 pub struct Unit {
@@ -412,5 +402,4 @@ pub struct Unit {
     pub fns: BTreeMap<Gid, Func>,
     pub patches: BTreeMap<Gid, Func>,
     pub defs: BTreeMap<Gid, Expr>,
-    pub externs: BTreeMap<Gid, Extern>,
 }

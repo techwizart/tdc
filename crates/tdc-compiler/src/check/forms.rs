@@ -9,6 +9,16 @@ use tdc_syntax::expand::SPECIAL;
 use tdc_syntax::syntax::{Name, Node, Syn};
 use tdc_types::types::*;
 
+/// Better advice than a similar name, where a `let` binds the unknown one further down.
+fn defined_later(mut d: Box<Diagnostic>, bindings: &[Syn]) -> Box<Diagnostic> {
+    let later = |b: &Syn| b.sym().is_some_and(|n| d.message == format!("unknown name `{}`", n.text));
+    if d.code == "E201" && bindings.iter().step_by(2).any(later) {
+        d.fixes.clear();
+        return d.fix("the same `let` binds it further down; a value stands after everything that it uses, and a loop needs `rec`", None);
+    }
+    d
+}
+
 impl Checker<'_> {
     /// Infers a type. The hint only guides literals and empty collections. A component counts as what its body gives.
     pub(crate) fn infer(&mut self, s: &Syn, hint: Option<&Ty>) -> Res<Expr> {
@@ -49,7 +59,11 @@ impl Checker<'_> {
             return Err(s.error("E212", format!("{d} is out of range for F32")));
         }
         if f.to_string().parse() != Ok(d) {
-            self.warnings.push(*s.locate(Diagnostic::warning("W212", format!("the literal is rounded to {f} for F32")).types(d, f)));
+            let w = Diagnostic::warning("W212", format!("the literal is rounded to {f} for F32"));
+            let w = w
+                .types(d, f)
+                .fix("calculations have single precision; give the number to the parameter itself, or write `(f64 ...)`", None);
+            self.warnings.push(*s.locate(w));
         }
         Ok(self.expr(s, Kind::F32(f), Ty::F32))
     }
@@ -71,7 +85,7 @@ impl Checker<'_> {
             }
             GlobalKind::Fn => {
                 self.note_call(&id, s);
-                let (a, r) = self.sigs[&id].clone();
+                let (a, r) = self.signature(&id, s)?;
                 Ok(self.expr(s, Kind::FnRef(id), Ty::Fn(a, Box::new(r))))
             }
             k => Err(s.error("E210", format!("`{}` is a {k:?}, not a value", n.text))),
@@ -152,11 +166,10 @@ impl Checker<'_> {
             self.note_call(&id, h);
             return match self.globals[&id].kind {
                 GlobalKind::Fn => {
-                    let (ps, r) = self.sigs[&id].clone();
+                    let (ps, r) = self.signature(&id, h)?;
                     let args = self.call_args(s, &items[1..], &ps, &n.text)?;
                     Ok(self.expr(s, Kind::Call(id, args), r))
                 }
-                GlobalKind::Extern => crate::foreign::check_call(self, s, &id, &items[1..]),
                 k => Err(h.error("E210", format!("`{}` is a {k:?} and cannot be called", n.text))),
             };
         }
@@ -189,7 +202,7 @@ impl Checker<'_> {
                 [_, Syn { node: Node::Str(p), .. }] => Ok(self.expr(s, Kind::Str(p.clone()), Ty::Resource("file".into()))),
                 _ => Err(s.error("E103", "expected `(asset \"relative/path\")`")),
             },
-            "td-expr" | "py-expr" => crate::foreign::check_driver(self, s, items),
+            "td-expr" | "py-expr" => crate::expression::check_driver(self, s, items),
             "state" | "next" => Err(s.error("E103", format!("`{}` is not allowed here", n.text))),
             _ => match crate::builtins::find(&n.text) {
                 Some(b) => b.check(self, s, &items[1..], hint),
@@ -331,7 +344,7 @@ impl Checker<'_> {
                 if c.scope[depth..].iter().any(|x| x.0 == *n) {
                     return Err(b[0].error("E202", format!("`{}` is bound twice in one `let`", n.text)));
                 }
-                let e = c.infer_raw(&b[1], None)?;
+                let e = c.infer_raw(&b[1], None).map_err(|d| defined_later(d, bs))?;
                 c.scope.push((n.clone(), e.ty.clone()));
                 out.push((n.text.clone(), e));
             }
@@ -347,8 +360,10 @@ impl Checker<'_> {
         let bs = bs.vector().ok_or_else(|| bs.error("E103", "`rec` needs a binding vector"))?;
         let names = bs.chunks(2).map(|b| {
             let p = self.params(&b[0].with(Node::Vector(vec![b[0].clone()])), None)?;
-            if !matches!(p[0].1, Ty::Fam(_)) {
-                return Err(b[0].error("E210", "`rec` binds native outputs; annotate each name with a family"));
+            if !matches!(p[0].1, Ty::Fam(_) | Ty::Op(_)) {
+                return Err(
+                    b[0].error("E210", "`rec` binds native outputs; annotate each name with a family or a class, written `td/CLASS`")
+                );
             }
             Ok(p[0].clone())
         });

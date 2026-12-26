@@ -3,18 +3,18 @@
 use super::args::Common;
 use super::context::Ctx;
 use super::output::{Output, exit_code, pretty, write_or};
-use super::plan::{PlanArgs, plan_in};
+use super::plan::{PlanArgs, Planned, plan_in};
 use clap::Args;
 use serde_json::json;
 use std::path::PathBuf;
 use tdl::client::Store;
 use tdl::diag::{Res, err};
-use tdl::journal::{publish, write_atomic};
+use tdl::files::{publish, write_atomic};
 use tdl::project::read_file;
 
-pub(super) fn snapshot(c: &Common, out: Option<PathBuf>) -> Res<Output> {
+pub(super) fn snapshot(c: &Common, out: Option<PathBuf>, adopt: &[String]) -> Res<Output> {
     let x = Ctx::new(c, None)?;
-    let s = x.live(None, None)?;
+    let s = x.observe(None, adopt)?.0;
     Ok(match write_or(out.as_ref(), pretty(&json!(s)))? {
         Some(t) => Output::Raw(t),
         None => Output::Json(
@@ -39,7 +39,8 @@ pub(super) fn import(c: &Common, a: ImportArgs) -> Res<Output> {
     let x = Ctx::new(c, None)?;
     let original = read_file(&a.input)?;
     let s = x.read_snapshot(&a.input)?;
-    let mut i = tdl::import::import(&s, &a.module, &x.patch, &x.p.target)?;
+    let level = x.p.manifest.policy.level;
+    let mut i = tdl::import::import_for(&s, &a.module, &x.patch, &x.p.target, level, &x.p.budget())?;
     // The document itself, because reading it expands shared defaults and older notations.
     i.overlay["original"] = json!(original);
     let strict = if s.synthetic_identity { tdl::tdxn::validate(&tdl::tdxn::parse(&original)?, &x.p.target) } else { Ok(vec![]) };
@@ -64,10 +65,10 @@ pub(super) struct ObserveArgs {
     /// Samples per channel, at most 64
     #[arg(long, default_value_t = 1)]
     samples: u32,
-    /// Cook the operators first. The host must permit it
+    /// Cook the operators first
     #[arg(long)]
     cook: bool,
-    /// Write a small JPEG of one image operator. The host must permit it
+    /// Write a small JPEG of one image operator
     #[arg(long)]
     preview: Option<PathBuf>,
 }
@@ -95,9 +96,12 @@ pub(super) fn observe(c: &Common, a: ObserveArgs) -> Res<Output> {
 }
 
 pub(super) fn verify(c: &Common, outputs: &[String]) -> Res<Output> {
-    let mut x = Ctx::new(c, None)?;
-    let same = matches!(plan_in(&mut x, PlanArgs::default())?, Output::Json(v) if v["operations"] == json!([]));
-    let v = tdl::verify::verify(&x.p, &x.native(None)?, outputs, same)?;
+    let x = Ctx::new(c, None)?;
+    let (n, same) = match plan_in(&x, PlanArgs::default())? {
+        Planned::Ready { program, change, .. } => (*program, change.plan.operations.is_empty()),
+        Planned::Conflicts(_) => (x.native_for_network(None, &x.decisions(&[])?)?, false),
+    };
+    let v = tdl::verify::verify(&x.p, &n, outputs, same)?;
     Ok(if v["ok"] == json!(true) { Output::Json(v) } else { Output::Failed(v, 1) })
 }
 

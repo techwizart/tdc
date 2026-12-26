@@ -1,9 +1,11 @@
 //! Manual deltas relative to the program, and how they are applied to it.
-use super::names::{leaf, readdress};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-use tdc_ir::graph::{Content, Driver, Graph, Node, Wire, container};
+use tdc_backend::snapshot::{Object, Snapshot};
+use tdc_ir::graph::{Content, Driver, EXTERNAL, Graph, Node, Wire};
+use tdc_schema::schema::Target;
+use tdc_types::types::FAMILIES;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Override {
@@ -53,46 +55,67 @@ impl Overrides {
     pub fn apply(&self, author: &Graph) -> Graph {
         let mut g = author.clone();
         g.nodes.retain(|n| !self.tombstones.contains(&n.id));
+        // The host knows nothing of the outputs of a program, so one that somebody deleted there is none any more.
+        for (_, wires) in &mut g.outputs {
+            wires.retain(|w| !self.tombstones.contains(&w.src));
+        }
+        g.outputs.retain(|o| !o.1.is_empty() || author.outputs.iter().any(|a| a.0 == o.0 && a.1.is_empty()));
         for n in &mut g.nodes {
             for (k, o) in self.fields.get(&n.id).into_iter().flatten() {
                 set_field(n, k, &o.value);
             }
         }
-        let new = rename_contents(&mut g);
-        reprint_names(&mut g, author, &new);
+        g.follow_names(author, true);
         g
     }
+    /// The same in a network where people work as well. A wire that somebody led from an operator of their own starts outside of the program, which
+    /// the graph then says like the program does with `external`.
+    pub fn apply_in(&self, author: &Graph, live: &Snapshot, t: &Target) -> Graph {
+        let mut g = self.apply(author);
+        let wires = g.nodes.iter().flat_map(|n| n.inputs.iter().flatten()).map(|w| w.src.as_str());
+        let named = g.nodes.iter().flat_map(|n| n.params.values()).flat_map(Driver::sources);
+        let outside = wires.chain(named).filter_map(|id| id.strip_prefix(EXTERNAL)).filter(|n| !g.externals.contains_key(*n));
+        let more: Vec<(String, String)> = outside.filter_map(|n| Some((n.to_string(), family(live.object(n)?, t)))).collect();
+        g.externals.extend(more);
+        g
+    }
+
+    /// The manual values of one operator, or of all, as `tdl sync` names them. Nothing if there are none.
+    pub(super) fn addresses(&self, id: Option<&str>) -> Option<Vec<String>> {
+        let all = self.fields.iter().filter(|x| id.is_none_or(|id| id == x.0));
+        let v: Vec<String> = all.flat_map(|(id, f)| f.keys().map(move |k| super::address(id, Some(k)))).collect();
+        (!v.is_empty()).then_some(v)
+    }
+
+    /// Lets go of wires that a person led from operators that are gone since then. They cannot come back, so the wires of the program hold.
+    pub(crate) fn drop_lost(&mut self, author: &Graph, live: &Snapshot) -> Vec<String> {
+        let gone = |n: &str| !n.starts_with('/') && !author.externals.contains_key(n) && live.object(n).is_none();
+        let mut lost = vec![];
+        for (id, fields) in self.fields.iter().filter(|_| live.complete) {
+            for (k, o) in fields.iter().filter(|f| f.0 == INPUTS || f.0.starts_with("in.")) {
+                lost.extend(others(&o.value).into_iter().find(|n| gone(n)).map(|n| (id.clone(), k.clone(), n)));
+            }
+        }
+        let note = |(id, k, n): (String, String, String)| {
+            self.release(&id, &k);
+            format!("{id}#{k} was led from {n} by hand; that operator is gone, so the wire of the program holds again")
+        };
+        lost.into_iter().map(note).collect()
+    }
 }
 
-/// Generated expressions print operator names, so a renamed source is printed again.
-fn reprint_names(g: &mut Graph, author: &Graph, new: &BTreeMap<String, String>) {
-    let old: BTreeMap<&str, &str> = author.nodes.iter().map(|n| (n.id.as_str(), n.name.as_str())).collect();
-    if !old.iter().any(|(id, a)| new.get(*id).is_some_and(|b| a != b)) {
-        return;
-    }
-    for n in &mut g.nodes {
-        let (from, to) = (old[n.id.as_str()], n.name.as_str());
-        for d in n.params.values_mut() {
-            let Driver::Expression { expr, reads, .. } = d else { continue };
-            let at = |x: &str| reads.iter().find(|r| old.get(r.as_str()) == Some(&x)).and_then(|r| new.get(r)).cloned();
-            *expr = readdress(expr, from, to, &at);
-        }
+/// Operators outside the program in one wire or in a list of them.
+pub(super) fn others(wires: &Value) -> Vec<String> {
+    let one = |w: &Value| Some(w["src"].as_str()?.strip_prefix(EXTERNAL)?.to_string());
+    match wires.as_array() {
+        Some(all) => all.iter().filter_map(one).collect(),
+        None => one(wires).into_iter().collect(),
     }
 }
 
-/// A component that got another name takes everything in it along. Returns the names of all operators.
-fn rename_contents(g: &mut Graph) -> BTreeMap<String, String> {
-    let mut new: BTreeMap<String, String> = BTreeMap::new();
-    let mut order: Vec<usize> = (0..g.nodes.len()).collect();
-    order.sort_by_key(|i| g.nodes[*i].id.matches("/@").count());
-    for i in order {
-        let n = &mut g.nodes[i];
-        if let Some(home) = container(&n.id).and_then(|c| new.get(c)) {
-            n.name = format!("{home}/{}", leaf(&n.name));
-        }
-        new.insert(n.id.clone(), n.name.clone());
-    }
-    new
+pub(super) fn family(o: &Object, t: &Target) -> String {
+    let known = t.catalog.classes.get(&o.class).map(|c| c.family.clone());
+    known.or_else(|| FAMILIES.iter().find(|f| o.class.ends_with(**f)).map(|f: &&str| f.to_string())).unwrap_or_else(|| "OP".into())
 }
 
 /// Whole input list as one value, used when slot counts differ.
