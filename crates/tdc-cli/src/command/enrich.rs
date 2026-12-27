@@ -138,7 +138,9 @@ pub(super) fn enrich(x: &Ctx, a: &LearnArgs) -> Res<Value> {
         if client.info.platform.is_none() {
             return err("E401", "the host does not say on which platform it runs, so its answers belong to no catalog");
         }
-        ask(&mut client, t, &mut was, s.ask, &s.alone)?;
+        // Earlier answers are part of the catalog in use, and they are no evidence for the new ones.
+        let declared = Catalog::load_declared(&x.p.catalog)?;
+        ask(&mut client, t, &declared, &mut was, s.ask, &s.alone)?;
     }
     let kept = was.kept.take().unwrap_or_else(|| Answers::new(&t.catalog, false));
     let mut new = Answers::new(&t.catalog, kept.modeled);
@@ -169,7 +171,14 @@ pub(super) fn enrich(x: &Ctx, a: &LearnArgs) -> Res<Value> {
 
 /// Asks for a few classes at a time and keeps every answer at once, so that nothing is asked twice if the connection breaks. Before a question goes
 /// out its classes are noted: if TouchDesigner does not survive one of them, the next run finds out which.
-fn ask(client: &mut Client, t: &Target, was: &mut Answered, mut left: Vec<String>, alone: &BTreeSet<String>) -> Res<()> {
+fn ask(
+    client: &mut Client,
+    t: &Target,
+    declared: &Catalog,
+    was: &mut Answered,
+    mut left: Vec<String>,
+    alone: &BTreeSet<String>,
+) -> Res<()> {
     let (total, rules) = (left.len(), t.creations());
     let modeled = client.info.modeled;
     if let Some(k) = was.kept.as_ref().or(was.accepted.as_ref()).filter(|k| k.modeled != modeled) {
@@ -196,7 +205,7 @@ fn ask(client: &mut Client, t: &Target, was: &mut Answered, mut left: Vec<String
                 .map_err(|e| Diagnostic::error("E701", format!("the host described {n} in an unknown way: {e}")))
                 .map_err(stopped)?;
             let harmless = rules.get(n.as_str()) == Some(&Creation::Harmless);
-            kept.note(&t.catalog, &n, one, harmless);
+            kept.note(declared, &n, one, harmless);
             done.insert(n);
         }
         for (n, why) in read("failed") {

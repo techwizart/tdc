@@ -160,6 +160,31 @@ class Learning(Rig):
         self.assertEqual((menu("lagunit", "lagCHOP")["values"], menu("lagunit", "lagCHOP")["closed"]), (["samples", "frames", "seconds"], False))
         self.assertEqual(self.inspect("lagCHOP", "overshootunit")["dynamic"], ["default", "menu"])
 
+    def test_an_earlier_answer_is_no_evidence_for_the_next_one(self):
+        """Other declarations came beside the answers, as with files of the very build. A text keeps its suggestions only where the help lists all of them."""
+        catalog = os.path.join(self.schemas, "td-2025.33550-windows.json")
+        with open(catalog, encoding="utf-8") as f:
+            c = json.load(f)
+        menu = c["classes"]["dattoPOP"]["params"]["attr0outputscope"]["menu"]["values"]
+        items = list(menu)
+
+        def made(o):
+            if o.OPType == "dattoPOP":
+                o._pars["attr0outputscope"].__dict__.update(menuNames=list(items), menuLabels=list(items))
+
+        td.hooks["made"] = made
+
+        def answer():
+            self.learn("dattoPOP", "--again", "--write")
+            with open(self.beside, encoding="utf-8") as f:
+                return json.load(f)["classes"]["dattoPOP"]["params"]["attr0outputscope"].get("menu")
+
+        self.assertEqual(answer(), items)
+        menu.remove("Tex.i01")
+        with open(catalog, "w", encoding="utf-8") as f:
+            json.dump(c, f)
+        self.assertIsNone(answer())
+
     def test_a_declaration_stays_where_touchdesigner_says_something_else(self):
         def made(o):
             if o.OPType == "mathCHOP":
