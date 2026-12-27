@@ -101,7 +101,7 @@ fn every_example_of_the_guides_compiles() {
         ("data/desk.json", r#"{"const0value": 0.5}"#),
     ];
     let mut n = 0;
-    for file in ["README.md", "docs/USAGE.md", "skills/tdl/SKILL.md", "skills/tdl/LANGUAGE.md", "skills/tdl/REFERENCE.md"] {
+    for file in ["README.md", "docs/USAGE.md", "agents/AGENTS.md", "agents/skills/tdl/SKILL.md"] {
         for b in blocks(file) {
             let program = around(&b);
             let (good, said) = check(&program, &files);
@@ -342,9 +342,8 @@ fn every_command_in_the_guides_exists() {
         "docs/BRIDGE.md",
         "docs/COOK.md",
         "docs/OPTIMIZER.md",
-        "skills/tdl/SKILL.md",
-        "skills/tdl/LANGUAGE.md",
-        "skills/tdl/REFERENCE.md",
+        "agents/AGENTS.md",
+        "agents/skills/tdl/SKILL.md",
         "examples/tox/README.md",
     ];
     let texts = files.map(|f| (f, read(f)));
@@ -381,10 +380,18 @@ fn every_command_in_the_guides_exists() {
 #[test]
 fn the_command_line_explains_words_and_keywords() {
     let said = |w: &str| run_tdl(root().as_path(), &["explain", "--", w]);
-    for (w, part) in [("component", ":initial"), (":under", "bottom"), ("slider", ":enable"), ("->", "first argument"), ("E410", "meaning")]
-    {
+    for (w, part) in [
+        ("component", ":initial"),
+        (":under", "bottom"),
+        ("slider", ":enable"),
+        ("->", "first argument"),
+        ("E410", "meaning"),
+        ("E721", "tdl plan"),
+    ] {
         let (code, text) = said(w);
         assert!(code == 0 && text.contains(part), "{w}: {text}");
     }
     assert!(WORDS.iter().all(|w| describe(w.name).is_some()));
+    use tdl::diag::{CODES, REPAIRS};
+    assert!(REPAIRS.iter().all(|r| CODES.iter().any(|c| c.0 == r.0)));
 }

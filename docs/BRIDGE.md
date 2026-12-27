@@ -156,6 +156,7 @@ Edits made by hand in TouchDesigner:
 | Remove an operator that the program no longer has | `tdl send` names the approval, then `tdl send --approve delete:main/NAME` |
 | A control has the name of a parameter made by hand | `tdl send --approve adopt:ID#Name` takes it over with its value |
 | No answer after `send` or `apply` (exit 5, E720) | `tdl recover`. Never send again first |
+| `send` stopped partway (exit 5, E721) | Correct what the message names, look at `tdl plan`, then `tdl send`. It goes on with what was made |
 | All operators are gone: deleted by hand, or the project was not saved | `tdl send`; everything is created again |
 | TouchDesigner or the project was reopened | `tdl doctor` shows the new session. Look at the network, then `tdl sync adopt --confirm-session SESSION` |
 | "cannot go with what is in it" after reopening | Delete the contents in TouchDesigner, for example the first torus of a Geometry COMP, then send again |

@@ -163,15 +163,16 @@ class Components(Scenes):
         self.assertEqual(v["component"], "/project1/my_first_project")
         self.assertIn("tdl.toml", v["written"])
         home = os.path.join(at, ".agents", "skills", "tdl")
-        names = ["SKILL.md", "LANGUAGE.md", "REFERENCE.md"]
-        ours = [".agents/skills/tdl/" + n for n in names]
+        ours = [".agents/skills/tdl/SKILL.md"]
         self.assertEqual([w for w in v["written"] if "skills" in w], ours)
-        self.skill_is_whole(home)
-        for n in names[:2]:
-            with open(os.path.join(home, n), "a") as f:
-                f.write("old")
-        # As a project of a `tdl` that knew one file only.
-        os.remove(os.path.join(home, names[2]))
+        self.assertEqual(os.listdir(home), ["SKILL.md"])
+        self.assertEqual(self.bytes_of(at, "AGENTS.md"), self.bytes_of(ROOT, "agents", "AGENTS.md"))
+        self.skill_is_ours(home)
+        with open(os.path.join(home, "SKILL.md"), "a") as f:
+            f.write("old")
+        # A file that is no part of the skill, also one of an earlier `tdl`, stays as it is.
+        with open(os.path.join(home, "LANGUAGE.md"), "w") as f:
+            f.write("earlier")
         self.edit_new = os.path.join(at, "src", "main.tdl")
         with open(self.edit_new, "a") as f:
             f.write("; mine\n")
@@ -181,7 +182,8 @@ class Components(Scenes):
         rest = {n: self.bytes_of(at, n) for n in ("AGENTS.md", "tdl.toml", ".gitignore", "src/main.tdl")}
         self.assertTrue(rest["src/main.tdl"].endswith(b"; mine\n"))
         self.assertEqual(self.ok("new", at)["written"], ours)
-        self.skill_is_whole(home)
+        self.skill_is_ours(home)
+        self.assertEqual(self.bytes_of(home, "LANGUAGE.md"), b"earlier")
         self.assertEqual({n: self.bytes_of(at, n) for n in rest}, rest)
         self.dir = at
         self.assertEqual(self.ok("check")["can_be_sent"], True)
@@ -195,28 +197,26 @@ class Components(Scenes):
         with open(os.path.join(*path), "rb") as f:
             return f.read()
 
-    def skill_is_whole(self, home):
-        """Every file of the repository, byte by byte, and nothing else."""
-        source = os.path.join(ROOT, "skills", "tdl")
-        self.assertEqual({n: self.bytes_of(home, n) for n in os.listdir(home)}, {n: self.bytes_of(source, n) for n in os.listdir(source)})
+    def skill_is_ours(self, home):
+        self.assertEqual(self.bytes_of(home, "SKILL.md"), self.bytes_of(ROOT, "agents", "skills", "tdl", "SKILL.md"))
 
     def test_links_to_a_skill_stay(self):
-        """The whole directory, or one file in it."""
+        """The whole directory, or the file."""
         own = os.path.join(self.tmp, "own")
         os.mkdir(own)
-        with open(os.path.join(own, "LANGUAGE.md"), "w") as f:
+        with open(os.path.join(own, "SKILL.md"), "w") as f:
             f.write("mine")
         at = os.path.join(self.tmp, "linked")
         self.ok("new", at, self.url)
         home = os.path.join(at, ".agents", "skills", "tdl")
-        os.remove(os.path.join(home, "LANGUAGE.md"))
-        os.symlink(os.path.join(own, "LANGUAGE.md"), os.path.join(home, "LANGUAGE.md"))
-        self.assertEqual(self.ok("new", at)["written"], [".agents/skills/tdl/SKILL.md", ".agents/skills/tdl/REFERENCE.md"])
-        self.assertTrue(os.path.islink(os.path.join(home, "LANGUAGE.md")))
+        os.remove(os.path.join(home, "SKILL.md"))
+        os.symlink(os.path.join(own, "SKILL.md"), os.path.join(home, "SKILL.md"))
+        self.assertEqual(self.ok("new", at)["written"], [])
+        self.assertTrue(os.path.islink(os.path.join(home, "SKILL.md")))
         shutil.rmtree(home)
         os.symlink(own, home)
         self.assertEqual(self.ok("new", at)["written"], [])
-        self.assertEqual((os.path.islink(home), os.listdir(own), self.bytes_of(own, "LANGUAGE.md")), (True, ["LANGUAGE.md"], b"mine"))
+        self.assertEqual((os.path.islink(home), os.listdir(own), self.bytes_of(own, "SKILL.md")), (True, ["SKILL.md"], b"mine"))
 
     def test_send_says_what_happened(self):
         self.source('(let [k (td/constantCHOP :id "k" :const0value 1.0)] (outputs :v k))')

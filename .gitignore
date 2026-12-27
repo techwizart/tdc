@@ -23,5 +23,5 @@ __pycache__/
 # The bridge as `install.export_tox` saves it. Every export has other bytes, and `bridge/` holds the same.
 /tox/
 change.json
-# Local link to skills/tdl, for agents that work in this repository
+# Local link to agents/skills/tdl, for agents that work in this repository
 /.agents/

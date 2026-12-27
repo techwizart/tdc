@@ -191,6 +191,29 @@ pub const CODES: &[(&str, &str)] = &[
     ("E801", "file or configuration error"),
 ];
 
+/// What to do about a code, where its messages alone do not always say it.
+pub const REPAIRS: &[(&str, &str)] = &[
+    ("E410", "a loop needs an operator that waits for the next frame, see `tdl explain rec`"),
+    (
+        "E510",
+        "the program and a person changed the same thing: `tdl sync resolve ADDRESS source` takes the program, `live` the network. Ask whose work it is first",
+    ),
+    (
+        "E712",
+        "common after TouchDesigner started again: look at the network and at `tdl doctor`. If it is the same project, `tdl sync adopt --confirm-session SESSION`",
+    ),
+    ("E720", "`tdl recover` asks what happened and writes nothing. Do not send again before"),
+    (
+        "E721",
+        "the message names the step that failed. Correct its cause and review a new `tdl plan`, which goes on from what is there. Do not delete the confirmed state",
+    ),
+    ("E730", "`--approve` with the token that the message names, once whoever may lose work agrees"),
+    (
+        "E731",
+        "`--approve` with the token that the message names, once whoever may lose work agrees. If it names no token, no approval helps: the message says what stands in the way",
+    ),
+];
+
 /// `file:line:column: text` for one span.
 pub fn line_text(text: &str, s: &Span) -> String {
     let (l, c) = crate::syntax::line_col(text, s.start);

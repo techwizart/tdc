@@ -5,7 +5,7 @@ use super::output::{Output, did_you_mean, pretty, write_or};
 use clap::{Args, ValueEnum};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-use tdl::diag::{CODES, Diagnostic, Res, Span, err};
+use tdl::diag::{CODES, Diagnostic, REPAIRS, Res, Span, err};
 use tdl::files::write_atomic;
 use tdl::graph::{Graph, Origin, OriginMap};
 use tdl::optimizer::{Report, is_report};
@@ -169,7 +169,7 @@ fn build_all(x: &Ctx, name: &str, text: &str, out: Option<PathBuf>) -> Res<Outpu
 
 #[derive(Args)]
 pub(super) struct ExplainArgs {
-    /// Logical id such as main/scale1, or a code such as E410
+    /// Logical id such as main/scale1, a code such as E410, or a word such as `component`, `slider` or `:under`
     subject: Option<String>,
     #[arg(long)]
     field: Option<String>,
@@ -182,7 +182,11 @@ pub(super) struct ExplainArgs {
 
 pub(super) fn explain(c: &Common, a: ExplainArgs) -> Res<Output> {
     if let Some(m) = a.subject.as_deref().and_then(|s| CODES.iter().find(|c| c.0 == s)) {
-        return Ok(Output::Json(json!({"ok": true, "code": m.0, "meaning": m.1})));
+        let mut v = json!({"ok": true, "code": m.0, "meaning": m.1});
+        if let Some(r) = REPAIRS.iter().find(|r| r.0 == m.0) {
+            v["repair"] = json!(r.1);
+        }
+        return Ok(Output::Json(v));
     }
     if let Some(mut v) = a.subject.as_deref().and_then(tdl::lsp::words::describe) {
         v["ok"] = json!(true);

@@ -17,11 +17,16 @@ use tdl::sync::{Base, Decisions};
 pub(super) enum SyncCmd {
     /// Show manual changes. Without --dry-run, record them as overrides after the next apply
     Pull(PullArgs),
-    /// Store a decision for a conflict
-    Resolve { address: String, choice: String },
+    /// Store a decision for a conflict, or for something that was deleted by hand. The next plan uses it
+    Resolve {
+        /// ID#FIELD as the conflict names it, such as main/scale1#par.gain, or the ID alone for an operator that was deleted
+        address: String,
+        /// `source` takes the program, `live` keeps the network, `pin` keeps it and protects it from later changes of the program
+        choice: String,
+    },
     /// Protect the current value of a field from program changes
     Pin { id: String, field: String },
-    /// Give a field back to the program
+    /// Give a field back to the program. What a person set there goes with the next `send`
     Release { id: String, field: String },
     /// Move an override into the source literal it came from
     WriteBack { id: String, field: String },

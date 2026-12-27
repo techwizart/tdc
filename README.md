@@ -88,7 +88,7 @@ tdl check examples/stage.tdl
 
 ## Let an agent write it
 
-`tdl new` also puts instructions for coding agents into the project: `AGENTS.md` and a skill in `.agents/skills/tdl`, three files of which the agent reads `SKILL.md` first and the others when it needs them. Start your agent in the project
+`tdl new` also puts instructions for coding agents into the project: `AGENTS.md` and a skill, `.agents/skills/tdl/SKILL.md`. Details of the language and of operators it looks up with `tdl explain` and `tdl schema`. Start your agent in the project
 directory and say what you want, for example "make a control panel that mixes two videos, with a crossfader". The agent looks up operators, writes
 the program, sends it, looks at the result and repairs it. All it needs are the `tdl` command and files; it runs no scripts, so this does not depend on the
 operating system. To judge an image it must be able to open image files.
@@ -104,7 +104,7 @@ operating system. To judge an image it must be able to open image files.
 ## For developers
 
 `crates/` compiler workspace (`tdc-*`), `schemas/` operator catalog and contracts, `stdlib/` tdl library, `examples/`, `tests/`,
-`docs/`, `bridge/` the TouchDesigner side, `skills/tdl` instructions for coding agents. The command and the source files keep the name `tdl`.
+`docs/`, `bridge/` the TouchDesigner side, `agents/` the instructions for coding agents that `tdl new` puts into a project. The command and the source files keep the name `tdl`.
 
 | File | Content |
 |---|---|

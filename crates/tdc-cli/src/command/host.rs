@@ -68,7 +68,7 @@ pub(super) struct ObserveArgs {
     /// Cook the operators first
     #[arg(long)]
     cook: bool,
-    /// Write a small JPEG of one image operator
+    /// Write a small JPEG of one image operator, up to 1280x720. It does not show the real resolution
     #[arg(long)]
     preview: Option<PathBuf>,
 }

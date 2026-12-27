@@ -2,6 +2,12 @@
 
 ## Not released yet
 
+### Changed
+
+- **The skill for coding agents is one file.** `LANGUAGE.md` and `REFERENCE.md` are gone: `tdl explain`, `tdl schema`, `tdl COMMAND --help` and docs/USAGE.md say what they said about `tdl`. `tdl new .` brings `SKILL.md` up to date and leaves the two old files in `.agents/skills/tdl` alone; delete them.
+- `tdl explain` says more about `component`, `rec`, `module`, `use`, `define-syntax`, `external` and `with`, and for codes such as E510, E712 and E721 a `repair`.
+- The packages have the folder `agents` instead of `skills`.
+
 ### Fixed
 
 - **`tdl sync resolve ID source` brings back all of what you deleted by hand.** A component returns with everything in it, not as an empty box, and the wires, references, exports and parents that the deletion took from other operators return with their source. What you connected otherwise stays.

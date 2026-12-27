@@ -56,7 +56,7 @@ pub(crate) enum Format {
 
 #[derive(Subcommand)]
 pub(super) enum Cmd {
-    /// Make a project directory with a first program, instructions for agents and their skill. In an existing project: bring the skill up to date.
+    /// Make a project directory with a first program, and `AGENTS.md` and a skill for coding agents. In an existing project: bring the skill up to date.
     /// With `--catalog KEY` the project gets its own copy of these declarations
     New {
         dir: PathBuf,
@@ -96,6 +96,10 @@ pub(super) enum Cmd {
     /// Apply a change file at most once and confirm it by reading back
     Apply(ApplyArgs),
     /// Plan, apply and sort in one step. Sends nothing if an approval or a decision is missing, and says which
+    ///
+    /// Approvals begin with what they permit: `delete:` removes something, `state:` starts an operator again, `reset:` puts a control back to its
+    /// start value, `adopt:` takes over what a person made, `load:` lets the code in a file run in TouchDesigner. They may cost work that somebody
+    /// did by hand, so ask that person first.
     Send {
         /// Approval that an earlier `send` asked for, for example state:main/lag1. Repeat for more
         #[arg(long)]
@@ -118,6 +122,10 @@ pub(super) enum Cmd {
         request_id: Option<String>,
     },
     /// Ask the host about every operator: errors, warnings, images without a source, and what moves. Takes a few seconds and cooks the operators
+    ///
+    /// `ok` is true if there are no errors and warnings and the network is the program. `network_is_the_program` is true with values that a person
+    /// changed, which `tdl plan` lists under `overrides`; it is false while something is still to be sent, in conflict or deleted by hand. Whether the result looks
+    /// right, reacts to people or runs fast enough, nobody can tell from this.
     Verify {
         /// Images to compare at two moments. Default: the outputs of the program
         outputs: Vec<String>,
@@ -155,6 +163,9 @@ pub(super) enum Cmd {
     /// Read-only report: connection, authentication, target, root, permissions, open requests
     Doctor,
     /// Errors, cook facts and samples of a few operators
+    ///
+    /// `tdl observe .` or the name of a component shows where its controls stand now. A short event can fall between two samples. Forced cooks and
+    /// the times of single operators do not say how many frames per second the project reaches.
     Observe(ObserveArgs),
     /// Sort the operators of the project in the network editor and write notes from the comments of the source
     Layout {

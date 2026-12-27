@@ -8,13 +8,9 @@ use tdc_schema::schema::{TEXTS_ENDING, Texts};
 use tdc_sync::files::write_atomic;
 use tdc_syntax::diag::{Diagnostic, Res, err};
 
-/// The skill for agents: `SKILL.md` leads to the others, which are read when they are needed.
-const SKILL: [(&str, &str); 3] = [
-    (".agents/skills/tdl/SKILL.md", include_str!("../../../skills/tdl/SKILL.md")),
-    (".agents/skills/tdl/LANGUAGE.md", include_str!("../../../skills/tdl/LANGUAGE.md")),
-    (".agents/skills/tdl/REFERENCE.md", include_str!("../../../skills/tdl/REFERENCE.md")),
-];
-const AGENTS: &str = include_str!("../templates/AGENTS.md");
+/// The skill for agents. What it does not say, `tdl explain`, `tdl schema` and `--help` do.
+const SKILL: &str = include_str!("../../../agents/skills/tdl/SKILL.md");
+const AGENTS: &str = include_str!("../../../agents/AGENTS.md");
 const MAIN: &str = include_str!("../templates/main.tdl");
 const MANIFEST: &str = include_str!("../templates/tdl.toml");
 
@@ -71,10 +67,9 @@ pub fn create(dir: &Path, url: Option<&str>, schemas: Option<&Path>, catalog: Op
         }
         Ok(())
     };
-    // A linked skill belongs to whoever made the link, and so does a single linked file.
-    let linked = full.join(".agents/skills/tdl").is_symlink();
-    for (file, text) in SKILL.into_iter().filter(|(file, _)| !linked && !full.join(file).is_symlink()) {
-        put(file, text.as_bytes(), true)?;
+    // A linked skill belongs to whoever made the link, whether it is the directory or the file.
+    if ![".agents/skills/tdl", ".agents/skills/tdl/SKILL.md"].iter().any(|p| full.join(p).is_symlink()) {
+        put(".agents/skills/tdl/SKILL.md", SKILL.as_bytes(), true)?;
     }
     put("AGENTS.md", AGENTS.as_bytes(), false)?;
     if !known {
