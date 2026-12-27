@@ -215,7 +215,7 @@
   {"params": ["panelCHOP.component"], "without": ["top", "topfill", "topsmoothness", "composite", "multrgb", "bgcolorr", "bgcolorg", "bgcolorb", "bgalpha", "borderar", "borderag", "borderab", "borderaalpha", "borderbr", "borderbg", "borderbb", "borderbalpha"], "source": "TouchDesigner help, Panel Value: they \"hold the current states of Panel Components\" and \"change based on users interactions with control panels\". The page Look of the panels: background, borders and their colors"}
  ],
  "hierarchy": [
-  {"classes": ["ObjectCOMP"], "source": "TouchDesigner help, 3D Parenting: \"The Object Component types (Geometry, Camera, Light, Null...) can be placed in a 3D hierarchy using the top and bottom connectors\"; \"Each Component can have only one parent\""},
+  {"classes": ["ObjectCOMP"], "except": ["constraintCOMP"], "source": "TouchDesigner help, 3D Parenting: \"The Object Component types (Geometry, Camera, Light, Null...) can be placed in a 3D hierarchy using the top and bottom connectors\"; \"Each Component can have only one parent\"; a running 2025.33230 gives a Constraint COMP no such connectors"},
   {"classes": ["PanelCOMP"], "source": "TouchDesigner help, Wire: \"the Hierarchy Wire that connects the connectors on the top/bottom of 3D Components and 2D Panel Components, and forms the parent-child relation of these components\""}
  ],
  "texts": [

@@ -299,6 +299,9 @@ pub struct Stateless {
 #[serde(deny_unknown_fields)]
 pub struct Gives {
     pub classes: Vec<String>,
+    /// Classes of that kind that are none of these all the same.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub except: Vec<String>,
     pub source: String,
 }
 

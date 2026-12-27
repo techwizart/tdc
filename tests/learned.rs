@@ -662,6 +662,12 @@ fn a_parameter_that_only_touchdesigner_names_is_news_and_no_conflict() {
 fn contracts_agree_with_the_inputs_that_were_counted() {
     let (t, _) = real();
     assert_eq!(t.contradictions(), vec![]);
+    // Objects hang under each other, and one kind of them has no connectors for it, whatever its family says.
+    let hangs = |t: &Target, class: &str, above| t.stands_under(class, above) == tdl::resolve::Fit::Yes;
+    for t in targets() {
+        assert!(hangs(t, "forceCOMP", None) && hangs(t, "forceCOMP", Some("nullCOMP")));
+        assert!(!hangs(t, "constraintCOMP", None) && !hangs(t, "forceCOMP", Some("constraintCOMP")));
+    }
     let ports = tdl::schema::Ports::parse(&read("schemas/ports.json")).unwrap();
     for (n, a) in &t.adapters.classes {
         let Some([least, most]) = ports.classes.get(n) else { continue };
@@ -1077,15 +1083,15 @@ fn a_type_that_no_file_defines_gets_its_meaning_from_the_answers() {
     let (t, _) = real();
     let was = untyped(declared(Some(REAL)));
     assert_eq!(was.keys().copied().collect::<Vec<_>>(), [GENERIC, "ParLRBT"]);
-    // The answers name the four borders of one operator. A running 2025.33230 has the style LRBT and a float for all the others as well, which was read
-    // from the panels of its own windows.
+    // The answers name those of two operators. A running 2025.33230 has the style LRBT and a float for the others as well, which was read from the
+    // panels of its own windows.
     assert_eq!(was["ParLRBT"].len(), 64);
     for name in &was["ParLRBT"] {
         let (class, p) = name.split_once('.').unwrap();
         let x = &t.catalog.classes[class].params[p];
         assert_eq!((t.catalog.kind(x), t.state(class, p, x, Property::Type)), (ParKind::Float, State::Known), "{name}");
     }
-    assert!(t.catalog.provenance["type ParLRBT"].contains("layoutTOP.border"));
+    assert!(t.catalog.provenance["type ParLRBT"].ends_with("says ParFloat"));
     // What only the base class describes is known where TouchDesigner was asked about this very parameter, and nowhere else.
     let left = untyped(t);
     assert_eq!(left.keys().copied().collect::<Vec<_>>(), [GENERIC]);
@@ -1093,7 +1099,8 @@ fn a_type_that_no_file_defines_gets_its_meaning_from_the_answers() {
         let (class, _) = name.split_once('.').unwrap();
         assert_eq!(left[GENERIC].contains(name), t.catalog.classes[class].observed.is_none(), "{name}");
     }
-    assert!(!left[GENERIC].is_empty());
+    // The one that is left belongs to an operator that this TouchDesigner cannot make any more.
+    assert_eq!(left[GENERIC], ["fontSOP.italic"]);
     let note = t.audit(false)["features"]["parameters: type"]["note"].as_str().unwrap().to_string();
     assert!(note.contains(&format!("{} are declared as `Par` alone", left[GENERIC].len())) && !note.contains("ParLRBT"), "{note}");
     // The compiler checks the value now.

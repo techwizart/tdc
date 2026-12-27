@@ -12,7 +12,7 @@ use crate::schema::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use tdc_syntax::diag::{Diagnostic, Res};
 
@@ -237,22 +237,22 @@ impl Answers {
     /// Gives a meaning to types that the declarations use and never define. One name is one type, so the answers about some of its parameters hold for
     /// all of them, if every answer says the same. `GENERIC` is no such name.
     fn define(&self, c: &mut Catalog, source: &str) {
-        let mut said: BTreeMap<String, BTreeMap<&str, String>> = BTreeMap::new();
+        let mut said: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
         for (class, told) in &self.classes {
             let Some(k) = c.classes.get(class) else { continue };
             for (n, x) in told.params.iter().filter(|(_, x)| !x.varies.iter().any(|v| v == WHOLE)) {
                 let undefined = k.params.get(n).map(|p| &p.ty).filter(|ty| *ty != GENERIC && !c.types.contains_key(*ty));
                 if let Some(ty) = undefined {
-                    said.entry(ty.clone()).or_default().entry(&x.ty).or_insert_with(|| format!("{class}.{n}"));
+                    said.entry(ty.clone()).or_default().insert(&x.ty);
                 }
             }
         }
         for (ty, answers) in said {
-            let [(told, example)] = &answers.into_iter().collect::<Vec<_>>()[..] else { continue };
+            let [told] = &answers.into_iter().collect::<Vec<_>>()[..] else { continue };
             // What a menu or a pulse is hangs on its own name and not on its value.
             let by_value = |k: ParKind| !matches!(k, ParKind::Menu | ParKind::OpenMenu | ParKind::Pulse | ParKind::Unknown);
             let Some(value) = c.types.get(*told).cloned().filter(|_| by_value(c.kind(&of_type(told)))) else { continue };
-            c.provenance.insert(format!("type {ty}"), format!("no file defines it; {told} by {example}, {source}"));
+            c.provenance.insert(format!("type {ty}"), format!("no file defines it; every answer of {source} says {told}"));
             c.types.insert(ty, value);
         }
     }

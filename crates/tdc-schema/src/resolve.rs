@@ -214,7 +214,7 @@ impl Target {
     /// Why operators of a class are known to have an output, if they are.
     pub fn gives(&self, class: &str) -> Option<&str> {
         let own = self.adapters.classes.get(class).filter(|c| c.outputs > 0).map(|c| &c.evidence);
-        let rule = || self.contracts().outputs.iter().find(|g| g.classes.iter().any(|w| self.catalog.is_a(class, w))).map(|g| &g.source);
+        let rule = || self.contracts().outputs.iter().find(|g| self.is_one_of(class, g)).map(|g| &g.source);
         own.or_else(rule).map(String::as_str)
     }
 
@@ -243,10 +243,14 @@ impl Target {
         self.contracts().delays.iter().any(|d| d.wires && d.classes.iter().any(|c| c == class))
     }
 
+    fn is_one_of(&self, class: &str, g: &Gives) -> bool {
+        g.classes.iter().any(|w| self.catalog.is_a(class, w)) && !g.except.iter().any(|c| c == class)
+    }
+
     /// Whether a component of `class` can stand under one of `above`, a class or a family, by a wire from the bottom of that one to its top.
     /// Without `above`: whether it can stand under any.
     pub fn stands_under(&self, class: &str, above: Option<&str>) -> Fit {
-        let is = |c: &str, g: &&Gives| g.classes.iter().any(|w| self.catalog.is_a(c, w));
+        let is = |c: &str, g: &&Gives| self.is_one_of(c, g);
         let Some(kind) = self.contracts().hierarchy.iter().find(|g| is(class, g)) else { return Fit::No };
         match above {
             Some(a) if is(a, &kind) => Fit::Yes,
