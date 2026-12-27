@@ -1300,3 +1300,20 @@ fn a_fact_that_was_left_out_is_told_apart_from_one_that_differs() {
     let words: Vec<&str> = c["public"]["words"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
     assert!(words.iter().all(|w| !private(w) && t.reviewed_word(w)) && !t.reviewed_word("webcam1") && !t.reviewed_word("studio_pc"));
 }
+
+/// Answers about every operator of every catalog: taken twice, noted twice and in another order they give the same catalog.
+#[test]
+fn learning_again_changes_nothing_on_any_catalog() {
+    for t in targets() {
+        let mut a = Answers::new(&t.catalog, false);
+        t.catalog.classes.keys().for_each(|n| a.note(t, &t.catalog, n, agrees(t, n)));
+        let mut again = Answers::new(&t.catalog, false);
+        a.classes.iter().rev().for_each(|(n, k)| again.note(t, &t.catalog, n, k.clone()));
+        assert!(again.to_json() == a.to_json(), "{}", t.catalog.target());
+        let mut once = t.catalog.clone();
+        ok(a.extend(&mut once));
+        let mut twice = once.clone();
+        ok(again.extend(&mut twice));
+        assert!(once.fingerprint() == twice.fingerprint() && once == twice, "{}", t.catalog.target());
+    }
+}

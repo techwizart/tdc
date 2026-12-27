@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -313,6 +314,47 @@ class Learning(Rig):
                     kept = json.load(f)["classes"][kind]["params"][name]
                 self.assertEqual({k: kept[k] for k in ("menu", "menu_labels", "numbers", "default", "varies", "filtered") if k in kept}, c["keeps"])
             service["tdl_classes"] = real
+
+    # ---- the preview and the catalog that `--write` makes
+
+    def previewed(self, *names):
+        """What a preview says would change, and what did change in the catalog that is loaded after `--write`."""
+        old = tempfile.mkdtemp(dir=self.tmp)
+        shutil.copytree(self.schemas, old, dirs_exist_ok=True)
+        preview = self.learn(*names, "--again")
+        self.learn(*names, "--again", "--write")
+        return preview, self.ok("schema", "diff", os.path.join(old, "td-2025.33550-windows.json"), "2025.33550-windows")["diff"]
+
+    def borders(self, **more):
+        """Another answer about the four parameters whose declared type no file defines, so that only answers do."""
+
+        def made(o):
+            for n in ("borderl", "borderr", "borderb", "bordert") if o.OPType == "layoutTOP" else ():
+                o._pars[n].__dict__.update(more)
+
+        td.hooks["made"] = made
+
+    def test_a_preview_is_what_the_catalog_becomes(self):
+        for _ in range(2):
+            preview, diff = self.previewed("mathCHOP", "noiseTOP", "constantCHOP")
+            self.assertEqual(preview["changes"], diff["counts"]["changes"])
+            self.assertEqual((preview["conflicts"], diff["type_changes"]), ([], []))
+        # The second time nothing is new.
+        self.assertEqual(preview["changes"], {})
+
+    @unittest.expectedFailure
+    def test_known_bug_a_preview_judges_a_changed_type_by_the_old_answers(self):
+        """The preview starts from the catalog in use, where the earlier answer still defines the type. It says four conflicts, and there is none after `--write`."""
+        self.learn("layoutTOP", "--write")
+        self.borders(isFloat=False, isInt=True, default=0, _val=0)
+        preview, diff = self.previewed("layoutTOP")
+        self.assertEqual((preview["conflicts"], preview["changes"]), ([], diff["counts"]["changes"]))
+
+    @unittest.expectedFailure
+    def test_known_bug_a_preview_hides_a_type_that_gets_a_meaning(self):
+        """The answer about one operator gives a type to the margins of every panel, and the preview does not say so."""
+        preview, diff = self.previewed("layoutTOP")
+        self.assertIn(diff["type_changes"][0]["type"], json.dumps(preview))
 
     def test_an_operator_that_cannot_be_destroyed_takes_the_component_with_it(self):
         def made(o):
