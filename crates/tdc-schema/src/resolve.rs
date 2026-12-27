@@ -29,6 +29,7 @@ pub struct Resolved {
     components: BTreeMap<String, Keeps>,
     flags: Vec<Flag>,
     several: Vec<Several>,
+    grows: Vec<Several>,
     settings: Vec<Setting>,
     names: Vec<Names>,
     lengths: Vec<Length>,
@@ -98,7 +99,8 @@ impl Resolved {
             reads,
             hierarchy,
             texts,
-            // These decide what is asked, not what is accepted.
+            // These decide what is asked and how an answer is noted, not what is accepted. A noted answer is part of the catalog.
+            grows: _,
             creation: _,
             plain: _,
             elsewhere,
@@ -182,6 +184,10 @@ impl Target {
         }
     }
 
+    /// Whether somebody reviewed that the items of a menu follow something else, so that no list of them is complete.
+    pub fn menu_grows(&self, class: &str, name: &str) -> bool {
+        self.contracts().grows.iter().any(|s| s.params.iter().any(|p| names(p, class, name)))
+    }
     /// Whether a reference takes several operators or a pattern of names.
     pub fn several(&self, class: &str, name: &str) -> bool {
         self.reference(class, name).is_some_and(|r| r.several.is_some())

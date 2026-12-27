@@ -107,6 +107,12 @@
   {"params": ["renderpickDAT.custompickcameras"], "source": "TouchDesigner help, Render Pick DAT: \"specifying one or more Camera COMP here\""},
   {"params": ["renderpassTOP.geometry", "renderpassTOP.lights"], "source": "TouchDesigner help, Render Pass TOP: \"You can use Pattern Matching to specify objects using patterns\"; \"You can use Pattern Matching here as well\""}
  ],
+ "grows": [
+  {"params": ["textCOMP.formatting"], "source": "TouchDesigner help, Text COMP, Formatting: \"The options available will change depending on the selected mode\""},
+  {"params": ["gltfinCOMP.scene"], "source": "TouchDesigner help, glTF In COMP, Scene: \"The menu will auto-populate with available scenes once a glTF file is filled in\""},
+  {"params": ["orbbecTOP.colorres", "orbbecTOP.depthres"], "source": "TouchDesigner help, Orbbec TOP, Color Resolution and Depth Resolution: \"Additional options will appear in the menu depending on the camera model\""},
+  {"params": ["orbbecTOP.colorfps", "orbbecTOP.depthfps"], "source": "TouchDesigner help, Orbbec TOP, Color FPS and Depth FPS: \"additional rates will appear in this list depending on the camera model\""}
+ ],
  "settings": [
   {"params": ["*.numinstances"], "min": 0, "evidence": "confirmed", "source": "TouchDesigner help, Geometry COMP, Instance page: \"this parameter set the number of instances\""},
   {"params": ["*.numinstances"], "when": {"param": "instancecountmode", "is": ["manual"]}, "evidence": "confirmed", "source": "TouchDesigner help, Geometry COMP, Instance page: \"When using the Manual mode for Instance Count, this parameter set the number of instances\""},

@@ -73,7 +73,7 @@ fn agrees(t: &Target, name: &str) -> Learned {
 
 fn with(t: &Target, told: impl IntoIterator<Item = (String, Learned)>) -> Target {
     let mut a = Answers::new(&t.catalog, false);
-    told.into_iter().for_each(|(n, k)| a.note(&t.catalog, &n, k, true));
+    told.into_iter().for_each(|(n, k)| a.note(&t.catalog, &n, k, &|p| t.menu_grows(&n, p)));
     let mut c = t.catalog.clone();
     ok(a.extend(&mut c));
     ok(Catalog::parse(c.to_json().as_bytes()));
@@ -88,6 +88,11 @@ fn asked(name: &str, change: impl Fn(&mut Value)) -> (Target, Class) {
     let t = with(t, [(name.to_string(), serde_json::from_value(v).unwrap())]);
     let k = t.catalog.classes[name].clone();
     (t, k)
+}
+
+/// Whether a list looks like one that TouchDesigner defines: more than a start value, and no names of fonts, channels or devices.
+fn fixed(items: &[String]) -> bool {
+    items.len() > 1 && items.iter().all(|v| !v.contains(' ') && !v.starts_with(char::is_uppercase))
 }
 
 fn says(k: &Class, p: &str) -> Vec<String> {
@@ -136,8 +141,10 @@ fn a_touchdesigner_that_agrees_gives_no_conflict_and_closes_what_the_help_lists(
                 assert_eq!((&y.ty, y.default.as_ref().map(|d| &d.value)), (&x.ty, x.default.as_ref().map(|d| &d.value)), "{n}.{p}");
                 let documented = x.menu.as_ref().is_some_and(|m| !m.is_borrowed());
                 let menu = t.catalog.kind(x) == ParKind::Menu;
-                // Two sources that know nothing of each other name the same items. A list of other classes is no such source, and a text has none.
-                assert_eq!(y.menu.as_ref().is_some_and(|m| m.closed), documented && menu, "{n}.{p}");
+                // The help of this parameter and TouchDesigner name the same items, and nothing speaks for more of them. A list of other classes is
+                // no such source, and a text has none.
+                let whole = x.menu.as_ref().is_some_and(|m| fixed(&m.values)) && !t.menu_grows(n, p);
+                assert_eq!(y.menu.as_ref().is_some_and(|m| m.closed), documented && menu && whole, "{n}.{p}");
                 if let (Some(a), Some(b)) = (&x.menu, &y.menu) {
                     assert_eq!(a.values, b.values, "{n}.{p}");
                 }
@@ -305,7 +312,7 @@ fn labels_decide_nothing_and_the_file_is_always_the_same() {
     assert_eq!((a.told("mathCHOP", "gain").label, b.told("mathCHOP", "gain").label), ("one", "two"));
     let file = |order: &[&str]| {
         let mut x = Answers::new(&t.catalog, false);
-        order.iter().for_each(|n| x.note(&t.catalog, n, agrees(t, n), true));
+        order.iter().for_each(|n| x.note(&t.catalog, n, agrees(t, n), &|p| t.menu_grows(n, p)));
         x.to_json()
     };
     assert_eq!(file(&["mathCHOP", "nullCHOP"]), file(&["nullCHOP", "mathCHOP"]));
@@ -333,7 +340,7 @@ fn a_new_project_takes_the_answers_along() {
     copy_dir(&root().join("schemas"), &schemas);
     let t = declared(None);
     let mut a = Answers::new(&t.catalog, false);
-    a.note(&t.catalog, "mathCHOP", agrees(t, "mathCHOP"), true);
+    a.note(&t.catalog, "mathCHOP", agrees(t, "mathCHOP"), &|_| false);
     std::fs::write(Answers::place(&Registry::open(&schemas).unwrap().file(None)), a.to_json()).unwrap();
     // The answers beside a catalog are no catalog.
     assert_eq!(Registry::open(&schemas).unwrap().keys().unwrap(), registry().keys().unwrap());
@@ -410,9 +417,8 @@ fn shipped_answers_hold_facts_about_operators_and_nothing_about_a_computer() {
         assert!(!a.modeled && a.failed.is_empty() && a.silent.is_empty() && a.classes.len() > 100, "{key}");
         // Judged again from the declarations of this catalog, it is the same file to the byte.
         let mut again = Answers::new(&t.catalog, false);
-        let rules = t.creations();
         for (n, k) in &a.classes {
-            again.note(&t.catalog, n, k.clone(), rules[n.as_str()] == Creation::Harmless);
+            again.note(&t.catalog, n, k.clone(), &|p| t.menu_grows(n, p));
         }
         assert!(again.to_json() == std::fs::read_to_string(Answers::place(&file)).unwrap(), "{key}: the rules would write another file");
         for (n, k) in &a.classes {
@@ -520,8 +526,7 @@ fn a_menu_holds_what_touchdesigner_offers_and_the_help_only_adds_a_question() {
     for (class, name, how, only) in [
         ("geometryCOMP", "instancerottoorder", "confirmed", vec!["default", "prerot", "postrot"]),
         ("addTOP", "format", "confirmed", vec!["srgba8fixed", "rgb16float", "rgb32float"]),
-        // Nobody looked at what a new one depends on.
-        ("renderTOP", "antialias", "incomplete", vec!["aa8mid", "aa8high", "aa16low", "aa16mid", "aa16high"]),
+        ("renderTOP", "antialias", "confirmed", vec!["aa8mid", "aa8high", "aa16low", "aa16mid", "aa16high"]),
     ] {
         let rows = found(t, class, name);
         assert!(rows.len() == 1 && rows[0].0 == how && only.iter().all(|v| rows[0].1.contains(&format!("{v:?}"))), "{rows:?}");
@@ -554,7 +559,7 @@ fn a_menu_holds_what_touchdesigner_offers_and_the_help_only_adds_a_question() {
     );
     let v: Value = serde_json::from_str(&out).unwrap();
     assert_eq!((code, &v["declared"]["menu"]["values"]), (0, &json!(["aa1", "aa2", "aa4", "aa8", "aa16", "aa32"])));
-    assert_eq!(v["findings"][0]["resolution"], "incomplete");
+    assert_eq!(v["findings"][0]["resolution"], "confirmed");
     let said = |word: &str| {
         let d =
             diagnostics(t, &format!("(outputs :r (td/renderTOP :id \"r\" :camera (ref (td/cameraCOMP :id \"c\")) :antialias \"{word}\"))"));
@@ -727,4 +732,126 @@ fn merging_again_changes_nothing() {
         ok(a.extend(&mut one));
     }
     assert_eq!(one.to_json(), once.to_json());
+}
+
+/// Whether an operator may be made to ask it says nothing about its menus.
+#[test]
+fn the_same_evidence_judges_a_menu_the_same_on_every_class() {
+    let (t, answers) = real();
+    let (bare, how) = (&declared(Some(REAL)).catalog, t.creations());
+    // Of these three only the first is made unasked.
+    assert_eq!(how["addTOP"], Creation::Harmless);
+    assert!(matches!((&how["depthTOP"], &how["renderTOP"]), (Creation::Unknown(_), Creation::Unknown(_))));
+    let says = |class: &str, name: &str| {
+        let p = &t.catalog.classes[class].params[name];
+        let m = p.menu.as_ref().unwrap();
+        // The text of a difference names the page of the help, which each class has for itself.
+        let verdicts: Vec<_> = found(t, class, name).into_iter().map(|f| f.0).collect();
+        (m.closed, m.evidence, m.values.clone(), verdicts)
+    };
+    // Both list the same; TouchDesigner has an item that the help lacks; the help has items that TouchDesigner lacks.
+    for (name, closed) in [("fillmode", true), ("filtertype", false), ("format", false)] {
+        let all = ["addTOP", "depthTOP", "renderTOP"].map(|c| says(c, name));
+        assert!(all[0].0 == closed && all[0] == all[1] && all[0] == all[2], "{name}: {all:?}");
+    }
+    assert!(says("renderTOP", "rendermode").0 && says("renderTOP", "cullface").0 && says("depthTOP", "pixelformat").0);
+    assert!(!says("renderTOP", "antialias").0);
+    // The compiler: a list that is complete refuses, one that lacks documented items warns.
+    let body = |class: &str, field: &str| match class {
+        "addTOP" => format!("(let [a (td/constantTOP :id \"a\")] (outputs :r (td/addTOP :id \"r\" :inputs [a a] {field})))"),
+        "depthTOP" => format!("(outputs :r (td/depthTOP :id \"r\" {field}))"),
+        _ => format!("(outputs :r (td/renderTOP :id \"r\" :camera (ref (td/cameraCOMP :id \"c\")) {field}))"),
+    };
+    for class in ["addTOP", "depthTOP", "renderTOP"] {
+        let said = |field: &str| {
+            diagnostics(t, &body(class, field)).into_iter().filter(|d| d.contains(class) && d.contains("item")).collect::<Vec<_>>()
+        };
+        for (field, code) in [
+            (":fillmode \"best\"", ""),
+            (":fillmode \"nonsense\"", "E313"),
+            (":format \"rgba16float\"", ""),
+            (":format \"srgba8fixed\"", "W311"),
+            (":format \"nonsense\"", "W311"),
+        ] {
+            let d = said(field);
+            assert_eq!(
+                d.iter().map(|d| &d[..4]).collect::<Vec<_>>(),
+                if code.is_empty() { vec![] } else { vec![code] },
+                "{class} {field}: {d:?}"
+            );
+        }
+        let (code, out) = run_tdl(
+            &root(),
+            &["schema", "inspect", class, "fillmode", "--catalog", REAL, "--schemas", root().join("schemas").to_str().unwrap()],
+        );
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!((code, &v["declared"]["menu"]["closed"]), (0, &json!(true)), "{class}");
+    }
+    // The same over the whole catalog: what the help and TouchDesigner list decides, and in many groups both kinds of operators stand.
+    type Seen = (bool, Evidence, Vec<String>, Vec<&'static str>);
+    let mut by: BTreeMap<String, (Seen, String, BTreeSet<bool>)> = BTreeMap::new();
+    for (n, k) in &answers.classes {
+        for (p, x) in &k.params {
+            let Some(d) = BTreeMap::get(&bare.classes[n].params, p).filter(|d| bare.kind(d) == ParKind::Menu) else { continue };
+            let Some(m) = t.catalog.classes[n].params[p].menu.as_ref().filter(|_| x.menu.is_some()) else { continue };
+            let told = found(t, n, p).into_iter().filter(|f| f.1.starts_with(SAYS) && f.1.contains("items")).map(|f| f.0).collect();
+            let seen = (m.closed, m.evidence, m.values.clone(), told);
+            let help = d.menu.as_ref().map(|m| (m.is_borrowed(), m.values.iter().collect::<BTreeSet<_>>()));
+            let evidence = format!("{help:?} {:?} {}", x.menu, x.grows);
+            let row = by.entry(evidence).or_insert_with(|| (seen.clone(), format!("{n}.{p}"), BTreeSet::new()));
+            assert_eq!(row.0, seen, "{n}.{p} and {}", row.1);
+            row.2.insert(how[n.as_str()] == Creation::Harmless);
+        }
+    }
+    assert!(by.values().filter(|r| r.2.len() == 2).count() > 20);
+}
+
+#[test]
+fn a_menu_that_may_grow_stays_open_on_every_class() {
+    let t = declared(None);
+    // The help describes a new operator as well, so that both agree proves nothing here: the items follow a mode, a camera, a file.
+    for (class, name) in [
+        ("textCOMP", "formatting"),
+        ("orbbecTOP", "depthres"),
+        ("gltfinCOMP", "scene"),
+        ("pointfileinTOP", "red"),
+        ("textCOMP", "typeface"),
+    ] {
+        let (t, k) = asked(class, |_| {});
+        let p = &k.params[name];
+        let m = p.menu.as_ref().unwrap();
+        assert_eq!((m.closed, m.evidence, p.conflicts.len()), (false, Evidence::Observed, 0), "{class}.{name}");
+        assert!(matches!(t.catalog.item(p, "another"), Item::Unlisted(_)), "{class}.{name}");
+        // Its neighbours are judged by themselves.
+        assert!(k.params.values().any(|p| p.menu.as_ref().is_some_and(|m| m.closed)), "{class}");
+    }
+    assert!(t.menu_grows("textCOMP", "formatting") && !t.menu_grows("textCOMP", "type"));
+    // The same on an operator that is made without a question.
+    assert_eq!(t.creations()["mathCHOP"], Creation::Harmless);
+    let judged = |help: Value, offered: Value| {
+        let (t, p) = known("mathCHOP", "chopop", "menu", help, Evidence::Hint, offered);
+        (p.menu.unwrap().closed, found(&t, "mathCHOP", "chopop").into_iter().map(|f| f.0).collect::<Vec<_>>())
+    };
+    assert_eq!(judged(json!(["a", "b"]), json!(["b", "a"])), (true, vec![]));
+    assert_eq!(judged(json!(["default"]), json!(["default"])), (false, vec![]));
+    assert_eq!(judged(json!(["Arial", "Bold Italic"]), json!(["Arial", "Bold Italic"])), (false, vec![]));
+    // Items that only the help names: settled where the list is a fixed one, a question where it may grow.
+    assert_eq!(judged(json!(["a", "b", "c"]), json!(["a", "b"])), (false, vec!["confirmed"]));
+    assert_eq!(judged(json!(["default", "c"]), json!(["default"])), (false, vec!["incomplete"]));
+    // One that TouchDesigner itself calls dynamic gives no list at all, and the help keeps its hint.
+    let (_, k) = asked("mathCHOP", |v| v["params"]["chopop"]["varies"] = json!(["menu"]));
+    let p = &k.params["chopop"];
+    assert_eq!(
+        (p.menu.as_ref().map(|m| (m.closed, m.evidence)), p.dynamic.clone()),
+        (Some((false, Evidence::Hint)), vec!["menu".to_string()])
+    );
+}
+
+#[test]
+fn answers_of_an_older_form_are_refused_with_what_to_do() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("td-x.learned.json");
+    std::fs::write(&file, real().1.to_json().replacen("tdl.learned/2", "tdl.learned/1", 1)).unwrap();
+    let d = Answers::load(&file).unwrap_err();
+    assert!(d.code == "E401" && d.message.contains("tdl.learned/1") && d.fixes[0].message.contains("tdl schema learn"), "{d:?}");
 }

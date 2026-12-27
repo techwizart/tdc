@@ -179,7 +179,7 @@ fn ask(
     mut left: Vec<String>,
     alone: &BTreeSet<String>,
 ) -> Res<()> {
-    let (total, rules) = (left.len(), t.creations());
+    let total = left.len();
     let modeled = client.info.modeled;
     if let Some(k) = was.kept.as_ref().or(was.accepted.as_ref()).filter(|k| k.modeled != modeled) {
         let (a, b) = if k.modeled { ("a stand-in", "TouchDesigner") } else { ("TouchDesigner", "a stand-in") };
@@ -204,8 +204,7 @@ fn ask(
             let one: Learned = serde_json::from_value(one)
                 .map_err(|e| Diagnostic::error("E701", format!("the host described {n} in an unknown way: {e}")))
                 .map_err(stopped)?;
-            let harmless = rules.get(n.as_str()) == Some(&Creation::Harmless);
-            kept.note(declared, &n, one, harmless);
+            kept.note(declared, &n, one, &|p| t.menu_grows(&n, p));
             done.insert(n);
         }
         for (n, why) in read("failed") {

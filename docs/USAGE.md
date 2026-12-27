@@ -141,11 +141,12 @@ tdl lock
   writes the content. The bridge makes two throw-away operators of each class, one after the other, in its own component, where nothing cooks, and removes them.
 - **What becomes a fact.** What both operators and the interface agree about. A default that is an expression, a path or the name of a device, a menu that follows another one, and
   everything that differs between the two is listed as `dynamic` and stays unknown. A limit counts only where TouchDesigner clamps the value; `[null, null]` means that there is none.
-- **Menus.** A menu is closed, so that another word is an error, only if TouchDesigner lists exactly the items that the help of this build lists, and only for operators that are made
-  without a question. Of a camera or a file importer both may list the one item of a new operator, and a camera or a file adds more. Any doubt leaves a menu open.
+- **Menus.** A menu is closed, so that another word is an error, only if TouchDesigner lists exactly the items that the help of this build lists for this parameter. Each menu is judged by itself; whether the
+  operator is made without a question plays no part. A menu that may grow stays open: one with a single item, which is only a start value, one with names of things such as fonts or channels, and one of which the help says that
+  its items follow a mode, a file or a device (`grows` in `contracts.json`). Any doubt leaves a menu open.
   The items are those that TouchDesigner offers. One that only the help names, such as `"aa8high"` of the anti-aliasing of a Render TOP, is a warning (W311).
 - **Differences.** An answer counts more than the help. `settled` lists where it took the place of a default, a range, a menu or a group of parameters, with what stood there before. `incomplete` lists menus of
-  which the help names more items than a new operator has, where nobody knows whether a device or a file adds them. `added` lists parameters that no declaration names.
+  which the help names more items than a new operator has, where the menu may grow. `added` lists parameters that no declaration names.
 - **Conflicts.** Where TouchDesigner contradicts what is declared, such as a type, the declaration stays and `conflicts` names both. `contradicts_reviewed` does the same for adapters and contracts.
   Correct the source that is wrong; no option overwrites it.
 - **Operators that are not made.** What may open a device, use the network, read files or run code is left out, with the parameter that shows it (`creation` in `contracts.json`). So

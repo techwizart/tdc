@@ -359,6 +359,9 @@ pub struct Contracts {
     pub custom: Vec<Custom>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub several: Vec<Several>,
+    /// Menus whose items follow something else, such as another parameter, a file or a device.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grows: Vec<Several>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub settings: Vec<Setting>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -419,6 +422,7 @@ impl Contracts {
         if let Some(p) = c
             .several
             .iter()
+            .chain(&c.grows)
             .flat_map(|s| &s.params)
             .chain(c.settings.iter().flat_map(|s| &s.params))
             .chain(c.reads.iter().flat_map(|s| &s.params))
@@ -442,6 +446,7 @@ impl Contracts {
         let sources = c
             .several
             .iter()
+            .chain(&c.grows)
             .map(|s| &s.source)
             .chain(c.names.iter().map(|n| &n.source))
             .chain(c.custom.iter().map(|n| &n.source))
@@ -470,7 +475,7 @@ impl Contracts {
         let (flags, loads, outputs) = (self.flags.clone(), self.loads.clone(), self.outputs.clone());
         let mut out = Resolved { flags, loads, outputs, ..Resolved::default() };
         (out.delays, out.hierarchy, out.texts) = (self.delays.clone(), self.hierarchy.clone(), self.texts.clone());
-        out.reads = self.reads.clone();
+        (out.reads, out.grows) = (self.reads.clone(), self.grows.clone());
         // What an operator may do to a computer is no matter of the build.
         (out.several, out.creation, out.plain) = (self.several.clone(), self.creation.clone(), self.plain.clone());
         self.references(c, &mut out);

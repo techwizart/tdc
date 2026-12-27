@@ -91,9 +91,6 @@ pub struct Learned {
     pub text: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hangs: bool,
-    /// Its lists may grow with a device, a file or something else outside, so none of them is complete.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub lists_open: bool,
     /// What two new operators do not agree about.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub varies: Vec<String>,
@@ -117,6 +114,9 @@ pub struct Told {
     // As in `Learned`, the rest belongs to built-in operators.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub menu_labels: Option<Vec<String>>,
+    /// Somebody reviewed that the items of the menu follow a mode, a file or a device, so another operator may offer more.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub grows: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read_only: bool,
     /// Kept for old projects and not shown.

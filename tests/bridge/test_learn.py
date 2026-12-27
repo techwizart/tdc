@@ -391,9 +391,10 @@ class Learning(Rig):
             self.assertEqual((menu["evidence"], menu["closed"]), ("Observed", False), n)
         self.source('(let [d (td/orbbecTOP :id "d" :depthres "1024x1024")] (outputs :d d))')
         self.assertIn("W311", json.dumps(self.ok("check")["diagnostics"]))
-        # Nobody made one of these before, so nobody knows what its lists depend on.
+        # Others of the same operator are fixed lists, and so are those of one that is only made when somebody names it.
+        self.assertTrue(self.inspect("orbbecTOP", "depthalignmode")["menu"]["closed"])
         self.learn("renderTOP", "--write")
-        self.assertFalse(self.inspect("renderTOP", "antialias")["menu"]["closed"])
+        self.assertTrue(self.inspect("renderTOP", "cullface")["menu"]["closed"])
 
     def test_the_bridge_makes_nothing_without_a_yes(self):
         call, session = self.runtime.listener._server.service.calls["tdl_classes"], self.runtime.host.session

@@ -72,6 +72,10 @@ fn every_correction_names_real_things() {
                 }
             }
         }
+        for p in c.grows.iter().flat_map(|g| &g.params) {
+            let (class, name) = p.split_once('.').unwrap();
+            assert_eq!(cat.kind(&cat.classes[class].params[name]), ParKind::Menu, "{key}: {p}");
+        }
         let styles: BTreeSet<_> = cat.classes.values().flat_map(|k| k.params.values()).filter_map(|p| p.style.as_deref()).collect();
         assert!(c.styles.iter().all(|s| styles.contains(s.declared.as_str())), "{key}");
     }

@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use tdc_syntax::diag::{Diagnostic, Res};
 
-const LEARNED_FORMAT: &str = "tdl.learned/1";
+const LEARNED_FORMAT: &str = "tdl.learned/2";
 /// Ending of the file, in place of `.json`.
 pub const LEARNED_ENDING: &str = ".learned.json";
 /// Begins every conflict with a declaration.
@@ -24,7 +24,7 @@ const ABOUT: [(&str, &str); 4] =
     [("type", " says "), ("menu", " has the items"), ("default", " has the default"), ("range", " has the range")];
 /// How a difference goes on where only the help stands against the answer, so that the answer is used.
 const DECIDES: &str = " decides ";
-/// How it goes on where a new operator lacks documented items, and where nobody knows whether another one, with a device or a file, has them.
+/// How it goes on where a new operator lacks documented items of a menu that may grow, so that nobody knows whether another one has them.
 const LACKS: &str = " does not offer documented items in a new operator: ";
 /// Marks a parameter that only one of two new operators had.
 const WHOLE: &str = "parameter";
@@ -153,11 +153,13 @@ impl Answers {
     pub fn load(path: &Path) -> Res<Answers> {
         let failed = |e: String| Diagnostic::error("E401", format!("{}: {e}", path.display()));
         let bytes = std::fs::read(path).map_err(|e| failed(e.to_string()))?;
-        let a: Answers = serde_json::from_slice(&bytes).map_err(|e| failed(format!("invalid answers of TouchDesigner: {e}")))?;
-        if a.format != LEARNED_FORMAT {
-            return Err(failed(format!("unsupported format `{}`", a.format)));
+        let invalid = |e: serde_json::Error| failed(format!("invalid answers of TouchDesigner: {e}"));
+        let v: Value = serde_json::from_slice(&bytes).map_err(invalid)?;
+        if v["format"] != LEARNED_FORMAT {
+            let d = failed(format!("unsupported format {}, this version reads \"{LEARNED_FORMAT}\"", v["format"]));
+            return Err(d.fix("remove this file and run `tdl schema learn` again for what you need", None));
         }
-        Ok(a)
+        serde_json::from_value(v).map_err(invalid)
     }
 
     /// One line for each class, so that a version control system shows what changed.
@@ -170,11 +172,12 @@ impl Answers {
         self.classes.contains_key(class) || self.failed.contains_key(class)
     }
 
-    /// Notes an answer, without what belongs to one operator or one computer. Only of an operator that is known to be harmless a list can be
-    /// complete: what another one offers may depend on a device, a file or whatever nobody looked at.
-    pub fn note(&mut self, c: &Catalog, class: &str, told: Learned, harmless: bool) {
+    /// Notes an answer, without what belongs to one operator or one computer. `grows` says of which parameters somebody reviewed that their items
+    /// follow something else, see `Target::menu_grows`. Whether an operator may be made to ask it is another question, and no evidence.
+    pub fn note(&mut self, c: &Catalog, class: &str, told: Learned, grows: &dyn Fn(&str) -> bool) {
         self.failed.remove(class);
-        let told = Learned { lists_open: !harmless, ..portable(told, c.classes.get(class)) };
+        let mut told = portable(told, c.classes.get(class));
+        told.params.iter_mut().for_each(|(n, p)| p.grows = grows(n));
         self.classes.insert(class.into(), told);
     }
 
@@ -315,12 +318,12 @@ fn class(c: &Catalog, k: &mut Class, told: &Learned, source: &str) {
         // A later block of a numbered list is declared like the first one.
         let later = k.params.block(n).is_some();
         match k.params.get_mut(n) {
-            Some(p) => param(c, p, x, !told.lists_open, source),
+            Some(p) => param(c, p, x, source),
             None if later || x.hidden || !c.types.contains_key(&x.ty) => {}
             None if view_state(x) => {}
             None => {
                 let mut p = bare(x);
-                param(c, &mut p, x, false, source);
+                param(c, &mut p, x, source);
                 k.params.insert(n.clone(), p);
                 added.push(n.clone());
             }
@@ -404,8 +407,7 @@ fn groups(k: &mut Class, told: &BTreeMap<String, Vec<String>>) {
     }
 }
 
-/// `closes`: whether a list of this class can be complete.
-fn param(c: &Catalog, p: &mut Param, x: &Told, closes: bool, source: &str) {
+fn param(c: &Catalog, p: &mut Param, x: &Told, source: &str) {
     p.label = Some(x.label.clone()).filter(|l| !l.is_empty());
     let (old, new) = (c.kind(p), c.kind(&bare(x)));
     let text = |k: &ParKind| matches!(k, ParKind::Str | ParKind::OpenMenu);
@@ -424,7 +426,7 @@ fn param(c: &Catalog, p: &mut Param, x: &Told, closes: bool, source: &str) {
     p.dynamic.clone_from(&x.varies);
     p.read_only = x.read_only;
     if matches!(new, ParKind::Menu | ParKind::OpenMenu) {
-        menu(p, x, new == ParKind::Menu, closes, source);
+        menu(p, x, new == ParKind::Menu, source);
     }
     if let Some(d) = fitting(&new, &x.default) {
         fact(&mut p.default, &d, "default", new == ParKind::Float, &mut p.conflicts, source);
@@ -477,11 +479,18 @@ fn fact(known: &mut Option<Fact<Value>>, told: &Value, what: &str, single: bool,
     *known = Some(Fact { value, evidence: Evidence::Observed, source: source.into() });
 }
 
-/// The menu of a parameter. The items are those that TouchDesigner offers. A list counts as complete only if TouchDesigner and the help of the same
-/// build, which know nothing of each other, name exactly the same items, and only for an operator that is known to be harmless. That both agree is not
-/// enough: the help also lists what a new operator offers and says beside it that a camera or a file adds more. Items that only the help names are
-/// written down and are no items; in an open list they are a warning, not an error. Of a text the items are suggestions, so there they stay.
-fn menu(p: &mut Param, x: &Told, strict: bool, closes: bool, source: &str) {
+/// Whether another operator may offer more than this list. The help is no witness against that, because it describes a new operator as well. Either
+/// somebody reviewed that the items follow a mode, a file or a device, or the list shows it: a single item is only where such a menu starts, and names
+/// with a capital or a space are those of things that a computer or a file has, such as fonts and channels.
+fn may_grow(x: &Told, names: &[String]) -> bool {
+    x.grows || names.len() < 2 || names.iter().any(|n| n.contains(' ') || n.starts_with(char::is_uppercase))
+}
+
+/// The menu of a parameter. The items are those that TouchDesigner offers. The list is complete if it cannot grow and the help of the same build names
+/// exactly the same items for this very parameter. All of this is evidence about the parameter, so the same evidence closes it on every class. Items that
+/// only the help names are written down and are no items; in an open list they are a warning, not an error. Of a text the items are suggestions, so
+/// there they stay.
+fn menu(p: &mut Param, x: &Told, strict: bool, source: &str) {
     let Some(names) = &x.menu else { return };
     let old = p.menu.take().filter(|m| !m.is_borrowed());
     let list = |all: &[String]| all.iter().map(|v| format!("{v:?}")).collect::<Vec<_>>().join(", ");
@@ -495,9 +504,10 @@ fn menu(p: &mut Param, x: &Told, strict: bool, closes: bool, source: &str) {
         p.menu = old;
         return;
     }
+    let grows = may_grow(x, names);
     let page = old.as_ref().map_or(String::new(), |m| m.source.clone());
     if !missing.is_empty() && strict {
-        let what = if closes { format!("{DECIDES}the menu; items that only {page} names: ") } else { LACKS.into() };
+        let what = if grows { LACKS.into() } else { format!("{DECIDES}the menu; items that only {page} names: ") };
         record(&mut p.conflicts, format!("{SAYS}{what}{}", list(&missing)));
     }
     let told = names.iter().zip(x.menu_labels.iter().flatten()).filter(|(n, l)| n != l && !l.is_empty());
@@ -512,5 +522,5 @@ fn menu(p: &mut Param, x: &Told, strict: bool, closes: bool, source: &str) {
         values.extend(missing);
         (evidence, from) = (Evidence::Hint, page);
     }
-    p.menu = Some(Menu { values, closed: strict && closes && same, evidence, source: from, labels });
+    p.menu = Some(Menu { values, closed: strict && !grows && same, evidence, source: from, labels });
 }
