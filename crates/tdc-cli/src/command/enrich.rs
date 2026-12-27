@@ -44,10 +44,17 @@ impl Answered {
         [&self.accepted, &self.kept].into_iter().flatten().any(|a| a.knows(class))
     }
 
-    /// Puts the answers `new` beside the catalog and takes them out of those that wait in the project, `kept`.
-    fn accept(self, t: &Target, new: &Answers, mut kept: Answers) -> Res<()> {
-        let mut all = self.accepted.unwrap_or_else(|| Answers::new(&t.catalog, new.modeled));
-        all.take(new, |_| true)?;
+    /// The accepted answers with `new` in place of earlier ones. The preview shows what follows from them, and `--write` stores them.
+    fn with(&self, t: &Target, new: &Answers) -> Res<Answers> {
+        let mut all = self.accepted.clone().unwrap_or_else(|| Answers::new(&t.catalog, new.modeled));
+        if !new.classes.is_empty() {
+            all.take(new, |_| true)?;
+        }
+        Ok(all)
+    }
+
+    /// Puts `all` beside the catalog and takes the answers `new` out of those that wait in the project, `kept`.
+    fn accept(self, all: &Answers, new: &Answers, mut kept: Answers) -> Res<()> {
         write_atomic(&self.file, all.to_json().as_bytes())?;
         // What failed is no fact, so it stays in the project.
         kept.classes.retain(|n, _| !new.classes.contains_key(n));
@@ -150,7 +157,8 @@ pub(super) fn enrich(x: &Ctx, a: &LearnArgs) -> Res<Value> {
     if !s.by_name.is_empty() || !s.risky.is_empty() {
         out["skipped"] = skipped;
     }
-    let after = with(x, &new)?;
+    let all = was.with(t, &new)?;
+    let after = all.resolve(Catalog::load_declared(&x.p.catalog)?)?;
     report(t, &after, &new, a.brief, &mut out);
     if new.classes.is_empty() {
         out["next"] = json!("nothing new; `--again` asks once more, also for those that failed");
@@ -164,7 +172,7 @@ pub(super) fn enrich(x: &Ctx, a: &LearnArgs) -> Res<Value> {
         return Ok(out);
     }
     out["written"] = json!(was.file);
-    was.accept(t, &new, kept)?;
+    was.accept(&all, &new, kept)?;
     out["next"] = json!("`tdl check` shows what the program says now; `tdl lock` pins the new declarations");
     Ok(out)
 }
@@ -222,17 +230,6 @@ fn ask(
     Ok(())
 }
 
-/// The declarations in use with other answers about some classes, which start again from what is declared.
-fn with(x: &Ctx, new: &Answers) -> Res<Catalog> {
-    let declared = Catalog::load_declared(&x.p.catalog)?;
-    let mut c = x.p.target.catalog.clone();
-    for n in new.classes.keys() {
-        c.classes.extend(declared.classes.get(n).map(|k| (n.clone(), k.clone())));
-    }
-    new.extend(&mut c)?;
-    Ok(c)
-}
-
 /// What the answers change, short enough to read, and everything that needs a decision.
 fn report(t: &Target, after: &Catalog, new: &Answers, brief: bool, out: &mut Value) {
     let d = Differences::between(&t.catalog, after);
@@ -269,6 +266,8 @@ fn report(t: &Target, after: &Catalog, new: &Answers, brief: bool, out: &mut Val
     };
     let reviewed = after.contradictions();
     out["changes"] = json!(d.counts());
+    // A type that only answers define holds for the parameters of other operators too.
+    out["type_changes"] = json!(d.type_changes);
     out["closed_menus"] = json!(closed);
     out["dynamic"] = dynamic;
     out["filtered"] = filtered;

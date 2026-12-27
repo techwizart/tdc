@@ -24,6 +24,7 @@
 
 ### Fixed
 
+- The preview of `tdl schema learn` is what `--write` makes. Before, an answer that changed a type which only answers define was shown as a conflict with the earlier answer. `type_changes` names such types now, because they hold for other operators as well.
 - **`tdl sync resolve ID source` brings back all of what you deleted by hand.** A component returns with everything in it, not as an empty box, and the wires, references, exports and parents that the deletion took from other operators return with their source. What you connected otherwise stays.
 - `plan` and `send` name what is still deleted each time. `tdl verify` lists it under `deleted_by_hand` and no longer says that the network is the program.
 - `send` no longer ends with "there is no component ... for a note" after it worked, when a component was deleted or renamed by hand.

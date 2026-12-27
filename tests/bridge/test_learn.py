@@ -342,19 +342,18 @@ class Learning(Rig):
         # The second time nothing is new.
         self.assertEqual(preview["changes"], {})
 
-    @unittest.expectedFailure
-    def test_known_bug_a_preview_judges_a_changed_type_by_the_old_answers(self):
-        """The preview starts from the catalog in use, where the earlier answer still defines the type. It says four conflicts, and there is none after `--write`."""
+    def test_a_preview_judges_a_changed_type_by_the_new_answers(self):
+        """Only answers define this type. The earlier one is replaced, so it is no declaration that the new one contradicts."""
         self.learn("layoutTOP", "--write")
         self.borders(isFloat=False, isInt=True, default=0, _val=0)
         preview, diff = self.previewed("layoutTOP")
         self.assertEqual((preview["conflicts"], preview["changes"]), ([], diff["counts"]["changes"]))
+        self.assertEqual((preview["type_changes"], len(diff["type_changes"])), (diff["type_changes"], 1))
 
-    @unittest.expectedFailure
-    def test_known_bug_a_preview_hides_a_type_that_gets_a_meaning(self):
-        """The answer about one operator gives a type to the margins of every panel, and the preview does not say so."""
+    def test_a_preview_names_a_type_that_gets_a_meaning(self):
+        """The answer about one operator gives a type to the margins of every panel."""
         preview, diff = self.previewed("layoutTOP")
-        self.assertIn(diff["type_changes"][0]["type"], json.dumps(preview))
+        self.assertEqual((preview["type_changes"], len(diff["type_changes"])), (diff["type_changes"], 1))
 
     def test_an_operator_that_cannot_be_destroyed_takes_the_component_with_it(self):
         def made(o):

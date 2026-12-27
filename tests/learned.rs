@@ -74,8 +74,7 @@ fn agrees(t: &Target, name: &str) -> Learned {
 fn with(t: &Target, told: impl IntoIterator<Item = (String, Learned)>) -> Target {
     let mut a = Answers::new(&t.catalog, false);
     told.into_iter().for_each(|(n, k)| a.note(t, &t.catalog, &n, k));
-    let mut c = t.catalog.clone();
-    ok(a.extend(&mut c));
+    let c = ok(a.resolve(t.catalog.clone()));
     ok(Catalog::parse(c.to_json().as_bytes()));
     t.clone().with_catalog(c)
 }
@@ -727,20 +726,48 @@ fn the_audit_tells_settled_from_open_and_open_from_contradicted() {
 #[test]
 fn merging_again_changes_nothing() {
     let (t, answers) = real();
-    let mut once = declared(Some(REAL)).catalog.clone();
-    ok(answers.extend(&mut once));
-    assert_eq!(once.to_json(), t.catalog.to_json());
-    let mut twice = once.clone();
-    ok(answers.extend(&mut twice));
-    assert!(twice == once, "an answer that is there already confirms itself");
-    // Class by class, in the other order.
-    let mut one = declared(Some(REAL)).catalog.clone();
-    for (n, k) in answers.classes.iter().rev() {
-        let mut a = Answers::new(&one, false);
-        a.classes.insert(n.clone(), k.clone());
-        ok(a.extend(&mut one));
-    }
-    assert_eq!(one.to_json(), once.to_json());
+    let bare = &declared(Some(REAL)).catalog;
+    let once = ok(answers.resolve(bare.clone()));
+    assert!(once == t.catalog && once.to_json() == ok(answers.resolve(bare.clone())).to_json());
+    // Noted one by one, in the other order.
+    let mut other = Answers::new(bare, false);
+    answers.classes.iter().rev().for_each(|(n, k)| other.note(declared(Some(REAL)), bare, n, k.clone()));
+    assert!(ok(other.resolve(bare.clone())) == once);
+}
+
+/// Declarations and all answers decide, and nothing that followed from earlier answers.
+#[test]
+fn a_replaced_answer_leaves_nothing_behind() {
+    let t = declared(None);
+    let bare = &t.catalog;
+    // Four parameters of one operator and four of another one have a type that no file defines.
+    let of = |class: &str, params: [&str; 4], ty: &str| {
+        let mut v = json!(agrees(t, class));
+        params.iter().for_each(|p| v["params"][p] = json!({"type": ty, "label": "x", "page": "x", "style": "", "default": 1}));
+        let mut a = Answers::new(bare, false);
+        a.note(t, bare, class, serde_json::from_value(v).unwrap());
+        a
+    };
+    let borders = |ty| of("layoutTOP", ["borderl", "borderr", "borderb", "bordert"], ty);
+    let margins = |ty| of("containerCOMP", ["marginl", "marginr", "marginb", "margint"], ty);
+    let all = |list: &[&Answers]| {
+        let mut a = Answers::new(bare, false);
+        list.iter().for_each(|x| ok(a.take(x, |_| true)));
+        ok(a.resolve(bare.clone()))
+    };
+    let (float, int) = (borders("ParFloat"), borders("ParInt"));
+    assert_eq!((&all(&[&float]).types["ParLRBT"][..], &all(&[&int]).types["ParLRBT"][..]), ("Par['float']", "Par['int']"));
+    // A new answer in place of the old one is the same as if there had never been another.
+    let now = all(&[&float, &int]);
+    assert!(now == all(&[&int]) && now.fingerprint() == all(&[&int]).fingerprint());
+    assert!(now.classes["layoutTOP"].params.values().all(|p| p.conflicts.iter().all(|c| !matches!(c.cause, Cause::Told(..)))));
+    // The order in which operators were asked does not matter, also where they do not agree. Then the type has no meaning again.
+    let split = all(&[&margins("ParFloat"), &int]);
+    assert!(split == all(&[&int, &margins("ParFloat")]) && !split.types.contains_key("ParLRBT"));
+    assert!(!split.provenance.contains_key("type ParLRBT"));
+    // Without answers there are only the declarations, and a catalog that holds conclusions is no place to start from.
+    assert!(all(&[]) == *bare);
+    assert_eq!(code(int.resolve(now)), "E401");
 }
 
 /// Whether an operator may be made to ask it says nothing about its menus.
@@ -1174,9 +1201,7 @@ fn what_touchdesigner_says_about_a_menu_reaches_the_compiler_or_is_named_as_dyna
         for f in ["menu", "menu_labels", "numbers", "default", "varies", "filtered"] {
             assert_eq!(kept.get(f), c["keeps"].get(f), "{c}: {f}");
         }
-        let mut catalog = t.catalog.clone();
-        ok(a.extend(&mut catalog));
-        let t = t.clone().with_catalog(catalog);
+        let t = t.clone().with_catalog(ok(a.resolve(t.catalog.clone())));
         let p = &t.catalog.classes[class].params[name];
         if let Some(state) = c.get("state") {
             assert_eq!(&json!(t.state(class, name, p, Property::Menu)), state, "{c}");
@@ -1310,10 +1335,7 @@ fn learning_again_changes_nothing_on_any_catalog() {
         let mut again = Answers::new(&t.catalog, false);
         a.classes.iter().rev().for_each(|(n, k)| again.note(t, &t.catalog, n, k.clone()));
         assert!(again.to_json() == a.to_json(), "{}", t.catalog.target());
-        let mut once = t.catalog.clone();
-        ok(a.extend(&mut once));
-        let mut twice = once.clone();
-        ok(again.extend(&mut twice));
+        let (once, twice) = (ok(a.resolve(t.catalog.clone())), ok(again.resolve(t.catalog.clone())));
         assert!(once.fingerprint() == twice.fingerprint() && once == twice, "{}", t.catalog.target());
     }
 }

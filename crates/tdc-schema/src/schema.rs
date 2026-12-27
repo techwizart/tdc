@@ -305,12 +305,11 @@ impl Catalog {
 
     /// The catalog in a file, with what a running TouchDesigner told about it, if that lies beside it.
     pub fn load(path: &Path) -> Res<Catalog> {
-        let mut c = Self::load_declared(path)?;
-        if let Some(told) = Answers::beside(path)? {
-            told.extend(&mut c)?;
-            c.validate()?;
+        let declared = Self::load_declared(path)?;
+        match Answers::beside(path)? {
+            Some(told) => told.resolve(declared),
+            None => Ok(declared),
         }
-        Ok(c)
     }
 
     /// Only the declarations.
@@ -319,7 +318,7 @@ impl Catalog {
         Self::parse(&b)
     }
 
-    fn validate(&self) -> Res<()> {
+    pub(crate) fn validate(&self) -> Res<()> {
         if self.format != CATALOG_FORMAT {
             return bad(format!("unsupported catalog format `{}`", self.format));
         }

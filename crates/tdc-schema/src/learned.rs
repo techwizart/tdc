@@ -58,13 +58,6 @@ fn differs(of: Property, rest: String) -> Discrepancy {
     says(of, Outcome::Contradicted, rest)
 }
 
-/// Writes a difference down, once.
-fn record(conflicts: &mut Vec<Discrepancy>, what: Discrepancy) {
-    if !conflicts.contains(&what) {
-        conflicts.push(what);
-    }
-}
-
 /// What somebody reviewed about a class and a running TouchDesigner can contradict.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -207,8 +200,13 @@ impl Answers {
         Ok(())
     }
 
-    /// Adds the answers to the declarations of the same build and platform.
-    pub fn extend(&self, c: &mut Catalog) -> Res<()> {
+    /// The one way to a catalog in use: all answers on top of the bare declarations of the same build and platform. What followed from other answers is no
+    /// evidence, so a catalog that has some is refused.
+    pub fn resolve(&self, declared: Catalog) -> Res<Catalog> {
+        let mut c = declared;
+        if c.classes.values().any(|k| k.observed.is_some()) {
+            return bad("answers belong on top of the declarations alone, and this catalog has some already".into());
+        }
         if (&self.build, &self.platform) != (&c.build, &c.platform) {
             let m = format!(
                 "the answers beside the catalog come from TouchDesigner {} {}, the catalog describes {}",
@@ -220,14 +218,17 @@ impl Answers {
         }
         let who = if self.modeled { "a stand-in for TouchDesigner" } else { "TouchDesigner" };
         let source = format!("{who} {} {}", self.build, self.platform);
-        self.define(c, &source);
+        self.define(&mut c, &source);
+        let mut classes = std::mem::take(&mut c.classes);
         for (name, told) in &self.classes {
             // An operator that the declarations do not have, such as a plugin, belongs into the list of the project.
-            let Some(mut k) = c.classes.remove(name) else { continue };
-            class(c, &mut k, told, &source);
-            c.classes.insert(name.clone(), k);
+            if let Some(k) = classes.get_mut(name) {
+                class(&c, k, told, &source);
+            }
         }
-        Ok(())
+        c.classes = classes;
+        c.validate()?;
+        Ok(c)
     }
 }
 
@@ -394,7 +395,7 @@ fn class(c: &Catalog, k: &mut Class, told: &Learned, source: &str) {
     for n in &absent {
         dispute(&mut k.params, n, differs(Property::Presence, "has no such parameter in a new operator".into()));
     }
-    let mut added = k.observed.take().map(|o| o.added).unwrap_or_default();
+    let mut added = vec![];
     let mut left_out = 0;
     for (n, x) in &told.params {
         if x.varies.iter().any(|v| v == WHOLE) {
@@ -466,7 +467,7 @@ fn of_type(ty: &str) -> Param {
 
 fn dispute(all: &mut Params, name: &str, what: Discrepancy) {
     if let Some(p) = all.get_mut(name) {
-        record(&mut p.conflicts, what);
+        p.conflicts.push(what);
     }
 }
 
@@ -518,7 +519,7 @@ fn param(c: &Catalog, p: &mut Param, x: &Told, source: &str) {
         (a, b) if a == b || text(a) && text(b) => {}
         _ => {
             // Then nobody knows which of both the rest of the answer fits.
-            record(&mut p.conflicts, differs(Property::Type, format!("says {}, declared is {}", x.ty, p.ty)));
+            p.conflicts.push(differs(Property::Type, format!("says {}, declared is {}", x.ty, p.ty)));
             return;
         }
     }
@@ -558,7 +559,7 @@ fn equal(a: &Value, b: &Value, single: bool) -> bool {
     }
 }
 
-/// Takes a default or a range. It replaces what only the help says; a declaration, an earlier answer and a contract stay.
+/// Takes a default or a range. It replaces what only the help says; a declaration and a contract stay.
 fn fact(known: &mut Option<Fact<Value>>, new: &Value, of: Property, single: bool, conflicts: &mut Vec<Discrepancy>, source: &str) {
     let what = of.word();
     if new.is_null() {
@@ -567,13 +568,13 @@ fn fact(known: &mut Option<Fact<Value>>, new: &Value, of: Property, single: bool
     let value = match known.take() {
         Some(old) if equal(&old.value, new, single) => old.value,
         Some(old) if old.evidence.certain() => {
-            record(conflicts, differs(of, format!("has the {what} {new}, declared is {}", old.value)));
+            conflicts.push(differs(of, format!("has the {what} {new}, declared is {}", old.value)));
             *known = Some(old);
             return;
         }
         Some(old) => {
             let rest = format!("decides the {what}: {new}; the help says {}", old.value);
-            record(conflicts, says(of, Outcome::Settled, rest));
+            conflicts.push(says(of, Outcome::Settled, rest));
             new.clone()
         }
         None => new.clone(),
@@ -597,15 +598,15 @@ fn nameless(p: &mut Param, x: &Told, source: &str) {
         return;
     };
     let old = p.menu.take().filter(|m| !m.is_borrowed());
-    if let Some(m) = old.filter(|m| !m.is_numbered()) {
+    if let Some(m) = old {
         let words = m.values.iter().map(|v| format!("{v:?}")).collect::<Vec<_>>().join(", ");
         if m.evidence.certain() {
-            record(&mut p.conflicts, differs(Property::Menu, format!("has a menu without names, declared are {words}")));
+            p.conflicts.push(differs(Property::Menu, format!("has a menu without names, declared are {words}")));
             p.menu = Some(m);
             return;
         }
         let rest = format!("decides the menu, which has numbers and no names; items that only {} names: {words}", m.source);
-        record(&mut p.conflicts, says(Property::Menu, Outcome::Settled, rest));
+        p.conflicts.push(says(Property::Menu, Outcome::Settled, rest));
     }
     let (source, labels) = (source.into(), BTreeMap::new());
     p.menu = Some(Menu { values: vec![], closed: true, evidence: Evidence::Observed, source, numbers: Some(most), labels });
@@ -627,10 +628,9 @@ fn menu(p: &mut Param, x: &Told, strict: bool, source: &str) {
     let missing: Vec<String> = old.iter().flat_map(|m| &m.values).filter(|v| !names.contains(v)).cloned().collect();
     let same = old.as_ref().is_some_and(|m| missing.is_empty() && names.iter().all(|n| m.values.contains(n)));
     if let Some(m) = old.as_ref().filter(|m| m.evidence.certain()) {
-        // An earlier answer is no second source that could complete the list.
         if !same {
             let rest = format!("has the items {}, declared are {}", list(names), list(&m.values));
-            record(&mut p.conflicts, differs(Property::Menu, rest));
+            p.conflicts.push(differs(Property::Menu, rest));
         }
         p.menu = old;
         return;
@@ -644,7 +644,7 @@ fn menu(p: &mut Param, x: &Told, strict: bool, source: &str) {
         } else {
             (Outcome::Settled, format!("decides the menu; items that only {page} names"))
         };
-        record(&mut p.conflicts, says(Property::Menu, outcome, format!("{what}: {}", list(&missing))));
+        p.conflicts.push(says(Property::Menu, outcome, format!("{what}: {}", list(&missing))));
     }
     let told = names.iter().zip(x.menu_labels.iter().flatten()).filter(|(n, l)| n != l && !l.is_empty());
     let mut labels: BTreeMap<String, String> = old.into_iter().flat_map(|m| m.labels).collect();
