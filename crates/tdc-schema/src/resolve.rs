@@ -10,7 +10,7 @@ mod values;
 
 pub use contracts::{
     Black, Contents, Contracts, Correction, Custom, Delays, FILE, FORMAT, Flag, Gives, Keeps, Length, LengthRule, Loads, Memory, NameRule,
-    Names, Proof, Reads, Risk, Setting, Several, Stateless, Style, Texts, When,
+    Names, Numbered, Proof, Public, Reads, Risk, Setting, Several, Stateless, Style, Texts, When,
 };
 pub use creation::Creation;
 pub use findings::{Finding, Resolution};
@@ -32,6 +32,8 @@ pub struct Resolved {
     flags: Vec<Flag>,
     several: Vec<Several>,
     grows: Vec<Several>,
+    numbered: Vec<Numbered>,
+    public: Option<Public>,
     settings: Vec<Setting>,
     names: Vec<Names>,
     lengths: Vec<Length>,
@@ -103,6 +105,8 @@ impl Resolved {
             texts,
             // These decide what is asked and how an answer is noted, not what is accepted. A noted answer is part of the catalog.
             grows: _,
+            numbered: _,
+            public: _,
             creation: _,
             plain: _,
             elsewhere,
@@ -190,6 +194,18 @@ impl Target {
     pub fn menu_grows(&self, class: &str, name: &str) -> bool {
         self.contracts().grows.iter().any(|s| s.params.iter().any(|p| names(p, class, name)))
     }
+
+    /// The highest number of a menu whose items have no names, if somebody reviewed that it is one. One that grows has no highest number.
+    pub fn menu_numbers(&self, class: &str, name: &str) -> Option<u32> {
+        let row = self.contracts().numbered.iter().find(|s| s.params.iter().any(|p| names(p, class, name)));
+        row.filter(|_| !self.menu_grows(class, name)).map(|s| s.most)
+    }
+
+    /// Whether a word that no help names was reviewed as one of TouchDesigner.
+    pub fn reviewed_word(&self, word: &str) -> bool {
+        self.contracts().public.as_ref().is_some_and(|p| p.words.contains(word))
+    }
+
     /// Whether a reference takes several operators or a pattern of names.
     pub fn several(&self, class: &str, name: &str) -> bool {
         self.reference(class, name).is_some_and(|r| r.several.is_some())

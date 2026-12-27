@@ -2,7 +2,7 @@
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use tdc_schema::resolve::{Fit, any_of};
-use tdc_schema::schema::{Class, ParKind, Param, Params, Target, nearest};
+use tdc_schema::schema::{Class, Menu, ParKind, Param, Params, Target, nearest};
 
 /// Page that nearly every operator has. Its parameters are only named.
 const SHARED: &str = "Common";
@@ -19,7 +19,7 @@ fn shown(item: &str) -> String {
 fn kind(t: &Target, class: &str, name: &str, p: &Param) -> String {
     let items = |open: &str| match &p.menu {
         None => format!("{open}, items not known"),
-        Some(m) if m.is_numbered() => format!("{open}  the number of an item as text, items have no names"),
+        Some(Menu { numbers: Some(most), .. }) => format!("{open}  a number from 0 to {most} as text, items have no names"),
         Some(m) => {
             let more = m.values.len().saturating_sub(ITEMS);
             let rest = if more == 0 { String::new() } else { format!(" ... {more} more: tdl schema inspect {class} {name}") };

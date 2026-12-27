@@ -122,10 +122,14 @@ class Learning(Rig):
 
         td.hooks["made"] = made
         v = self.learn("mathCHOP", "--write")
-        self.assertEqual((v["dynamic"], v["conflicts"]), ({"default": 6, "menu": 2, "range": 1, "read_only": 1}, []))
-        for name in ("gain", "preoff", "postoff", "scope", "renameto", "renamefrom"):
+        self.assertEqual((v["dynamic"], v["conflicts"]), ({"default": 5, "menu": 2, "range": 1, "read_only": 1}, []))
+        for name in ("gain", "preoff", "postoff", "scope", "renamefrom"):
             p = self.inspect("mathCHOP", name)
             self.assertEqual((p["dynamic"], p.get("default")), (["default"], None), name)
+        # Both operators have this one. It is left out because of what it says, and that is another reason.
+        p = self.ok("schema", "inspect", "mathCHOP", "renameto")
+        self.assertEqual((p["declared"]["filtered"], "dynamic" in p["declared"], p["declared"].get("default")), (["default"], False, None))
+        self.assertEqual((p["states"]["default"], self.ok("schema", "inspect", "mathCHOP", "gain")["states"]["default"]), ("filtered", "dynamic"))
         self.assertNotIn("range", self.inspect("mathCHOP", "fromrange1"))
         for name in ("chopop", "chanop"):
             self.assertFalse(self.inspect("mathCHOP", name)["menu"]["closed"])
@@ -135,7 +139,7 @@ class Learning(Rig):
         self.assertNotIn("fake.toe", text)
 
     def test_a_menu_is_complete_only_if_the_help_lists_the_same(self):
-        words = {"chopop": lambda m: [*m, "brandnew"], "chanop": lambda m: m[:-1], "match": lambda m: [*m, "Realtek (R) Audio"], "postop": lambda m: m[::-1]}
+        words = {"chopop": lambda m: [*m, "acescg"], "chanop": lambda m: m[:-1], "match": lambda m: [*m, "Realtek (R) Audio"], "postop": lambda m: m[::-1]}
 
         def made(o):
             for n, f in words.items() if o.OPType == "mathCHOP" else ():
@@ -151,8 +155,9 @@ class Learning(Rig):
         v = self.learn("mathCHOP", "lagCHOP", "--write")
         menu = lambda n, c="mathCHOP": self.inspect(c, n).get("menu")  # noqa: E731
         self.assertEqual({n: menu(n)["closed"] for n in words}, {"chopop": False, "chanop": False, "match": False, "postop": True})
-        self.assertIn("brandnew", menu("chopop")["values"])
-        self.assertEqual(menu("chopop")["labels"]["brandnew"], "BRANDNEW")
+        # The help of this parameter lacks it, and that of another one has it, so it is a word of TouchDesigner.
+        self.assertIn("acescg", menu("chopop")["values"])
+        self.assertEqual(menu("chopop")["labels"]["acescg"], "ACESCG")
         # An item that only the help names is none, and a person hears of it.
         self.assertNotIn("len", menu("chanop")["values"])
         self.assertEqual([c for c in v["settled"] if "chanop" in c], ['mathCHOP.chanop: a running TouchDesigner decides the menu; items that only Math_CHOP.htm names: "len"'])
@@ -161,7 +166,7 @@ class Learning(Rig):
         self.assertIn("W311", json.dumps(self.ok("check")["diagnostics"]))
         self.assertNotIn("Realtek (R) Audio", menu("match")["values"])
         self.assertEqual((menu("lagunit", "lagCHOP")["values"], menu("lagunit", "lagCHOP")["closed"]), (["samples", "frames", "seconds"], False))
-        self.assertEqual(self.inspect("lagCHOP", "overshootunit")["dynamic"], ["default", "menu"])
+        self.assertEqual(self.inspect("lagCHOP", "overshootunit")["filtered"], ["default", "menu"])
 
     def test_an_earlier_answer_is_no_evidence_for_the_next_one(self):
         """Other declarations came beside the answers, as with files of the very build. A text keeps its suggestions only where the help lists all of them."""
@@ -293,7 +298,7 @@ class Learning(Rig):
 
             def made(o, c=c, kind=kind, name=name):
                 if o.OPType == kind:
-                    o._pars[name].__dict__.update(menuNames=c["names"], menuLabels=c["names"], default=c["default"], _val=c["default"])
+                    o._pars[name].__dict__.update(menuNames=c["names"], menuLabels=c.get("labels", c["names"]), default=c["default"], _val=c["default"])
 
             td.hooks["made"] = made
             service = self.runtime.listener._server.service.calls
@@ -306,7 +311,7 @@ class Learning(Rig):
                 self.assertEqual((p.get("menu") or None, p["default"], p["varies"]), (c["names"] or None, c["default"], []))
                 with open(self.beside, encoding="utf-8") as f:
                     kept = json.load(f)["classes"][kind]["params"][name]
-                self.assertEqual({k: kept[k] for k in ("menu", "default", "varies") if k in kept}, c["keeps"])
+                self.assertEqual({k: kept[k] for k in ("menu", "menu_labels", "numbers", "default", "varies", "filtered") if k in kept}, c["keeps"])
             service["tdl_classes"] = real
 
     def test_an_operator_that_cannot_be_destroyed_takes_the_component_with_it(self):

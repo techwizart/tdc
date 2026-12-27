@@ -100,10 +100,19 @@ impl Catalog {
         if self.kind(p) != ParKind::Menu {
             return Item::Free;
         }
+        // A number as the interface writes it, so that "07" is none.
+        let number = word.parse::<u32>().ok().filter(|n| n.to_string() == word);
         match &p.menu {
             None => Item::NoList,
             Some(m) if m.values.iter().any(|v| v == word) => Item::Listed,
-            Some(m) if m.is_numbered() && word.parse::<u32>().is_ok_and(|n| n.to_string() == word) => Item::Listed,
+            // TouchDesigner keeps a higher number as well. That shows how it stores one, and not that there is such an item.
+            Some(m) if m.is_numbered() && number.is_some() => {
+                if number <= m.numbers {
+                    Item::Listed
+                } else {
+                    Item::Unlisted(m)
+                }
+            }
             Some(m) if m.closed => Item::Refused(m),
             Some(m) => Item::Unlisted(m),
         }

@@ -62,7 +62,14 @@ const QUIET: Want = Want::Taken { warns: None, open: None };
 #[test]
 fn a_menu_means_the_same_everywhere() {
     let menu = |closed, evidence| {
-        Some(Menu { values: vec!["off".into(), "add".into()], closed, evidence, source: "test".into(), labels: BTreeMap::new() })
+        Some(Menu {
+            values: vec!["off".into(), "add".into()],
+            closed,
+            evidence,
+            source: "test".into(),
+            numbers: None,
+            labels: BTreeMap::new(),
+        })
     };
     let mentioned = |warns, open| Want::Taken { warns: Some(warns), open: Some(open) };
     for (what, menu, word, want) in [

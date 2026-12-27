@@ -156,6 +156,7 @@ fn plain(ty: &str, r: &Value) -> Param {
         closed: r["kind"] == "choice",
         evidence: Evidence::Declared,
         source: SOURCE.into(),
+        numbers: None,
         labels: BTreeMap::new(),
     });
     Param {
@@ -172,5 +173,6 @@ fn plain(ty: &str, r: &Value) -> Param {
         conflicts: vec![],
         read_only: false,
         dynamic: vec![],
+        filtered: vec![],
     }
 }

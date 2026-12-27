@@ -73,7 +73,7 @@ fn agrees(t: &Target, name: &str) -> Learned {
 
 fn with(t: &Target, told: impl IntoIterator<Item = (String, Learned)>) -> Target {
     let mut a = Answers::new(&t.catalog, false);
-    told.into_iter().for_each(|(n, k)| a.note(&t.catalog, &n, k, &|p| t.menu_grows(&n, p)));
+    told.into_iter().for_each(|(n, k)| a.note(t, &t.catalog, &n, k));
     let mut c = t.catalog.clone();
     ok(a.extend(&mut c));
     ok(Catalog::parse(c.to_json().as_bytes()));
@@ -312,7 +312,7 @@ fn labels_decide_nothing_and_the_file_is_always_the_same() {
     assert_eq!((a.told("mathCHOP", "gain").label, b.told("mathCHOP", "gain").label), ("one", "two"));
     let file = |order: &[&str]| {
         let mut x = Answers::new(&t.catalog, false);
-        order.iter().for_each(|n| x.note(&t.catalog, n, agrees(t, n), &|p| t.menu_grows(n, p)));
+        order.iter().for_each(|n| x.note(t, &t.catalog, n, agrees(t, n)));
         x.to_json()
     };
     assert_eq!(file(&["mathCHOP", "nullCHOP"]), file(&["nullCHOP", "mathCHOP"]));
@@ -340,7 +340,7 @@ fn a_new_project_takes_the_answers_along() {
     copy_dir(&root().join("schemas"), &schemas);
     let t = declared(None);
     let mut a = Answers::new(&t.catalog, false);
-    a.note(&t.catalog, "mathCHOP", agrees(t, "mathCHOP"), &|_| false);
+    a.note(t, &t.catalog, "mathCHOP", agrees(t, "mathCHOP"));
     std::fs::write(Answers::place(&Registry::open(&schemas).unwrap().file(None)), a.to_json()).unwrap();
     // The answers beside a catalog are no catalog.
     assert_eq!(Registry::open(&schemas).unwrap().keys().unwrap(), registry().keys().unwrap());
@@ -418,7 +418,7 @@ fn shipped_answers_hold_facts_about_operators_and_nothing_about_a_computer() {
         // Judged again from the declarations of this catalog, it is the same file to the byte.
         let mut again = Answers::new(&t.catalog, false);
         for (n, k) in &a.classes {
-            again.note(&t.catalog, n, k.clone(), &|p| t.menu_grows(n, p));
+            again.note(t, &t.catalog, n, k.clone());
         }
         assert!(again.to_json() == std::fs::read_to_string(Answers::place(&file)).unwrap(), "{key}: the rules would write another file");
         for (n, k) in &a.classes {
@@ -1167,11 +1167,11 @@ fn what_touchdesigner_says_about_a_menu_reaches_the_compiler_or_is_named_as_dyna
         let mut v = json!(agrees(t, class));
         // The bridge writes an empty list where there is none.
         let menu = if c["names"].is_null() && c["type"] == "ParMenu" { json!([]) } else { c["names"].clone() };
-        v["params"][name] = json!({"type": c["type"], "label": "x", "page": "x", "style": "x", "menu": menu, "default": c["default"]});
+        v["params"][name] = json!({"type": c["type"], "label": "x", "page": "x", "style": "x", "menu": menu, "menu_labels": c["labels"], "default": c["default"]});
         let mut a = Answers::new(&t.catalog, false);
-        a.note(&t.catalog, class, serde_json::from_value(v).unwrap(), &|p| t.menu_grows(class, p));
+        a.note(t, &t.catalog, class, serde_json::from_value(v).unwrap());
         let kept = json!(a.classes[class].params[name]);
-        for f in ["menu", "default", "varies"] {
+        for f in ["menu", "menu_labels", "numbers", "default", "varies", "filtered"] {
             assert_eq!(kept.get(f), c["keeps"].get(f), "{c}: {f}");
         }
         let mut catalog = t.catalog.clone();
@@ -1222,11 +1222,81 @@ fn every_menu_of_an_operator_that_was_asked_is_known_or_dynamic() {
     // All of these words became something else in TouchDesigner without a word.
     assert_eq!(said("addTOP", ":chanmask \"7\""), Vec::<String>::new());
     assert!(said("addTOP", ":chanmask \"rgb\"")[0].starts_with("E313"));
+    // TouchDesigner keeps a higher number. That is no proof that it means something.
+    assert!(said("addTOP", ":chanmask \"16\"")[0].starts_with("W311") && said("filletSOP", ":primtype \"4\"")[0].starts_with("W311"));
     assert_eq!(said("filletSOP", ":primtype \"2\""), Vec::<String>::new());
     assert!(said("filletSOP", ":primtype \"nurbs\"")[0].starts_with("E313"));
     assert_eq!(said("booleanSOP", ":booleanop \"aedge\\t\""), Vec::<String>::new());
     assert!(said("booleanSOP", ":booleanop \"aedge\"")[0].starts_with("W311"));
     // What people read says it as well.
     let show = tdl::show::show(t, &["addTOP".into(), "booleanSOP".into()], true).0;
-    assert!(show.contains("the number of an item as text") && show.contains("\"aedge\\t\""), "{show}");
+    assert!(show.contains("a number from 0 to 15 as text") && show.contains("\"aedge\\t\""), "{show}");
+}
+
+#[test]
+fn a_menu_has_numbers_only_where_a_review_and_the_answer_agree() {
+    let t = declared(Some(REAL));
+    // What becomes of a menu without names, with this default, this mark of the bridge and these contracts.
+    let after = |t: &Target, class: &str, name: &str, default: &str, varies: &[&str]| {
+        let mut v = json!(agrees(t, class));
+        v["params"][name] =
+            json!({"type": "ParMenu", "label": "x", "page": "x", "style": "x", "menu": [], "default": default, "varies": varies});
+        let t = with(t, [(class.to_string(), serde_json::from_value::<Learned>(v).unwrap())]);
+        let p = t.catalog.classes[class].params[name].clone();
+        (
+            p.menu.as_ref().and_then(|m| m.numbers),
+            t.state(class, name, &p, Property::Menu),
+            matches!(t.catalog.item(&p, "word"), Item::Refused(_)),
+        )
+    };
+    assert_eq!(after(t, "addTOP", "chanmask", "15", &[]), (Some(15), State::Known, true));
+    // The default is higher than the review allows, or no number at all: then the review is about something else.
+    assert_eq!(after(t, "addTOP", "chanmask", "40", &[]).0, None);
+    assert_eq!(after(t, "addTOP", "chanmask", "red", &[]).0, None);
+    // Two operators do not agree about it.
+    assert_eq!(after(t, "addTOP", "chanmask", "15", &["menu"]), (None, State::Dynamic, false));
+    // A contract says that the menu grows, which counts more, also against one that says how many numbers it has.
+    assert_eq!(after(t, "gltfinCOMP", "scene", "0", &[]), (None, State::Dynamic, false));
+    let mut c: Value = serde_json::from_str(&read("schemas/contracts.json")).unwrap();
+    c["grows"].as_array_mut().unwrap().push(json!({"params": ["addTOP.chanmask"], "source": "a test"}));
+    let grows = t.clone().with_contracts(&ok(tdl::resolve::Contracts::parse(&c.to_string())));
+    assert_eq!(after(&grows, "addTOP", "chanmask", "15", &[]), (None, State::Dynamic, false));
+    // Without the review nothing is concluded from the same answer.
+    c["grows"].as_array_mut().unwrap().pop();
+    c.as_object_mut().unwrap().remove("numbered");
+    let bare = t.clone().with_contracts(&ok(tdl::resolve::Contracts::parse(&c.to_string())));
+    assert_eq!(after(&bare, "addTOP", "chanmask", "15", &[]), (None, State::Missing, false));
+    // The words of the help stay a hint then, where a review would have thrown them out.
+    assert_eq!(after(&bare, "filletSOP", "primtype", "0", &[]), (None, State::Inferred, false));
+}
+
+#[test]
+fn a_fact_that_was_left_out_is_told_apart_from_one_that_differs() {
+    let (t, answers) = real();
+    let marks = |of: fn(&tdl::custom::Told) -> &Vec<String>, what: &str| -> BTreeSet<(String, String)> {
+        let all = answers.classes.iter().flat_map(|(n, k)| k.params.iter().map(move |(p, x)| (n, p, x)));
+        all.filter(|x| of(x.2).iter().any(|f| f == what)).map(|(n, p, _)| (n.clone(), p.clone())).collect()
+    };
+    for (what, property) in [("menu", Property::Menu), ("default", Property::Default)] {
+        let (varies, filtered) = (marks(|x| &x.varies, what), marks(|x| &x.filtered, what));
+        assert!(varies.is_disjoint(&filtered) && !filtered.is_empty());
+        // The state says which of both it was, for every parameter that the property applies to.
+        for (n, p, x) in params(t) {
+            let (at, state) = ((n.clone(), p.clone()), t.state(n, p, x, property));
+            assert!(state != State::Filtered || filtered.contains(&at), "{n}.{p} {what}");
+            assert!(!filtered.contains(&at) || matches!(state, State::Filtered | State::NotApplicable), "{n}.{p} {what}: {state:?}");
+            assert!(!varies.contains(&at) || matches!(state, State::Dynamic | State::NotApplicable), "{n}.{p} {what}: {state:?}");
+        }
+    }
+    // A value that differs and may be private is only said to differ.
+    let (_, k) = asked("constantCHOP", |v| {
+        v["params"]["const0name"]["default"] = json!("studio_pc");
+        v["params"]["const0name"]["varies"] = json!(["default"]);
+    });
+    let p = &k.params["const0name"];
+    assert_eq!((&p.dynamic[..], &p.filtered[..], p.default.is_some()), (&["default".to_string()][..], &[][..], false));
+    // Reviewed words are words of TouchDesigner, and a word that looks like one of a developer is not enough.
+    let c: Value = serde_json::from_str(&read("schemas/contracts.json")).unwrap();
+    let words: Vec<&str> = c["public"]["words"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    assert!(words.iter().all(|w| !private(w) && t.reviewed_word(w)) && !t.reviewed_word("webcam1") && !t.reviewed_word("studio_pc"));
 }

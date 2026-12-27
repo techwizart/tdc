@@ -125,9 +125,15 @@ pub struct Told {
     /// Numbered list that it belongs to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sequence: Option<String>,
-    /// Facts that belong to one operator or one computer.
+    /// The highest number of a menu whose items have no names, where somebody reviewed that and this answer fits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub numbers: Option<u32>,
+    /// Facts that belong to one operator.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub varies: Vec<String>,
+    /// Facts that TouchDesigner told and that are left out here, because nothing shows that they name no computer, device, file or person.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filtered: Vec<String>,
 }
 
 /// Whether a project with this catalog can open what was learned from the same build. The rest waits to be learned again. `t` may hold an
@@ -255,6 +261,7 @@ impl Learned {
             closed: false,
             evidence: Evidence::Observed,
             source: source.into(),
+            numbers: None,
             labels: BTreeMap::new(),
         };
         let param = |p: &Told| Param {
@@ -272,6 +279,7 @@ impl Learned {
             conflicts: vec![],
             read_only: false,
             dynamic: vec![],
+            filtered: vec![],
         };
         Class {
             family: self.family.clone(),

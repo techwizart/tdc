@@ -1,7 +1,7 @@
 //! Help texts of the editor as Markdown: for classes, parameters, flags, words of the language and definitions.
 use super::words::{RESERVED, Word};
-use crate::resolve::{Flag, Resolution, any_of};
-use crate::schema::{Class, Menu, ParKind, Param, Target};
+use crate::resolve::{Flag, Resolution, State, any_of};
+use crate::schema::{Class, Menu, ParKind, Param, Property, Target};
 
 fn kind_name(k: &ParKind) -> String {
     match k {
@@ -52,8 +52,8 @@ pub(super) fn param_help(class: &str, name: &str, p: &Param, t: &Target) -> Stri
         s += &format!("{}\n\n", plain(told.about));
     }
     s += &format!("Page {}", p.page);
-    if p.menu.as_ref().is_some_and(|m| m.is_numbered()) {
-        s += "\n\nMenu: the items have numbers and no names. Write the number as text";
+    if let Some(most) = p.menu.as_ref().and_then(|m| m.numbers) {
+        s += &format!("\n\nMenu: the items have numbers and no names. Write a number from 0 to {most} as text");
     } else if let Some(m) = &p.menu {
         let items: Vec<String> = m.values.iter().map(|v| item_help(class, name, m, v, t)).collect();
         // Names alone stand in one line.
@@ -65,6 +65,14 @@ pub(super) fn param_help(class: &str, name: &str, p: &Param, t: &Target) -> Stri
             let how = if f.evidence.measured() { "as TouchDesigner tells" } else { "from the help, not measured" };
             s += &format!("\n\n{what}: `{}` ({how})", f.value);
         }
+    }
+    for (what, of) in [("Menu", Property::Menu), ("Default", Property::Default)] {
+        let why = match t.state(class, name, p, of) {
+            State::Dynamic => "differs from one operator to the next",
+            State::Filtered => "TouchDesigner told it, and it was left out because it may name something on one computer",
+            _ => continue,
+        };
+        s += &format!("\n\n{what}: {why}");
     }
     if t.several(class, name) {
         s += "\n\nTakes several operators, `[(ref a) (ref b)]`, or a pattern of names, `\"geo* ^geo7\"`";

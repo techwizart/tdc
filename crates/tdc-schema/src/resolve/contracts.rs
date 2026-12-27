@@ -349,6 +349,21 @@ pub struct Texts {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct Numbered {
+    pub params: Vec<String>,
+    pub most: u32,
+    pub source: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Public {
+    pub source: String,
+    pub words: std::collections::BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Contracts {
     pub format: String,
     pub builds: Vec<String>,
@@ -365,6 +380,12 @@ pub struct Contracts {
     /// Menus whose items follow something else, such as another parameter, a file or a device.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub grows: Vec<Several>,
+    /// Menus whose items have numbers and no names, each with the highest number. That a new operator lists nothing is no proof of it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub numbered: Vec<Numbered>,
+    /// Words of TouchDesigner that the help forgot, so that they are no secret of a computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public: Option<Public>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub settings: Vec<Setting>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -427,6 +448,7 @@ impl Contracts {
             .iter()
             .chain(&c.grows)
             .flat_map(|s| &s.params)
+            .chain(c.numbered.iter().flat_map(|s| &s.params))
             .chain(c.settings.iter().flat_map(|s| &s.params))
             .chain(c.reads.iter().flat_map(|s| &s.params))
             .find(two)
@@ -451,6 +473,8 @@ impl Contracts {
             .iter()
             .chain(&c.grows)
             .map(|s| &s.source)
+            .chain(c.numbered.iter().map(|n| &n.source))
+            .chain(c.public.iter().map(|n| &n.source))
             .chain(c.names.iter().map(|n| &n.source))
             .chain(c.custom.iter().map(|n| &n.source))
             .chain(c.lengths.iter().map(|n| &n.source))
@@ -479,6 +503,7 @@ impl Contracts {
         let mut out = Resolved { flags, loads, outputs, ..Resolved::default() };
         (out.delays, out.hierarchy, out.texts) = (self.delays.clone(), self.hierarchy.clone(), self.texts.clone());
         (out.reads, out.grows) = (self.reads.clone(), self.grows.clone());
+        (out.numbered, out.public) = (self.numbered.clone(), self.public.clone());
         // What an operator may do to a computer is no matter of the build.
         (out.several, out.creation, out.plain) = (self.several.clone(), self.creation.clone(), self.plain.clone());
         self.references(c, &mut out);

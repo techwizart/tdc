@@ -219,6 +219,7 @@ fn param(x: &Raw, group: Option<&Raw>) -> Param {
         conflicts,
         read_only: false,
         dynamic: vec![],
+        filtered: vec![],
     }
 }
 

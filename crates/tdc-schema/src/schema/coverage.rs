@@ -47,6 +47,7 @@ impl Target {
             "ranges": facts.ranges,
             "facts": {"observed": self.known_about(against, &|k| k.was_asked()), "not_observed": self.known_about(against, &|k| !k.was_asked())},
             "dynamic": count(&|x| !x.dynamic.is_empty()),
+            "filtered": count(&|x| !x.filtered.is_empty()),
             "references": {"reviewed": references(true), "only_declared": references(false)},
             "inputs": {
                 "asked_from_this_build": ports(&|n| asked(n) == Some(true)),
@@ -129,7 +130,7 @@ impl Target {
         // What does not apply is no gap, so it is in no column.
         let by_state = |t: &Tally, note: String| {
             let sum = |all: &[State]| all.iter().map(|s| len(t[s])).sum();
-            let partly = sum(&[State::Incomplete, State::Dynamic, State::Missing]);
+            let partly = sum(&[State::Incomplete, State::Dynamic, State::Filtered, State::Missing]);
             row([sum(&[State::Known, State::Inferred]), partly, sum(&[State::Conflicting]), 0], note)
         };
         let types = {
@@ -156,7 +157,7 @@ impl Target {
                 "operators": row([len(classes.len()), 0, 0, 0], "every class of the catalog has a constructor".into()),
                 "parameters: type": row(types, format!("partly: any value is accepted, with a warning unless the help agrees{}", self.untyped())),
                 "parameters: menu": row([n("/menus/closed") + n("/menus/open"), n("/menus/unknown") + n("/menus/incomplete"), n("/menus/conflicting"), 0], format!("{} lists are complete; an unknown word is only a warning elsewhere. partly: of {} the help names more items than a new operator has, {} are not known", n("/menus/closed"), n("/menus/incomplete"), n("/menus/unknown"))),
-                "parameters: default": by_state(&facts.defaults, format!("partly: a program that relies on a default cannot be checked; {} depend on the operator, the project or the computer. Not counted: {} pulses, which have none", facts.defaults[&State::Dynamic], facts.defaults[&State::NotApplicable])),
+                "parameters: default": by_state(&facts.defaults, format!("partly: a program that relies on a default cannot be checked; {} differ between operators, {} were left out because they may name something on a computer. Not counted: {} pulses, which have none", facts.defaults[&State::Dynamic], facts.defaults[&State::Filtered], facts.defaults[&State::NotApplicable])),
                 "parameters: range": by_state(&facts.ranges, "of numbers; partly: a value outside is not noticed".into()),
                 "parameters: description": row([len(told), n("/parameters") - len(told), 0, 0], self.texts().problem.clone().unwrap_or_default()),
                 "references: what fits": row([n("/references/reviewed"), n("/references/only_declared"), 0, 0], "partly: only the declaration is known".into()),

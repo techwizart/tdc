@@ -14,8 +14,10 @@ pub enum State {
     Inferred,
     /// What is known is right, and there may be more.
     Incomplete,
-    /// A running TouchDesigner has it, but it belongs to one operator, one project or one computer. It is no fact about the class.
+    /// A running TouchDesigner has it, but it differs from one operator to the next. It is no fact about the class.
     Dynamic,
+    /// A running TouchDesigner told it, and it was left out, because it may name something on one computer. Whether it is a fact is open.
+    Filtered,
     /// Sources contradict each other, and nobody decided.
     Conflicting,
     /// Nobody knows it.
@@ -28,9 +30,9 @@ pub enum State {
 pub type Tally = BTreeMap<State, usize>;
 
 impl State {
-    pub const ALL: [State; 7] = {
+    pub const ALL: [State; 8] = {
         use State::*;
-        [Known, Inferred, Incomplete, Dynamic, Conflicting, Missing, NotApplicable]
+        [Known, Inferred, Incomplete, Dynamic, Filtered, Conflicting, Missing, NotApplicable]
     };
 
     pub fn tally(all: impl IntoIterator<Item = State>) -> Tally {
@@ -84,6 +86,7 @@ impl Target {
             Some(e) if e.certain() => State::Known,
             // The help cannot know that it differs from one operator to the next.
             _ if dynamic => State::Dynamic,
+            _ if p.filtered.iter().any(|d| d == of.word()) => State::Filtered,
             Some(_) => State::Inferred,
             None => State::Missing,
         };

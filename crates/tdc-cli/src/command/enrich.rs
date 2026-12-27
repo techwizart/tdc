@@ -13,7 +13,7 @@ use tdl::files::write_atomic;
 use tdl::learned::Answers;
 use tdl::project::Project;
 use tdl::resolve::{Creation, Finding, Resolution};
-use tdl::schema::{Catalog, Cause, Change, Differences, Target};
+use tdl::schema::{Catalog, Cause, Change, Differences, Param, Target};
 
 /// Classes in one request. The bridge stops earlier when they take it too long.
 const GROUP: usize = 8;
@@ -204,7 +204,7 @@ fn ask(
             let one: Learned = serde_json::from_value(one)
                 .map_err(|e| Diagnostic::error("E701", format!("the host described {n} in an unknown way: {e}")))
                 .map_err(stopped)?;
-            kept.note(declared, &n, one, &|p| t.menu_grows(&n, p));
+            kept.note(t, declared, &n, one);
             done.insert(n);
         }
         for (n, why) in read("failed") {
@@ -255,8 +255,12 @@ fn report(t: &Target, after: &Catalog, new: &Answers, brief: bool, out: &mut Val
     let params =
         || after.classes.iter().filter(|k| new.classes.contains_key(k.0)).flat_map(|(n, k)| k.params.iter().map(move |(p, x)| (n, p, x)));
     let closed = params().filter(|x| x.2.menu.as_ref().is_some_and(|m| m.closed)).count();
-    let mut dynamic: BTreeMap<&str, usize> = BTreeMap::new();
-    params().flat_map(|x| &x.2.dynamic).for_each(|f| *dynamic.entry(f).or_default() += 1);
+    let by_name = |of: fn(&Param) -> &Vec<String>| {
+        let mut out: BTreeMap<&str, usize> = BTreeMap::new();
+        params().flat_map(|x| of(x.2)).for_each(|f| *out.entry(f).or_default() += 1);
+        json!(out)
+    };
+    let (dynamic, filtered) = (by_name(|p| &p.dynamic), by_name(|p| &p.filtered));
     let after = t.clone().with_catalog(after.clone());
     let findings: Vec<Finding> = params().flat_map(|(n, p, x)| after.findings_of(n, p, x)).collect();
     let told = |how: Resolution| -> Vec<String> {
@@ -266,7 +270,8 @@ fn report(t: &Target, after: &Catalog, new: &Answers, brief: bool, out: &mut Val
     let reviewed = after.contradictions();
     out["changes"] = json!(d.counts());
     out["closed_menus"] = json!(closed);
-    out["dynamic"] = json!(dynamic);
+    out["dynamic"] = dynamic;
+    out["filtered"] = filtered;
     out["conflicts"] = json!(told(Resolution::Unresolved));
     out["incomplete"] = json!(told(Resolution::Incomplete));
     out["settled"] = json!(told(Resolution::Confirmed));

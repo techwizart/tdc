@@ -167,7 +167,8 @@ words under `states`:
 | `known` | Declared, reviewed, or told by a TouchDesigner of this build |
 | `inferred` | Only the help says so, or a TouchDesigner of another build |
 | `incomplete` | Right as far as it goes, and there may be more |
-| `dynamic` | It differs between operators, or belongs to a project or a computer, so it is no fact about the class. Asking again does not help |
+| `dynamic` | It differs from one operator to the next, so it is no fact about the class. Asking again does not help |
+| `filtered` | TouchDesigner told it, and `tdl` left it out, because it may name a computer, a device, a file or a person: neither the help nor a review knows the word. The values are stored nowhere |
 | `conflicting` | Sources contradict each other and nobody decided |
 | `missing` | Nobody knows it. For an operator under `observed` TouchDesigner gave no answer |
 | `not_applicable` | There is no such thing: the default of a pulse, the range of a text, the number of inputs of a component |

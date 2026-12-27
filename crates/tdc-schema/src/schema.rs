@@ -54,6 +54,9 @@ pub struct Menu {
     pub closed: bool,
     pub evidence: Evidence,
     pub source: String,
+    /// The highest number of an item, where the items have no names and somebody reviewed that. `values` is empty then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub numbers: Option<u32>,
     /// What the interface shows for a name, where that differs from it. Not part of a fingerprint.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub labels: BTreeMap<String, String>,
@@ -65,10 +68,9 @@ impl Menu {
         self.source.starts_with(BORROWED)
     }
 
-    /// Whether the items have no names: the list is complete and empty. A program writes the number of an item as text, such as `"15"` for a mask of
-    /// four channels.
+    /// Whether the items have numbers and no names. A program writes the number as text, such as `"15"` for a mask of four channels.
     pub fn is_numbered(&self) -> bool {
-        self.closed && self.values.is_empty()
+        self.numbers.is_some()
     }
 
     /// The name behind a label, for people who write what they see.
@@ -129,9 +131,12 @@ pub struct Param {
     /// Only scripts of a person can set it, as a running TouchDesigner told.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read_only: bool,
-    /// Facts, by name, that a running TouchDesigner told only for one operator or one computer. They are unknown for the class.
+    /// Facts, by name, that a running TouchDesigner told only for one operator. They are unknown for the class.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dynamic: Vec<String>,
+    /// Facts, by name, that a running TouchDesigner told and that were left out, because they may name something on one computer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filtered: Vec<String>,
 }
 
 /// What a running TouchDesigner of this build and platform told about the class itself.

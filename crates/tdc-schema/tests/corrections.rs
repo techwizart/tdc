@@ -76,6 +76,12 @@ fn every_correction_names_real_things() {
             let (class, name) = p.split_once('.').unwrap();
             assert_eq!(cat.kind(&cat.classes[class].params[name]), ParKind::Menu, "{key}: {p}");
         }
+        for p in c.numbered.iter().flat_map(|g| &g.params) {
+            let (class, name) = p.split_once('.').unwrap();
+            let mut hits =
+                cat.classes.iter().filter(|(n, _)| class == "*" || class == *n).filter_map(|(_, k)| k.params.get(name)).peekable();
+            assert!(hits.peek().is_some() && hits.all(|x| cat.kind(x) == ParKind::Menu), "{key}: {p}");
+        }
         let styles: BTreeSet<_> = cat.classes.values().flat_map(|k| k.params.values()).filter_map(|p| p.style.as_deref()).collect();
         assert!(c.styles.iter().all(|s| styles.contains(s.declared.as_str())), "{key}");
     }
