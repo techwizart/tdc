@@ -23,6 +23,8 @@ use std::sync::OnceLock;
 use tdc_syntax::diag::{Diagnostic, Res, err};
 
 pub const CATALOG_FORMAT: &str = "tdl.catalog/1";
+/// Ending of the file with the bare declarations, in place of `.json`.
+pub const DECLARED_ENDING: &str = ".declared.json";
 /// What the interface files write where they name no type: the base class of all others. Two parameters with it have nothing in common.
 pub const GENERIC: &str = "Par";
 /// Entry of the provenance of a catalog whose files are of another build or platform than its name says.
@@ -79,6 +81,10 @@ impl Menu {
     }
 }
 
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
 /// JSON of a file with one line for each class, so that a comparison of two versions shows the classes that changed.
 pub(crate) fn by_class<T: Serialize>(file: &impl Serialize, classes: &BTreeMap<String, T>) -> String {
     let mut head = json!(file);
@@ -88,13 +94,14 @@ pub(crate) fn by_class<T: Serialize>(file: &impl Serialize, classes: &BTreeMap<S
     format!("{},\"classes\":{{\n{}\n}}}}\n", head.strip_suffix('}').unwrap_or(&head), rows.collect::<Vec<_>>().join(",\n"))
 }
 
-/// Takes what only explains out of the JSON of a parameter, so that a better text is no other fact.
+/// Takes what only explains out of the JSON of a parameter, so that a better text is no other fact. Of a discrepancy the words count.
 fn without_texts(param: &mut Value) {
     if let Some(m) = param.get_mut("menu").and_then(Value::as_object_mut) {
         m.remove("labels");
     }
     let Some(p) = param.as_object_mut() else { return };
     if let Some(c) = p.get_mut("conflicts").and_then(Value::as_array_mut) {
+        c.iter_mut().filter(|c| c.is_object()).for_each(|c| *c = c["text"].take());
         c.retain(|c| c.as_str().is_none_or(|c| Discrepancy::from(c.to_string()).cause != Cause::Items));
         if c.is_empty() {
             p.remove("conflicts");
@@ -157,7 +164,7 @@ pub struct Observed {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub added: Vec<String>,
     /// Number of parameters that the answer has and the catalog leaves out: hidden ones, and those that only one of two operators had.
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub left_out: usize,
     pub source: String,
 }
@@ -303,17 +310,27 @@ impl Catalog {
         Ok(c)
     }
 
-    /// The catalog in a file, with what a running TouchDesigner told about it, if that lies beside it.
+    /// The catalog in a file, as `schema generate` or `schema learn --write` made it. Its sources lie beside it, and nothing here reads them.
     pub fn load(path: &Path) -> Res<Catalog> {
-        let declared = Self::load_declared(path)?;
-        match Answers::beside(path)? {
-            Some(told) => told.resolve(declared),
-            None => Ok(declared),
+        let (told, declared) = (Answers::place(path), Self::declared_place(path));
+        if told.is_file() && !declared.is_file() {
+            let m = format!("the answers in {} are no part of the catalog beside them: an earlier version left them", told.display());
+            return Err(Diagnostic::error("E401", m).fix("remove that file and run `tdl schema learn` again for what you need", None));
         }
+        Self::read(path)
+    }
+
+    /// Where the bare declarations lie, once there are answers on top of them. Without answers the catalog holds nothing else.
+    pub fn declared_place(path: &Path) -> PathBuf {
+        path.with_extension(&DECLARED_ENDING[1..])
     }
 
     /// Only the declarations.
     pub fn load_declared(path: &Path) -> Res<Catalog> {
+        if Answers::place(path).is_file() { Self::read(&Self::declared_place(path)) } else { Self::read(path) }
+    }
+
+    fn read(path: &Path) -> Res<Catalog> {
         let b = std::fs::read(path).map_err(|e| Diagnostic::error("E401", format!("cannot read catalog {}: {e}", path.display())))?;
         Self::parse(&b)
     }
@@ -357,6 +374,7 @@ impl Catalog {
         let Catalog { format, build, platform, provenance, types, unknown_metadata, classes } = self;
         let facts = |c: &Class| {
             let mut v = json!(c);
+            v.get_mut("observed").and_then(Value::as_object_mut).map(|o| o.remove("left_out"));
             for p in v["params"].as_object_mut().into_iter().flat_map(|p| p.values_mut()) {
                 without_texts(p);
                 // Lists of custom operators had labels before other classes could have some, and their projects are locked.

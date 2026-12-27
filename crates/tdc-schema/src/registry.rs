@@ -1,11 +1,11 @@
 //! Finds catalogs and adapter files at run time. No catalog is compiled into the program.
 //!
-//! A schema directory holds `default.json`, catalogs `td-KEY.json` with their texts `td-KEY.help.json`, and `adapters/NAME.json`. A key
+//! A schema directory holds `default.json`, catalogs `td-KEY.json` with their texts `td-KEY.help.json` and sources, and `adapters/NAME.json`. A key
 //! contains build and platform, for example `2025.33550-windows`. `adapters/KEY.json` is for one catalog only, for a build that the default
 //! file does not cover.
 use crate::learned::LEARNED_ENDING;
 use crate::resolve::{self, Contracts};
-use crate::schema::{Adapters, Catalog, TEXTS_ENDING, Target, Texts};
+use crate::schema::{Adapters, Catalog, DECLARED_ENDING, TEXTS_ENDING, Target, Texts};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tdc_syntax::diag::{Diagnostic, Res, err};
@@ -141,9 +141,11 @@ impl Registry {
     }
 }
 
-/// Key of a file `td-KEY.json`, but not of the texts and the answers beside it.
+/// Key of a file `td-KEY.json`, but not of the texts and the sources beside it.
 fn key_of(name: &str) -> Option<&str> {
-    name.strip_prefix("td-")?.strip_suffix(".json").filter(|_| ![TEXTS_ENDING, LEARNED_ENDING].iter().any(|e| name.ends_with(e)))
+    name.strip_prefix("td-")?
+        .strip_suffix(".json")
+        .filter(|_| ![TEXTS_ENDING, LEARNED_ENDING, DECLARED_ENDING].iter().any(|e| name.ends_with(e)))
 }
 
 fn plain(s: &str) -> bool {

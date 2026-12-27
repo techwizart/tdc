@@ -149,6 +149,37 @@ fn names(v: &Value) -> Vec<String> {
         .collect()
 }
 
+/// New files of a build that somebody has answers about: the answers stay, on top of the new declarations.
+#[test]
+fn generating_again_keeps_the_answers() {
+    use tdl::{learned::Answers, registry::Registry, schema::Catalog};
+    let m = Made::new(&[old()]);
+    let schemas = m.project().join("schemas");
+    let file = schemas.join(format!("td-{OLD}.json"));
+    let t = Registry::open(&schemas).unwrap().target(Some(OLD), None).unwrap();
+    let mut a = Answers::new(&t.catalog, false);
+    let gain = json!({"type": "ParFloat", "label": "Multiply", "page": "Main", "style": "Float", "default": 1.0});
+    let told = json!({"label": "Math", "family": "CHOP", "custom": false, "min_inputs": 0, "max_inputs": 9, "outputs": 1, "params": {"gain": gain}});
+    a.note(&t, &t.catalog, "mathCHOP", serde_json::from_value(told).unwrap());
+    let resolved = ok(a.resolve(t.catalog.clone()));
+    ok(tdl::files::publish(&a.files(&file, &t.catalog, &resolved), true));
+
+    let at = Build { math: new().math, ..old() }.install(m.d.path());
+    let generate = || m.run(&["schema", "generate", "--install", at.to_str().unwrap(), "--out", "schemas"]);
+    let r = generate();
+    let (now, declared) = (ok(Catalog::load(&file)), ok(Catalog::load_declared(&file)));
+    assert!(now == ok(a.resolve(declared.clone())) && ok(Answers::beside(&file)) == Some(a));
+    assert_eq!(
+        (&r["fingerprint"], r["written"].as_array().unwrap().len()),
+        (&json!(now.fingerprint()), 4 + usize::from(schemas.join("adapters").is_dir()))
+    );
+    let math = |c: &Catalog| c.classes["mathCHOP"].params["gain"].default.is_some();
+    assert!(math(&now) && !math(&declared) && declared.classes["mathCHOP"].params.contains_key("postoffset"));
+    let before = m.bytes(&format!("td-{OLD}.json"));
+    generate();
+    assert!(before == m.bytes(&format!("td-{OLD}.json")), "the same files give the same bytes");
+}
+
 #[test]
 fn an_unknown_build_needs_only_its_files() {
     let m = Made::new(&[old(), new()]);

@@ -6,7 +6,8 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use tdl::diag::{Res, err};
 use tdl::extract::extract;
-use tdl::files::write_atomic;
+use tdl::files::{publish, write_atomic};
+use tdl::learned::Answers;
 use tdl::project::{PORTS, read_file, registry};
 use tdl::registry::Registry;
 use tdl::schema::{Catalog, TEXTS_ENDING, Target};
@@ -77,7 +78,20 @@ pub(super) fn generate(c: &Common, a: &GenerateArgs) -> Res<Value> {
         notes.push(format!("{} was there already and said something else (fingerprint {was}); it is replaced", file.display()));
     }
     let fresh = !out.dir.join("default.json").is_file();
-    out.put(&format!("td-{key}.json"), &catalog.to_json())?;
+    // Answers of this build stay, on top of the new declarations.
+    let fingerprint = match Answers::beside(&file)? {
+        None => {
+            out.put(&format!("td-{key}.json"), &catalog.to_json())?;
+            fingerprint
+        }
+        Some(told) => {
+            let resolved = told.resolve(catalog.clone())?;
+            let files = told.files(&file, catalog, &resolved);
+            publish(&files, true)?;
+            out.written.extend(files.into_iter().map(|f| f.0));
+            resolved.fingerprint()
+        }
+    };
     out.put(&format!("td-{key}{TEXTS_ENDING}"), &texts.to_json())?;
     if let Some(rules) = own {
         out.put(&format!("adapters/{key}.json"), &rules)?;

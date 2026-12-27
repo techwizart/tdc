@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use tdl::client::Client;
 use tdl::custom::Learned;
 use tdl::diag::{Diagnostic, Res, err};
-use tdl::files::write_atomic;
+use tdl::files::{publish, write_atomic};
 use tdl::learned::Answers;
 use tdl::project::Project;
 use tdl::resolve::{Creation, Finding, Resolution};
@@ -53,9 +53,9 @@ impl Answered {
         Ok(all)
     }
 
-    /// Puts `all` beside the catalog and takes the answers `new` out of those that wait in the project, `kept`.
-    fn accept(self, all: &Answers, new: &Answers, mut kept: Answers) -> Res<()> {
-        write_atomic(&self.file, all.to_json().as_bytes())?;
+    /// Writes the catalog and its sources, and then takes the answers `new` out of those that wait in the project, `kept`.
+    fn accept(self, files: &[(PathBuf, Vec<u8>)], new: &Answers, mut kept: Answers) -> Res<()> {
+        publish(files, true)?;
         // What failed is no fact, so it stays in the project.
         kept.classes.retain(|n, _| !new.classes.contains_key(n));
         if kept.is_empty() {
@@ -158,9 +158,11 @@ pub(super) fn enrich(x: &Ctx, a: &LearnArgs) -> Res<Value> {
         out["skipped"] = skipped;
     }
     let all = was.with(t, &new)?;
-    let after = all.resolve(Catalog::load_declared(&x.p.catalog)?)?;
+    let declared = Catalog::load_declared(&x.p.catalog)?;
+    let after = all.resolve(declared.clone())?;
     report(t, &after, &new, a.brief, &mut out);
-    if new.classes.is_empty() {
+    // Without new answers the catalog can still differ from its sources, after an interrupted write or a merge of their files.
+    if new.classes.is_empty() && current(&x.p, &after)? {
         out["next"] = json!("nothing new; `--again` asks once more, also for those that failed");
         return Ok(out);
     }
@@ -172,7 +174,7 @@ pub(super) fn enrich(x: &Ctx, a: &LearnArgs) -> Res<Value> {
         return Ok(out);
     }
     out["written"] = json!(was.file);
-    was.accept(&all, &new, kept)?;
+    was.accept(&all.files(&x.p.catalog, &declared, &after), &new, kept)?;
     out["next"] = json!("`tdl check` shows what the program says now; `tdl lock` pins the new declarations");
     Ok(out)
 }
@@ -228,6 +230,11 @@ fn ask(
         left.retain(|n| !done.contains(n));
     }
     Ok(())
+}
+
+/// Whether the catalog in use is the one that follows from its sources.
+fn current(p: &Project, resolved: &Catalog) -> Res<bool> {
+    Ok(Catalog::load(&p.catalog)? == *resolved)
 }
 
 /// What the answers change, short enough to read, and everything that needs a decision.
@@ -288,6 +295,7 @@ pub(super) fn outlook(p: &Project) -> Res<Value> {
     let open: BTreeSet<String> = gaps.keys().map(|n| n.to_string()).collect();
     let s = sort(t, &was, &open, false, &LearnArgs::default());
     let (used, kept) = (was.accepted.as_ref(), was.kept.as_ref());
+    let whole = used.map_or(Ok(true), |a| current(p, &a.resolve(Catalog::load_declared(&p.catalog)?)?))?;
     let mut could: BTreeMap<&str, usize> = BTreeMap::new();
     gaps.values().flatten().for_each(|(k, n)| *could.entry(k).or_default() += n);
     let next = match (open.is_empty(), kept.is_some_and(|k| !k.classes.is_empty())) {
@@ -296,7 +304,7 @@ pub(super) fn outlook(p: &Project) -> Res<Value> {
         _ => "`tdl schema learn --missing` asks a running TouchDesigner of this build; `--list` first says for which operators",
     };
     Ok(json!({
-        "answers_in_use": used.map_or(0, |a| a.classes.len()), "answers_not_accepted": kept.map_or(0, |a| a.classes.len()),
+        "catalog_follows_from_its_sources": whole, "answers_in_use": used.map_or(0, |a| a.classes.len()), "answers_not_accepted": kept.map_or(0, |a| a.classes.len()),
         "could_not_be_created": kept.map_or(vec![], |a| a.failed.keys().collect()),
         "operators_with_gaps": open.len(), "open_facts": could,
         "to_ask": {"at_once": s.ask.len(), "only_by_name": s.by_name.len(), "only_with_approval": s.risky.len()},

@@ -8,7 +8,8 @@ use crate::custom::{Learned, Told};
 use crate::resolve::Fit;
 use crate::resolve::switch;
 use crate::schema::{
-    Catalog, Cause, Class, Discrepancy, Evidence, Fact, GENERIC, Menu, Observed, Outcome, ParKind, Param, Params, Property, Target,
+    Catalog, Cause, Class, DECLARED_ENDING, Discrepancy, Evidence, Fact, GENERIC, Menu, Observed, Outcome, ParKind, Param, Params,
+    Property, Target,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -200,12 +201,26 @@ impl Answers {
         Ok(())
     }
 
+    /// The files of a catalog with these answers: its sources, and last the catalog itself. So whoever stops in between leaves the old one, which is whole.
+    pub fn files(&self, catalog: &Path, declared: &Catalog, resolved: &Catalog) -> Vec<(PathBuf, Vec<u8>)> {
+        [
+            (Catalog::declared_place(catalog), declared.to_json()),
+            (Self::place(catalog), self.to_json()),
+            (catalog.into(), resolved.to_json()),
+        ]
+        .map(|(p, text)| (p, text.into_bytes()))
+        .into()
+    }
+
     /// The one way to a catalog in use: all answers on top of the bare declarations of the same build and platform. What followed from other answers is no
     /// evidence, so a catalog that has some is refused.
     pub fn resolve(&self, declared: Catalog) -> Res<Catalog> {
         let mut c = declared;
         if c.classes.values().any(|k| k.observed.is_some()) {
-            return bad("answers belong on top of the declarations alone, and this catalog has some already".into());
+            let m = format!(
+                "answers belong on top of the declarations alone, and this catalog has some already; its file {DECLARED_ENDING} holds them"
+            );
+            return bad(m);
         }
         if (&self.build, &self.platform) != (&c.build, &c.platform) {
             let m = format!(

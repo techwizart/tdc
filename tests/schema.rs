@@ -658,7 +658,7 @@ fn examples_and_inspection_stay_the_same() {
         (nodes.iter().map(|n| n.as_array().unwrap().len()).sum::<usize>(), short(&json!(nodes)), short(&json!(inspected)))
     };
     // The programs become the same operators on every build.
-    let want = [("2025.33230-windows", "a96e46a1466a"), ("2025.33550-macos-arm64", "e076dc771ec8"), ("2025.33550-windows", "780e6a960b55")];
+    let want = [("2025.33230-windows", "3ae70d6a210a"), ("2025.33550-macos-arm64", "e076dc771ec8"), ("2025.33550-windows", "780e6a960b55")];
     std::thread::scope(|s| {
         let all = want.map(|(key, inspected)| (key, inspected, s.spawn(move || one(key))));
         for (key, inspected, run) in all {

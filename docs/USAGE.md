@@ -115,7 +115,7 @@ in TouchDesigner, and sends nothing. The way back is the old line and `tdl lock`
   is taken, but `notes` and the `provenance` of the catalog say so. A copy without the program file cannot tell its platform; `notes` then only warns if a catalog of another platform has the very same declarations.
 - **Result.** `td-KEY.json` with the facts and `td-KEY.help.json` with descriptions, by default first sentences, with `--texts full` everything. For a build that
   nobody reviewed also `adapters/KEY.json`: the rules for lowering, without those that name something the build lacks (`rules_left_out`). They count as assumed, so
-  they refuse and simplify nothing. The same files always give the same bytes.
+  they refuse and simplify nothing. The same files always give the same bytes. Answers that lie beside an earlier catalog of this build stay and go on top of the new declarations.
 - **Place.** The schema directory in use, or `--out DIR`. A new directory becomes complete, with contracts and numbers of inputs. As a folder `schemas` beside
   `tdl.toml` it is used by itself, without `catalog` and `adapters` in `tdl.toml`, and the project carries everything it needs. Such a folder keeps its reviewed facts;
   delete it and generate again to take those of a newer `tdl`.
@@ -153,9 +153,10 @@ tdl lock
   is an operator that nobody ever made this way, or whose declaration shows no parameter of its own. An approved or named one shares no request with others. Name such an operator to ask for it: `tdl schema learn renderTOP`. Where something speaks against it, the message has the approval,
   `--approve create:CLASS`.
 - **Files.** Answers wait in `.tdl/learned/KEY.json`. If the connection breaks, the same command goes on. It asks one by one
-  for the operators that got no answer, and leaves out one that costs the connection twice, until somebody names it. `--again` asks once more; a failure never replaces an earlier answer. `--write` puts them beside
-  the catalog, `td-KEY.learned.json`. Commit that file with the catalog; delete it to go back. It belongs to the fingerprint, so `tdl lock` pins it, and
-  `schema diff`, `show`, `inspect` and the editor use it. A file with answers of another build is refused.
+  for the operators that got no answer, and leaves out one that costs the connection twice, until somebody names it. `--again` asks once more; a failure never replaces an earlier answer. `--write` makes three files, and all of them
+  belong into version control: `td-KEY.json`, the catalog that every other command reads, and its sources, the answers in `td-KEY.learned.json` and the declarations without them in `td-KEY.declared.json`. Only `schema learn`, `generate` and `audit` read
+  the sources. If the catalog does not follow from them, after an interrupted write or a merge in Git, `schema audit` says so (`catalog_follows_from_its_sources`), and `tdl schema learn CLASS --write` with a class that was answered before
+  makes it again without asking. To go back, put `td-KEY.declared.json` in the place of `td-KEY.json` and delete `td-KEY.learned.json`. `tdl lock` pins the catalog. Answers of another build are refused.
 
 `tdl cook analyze|simulate|explain|compare|coverage` predicts offline which operators cook and why ([COOK.md](COOK.md)).
 

@@ -25,7 +25,7 @@ fn load_targets() -> Vec<Target> {
         t.with_ports(Ports::parse(&read("schemas/ports.json")).unwrap())
     };
     let mut files: Vec<_> = std::fs::read_dir(root().join("schemas")).unwrap().map(|f| f.unwrap().path()).collect();
-    let catalog = |n: &str| n.starts_with("td-") && ![".help.json", ".learned.json"].iter().any(|e| n.ends_with(e));
+    let catalog = |n: &str| n.starts_with("td-") && ![".help.json", ".learned.json", ".declared.json"].iter().any(|e| n.ends_with(e));
     files.retain(|p| catalog(p.file_name().unwrap().to_str().unwrap()));
     files.sort();
     files.into_iter().map(load).collect()

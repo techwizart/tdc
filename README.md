@@ -133,7 +133,7 @@ MIT, see [LICENSE](LICENSE). `schemas/tdxn/` comes from Embody and is MIT too, w
 
 The catalogs `schemas/td-*.json` are generated from an installed TouchDesigner: names, types, labels and menu values. `schemas/td-*.help.json` holds the
 first sentences of its descriptions of operators, parameters and menu items; `tdl` works without these files. `schemas/td-*.learned.json` holds what a running TouchDesigner answered about its operators: names, labels, menu values,
-defaults, limits and numbers of inputs. `schemas/cook/offline.json` also holds short quotes from its help, each with the name of the page. TouchDesigner and its help belong to Derivative Inc.; no original
+defaults, limits and numbers of inputs. Such a catalog contains these answers already; `schemas/td-*.declared.json` is the same without them. `schemas/cook/offline.json` also holds short quotes from its help, each with the name of the page. TouchDesigner and its help belong to Derivative Inc.; no original
 files of it are part of this repository.
 
 TouchDesigner is a trademark of Derivative Inc. This project is not affiliated with Derivative.

@@ -71,6 +71,13 @@ fn agrees(t: &Target, name: &str) -> Learned {
     .unwrap()
 }
 
+/// Writes a catalog and its sources as `schema learn --write` does.
+fn put_files(told: &Answers, declared: &Catalog, at: &std::path::Path) -> Catalog {
+    let resolved = ok(told.resolve(declared.clone()));
+    ok(tdl::files::publish(&told.files(at, declared, &resolved), true));
+    resolved
+}
+
 fn with(t: &Target, told: impl IntoIterator<Item = (String, Learned)>) -> Target {
     let mut a = Answers::new(&t.catalog, false);
     told.into_iter().for_each(|(n, k)| a.note(t, &t.catalog, &n, k));
@@ -312,24 +319,30 @@ fn labels_decide_nothing_and_the_file_is_always_the_same() {
     let file = |order: &[&str]| {
         let mut x = Answers::new(&t.catalog, false);
         order.iter().for_each(|n| x.note(t, &t.catalog, n, agrees(t, n)));
-        x.to_json()
+        x
     };
-    assert_eq!(file(&["mathCHOP", "nullCHOP"]), file(&["nullCHOP", "mathCHOP"]));
+    let told = file(&["mathCHOP", "nullCHOP"]);
+    assert_eq!(told.to_json(), file(&["nullCHOP", "mathCHOP"]).to_json());
 
     let dir = tempfile::tempdir().unwrap();
     let catalog = dir.path().join("td-x.json");
-    std::fs::write(&catalog, t.catalog.to_json()).unwrap();
-    std::fs::write(Answers::place(&catalog), file(&["mathCHOP", "nullCHOP"])).unwrap();
+    put_files(&told, &t.catalog, &catalog);
     let got = ok(Catalog::load(&catalog));
     let seen: BTreeSet<&str> = got.classes.iter().filter(|k| k.1.observed.is_some()).map(|k| k.0.as_str()).collect();
     assert_eq!(seen, BTreeSet::from(["mathCHOP", "nullCHOP"]));
     assert_eq!(ok(Catalog::load_declared(&catalog)), t.catalog);
     // Answers about another build, and a file that is none.
-    let other = file(&["mathCHOP"]).replace(&t.catalog.build, "2099.1");
+    let other = file(&["mathCHOP"]).to_json().replace(&t.catalog.build, "2099.1");
     for text in [other.as_str(), "{}", "nonsense"] {
         std::fs::write(Answers::place(&catalog), text).unwrap();
-        assert_eq!(code(Catalog::load(&catalog)), "E401", "{text:.20}");
+        let used = Answers::beside(&catalog).and_then(|a| a.unwrap().resolve(ok(Catalog::load_declared(&catalog))));
+        assert_eq!(code(used), "E401", "{text:.20}");
+        // Whoever only uses the catalog reads no source.
+        assert!(ok(Catalog::load(&catalog)) == got, "{text:.20}");
     }
+    // An earlier version left answers beside a catalog that does not hold them. They are not passed over in silence.
+    std::fs::remove_file(Catalog::declared_place(&catalog)).unwrap();
+    assert_eq!(code(Catalog::load(&catalog)), "E401");
 }
 
 #[test]
@@ -340,7 +353,7 @@ fn a_new_project_takes_the_answers_along() {
     let t = declared(None);
     let mut a = Answers::new(&t.catalog, false);
     a.note(t, &t.catalog, "mathCHOP", agrees(t, "mathCHOP"));
-    std::fs::write(Answers::place(&Registry::open(&schemas).unwrap().file(None)), a.to_json()).unwrap();
+    let resolved = put_files(&a, &t.catalog, &Registry::open(&schemas).unwrap().file(None));
     // The answers beside a catalog are no catalog.
     assert_eq!(Registry::open(&schemas).unwrap().keys().unwrap(), registry().keys().unwrap());
     let s = schemas.to_str().unwrap();
@@ -351,6 +364,66 @@ fn a_new_project_takes_the_answers_along() {
     assert_eq!(code, 0, "{out}");
     let menu = &serde_json::from_str::<Value>(&out).unwrap()["declared"]["menu"];
     assert_eq!((&menu["closed"], &menu["source"]), (&json!(true), &json!(format!("TouchDesigner {}", t.catalog.target()))));
+    // The project has the sources too, so it can go on from there, and it needs none of them to work.
+    let own = d.path().join(format!("fresh/catalog/catalog-{key}.json"));
+    assert!(ok(Catalog::load(&own)) == resolved && ok(Catalog::load_declared(&own)) == t.catalog);
+    assert!(ok(Answers::beside(&own)) == Some(a));
+    std::fs::remove_file(Answers::place(&own)).unwrap();
+    std::fs::remove_file(Catalog::declared_place(&own)).unwrap();
+    assert_eq!(run_tdl(&d.path().join("fresh"), &["schema", "inspect", "mathCHOP", "chopop", "--schemas", s]), (0, out));
+}
+
+#[test]
+fn every_shipped_catalog_is_what_follows_from_its_sources() {
+    let r = registry();
+    for key in r.keys().unwrap() {
+        let file = r.file(Some(&key));
+        let declared = ok(Catalog::load_declared(&file));
+        let made = match ok(Answers::beside(&file)) {
+            Some(a) => ok(a.resolve(declared)),
+            None => declared,
+        };
+        assert!(made.to_json() == std::fs::read_to_string(&file).unwrap(), "{key}: publish it again with `tdl schema learn CLASS --write`");
+        // Nothing gets lost on the way through the file: neither a cause nor a number.
+        assert!(ok(Catalog::load(&file)) == made, "{key}");
+    }
+}
+
+/// A write that stops after any of its files leaves the old catalog in use. The same command finishes it, and TouchDesigner is not asked again.
+#[test]
+fn an_interrupted_write_leaves_a_whole_catalog_and_is_finished_later() {
+    let t = declared(None);
+    let mut a = Answers::new(&t.catalog, false);
+    a.note(t, &t.catalog, "mathCHOP", agrees(t, "mathCHOP"));
+    let resolved = ok(a.resolve(t.catalog.clone()));
+    let d = tempfile::tempdir().unwrap();
+    let schemas = d.path().join("schemas");
+    copy_dir(&root().join("schemas"), &schemas);
+    let file = Registry::open(&schemas).unwrap().file(None);
+    std::fs::create_dir_all(d.path().join("src")).unwrap();
+    std::fs::write(d.path().join("src/main.tdl"), "(module main)\n(defpatch main [] (outputs :t (td/textDAT :id \"t\")))\n").unwrap();
+    // Nobody listens there.
+    let host = "[target.stage.host]\nprofile = \"touchdesigner\"\nurl = \"http://127.0.0.1:9/mcp\"\n";
+    std::fs::write(d.path().join("tdl.toml"), format!("[project]\nid = \"p\"\n[target.stage]\nroot = \"/project1/p\"\n{host}")).unwrap();
+    let run = |args: &[&str]| {
+        let (code, out) = run_tdl(d.path(), &[args, &["--schemas", schemas.to_str().unwrap()]].concat());
+        assert_eq!(code, 0, "{out}");
+        serde_json::from_str::<Value>(&out).unwrap()
+    };
+    let whole = || run(&["schema", "audit"])["learning"]["catalog_follows_from_its_sources"].clone();
+    let files = a.files(&file, &t.catalog, &resolved);
+    assert_eq!(files.last().unwrap().0, file);
+    for (p, text) in &files[..files.len() - 1] {
+        std::fs::write(p, text).unwrap();
+        assert!(ok(Catalog::load(&file)) == t.catalog);
+        run(&["check"]);
+    }
+    assert_eq!(whole(), json!(false));
+    let v = run(&["schema", "learn", "mathCHOP", "--write"]);
+    assert_eq!((&v["asked"], v["changes"] != json!({})), (&json!(0), true));
+    assert!(std::fs::read(&file).unwrap() == files.last().unwrap().1);
+    assert_eq!(whole(), json!(true));
+    assert!(run(&["schema", "learn", "mathCHOP", "--write"]).get("written").is_none(), "now there is nothing left to do");
 }
 
 #[test]

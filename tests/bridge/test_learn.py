@@ -84,7 +84,7 @@ class Learning(Rig):
         self.assertEqual((after["learning"]["answers_in_use"], after["learning"]["operators_with_gaps"]), (2, before["learning"]["operators_with_gaps"] - 2))
         # The difference to the bare declarations is what was learned.
         bare = os.path.join(self.tmp, "bare.json")
-        shutil.copy(os.path.join(self.schemas, "td-2025.33550-windows.json"), bare)
+        shutil.copy(os.path.join(self.schemas, "td-2025.33550-windows.declared.json"), bare)
         d = self.ok("schema", "diff", bare, "2025.33550-windows")["diff"]["changes"]
         self.assertEqual({c["class"] for c in d}, {"mathCHOP", "mathmixPOP"})
 
@@ -190,7 +190,7 @@ class Learning(Rig):
 
         self.assertEqual(answer(), items)
         menu.remove("Tex.i01")
-        with open(catalog, "w", encoding="utf-8") as f:
+        with open(catalog.replace(".json", ".declared.json"), "w", encoding="utf-8") as f:
             json.dump(c, f)
         self.assertIsNone(answer())
 
@@ -230,8 +230,12 @@ class Learning(Rig):
         self.assertEqual((seen, self.made, os.path.exists(self.kept), os.path.exists(self.beside)), ([], [], False, False))
         td.app = app
         self.learn("mathCHOP", "--write")
-        os.rename(self.beside, self.beside.replace("windows", "macos-arm64"))
-        self.fails(4, "the answers beside the catalog come from TouchDesigner 2025.33550 Windows", "--catalog", "2025.33550-macos-arm64", "check")
+        mac = os.path.join(self.schemas, "td-2025.33550-macos-arm64")
+        shutil.copy(mac + ".json", mac + ".declared.json")
+        os.rename(self.beside, mac + ".learned.json")
+        self.fails(4, "the answers beside the catalog come from TouchDesigner 2025.33550 Windows", "--catalog", "2025.33550-macos-arm64", "schema", "audit")
+        # The catalog itself holds none of them.
+        self.ok("--catalog", "2025.33550-macos-arm64", "check")
 
     # ---- what is made, and that it goes
 

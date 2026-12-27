@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use tdc_schema::canon::sha256_hex;
 use tdc_schema::learned::{Answers, LEARNED_ENDING};
-use tdc_schema::schema::{TEXTS_ENDING, Texts};
+use tdc_schema::schema::{Catalog, DECLARED_ENDING, TEXTS_ENDING, Texts};
 use tdc_sync::files::write_atomic;
 use tdc_syntax::diag::{Diagnostic, Res, err};
 
@@ -35,7 +35,11 @@ fn chosen(schemas: Option<&Path>, key: &str) -> Res<Vec<Declaration>> {
     let (texts, told) = (Texts::beside(&file), Answers::place(&file));
     let mut all = vec![(Some("catalog"), file, format!("catalog-{key}.json"))];
     all.extend(texts.is_file().then(|| (None, texts, format!("catalog-{key}{TEXTS_ENDING}"))));
-    all.extend(told.is_file().then(|| (None, told, format!("catalog-{key}{LEARNED_ENDING}"))));
+    // The sources go along, so that more can be learned in the project.
+    if told.is_file() {
+        all.push((None, Catalog::declared_place(&all[0].1), format!("catalog-{key}{DECLARED_ENDING}")));
+        all.push((None, told, format!("catalog-{key}{LEARNED_ENDING}")));
+    }
     let made = !t.adapters.reviewed(&t.catalog.build) && rules.is_file();
     all.extend(made.then(|| (Some("adapters"), rules, format!("adapters-{key}.json"))));
     Ok(all)

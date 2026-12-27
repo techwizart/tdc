@@ -3,7 +3,7 @@ use super::{NEIGHBOURS, QUOTES, REPEATED};
 use serde::{Deserialize, Serialize};
 
 /// Something that a catalog says about a parameter.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Property {
     Type,
@@ -16,7 +16,8 @@ pub enum Property {
 }
 
 /// What became of a difference between a running TouchDesigner and the catalog.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Outcome {
     /// Only the help stood against the answer, so the answer is used.
     Settled,
@@ -41,7 +42,7 @@ pub enum Cause {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "String", into = "String")]
+#[serde(from = "Stored", into = "Stored")]
 pub struct Discrepancy {
     pub cause: Cause,
     pub text: String,
@@ -74,14 +75,34 @@ impl Discrepancy {
     }
 }
 
-impl From<Discrepancy> for String {
-    fn from(d: Discrepancy) -> String {
-        d.text
+/// How a catalog file holds a discrepancy: what the help disagrees about is a text, as the import wrote it. What a running TouchDesigner said has its
+/// cause beside the text.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Stored {
+    Words(String),
+    Told { about: Property, outcome: Outcome, text: String },
+}
+
+impl From<Discrepancy> for Stored {
+    fn from(d: Discrepancy) -> Stored {
+        match d.cause {
+            Cause::Told(about, outcome) => Stored::Told { about, outcome, text: d.text },
+            _ => Stored::Words(d.text),
+        }
     }
 }
 
-/// A catalog file holds only the words, as the import of this crate wrote them, and this is the one place that reads a cause from them. What a
-/// running TouchDesigner said stands in no catalog file; it is compared anew each time.
+impl From<Stored> for Discrepancy {
+    fn from(s: Stored) -> Discrepancy {
+        match s {
+            Stored::Told { about, outcome, text } => Discrepancy::new(Cause::Told(about, outcome), text),
+            Stored::Words(text) => text.into(),
+        }
+    }
+}
+
+/// This is the one place that reads a cause from words, and only from those of the import.
 impl From<String> for Discrepancy {
     fn from(text: String) -> Discrepancy {
         let cause = match text.as_str() {
