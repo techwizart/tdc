@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 impl Graph {
     /// Operators that lead wires through the border of a component, by component, side and connector.
-    pub(super) fn borders(&self) -> BTreeMap<(&str, &str, u32), usize> {
+    pub fn borders(&self) -> BTreeMap<(&str, &str, u32), usize> {
         let mut m = BTreeMap::new();
         for (i, n) in self.nodes.iter().enumerate() {
             let Some((home, side)) = border(&n.id).filter(|_| self.edges.contains(&n.id)) else { continue };

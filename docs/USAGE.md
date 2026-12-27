@@ -919,6 +919,15 @@ release` returns the field to the program. `sync write-back` edits the source li
 produced the field, and recompiles to prove that nothing else changes. Changes that can reset state, delete or
 replace operators need `--approve` with the token that `send` or `plan` prints.
 
+**What you delete by hand stays deleted.** `plan` and `send` name it each time, and `tdl verify` lists it under `deleted_by_hand` and fails, because the network is not the program then.
+`tdl sync resolve ID source` and the next `send` make it again:
+
+- A component comes back with everything in it. `tdl sync resolve ID live` for a part of it leaves that part out. A part alone cannot come back while the component around it is deleted.
+- The wires, references, exports and parents that the deletion took from other operators come back too. Where you connected something
+  else instead, or pinned the field, yours stays, and the plan says so.
+- The operator is the one of the program: values that you had set on it by hand are gone. A wire that you had cut yourself before you deleted its source looks the same as one that the deletion cut, so it comes back.
+- If the program changed the operator in the meantime, or something in the deleted component, `plan` asks: `source` makes it again, `live` leaves it deleted.
+
 **After TouchDesigner or the project was opened again** all operators have new numbers, and `tdl` cannot know whether they are still the same ones. Writes stop with E712 until a person has looked and runs
 `tdl sync adopt --confirm-session SESSION`; `tdl doctor` names the session.
 

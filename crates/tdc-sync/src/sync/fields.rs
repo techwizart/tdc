@@ -1,4 +1,5 @@
 //! Decisions about single fields: the kernel decides, and what it cannot decide becomes a conflict.
+use super::restore::Deleted;
 use super::sides::Sides;
 use super::{Choice, Conflict, Decisions, Overrides, address};
 use crate::plan::{default_value, observed};
@@ -26,6 +27,9 @@ pub(super) struct Merge<'a> {
     pub(super) arrived: BTreeMap<Place, Origins>,
     /// Fields that left their operator. The old operator takes the value of the program.
     pub(super) vacated: BTreeSet<Place>,
+    pub(super) deleted: Deleted,
+    /// Deleted operators of which a copy stands somewhere else, which a note says already.
+    pub(super) copied: BTreeSet<String>,
 }
 
 /// Where the value of a field comes from.
@@ -71,6 +75,8 @@ impl<'a> Merge<'a> {
             previous: sides.base.overrides.clone(),
             arrived: BTreeMap::new(),
             vacated: BTreeSet::new(),
+            deleted: Deleted::find(sides, decisions),
+            copied: BTreeSet::new(),
         }
     }
 
@@ -153,6 +159,13 @@ impl<'a> Merge<'a> {
         let from = self.arrived.get(&(id.to_string(), key.to_string())).cloned().unwrap_or(from);
         let (old, base, live) = (from.old.as_ref(), from.base.as_ref(), from.live.as_ref());
         let pinned = previous.is_some_and(|o| o.pin);
+        // What only a deletion took is no edit of its own, so it returns together with the operator.
+        if let Some(v) = self.returned(id, key, old, live, author).filter(|_| !pinned) {
+            if v != *author {
+                self.overrides.set(id, key, v, false);
+            }
+            return;
+        }
         // An unobserved field gives no evidence of an edit, so it counts as unchanged.
         let null = Value::Null;
         let live = live.or(base);

@@ -104,7 +104,7 @@ fn give_files(x: &Ctx, client: &mut Client, p: &Plan) -> Res<()> {
 pub(super) fn layout(c: &Common, dry_run: bool) -> Res<Output> {
     let x = Ctx::new(c, None)?;
     let n = x.native_for_network(None, &x.decisions(&[])?)?;
-    let l = x
+    let mut l = x
         .layout(&n, None)?
         .unwrap_or_else(|| Layout { positions: n.graph.nodes.iter().map(|n| (n.id.clone(), n.position)).collect(), notes: vec![] });
     if dry_run {
@@ -122,6 +122,16 @@ pub(super) fn layout(c: &Common, dry_run: bool) -> Res<Output> {
     if at.is_empty() {
         return err("E801", "nothing of this program is in the network yet; apply it first");
     }
+    // A component that somebody deleted shows no notes, and one with a new name shows them under that.
+    let homes: BTreeMap<&str, &str> =
+        n.graph.nodes.iter().filter_map(|n| Some((n.name.as_str(), live.by_id(&n.id)?.name.as_str()))).collect();
+    l.notes.retain_mut(|note| match homes.get(note.home.as_str()) {
+        Some(name) => {
+            note.home = name.to_string();
+            true
+        }
+        None => note.home.is_empty(),
+    });
     let v = client.layout(project, &i.root, json!(at), json!(l.notes))?;
     Ok(Output::Json(json!({"ok": true, "moved": v["moved"], "notes": v["notes"], "not_there": l.positions.len() - at.len()})))
 }

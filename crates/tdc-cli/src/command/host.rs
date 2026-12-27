@@ -97,11 +97,14 @@ pub(super) fn observe(c: &Common, a: ObserveArgs) -> Res<Output> {
 
 pub(super) fn verify(c: &Common, outputs: &[String]) -> Res<Output> {
     let x = Ctx::new(c, None)?;
-    let (n, same) = match plan_in(&x, PlanArgs::default())? {
-        Planned::Ready { program, change, .. } => (*program, change.plan.operations.is_empty()),
-        Planned::Conflicts(_) => (x.native_for_network(None, &x.decisions(&[])?)?, false),
+    let (n, same, deleted) = match plan_in(&x, PlanArgs::default())? {
+        Planned::Ready { program, change, .. } => (*program, change.plan.operations.is_empty(), change.overrides.tombstones),
+        Planned::Conflicts(_) => (x.native_for_network(None, &x.decisions(&[])?)?, false, Default::default()),
     };
-    let v = tdl::verify::verify(&x.p, &n, outputs, same)?;
+    let mut v = tdl::verify::verify(&x.p, &n, outputs, same && deleted.is_empty())?;
+    if !deleted.is_empty() {
+        v["deleted_by_hand"] = json!(deleted);
+    }
     Ok(if v["ok"] == json!(true) { Output::Json(v) } else { Output::Failed(v, 1) })
 }
 

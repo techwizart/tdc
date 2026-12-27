@@ -15,6 +15,7 @@ mod merge;
 mod names;
 mod others;
 mod overrides;
+mod restore;
 mod sides;
 
 pub use adopt::{Adoption, adopt, roots};
@@ -157,6 +158,13 @@ impl Conflict {
             ("delete_edit", _) => format!(
                 "somebody changed it since the last send, or TouchDesigner itself did, and the program has no use for it any more. `tdl sync resolve {id} source` removes it"
             ),
+            ("invalid_result", _) if self.live["deleted"].as_array().is_some_and(|d| !d.is_empty()) => {
+                let all: Vec<&str> = self.live["deleted"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                format!(
+                    "the program needs what was deleted by hand. To make it again: `tdl sync resolve {} source`",
+                    all.join(" source`, `tdl sync resolve ")
+                )
+            }
             ("invalid_result", _) => {
                 let all: Vec<String> = self.live["manual"]
                     .as_array()
