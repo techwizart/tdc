@@ -1,0 +1,20 @@
+{"about": "What a running TouchDesigner 2025.33230 says about menus and texts, what the file of answers keeps of it, and what the compiler says to a word. The last six are made up: they show what stays out.",
+ "cases": [
+  {"of": "addTOP.chanmask", "type": "ParMenu", "names": null, "default": "15", "keeps": {"default": "15"}, "state": "known", "words": {"15": "listed", "7": "listed", "0": "listed", "rgb": "refused", "": "refused", "07": "refused", "-1": "refused"}},
+  {"of": "mathTOP.inputmask", "type": "ParMenu", "names": null, "default": "15", "keeps": {"default": "15"}, "state": "known", "words": {"3": "listed", "r": "refused"}},
+  {"of": "filletSOP.primtype", "type": "ParMenu", "names": null, "default": "0", "keeps": {"default": "0"}, "state": "known", "words": {"1": "listed", "nurbs": "refused"}},
+  {"of": "pointfileselectTOP.alpha", "type": "ParMenu", "names": [], "default": "active", "keeps": {"default": "active"}, "state": "dynamic", "words": {"active": "unknown", "one": "unknown"}},
+  {"of": "pointfileselectTOP.red", "type": "ParMenu", "names": [], "default": "", "keeps": {}, "state": "dynamic", "words": {"x": "unknown"}},
+  {"of": "choptoPOP.attr0numcomps", "type": "ParMenu", "names": ["1", "2", "3", "4"], "default": "1", "keeps": {"menu": ["1", "2", "3", "4"], "default": "1"}, "state": "known", "words": {"3": "listed", "5": "unlisted"}},
+  {"of": "pbrMAT.metallicmapanisotropy", "type": "ParMenu", "names": ["off", "2x", "4x", "8x", "16x"], "default": "off", "keeps": {"menu": ["off", "2x", "4x", "8x", "16x"], "default": "off"}, "state": "known", "words": {"8x": "listed", "32x": "unlisted"}},
+  {"of": "rectanglePOP.normal", "type": "ParMenu", "names": ["none", "pointNormals", "vertNormals"], "default": "pointNormals", "keeps": {"menu": ["none", "pointNormals", "vertNormals"], "default": "pointNormals"}, "state": "known", "words": {"vertNormals": "listed"}},
+  {"of": "booleanSOP.booleanop", "type": "ParMenu", "names": ["union", "intersect", "aminusb", "bminusa", "aedge\t", "bedge"], "default": "union", "keeps": {"menu": ["union", "intersect", "aminusb", "bminusa", "aedge\t", "bedge"], "default": "union"}, "state": "known", "words": {"aedge\t": "listed", "aedge": "unlisted"}},
+  {"of": "mathCHOP.scope", "type": "ParStrMenu", "names": ["*", "chan1"], "default": "*", "keeps": {"default": "*", "varies": ["menu"]}},
+  {"of": "baseCOMP.opviewer", "type": "ParOP", "names": null, "default": "./out1", "keeps": {"default": "./out1"}},
+  {"of": "infoDAT.infotype", "type": "ParMenu", "names": ["general"], "default": "general", "keeps": {"default": "general", "varies": ["menu"]}, "state": "dynamic", "words": {"other": "unknown"}},
+  {"of": "pbrMAT.metallicmapanisotropy", "type": "ParMenu", "names": ["off", "studio-pc-4"], "default": "off", "keeps": {"default": "off", "varies": ["menu"]}, "state": "dynamic"},
+  {"of": "pbrMAT.metallicmapanisotropy", "type": "ParMenu", "names": ["Arial", "Consolas"], "default": "Arial", "keeps": {"varies": ["default", "menu"]}, "state": "dynamic"},
+  {"of": "mathCHOP.scope", "type": "ParStrMenu", "names": ["Mic of A. Person"], "default": "Mic of A. Person", "keeps": {"varies": ["default", "menu"]}},
+  {"of": "baseCOMP.opviewer", "type": "ParOP", "names": null, "default": "/project1/view", "keeps": {"varies": ["default"]}},
+  {"of": "baseCOMP.opviewer", "type": "ParOP", "names": null, "default": "./../view", "keeps": {"varies": ["default"]}}
+]}

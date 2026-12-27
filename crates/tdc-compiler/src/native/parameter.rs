@@ -405,6 +405,13 @@ impl Elab<'_> {
         }
         let d = match cat.item(p, key) {
             Item::Free | Item::Listed => return Ok(()),
+            Item::Refused(m) if m.is_numbered() => {
+                let such = p.default.as_ref().and_then(|d| d.value.as_str()).unwrap_or("0");
+                let what = format!("the items of {class}.{param} have numbers and no names, and TouchDesigner takes {key:?} for \"0\"");
+                return self.fail("E313", what, &x.origin).map_err(|d: Box<Diagnostic>| {
+                    d.contract(&m.source).fix(format!("write the number as text; the default is {such:?}"), None)
+                });
+            }
             Item::Refused(m) => {
                 return self
                     .fail("E313", format!("{class}.{param} has no menu item {key:?}"), &x.origin)

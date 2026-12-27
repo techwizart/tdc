@@ -912,8 +912,9 @@ fn every_property_has_the_state_that_its_evidence_gives() {
         ("mathCHOP", "gain", Property::Range, State::Known),
         ("mathCHOP", "gain", Property::Menu, State::NotApplicable),
         ("renderTOP", "fillmode", Property::Menu, State::Known),
-        // It differs from one new operator to the next, or belongs to the computer.
-        ("analyzeCHOP", "scope", Property::Default, State::Dynamic),
+        // An expression decides, and the menu of a pattern shows what is there. The pattern itself is a fact.
+        ("analyzeCHOP", "autoexportroot", Property::Default, State::Dynamic),
+        ("analyzeCHOP", "scope", Property::Default, State::Known),
         // TouchDesigner was asked and gave none.
         ("pointfileselectTOP", "red", Property::Default, State::Missing),
         // An event has nothing to go back to.
@@ -1152,4 +1153,80 @@ fn every_shipped_catalog_says_why_a_type_is_not_known() {
         assert_eq!(v["inferred"].as_u64().unwrap() + v["missing"].as_u64().unwrap(), by.values().map(Vec::len).sum::<usize>() as u64);
         assert_eq!(by, &all[0], "{}", t.catalog.target());
     }
+}
+
+// ---- from the answer of the bridge to the compiler
+
+/// Real answers about menus: what is kept of them, how well the menu is known then, and which words a program may write.
+#[test]
+fn what_touchdesigner_says_about_a_menu_reaches_the_compiler_or_is_named_as_dynamic() {
+    let t = declared(Some(REAL));
+    let table: Value = serde_json::from_str(&read("tests/fixtures/bridge/menus.json")).unwrap();
+    for c in table["cases"].as_array().unwrap() {
+        let (class, name) = c["of"].as_str().unwrap().split_once('.').unwrap();
+        let mut v = json!(agrees(t, class));
+        // The bridge writes an empty list where there is none.
+        let menu = if c["names"].is_null() && c["type"] == "ParMenu" { json!([]) } else { c["names"].clone() };
+        v["params"][name] = json!({"type": c["type"], "label": "x", "page": "x", "style": "x", "menu": menu, "default": c["default"]});
+        let mut a = Answers::new(&t.catalog, false);
+        a.note(&t.catalog, class, serde_json::from_value(v).unwrap(), &|p| t.menu_grows(class, p));
+        let kept = json!(a.classes[class].params[name]);
+        for f in ["menu", "default", "varies"] {
+            assert_eq!(kept.get(f), c["keeps"].get(f), "{c}: {f}");
+        }
+        let mut catalog = t.catalog.clone();
+        ok(a.extend(&mut catalog));
+        let t = t.clone().with_catalog(catalog);
+        let p = &t.catalog.classes[class].params[name];
+        if let Some(state) = c.get("state") {
+            assert_eq!(&json!(t.state(class, name, p, Property::Menu)), state, "{c}");
+        }
+        for (word, want) in c.get("words").and_then(Value::as_object).into_iter().flatten() {
+            let is = match t.catalog.item(p, word) {
+                Item::Listed => "listed",
+                Item::Refused(_) => "refused",
+                Item::Unlisted(_) => "unlisted",
+                Item::NoList => "unknown",
+                Item::Free => "free",
+            };
+            assert_eq!(is, want, "{class}.{name} {word:?}");
+        }
+    }
+}
+
+#[test]
+fn every_menu_of_an_operator_that_was_asked_is_known_or_dynamic() {
+    let (t, answers) = real();
+    let v = &t.coverage()["facts"]["observed"]["menus"];
+    assert_eq!((&v["missing"], &v["inferred"], &v["conflicting"]), (&json!(0), &json!(0), &json!(0)), "{v}");
+    let mut numbered = 0;
+    for (n, k) in &answers.classes {
+        for (p, x) in &t.catalog.classes[n].params {
+            let Some(m) = x.menu.as_ref().filter(|m| m.is_numbered()) else { continue };
+            numbered += 1;
+            // The default is one of the numbers, and no list was thrown away for it.
+            let d = x.default.as_ref().unwrap().value.as_str().unwrap();
+            assert!(matches!(t.catalog.item(x, d), Item::Listed) && k.params[p].menu.is_none(), "{n}.{p}");
+            assert_eq!(m.evidence, Evidence::Observed, "{n}.{p}");
+        }
+    }
+    assert_eq!(numbered, 81);
+    let said = |class: &str, field: &str| {
+        let (first, inputs) = match class {
+            "addTOP" => ("a (td/constantTOP :id \"a\")", "[a a]"),
+            _ => ("a (td/gridSOP :id \"a\")", if class == "filletSOP" { "[a]" } else { "[a a]" }),
+        };
+        let d = diagnostics(t, &format!("(let [{first}] (outputs :r (td/{class} :id \"r\" :inputs {inputs} {field})))"));
+        d.into_iter().filter(|d| d.contains(class)).collect::<Vec<_>>()
+    };
+    // All of these words became something else in TouchDesigner without a word.
+    assert_eq!(said("addTOP", ":chanmask \"7\""), Vec::<String>::new());
+    assert!(said("addTOP", ":chanmask \"rgb\"")[0].starts_with("E313"));
+    assert_eq!(said("filletSOP", ":primtype \"2\""), Vec::<String>::new());
+    assert!(said("filletSOP", ":primtype \"nurbs\"")[0].starts_with("E313"));
+    assert_eq!(said("booleanSOP", ":booleanop \"aedge\\t\""), Vec::<String>::new());
+    assert!(said("booleanSOP", ":booleanop \"aedge\"")[0].starts_with("W311"));
+    // What people read says it as well.
+    let show = tdl::show::show(t, &["addTOP".into(), "booleanSOP".into()], true).0;
+    assert!(show.contains("the number of an item as text") && show.contains("\"aedge\\t\""), "{show}");
 }

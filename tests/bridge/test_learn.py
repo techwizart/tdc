@@ -285,6 +285,30 @@ class Learning(Rig):
         v = self.learn("mathCHOP", "constantCHOP")
         self.assertEqual((v["learned"], v["failed"], v["conflicts"]), (2, {}, []))
 
+    def test_real_answers_about_menus_arrive_whole_and_are_kept_as_far_as_they_are_facts(self):
+        with open(os.path.join(os.path.dirname(__file__), "../fixtures/bridge/menus.json"), encoding="utf-8") as f:
+            cases = json.load(f)["cases"]
+        for c in cases:
+            kind, name = c["of"].split(".")
+
+            def made(o, c=c, kind=kind, name=name):
+                if o.OPType == kind:
+                    o._pars[name].__dict__.update(menuNames=c["names"], menuLabels=c["names"], default=c["default"], _val=c["default"])
+
+            td.hooks["made"] = made
+            service = self.runtime.listener._server.service.calls
+            real, raw = service["tdl_classes"], []
+            service["tdl_classes"] = lambda a, real=real, raw=raw: raw.append(real(a)) or raw[-1]
+            with self.subTest(c["of"], default=c["default"]):
+                # A component that nobody asked for may need a yes.
+                self.learn(kind, "--again", "--write")
+                p = raw[0]["classes"][kind]["params"][name]
+                self.assertEqual((p.get("menu") or None, p["default"], p["varies"]), (c["names"] or None, c["default"], []))
+                with open(self.beside, encoding="utf-8") as f:
+                    kept = json.load(f)["classes"][kind]["params"][name]
+                self.assertEqual({k: kept[k] for k in ("menu", "default", "varies") if k in kept}, c["keeps"])
+            service["tdl_classes"] = real
+
     def test_an_operator_that_cannot_be_destroyed_takes_the_component_with_it(self):
         def made(o):
             if o.OPType == "mathCHOP":

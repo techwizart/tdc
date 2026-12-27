@@ -62,9 +62,9 @@ fn value(t: &Target, class: &str, name: &str, k: &str, before: &mut Vec<String>)
         ParKind::Int => (within(t, class, name, 1.0) as i64).to_string(),
         ParKind::Bool => "true".into(),
         ParKind::Str => "\"word\"".into(),
-        ParKind::Menu | ParKind::OpenMenu => {
-            tdl::syntax::quote(p.menu.as_ref().and_then(|m| m.values.first()).map_or("word", String::as_str))
-        }
+        ParKind::Menu | ParKind::OpenMenu => tdl::syntax::quote(
+            p.menu.as_ref().map_or("word", |m| if m.is_numbered() { "1" } else { m.values.first().map_or("word", String::as_str) }),
+        ),
         ParKind::Pulse => return None,
         ParKind::Ref(w) => {
             before.push(format!("{k} (td/{} :id \"{k}\")", source(t, &w[0])));

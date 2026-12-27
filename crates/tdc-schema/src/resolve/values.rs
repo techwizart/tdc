@@ -103,6 +103,7 @@ impl Catalog {
         match &p.menu {
             None => Item::NoList,
             Some(m) if m.values.iter().any(|v| v == word) => Item::Listed,
+            Some(m) if m.is_numbered() && word.parse::<u32>().is_ok_and(|n| n.to_string() == word) => Item::Listed,
             Some(m) if m.closed => Item::Refused(m),
             Some(m) => Item::Unlisted(m),
         }

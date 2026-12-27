@@ -11,13 +11,19 @@ const ITEMS: usize = 60;
 /// Operators that `find` lists because of their descriptions, unless somebody wants all.
 const FOUND: usize = 25;
 
+/// A name as a program writes it, where a space or a tab at its end would not be seen.
+fn shown(item: &str) -> String {
+    if item.trim() == item { item.into() } else { crate::syntax::quote(item) }
+}
+
 fn kind(t: &Target, class: &str, name: &str, p: &Param) -> String {
     let items = |open: &str| match &p.menu {
         None => format!("{open}, items not known"),
+        Some(m) if m.is_numbered() => format!("{open}  the number of an item as text, items have no names"),
         Some(m) => {
             let more = m.values.len().saturating_sub(ITEMS);
             let rest = if more == 0 { String::new() } else { format!(" ... {more} more: tdl schema inspect {class} {name}") };
-            format!("{open}  {}{rest}", m.values.iter().take(ITEMS).cloned().collect::<Vec<_>>().join(" "))
+            format!("{open}  {}{rest}", m.values.iter().take(ITEMS).map(|v| shown(v)).collect::<Vec<_>>().join(" "))
         }
     };
     match t.kind(class, name) {
@@ -62,7 +68,7 @@ fn details(t: &Target, class: &str, names: &[&str]) -> String {
         let (l, about) = (m.labels.get(v).map_or("", String::as_str), t.told_item(class, n, v));
         let gap = if l.is_empty() || about.is_empty() { "" } else { ": " };
         if !(l.is_empty() && about.is_empty()) {
-            out += &format!("      {v} = {l}{gap}{about}\n");
+            out += &format!("      {} = {l}{gap}{about}\n", shown(v));
         }
     }
     out

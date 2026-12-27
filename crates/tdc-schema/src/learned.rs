@@ -185,7 +185,7 @@ impl Answers {
     /// follow something else, see `Target::menu_grows`. Whether an operator may be made to ask it is another question, and no evidence.
     pub fn note(&mut self, c: &Catalog, class: &str, told: Learned, grows: &dyn Fn(&str) -> bool) {
         self.failed.remove(class);
-        let mut told = portable(told, c.classes.get(class));
+        let mut told = portable(told, c, class);
         told.params.iter_mut().for_each(|(n, p)| p.grows = grows(n));
         self.classes.insert(class.into(), told);
     }
@@ -270,11 +270,20 @@ fn view_state(x: &Told) -> bool {
 }
 
 /// An answer without everything that need not hold for another operator, project or computer.
-fn portable(mut k: Learned, declared: Option<&Class>) -> Learned {
+///
+/// The name of an item is no secret if a developer chose it, see `chosen`, or if the help of this build has it in some menu. Fonts are documented too, and
+/// which of them a computer has is its own business, so a name with a capital or a space needs the help of its own parameter.
+fn portable(mut k: Learned, c: &Catalog, class: &str) -> Learned {
+    let declared = c.classes.get(class);
+    let menus = || c.classes.values().flat_map(|k| k.params.values()).filter_map(|p| p.menu.as_ref()).filter(|m| !m.is_borrowed());
+    let public = |n: &str| {
+        let plain = !n.contains(char::is_whitespace) && !n.starts_with(char::is_uppercase);
+        chosen(n) || plain && menus().any(|m| m.values.iter().any(|v| v == n))
+    };
     k.params.retain(|n, p| !view_state(p) || declared.is_some_and(|d| d.params.contains_key(n)));
     for (n, p) in &mut k.params {
         let known = declared.and_then(|d| d.params.get(n));
-        settle(p, known.and_then(|k| k.menu.as_ref()).filter(|m| !m.is_borrowed()));
+        settle(p, known.and_then(|k| k.menu.as_ref()).filter(|m| !m.is_borrowed()), &public);
         if known.is_some() {
             // The declarations have both, and every command reads this file.
             (p.page, p.style) = (String::new(), String::new());
@@ -283,24 +292,28 @@ fn portable(mut k: Learned, declared: Option<&Class>) -> Learned {
     k
 }
 
-fn settle(p: &mut Told, documented: Option<&Menu>) {
+fn settle(p: &mut Told, documented: Option<&Menu>, public: &dyn Fn(&str) -> bool) {
     p.menu = p.menu.take().filter(|m| !m.is_empty());
     if let Some(m) = &p.menu {
-        let listed = |n: &String| documented.is_some_and(|d| d.values.contains(n));
+        // TouchDesigner has a name that ends with a tab, and the help has it without. A space at the end tells nothing.
+        let listed = |n: &String| documented.is_some_and(|d| d.values.iter().any(|v| v.trim() == n.trim()));
         let steady = match p.ty.as_str() {
-            "ParMenu" => m.iter().all(|n| listed(n) || chosen(n)) && (documented.is_some() || m.len() > 1),
+            "ParMenu" => m.iter().all(|n| listed(n) || public(n)) && (documented.is_some() || m.len() > 1),
             // The items of a text are suggestions and mostly depend on what is there: channels, attributes, fonts, devices.
             _ => m.iter().all(listed),
         };
         // A default that is no item of its list, or an item of a list that belongs to this computer.
-        let real = p.default.as_str().is_none_or(|d| if m.iter().any(|n| n == d) { steady || chosen(d) } else { p.ty != "ParMenu" });
+        let real = p.default.as_str().is_none_or(|d| if m.iter().any(|n| n == d) { steady || public(d) } else { p.ty != "ParMenu" });
         p.varies.extend((!steady).then(|| "menu".to_string()));
         p.varies.extend((!real).then(|| "default".to_string()));
     }
     if p.ty == "ParMenu" && p.default == "" {
         p.default = Value::Null;
     }
-    let names = p.ty.starts_with("ParFile") || p.ty == "ParFolder" || p.default.as_str().is_some_and(|d| d.contains(['/', '\\']));
+    // What stands below the operator itself is the same everywhere.
+    let below = |d: &str| d.starts_with("./") && !d.contains("..");
+    let names =
+        p.ty.starts_with("ParFile") || p.ty == "ParFolder" || p.default.as_str().is_some_and(|d| d.contains(['/', '\\']) && !below(d));
     if names && p.default.as_str().is_some_and(|d| !d.is_empty()) {
         p.varies.push("default".into());
     }
@@ -534,12 +547,40 @@ fn may_grow(x: &Told, names: &[String]) -> bool {
     x.grows || names.len() < 2 || names.iter().any(|n| n.contains(' ') || n.starts_with(char::is_uppercase))
 }
 
+/// A menu that has no names in a new operator. With a number as its default it never has any: such a menu keeps the number of an item as text and turns
+/// every word into "0", so the words of the help are wrong there. All 93 of them were tried in a running 2025.33230. Any other one gets its items from a
+/// file or another operator, and takes every word until then.
+fn nameless(p: &mut Param, x: &Told, source: &str) {
+    if x.default.as_str().is_none_or(|d| d.parse::<u32>().is_err()) {
+        p.dynamic.push("menu".into());
+        return;
+    }
+    let old = p.menu.take().filter(|m| !m.is_borrowed());
+    if let Some(m) = old.filter(|m| !m.is_numbered()) {
+        let words = m.values.iter().map(|v| format!("{v:?}")).collect::<Vec<_>>().join(", ");
+        if m.evidence.certain() {
+            record(&mut p.conflicts, differs(Property::Menu, format!("has a menu without names, declared are {words}")));
+            p.menu = Some(m);
+            return;
+        }
+        let rest = format!("decides the menu, which has numbers and no names; items that only {} names: {words}", m.source);
+        record(&mut p.conflicts, says(Property::Menu, Outcome::Settled, rest));
+    }
+    let labels = BTreeMap::new();
+    p.menu = Some(Menu { values: vec![], closed: true, evidence: Evidence::Observed, source: source.into(), labels });
+}
+
 /// The menu of a parameter. The items are those that TouchDesigner offers. The list is complete if it cannot grow and the help of the same build names
 /// exactly the same items for this very parameter. All of this is evidence about the parameter, so the same evidence closes it on every class. Items that
 /// only the help names are written down and are no items; in an open list they are a warning, not an error. Of a text the items are suggestions, so
 /// there they stay.
 fn menu(p: &mut Param, x: &Told, strict: bool, source: &str) {
-    let Some(names) = &x.menu else { return };
+    let Some(names) = &x.menu else {
+        if strict && !x.varies.iter().any(|v| v == "menu") {
+            nameless(p, x, source);
+        }
+        return;
+    };
     let old = p.menu.take().filter(|m| !m.is_borrowed());
     let list = |all: &[String]| all.iter().map(|v| format!("{v:?}")).collect::<Vec<_>>().join(", ");
     let missing: Vec<String> = old.iter().flat_map(|m| &m.values).filter(|v| !names.contains(v)).cloned().collect();

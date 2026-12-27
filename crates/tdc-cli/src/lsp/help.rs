@@ -52,7 +52,9 @@ pub(super) fn param_help(class: &str, name: &str, p: &Param, t: &Target) -> Stri
         s += &format!("{}\n\n", plain(told.about));
     }
     s += &format!("Page {}", p.page);
-    if let Some(m) = &p.menu {
+    if p.menu.as_ref().is_some_and(|m| m.is_numbered()) {
+        s += "\n\nMenu: the items have numbers and no names. Write the number as text";
+    } else if let Some(m) = &p.menu {
         let items: Vec<String> = m.values.iter().map(|v| item_help(class, name, m, v, t)).collect();
         // Names alone stand in one line.
         let gap = if items.iter().any(|i| i.contains(' ')) { "\n- " } else { " " };

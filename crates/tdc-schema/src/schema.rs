@@ -65,6 +65,12 @@ impl Menu {
         self.source.starts_with(BORROWED)
     }
 
+    /// Whether the items have no names: the list is complete and empty. A program writes the number of an item as text, such as `"15"` for a mask of
+    /// four channels.
+    pub fn is_numbered(&self) -> bool {
+        self.closed && self.values.is_empty()
+    }
+
     /// The name behind a label, for people who write what they see.
     pub fn named(&self, label: &str) -> Option<&str> {
         self.labels.iter().find(|(_, l)| l.eq_ignore_ascii_case(label)).map(|(n, _)| n.as_str())

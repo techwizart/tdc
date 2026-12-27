@@ -169,6 +169,9 @@ impl Strict<'_> {
         if let Some(x) = v.as_str() {
             match self.t.catalog.item(p, x) {
                 Item::Free | Item::Listed => {}
+                Item::Refused(m) if m.is_numbered() => {
+                    return fail(format!("{x:?} is no number, and the items of this menu have no names"));
+                }
                 Item::Refused(m) => return fail(format!("{x:?} is not in the closed menu {:?}", m.values)),
                 Item::Unlisted(m) => self.leave_open(at, k, format!("{x:?} is not among the menu names known from {}", m.source)),
                 Item::NoList => self.leave_open(at, k, "the menu names are not known".into()),

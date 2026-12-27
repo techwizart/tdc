@@ -351,8 +351,12 @@ impl<'a> World<'a> {
 
     fn menu(&self, class: &str, name: &str, p: &Param, quoted: bool) -> Vec<Offer> {
         let own = |(m, v): (&Menu, &String)| {
-            let o =
-                offer(if quoted { format!("\"{v}\"") } else { v.clone() }, Sort::Choice, m.labels.get(v).map_or("menu", String::as_str), 0);
+            let o = offer(
+                if quoted { crate::syntax::quote(v) } else { v.clone() },
+                Sort::Choice,
+                m.labels.get(v).map_or("menu", String::as_str),
+                0,
+            );
             Offer { doc: plain(self.target.told_item(class, name, v)), ..o }
         };
         p.menu.iter().flat_map(|m| m.values.iter().map(move |v| (m, v))).map(own).collect()
