@@ -8,7 +8,7 @@ use tdl::custom::Learned;
 use tdl::learned::{Answers, Reviewed};
 use tdl::registry::Registry;
 use tdl::resolve::{Contents, Creation, Item, Proof, Resolution, State};
-use tdl::schema::{Catalog, Cause, Class, Discrepancy, Evidence, LABEL, Outcome, ParKind, Param, Params, Property, Target};
+use tdl::schema::{Catalog, Cause, Class, Discrepancy, Evidence, GENERIC, LABEL, Outcome, ParKind, Param, Params, Property, Target};
 
 fn registry() -> Registry {
     Registry::open(&root().join("schemas")).unwrap()
@@ -1043,4 +1043,106 @@ fn audit_inspection_and_compiler_agree_about_every_parameter() {
         d.iter().map(|d| d[..4].to_string()).filter(|d| ["E313", "W311"].contains(&d.as_str())).collect::<Vec<_>>()
     };
     assert_eq!(said(":audio \"nonsense\""), ["W311"]);
+}
+
+// ---- parameters whose declaration names no type that anybody defines
+
+/// Parameters whose value type is not known, by the type that the interface files write.
+fn untyped(t: &Target) -> BTreeMap<&str, Vec<String>> {
+    let mut out: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    params(t)
+        .filter(|x| t.catalog.kind(x.2) == ParKind::Unknown)
+        .for_each(|(n, p, x)| out.entry(&x.ty).or_default().push(format!("{n}.{p}")));
+    out
+}
+
+#[test]
+fn one_declared_type_name_is_one_type_in_every_answer() {
+    let (_, answers) = real();
+    let bare = &declared(Some(REAL)).catalog;
+    let mut said: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for (n, k) in &answers.classes {
+        for (p, x) in &k.params {
+            if let Some(d) = BTreeMap::get(&bare.classes[n].params, p) {
+                said.entry(&d.ty).or_default().insert(&x.ty);
+            }
+        }
+    }
+    // This is what the rule rests on. The base class is left out of it: what it says is that nobody named a type.
+    assert!(said.len() > 20 && said.iter().all(|(ty, told)| *ty == GENERIC || told.len() == 1), "{said:?}");
+}
+
+#[test]
+fn a_type_that_no_file_defines_gets_its_meaning_from_the_answers() {
+    let (t, _) = real();
+    let was = untyped(declared(Some(REAL)));
+    assert_eq!(was.keys().copied().collect::<Vec<_>>(), [GENERIC, "ParLRBT"]);
+    // The answers name the four borders of one operator. A running 2025.33230 has the style LRBT and a float for all the others as well, which was read
+    // from the panels of its own windows.
+    assert_eq!(was["ParLRBT"].len(), 64);
+    for name in &was["ParLRBT"] {
+        let (class, p) = name.split_once('.').unwrap();
+        let x = &t.catalog.classes[class].params[p];
+        assert_eq!((t.catalog.kind(x), t.state(class, p, x, Property::Type)), (ParKind::Float, State::Known), "{name}");
+    }
+    assert!(t.catalog.provenance["type ParLRBT"].contains("layoutTOP.border"));
+    // What only the base class describes is known where TouchDesigner was asked about this very parameter, and nowhere else.
+    let left = untyped(t);
+    assert_eq!(left.keys().copied().collect::<Vec<_>>(), [GENERIC]);
+    for name in &was[GENERIC] {
+        let (class, _) = name.split_once('.').unwrap();
+        assert_eq!(left[GENERIC].contains(name), t.catalog.classes[class].observed.is_none(), "{name}");
+    }
+    assert!(!left[GENERIC].is_empty());
+    let note = t.audit(false)["features"]["parameters: type"]["note"].as_str().unwrap().to_string();
+    assert!(note.contains(&format!("{} are declared as `Par` alone", left[GENERIC].len())) && !note.contains("ParLRBT"), "{note}");
+    // The compiler checks the value now.
+    let said = |t: &Target, v: &str| diagnostics(t, &format!("(outputs :g (td/graphCOMP :id \"g\" :marginl {v}))"));
+    assert!(!said(t, "4.0").iter().any(|d| d.contains("marginl")), "{:?}", said(t, "4.0"));
+    assert!(said(t, "\"wide\"").iter().any(|d| d.starts_with("E210")), "{:?}", said(t, "\"wide\""));
+    assert!(said(declared(Some(REAL)), "4.0").iter().any(|d| d.starts_with("W312")));
+}
+
+#[test]
+fn answers_that_do_not_agree_or_say_too_little_define_no_type() {
+    let t = declared(None);
+    let told = |types: [&str; 4], varies: &[&str]| {
+        let mut v = json!(agrees(t, "layoutTOP"));
+        for (p, ty) in ["borderl", "borderr", "borderb", "bordert"].into_iter().zip(types) {
+            v["params"][p] = json!({"type": ty, "label": "Border", "page": "Layout", "style": "", "varies": varies});
+        }
+        with(t, [("layoutTOP".to_string(), serde_json::from_value::<Learned>(v).unwrap())])
+    };
+    let kind = |t: &Target, class: &str, p: &str| t.catalog.kind(&t.catalog.classes[class].params[p]);
+    let same = told(["ParInt"; 4], &[]);
+    // It is what TouchDesigner says, whatever that is.
+    assert_eq!((kind(&same, "layoutTOP", "borderl"), kind(&same, "textCOMP", "marginl")), (ParKind::Int, ParKind::Int));
+    // Two answers: each holds for its own parameter.
+    let split = told(["ParInt", "ParFloat", "ParFloat", "ParFloat"], &[]);
+    assert_eq!((kind(&split, "layoutTOP", "borderl"), kind(&split, "layoutTOP", "borderr")), (ParKind::Int, ParKind::Float));
+    assert_eq!((kind(&split, "textCOMP", "marginl"), split.catalog.types.contains_key("ParLRBT")), (ParKind::Unknown, false));
+    // Python can be anything, a menu is more than the text that it holds, and a parameter that only one operator had says nothing.
+    for other in [told(["ParPython"; 4], &[]), told(["ParMenu"; 4], &[]), told(["ParFloat"; 4], &["parameter"])] {
+        assert_eq!(kind(&other, "textCOMP", "marginl"), ParKind::Unknown);
+    }
+    // An answer about one parameter that is only `Par` says nothing about the next one.
+    let mut v = json!(agrees(t, "addTOP"));
+    v["params"]["r"]["type"] = json!("ParFloat");
+    let one = with(t, [("addTOP".to_string(), serde_json::from_value::<Learned>(v).unwrap())]);
+    assert_eq!((kind(&one, "addTOP", "r"), kind(&one, "crossTOP", "r")), (ParKind::Float, ParKind::Unknown));
+    assert!(!one.catalog.types.contains_key(GENERIC));
+}
+
+#[test]
+fn every_shipped_catalog_says_why_a_type_is_not_known() {
+    let of = |t: &Target| untyped(t).into_iter().map(|(ty, all)| (ty.to_string(), all)).collect::<BTreeMap<_, _>>();
+    let all: Vec<_> = targets().iter().map(of).collect();
+    for (t, by) in targets().iter().zip(&all) {
+        // Every other type that a parameter has is defined in the files of the same installation.
+        assert!(by.keys().all(|ty| ty == GENERIC || !t.catalog.types.contains_key(ty)), "{by:?}");
+        assert_eq!(params(t).filter(|x| !t.catalog.types.contains_key(&x.2.ty)).count(), by.values().map(Vec::len).sum::<usize>());
+        let v = &t.coverage()["types"];
+        assert_eq!(v["inferred"].as_u64().unwrap() + v["missing"].as_u64().unwrap(), by.values().map(Vec::len).sum::<usize>() as u64);
+        assert_eq!(by, &all[0], "{}", t.catalog.target());
+    }
 }

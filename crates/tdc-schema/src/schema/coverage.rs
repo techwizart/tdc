@@ -1,5 +1,5 @@
 //! How much of a target is known, for people who decide whether a catalog is good enough.
-use super::{LABEL, ParKind, Param, Property, Target};
+use super::{GENERIC, LABEL, ParKind, Param, Property, Target};
 use crate::learned::Contradiction;
 use crate::resolve::{Contents, Fit, Proof, State, Tally};
 use crate::rules::OPERATIONS;
@@ -62,6 +62,19 @@ impl Target {
             },
             "gaps": self.gaps(),
         })
+    }
+
+    /// Why parameters have no type, with the number of each reason.
+    fn untyped(&self) -> String {
+        let mut by: BTreeMap<&str, usize> = BTreeMap::new();
+        let all = self.catalog.classes.values().flat_map(|k| k.params.values());
+        all.filter(|p| self.catalog.kind(p) == ParKind::Unknown).for_each(|p| *by.entry(&p.ty).or_default() += 1);
+        let why = |(ty, n): (&str, usize)| match self.catalog.types.get(ty) {
+            _ if ty == GENERIC => format!("; {n} are declared as `{ty}` alone, which names no type"),
+            None => format!("; {n} are `{ty}`, which no file defines"),
+            Some(value) => format!("; {n} are `{ty}`, which is {value}"),
+        };
+        by.into_iter().map(why).collect()
     }
 
     /// Classes of which a running TouchDesigner could tell something that is only partly known or in conflict, with the number of such facts by
@@ -141,7 +154,7 @@ impl Target {
             "target": self.catalog.target(), "key": self.catalog.key(), "fingerprint": self.fingerprint(),
             "features": {
                 "operators": row([len(classes.len()), 0, 0, 0], "every class of the catalog has a constructor".into()),
-                "parameters: type": row(types, "partly: any value is accepted, with a warning unless the help agrees".into()),
+                "parameters: type": row(types, format!("partly: any value is accepted, with a warning unless the help agrees{}", self.untyped())),
                 "parameters: menu": row([n("/menus/closed") + n("/menus/open"), n("/menus/unknown") + n("/menus/incomplete"), n("/menus/conflicting"), 0], format!("{} lists are complete; an unknown word is only a warning elsewhere. partly: of {} the help names more items than a new operator has, {} are not known", n("/menus/closed"), n("/menus/incomplete"), n("/menus/unknown"))),
                 "parameters: default": by_state(&facts.defaults, format!("partly: a program that relies on a default cannot be checked; {} depend on the operator, the project or the computer. Not counted: {} pulses, which have none", facts.defaults[&State::Dynamic], facts.defaults[&State::NotApplicable])),
                 "parameters: range": by_state(&facts.ranges, "of numbers; partly: a value outside is not noticed".into()),

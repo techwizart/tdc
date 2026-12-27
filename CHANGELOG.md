@@ -13,7 +13,8 @@
 - **A Feedback TOP without an input is an error** (E320), and so is a GLSL TOP with more than 3. TouchDesigner refuses both. Give the feedback the image it starts with, `:inputs [start]`.
 - `tdl schema audit`, `conflicts` and `learn` tell settled differences, `incomplete` knowledge and real conflicts (`unresolved`) apart, and list `added` parameters.
 - **`tdl schema audit` counts operators that a TouchDesigner was asked about apart from the others**, under `facts`, and tells `known`, `inferred`, `incomplete`, `dynamic`, `conflicting`, `missing` and `not_applicable` apart. `schema inspect CLASS PARAM` shows the same under `states`. Pulses no longer count as missing defaults, nor components as missing numbers of inputs and outputs. In `schema counts` the types, defaults and ranges have these names too, in place of `unknown` and `from_the_help`.
-- Every project with a `tdl.lock` needs `tdl lock` once, because contracts changed.
+- **60 more parameters of `2025.33230-windows` have a type**: the margins and text paddings of panels, for example `:marginl` of a Container COMP. The files of TouchDesigner use the type `ParLRBT` for them and never define it; TouchDesigner says that it is a number. A text there is an error now (E210). `schema audit` names the reason for each type that is still open.
+- Every project with a `tdl.lock` needs `tdl lock` once, because contracts and the catalog `2025.33230-windows` changed.
 - The packages have the folder `agents` instead of `skills`.
 
 ### Fixed

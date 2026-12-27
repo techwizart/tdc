@@ -8,7 +8,7 @@ use crate::custom::{Learned, Told};
 use crate::resolve::Fit;
 use crate::resolve::switch;
 use crate::schema::{
-    Catalog, Cause, Class, Discrepancy, Evidence, Fact, Menu, Observed, Outcome, ParKind, Param, Params, Property, Target,
+    Catalog, Cause, Class, Discrepancy, Evidence, Fact, GENERIC, Menu, Observed, Outcome, ParKind, Param, Params, Property, Target,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -222,6 +222,7 @@ impl Answers {
         }
         let who = if self.modeled { "a stand-in for TouchDesigner" } else { "TouchDesigner" };
         let source = format!("{who} {} {}", self.build, self.platform);
+        self.define(c, &source);
         for (name, told) in &self.classes {
             // An operator that the declarations do not have, such as a plugin, belongs into the list of the project.
             let Some(mut k) = c.classes.remove(name) else { continue };
@@ -229,6 +230,31 @@ impl Answers {
             c.classes.insert(name.clone(), k);
         }
         Ok(())
+    }
+}
+
+impl Answers {
+    /// Gives a meaning to types that the declarations use and never define. One name is one type, so the answers about some of its parameters hold for
+    /// all of them, if every answer says the same. `GENERIC` is no such name.
+    fn define(&self, c: &mut Catalog, source: &str) {
+        let mut said: BTreeMap<String, BTreeMap<&str, String>> = BTreeMap::new();
+        for (class, told) in &self.classes {
+            let Some(k) = c.classes.get(class) else { continue };
+            for (n, x) in told.params.iter().filter(|(_, x)| !x.varies.iter().any(|v| v == WHOLE)) {
+                let undefined = k.params.get(n).map(|p| &p.ty).filter(|ty| *ty != GENERIC && !c.types.contains_key(*ty));
+                if let Some(ty) = undefined {
+                    said.entry(ty.clone()).or_default().entry(&x.ty).or_insert_with(|| format!("{class}.{n}"));
+                }
+            }
+        }
+        for (ty, answers) in said {
+            let [(told, example)] = &answers.into_iter().collect::<Vec<_>>()[..] else { continue };
+            // What a menu or a pulse is hangs on its own name and not on its value.
+            let by_value = |k: ParKind| !matches!(k, ParKind::Menu | ParKind::OpenMenu | ParKind::Pulse | ParKind::Unknown);
+            let Some(value) = c.types.get(*told).cloned().filter(|_| by_value(c.kind(&of_type(told)))) else { continue };
+            c.provenance.insert(format!("type {ty}"), format!("no file defines it; {told} by {example}, {source}"));
+            c.types.insert(ty, value);
+        }
     }
 }
 
@@ -363,11 +389,16 @@ fn class(c: &Catalog, k: &mut Class, told: &Learned, source: &str) {
 
 /// A parameter of which only the answer is known.
 fn bare(x: &Told) -> Param {
+    Param { page: x.page.clone(), style: Some(x.style.clone()).filter(|s| !s.is_empty()), ..of_type(&x.ty) }
+}
+
+/// A parameter of which only the type is known.
+fn of_type(ty: &str) -> Param {
     Param {
-        ty: x.ty.clone(),
-        page: x.page.clone(),
+        ty: ty.into(),
+        page: String::new(),
         label: None,
-        style: Some(x.style.clone()).filter(|s| !s.is_empty()),
+        style: None,
         help_style: None,
         group: None,
         menu: None,

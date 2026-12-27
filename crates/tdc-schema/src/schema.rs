@@ -23,6 +23,8 @@ use std::sync::OnceLock;
 use tdc_syntax::diag::{Diagnostic, Res, err};
 
 pub const CATALOG_FORMAT: &str = "tdl.catalog/1";
+/// What the interface files write where they name no type: the base class of all others. Two parameters with it have nothing in common.
+pub const GENERIC: &str = "Par";
 /// Entry of the provenance of a catalog whose files are of another build or platform than its name says.
 pub const LABEL: &str = "label";
 
