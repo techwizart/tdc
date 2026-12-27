@@ -89,12 +89,10 @@ TouchDesigner on another computer: [BRIDGE.md](BRIDGE.md) explains the setup, `t
 |---|---|---|
 | `2025.33550-windows`, the default | the files of 2025.33550 for Windows | none |
 | `2025.33550-macos-arm64` | the files of 2025.33550 for macOS | none |
-| `2025.33230-windows` | **the files of 2025.33550 for Windows**, only labelled 2025.33230: the files of 2025.33230 were not at hand | 354 operators, asked from a real 2025.33230 on Windows |
+| `2025.33230-windows` | the files of 2025.33230 for Windows | 401 operators, asked from a real 2025.33230 on Windows |
 
-So the declarations of `2025.33230-windows` may name something that build does not have yet, or miss something that it had. Its answers are right for that build: they fill defaults,
-limits and numbers of inputs, and where they contradict a declaration, `tdl schema conflicts` lists both. For the other 338 operators only the declarations are known. The file itself
-says this under `provenance`, and `tdl schema list` and `audit` repeat it as `label`. Descriptions are borrowed from the default catalog if that has its file `.help.json`. If you have the files of 2025.33230, `tdl schema generate`
-makes the real one. Select it with `catalog = "2025.33230-windows"` in `tdl.toml`, or `tdl new DIR URL --catalog 2025.33230-windows`.
+The answers fill defaults, limits and numbers of inputs, and where they contradict a declaration, `tdl schema conflicts` lists both. For the other 289 operators of 2025.33230 only the declarations are known; 23 of them are declared there, but that TouchDesigner does not make them. Descriptions are
+borrowed from the default catalog if that has its file `.help.json`; `tdl schema generate` makes those of the build itself. Select it with `catalog = "2025.33230-windows"` in `tdl.toml`, or `tdl new DIR URL --catalog 2025.33230-windows`.
 
 ### A new TouchDesigner build
 

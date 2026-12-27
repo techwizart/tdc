@@ -76,7 +76,7 @@ test enforces this. Files are read at run time, so a new catalog or a renamed op
   repository and checks the result. The extractor, `tools/schema/extract/`, is part of the program. It needs only the standard library
   of Python and writes down what the files say. `tdc-cli/extract.rs` hands it to an interpreter over standard input. Beside the transport this is the only place that starts
   a program (`clippy.toml`, `tests/foreign.rs`): without a shell, without the environment of Python, with no code of the installation; `schema/import.rs` and `import/menus.rs` decide what that means. The key is build and platform. Windows is the
-  primary target; the macOS catalog is kept as a regression fixture. `2025.33230-windows` was made from the files of 2025.33550 for Windows with `--build 2025.33230`; its answers come from a real 2025.33230.
+  primary target; the macOS catalog is kept as a regression fixture. `2025.33230-windows` was made from the installer of that build; its answers come from a real 2025.33230.
   Where a label contradicts the files, `provenance` has an entry `label` (`LABEL` in `schema.rs`), which the extractor finds and the commands repeat. Its entries are declarations and hints.
   A hint never rejects a program. Port counts and defaults of the catalog are unknown and stay unknown: an absent `default` means that nobody knows it,
   `tdl schema inspect` then says `"default": "unknown"`.

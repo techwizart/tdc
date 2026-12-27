@@ -432,13 +432,10 @@ fn shipped_answers_hold_facts_about_operators_and_nothing_about_a_computer() {
 }
 
 #[test]
-fn a_catalog_whose_files_are_of_another_build_says_so() {
-    let c = registry().catalog(Some("2025.33230-windows")).unwrap();
-    let label = &c.provenance[LABEL];
-    assert!(label.contains("\"2025.33230 Windows\" is a label") && label.contains("build 2025.33550"), "{label}");
-    assert!(label.contains("td-2025.33230-windows.learned.json"), "{label}");
-    // The declarations are those of the files.
-    let of = Catalog::load_declared(&registry().file(Some("2025.33550-windows"))).unwrap();
-    let own = Catalog::load_declared(&registry().file(Some("2025.33230-windows"))).unwrap();
-    assert!(own.classes == of.classes && !of.provenance.contains_key(LABEL));
+fn every_shipped_catalog_is_made_from_the_files_of_its_own_build() {
+    // What a label looks like is tested in `upgrade::a_folder_that_does_not_say_what_it_is_needs_an_option`.
+    for key in registry().keys().unwrap() {
+        let c = registry().catalog(Some(&key)).unwrap();
+        assert!(!c.provenance.contains_key(LABEL), "{key}: {}", c.provenance[LABEL]);
+    }
 }
