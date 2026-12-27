@@ -208,6 +208,9 @@ class Learning(Rig):
         a = self.ok("schema", "audit")
         self.assertEqual((a["features"]["parameters: type"]["conflicting"], a["features"]["inputs: number"]["conflicting"]), (2, 1))
         self.assertEqual(a["contradicts_reviewed"], v["contradicts_reviewed"])
+        # The conflict is one of an operator that was asked, and inspection says the same.
+        self.assertEqual((a["facts"]["observed"]["types"]["conflicting"], a["facts"]["not_observed"]["types"]["conflicting"]), (1, 1))
+        self.assertEqual(self.ok("schema", "inspect", "mathCHOP", "gain")["states"]["type"], "conflicting")
         self.assertIn("gain", json.dumps(self.ok("schema", "conflicts")["unresolved"]))
 
     def test_the_answers_of_another_build_never_get_in(self):

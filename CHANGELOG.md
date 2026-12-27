@@ -12,6 +12,7 @@
 - Answers of `tdl schema learn` have a new format, `tdl.learned/2`. Files of your own in the old one are refused: remove them and ask again.
 - **A Feedback TOP without an input is an error** (E320), and so is a GLSL TOP with more than 3. TouchDesigner refuses both. Give the feedback the image it starts with, `:inputs [start]`.
 - `tdl schema audit`, `conflicts` and `learn` tell settled differences, `incomplete` knowledge and real conflicts (`unresolved`) apart, and list `added` parameters.
+- **`tdl schema audit` counts operators that a TouchDesigner was asked about apart from the others**, under `facts`, and tells `known`, `inferred`, `incomplete`, `dynamic`, `conflicting`, `missing` and `not_applicable` apart. `schema inspect CLASS PARAM` shows the same under `states`. Pulses no longer count as missing defaults, nor components as missing numbers of inputs and outputs. In `schema counts` the types, defaults and ranges have these names too, in place of `unknown` and `from_the_help`.
 - Every project with a `tdl.lock` needs `tdl lock` once, because contracts changed.
 - The packages have the folder `agents` instead of `skills`.
 

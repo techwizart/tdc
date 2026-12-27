@@ -50,7 +50,7 @@ TouchDesigner on another computer: [BRIDGE.md](BRIDGE.md) explains the setup, `t
 | `tdl schema find WORD [FAMILY] [--all]` | Classes by a part of their name, by a parameter, or by what the help says. Several words in quotes have to stand together |
 | `tdl schema generate --install DIR` | Declarations of an installation, from its files alone, see [A new TouchDesigner build](#a-new-touchdesigner-build) |
 | `tdl schema diff [OLD] NEW [--brief]` | Two catalogs, or the one in use and another. In a project also what that means for its program |
-| `tdl schema audit [--all]` | By feature: supported, partly known, conflicting, unsupported; the open conflicts; what the lock file pins |
+| `tdl schema audit [--all]` | By feature: supported, partly known, conflicting, unsupported; `facts`: how well each property is known, apart for operators that a TouchDesigner was asked about and the others; the open conflicts; what the lock file pins |
 | `tdl schema learn CLASS...`, `--missing`, `--project-used`, `--all` | Ask the running TouchDesigner what the catalog leaves open about built-in operators. Shows it; `--write` takes it, see [Ask TouchDesigner](#ask-touchdesigner) |
 | `tdl schema learn [PLUGIN...] [--list]` | Ask the running TouchDesigner for custom operators (plugins) and save them in `custom-operators.json`. Without names: those that its project uses. `--list` only reads the names of its classes |
 | `tdl schema learn FILE.tox [--as NAME]` | The same for the component in a `.tox` file of the project. Asks first, because TouchDesigner has to load it |
@@ -158,6 +158,22 @@ tdl lock
   `schema diff`, `show`, `inspect` and the editor use it. A file with answers of another build is refused.
 
 `tdl cook analyze|simulate|explain|compare|coverage` predicts offline which operators cook and why ([COOK.md](COOK.md)).
+
+Under `facts` the audit counts each property (type, menu, default, range, inputs, outputs) for the operators that were asked, `observed`, and for the others, `not_observed`. `tdl schema inspect CLASS PARAM` shows the same
+words under `states`:
+
+| State | Meaning |
+|---|---|
+| `known` | Declared, reviewed, or told by a TouchDesigner of this build |
+| `inferred` | Only the help says so, or a TouchDesigner of another build |
+| `incomplete` | Right as far as it goes, and there may be more |
+| `dynamic` | It differs between operators, or belongs to a project or a computer, so it is no fact about the class. Asking again does not help |
+| `conflicting` | Sources contradict each other and nobody decided |
+| `missing` | Nobody knows it. For an operator under `observed` TouchDesigner gave no answer |
+| `not_applicable` | There is no such thing: the default of a pulse, the range of a text, the number of inputs of a component |
+
+`left_out` counts parameters that TouchDesigner has and the catalog does not list: hidden ones, and those that only one of two new operators had. `discrepancies` is something else, the record of how the sources differed. Most
+of it is settled and says nothing against what is in use.
 
 ### Loops
 

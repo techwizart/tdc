@@ -1,13 +1,15 @@
 //! What a running TouchDesigner told about built-in operators, `tdl schema learn CLASS...`. The file lies beside the catalog, `td-KEY.learned.json`,
 //! and belongs to its build and platform. It fills gaps, closes menus and takes the place of what only the help says. What is declared or reviewed
-//! stays: where both disagree, the parameter lists the conflict. Every difference is written down, also a settled one, see `resolution`.
+//! stays: where both disagree, the parameter lists the conflict. Every difference is written down, also a settled one, see `Outcome`.
 //!
 //! What belongs to one operator or one computer is no fact about a class. The bridge marks what two new operators do not agree about, and
 //! `portable` what looks like a path, a device or a font. Neither gets into the file.
 use crate::custom::{Learned, Told};
 use crate::resolve::Fit;
 use crate::resolve::switch;
-use crate::schema::{Catalog, Class, Evidence, Fact, Menu, Observed, ParKind, Param, Params, Target};
+use crate::schema::{
+    Catalog, Cause, Class, Discrepancy, Evidence, Fact, Menu, Observed, Outcome, ParKind, Param, Params, Property, Target,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -17,17 +19,10 @@ use tdc_syntax::diag::{Diagnostic, Res};
 const LEARNED_FORMAT: &str = "tdl.learned/2";
 /// Ending of the file, in place of `.json`.
 pub const LEARNED_ENDING: &str = ".learned.json";
-/// Begins every conflict with a declaration.
-pub const SAYS: &str = "a running TouchDesigner";
-/// What a conflict is about, and how it goes on.
-const ABOUT: [(&str, &str); 4] =
-    [("type", " says "), ("menu", " has the items"), ("default", " has the default"), ("range", " has the range")];
-/// How a difference goes on where only the help stands against the answer, so that the answer is used.
-const DECIDES: &str = " decides ";
-/// How it goes on where a new operator lacks documented items of a menu that may grow, so that nobody knows whether another one has them.
-const LACKS: &str = " does not offer documented items in a new operator: ";
+/// Begins the text of every difference between an answer and the catalog. Only for people: what a difference means is its `Cause`.
+const SAYS: &str = "a running TouchDesigner";
 /// Marks a parameter that only one of two new operators had.
-const WHOLE: &str = "parameter";
+pub(crate) const WHOLE: &str = "parameter";
 
 /// Answers of one TouchDesigner, by class.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -48,42 +43,56 @@ pub struct Answers {
     pub classes: BTreeMap<String, Learned>,
 }
 
-fn conflict(what: &str, rest: String) -> String {
-    let words = ABOUT.iter().find(|a| a.0 == what).map_or("", |a| a.1);
-    format!("{SAYS}{words}{rest}")
+/// Whether a running TouchDesigner contradicts what is declared or reviewed about a property of a parameter.
+pub fn disputes(p: &Param, of: Property) -> bool {
+    p.conflicts.iter().any(|c| c.cause == Cause::Told(of, Outcome::Contradicted))
 }
 
-/// Whether a running TouchDesigner contradicts what is declared about a parameter: its `type`, `menu`, `default` or `range`.
-pub fn disputes(p: &Param, what: &str) -> bool {
-    let words = ABOUT.iter().find(|a| a.0 == what).map_or("", |a| a.1);
-    p.conflicts.iter().any(|c| c.strip_prefix(SAYS).is_some_and(|c| c.starts_with(words)))
+/// A difference between an answer and the catalog. `rest` goes on after "a running TouchDesigner".
+fn says(of: Property, outcome: Outcome, rest: String) -> Discrepancy {
+    Discrepancy::new(Cause::Told(of, outcome), format!("{SAYS} {rest}"))
 }
 
-/// What became of a difference between an answer and the catalog, in the words of `Finding::resolution`. `None` if it is about something else.
-pub(crate) fn resolution(conflict: &str) -> Option<&'static str> {
-    let rest = conflict.strip_prefix(SAYS)?;
-    Some(match rest {
-        r if r.starts_with(DECIDES) => "confirmed",
-        r if r.starts_with(LACKS) => "incomplete",
-        _ => "unresolved",
-    })
+/// One that nobody settled: something surer stays.
+fn differs(of: Property, rest: String) -> Discrepancy {
+    says(of, Outcome::Contradicted, rest)
 }
 
 /// Writes a difference down, once.
-fn record(conflicts: &mut Vec<String>, what: String) {
+fn record(conflicts: &mut Vec<Discrepancy>, what: Discrepancy) {
     if !conflicts.contains(&what) {
         conflicts.push(what);
     }
 }
 
+/// What somebody reviewed about a class and a running TouchDesigner can contradict.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reviewed {
+    Inputs,
+    Outputs,
+    Content,
+    Hierarchy,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Contradiction {
+    pub class: String,
+    pub what: Reviewed,
+    pub reviewed: Value,
+    pub told: Value,
+    /// Where the reviewed fact stands.
+    pub source: String,
+}
+
 impl Target {
     /// Where a running TouchDesigner of this build contradicts what somebody reviewed about a class: the adapter, the contracts, the list of
     /// inputs. The reviewed facts stay in use until somebody changes them.
-    pub fn contradictions(&self) -> Vec<Value> {
+    pub fn contradictions(&self) -> Vec<Contradiction> {
         let mut out = vec![];
         for (n, k) in self.catalog.classes.iter().filter(|(_, k)| !k.is_custom()) {
-            let mut note = |what: &str, reviewed: Value, told: Value, source: &str| {
-                out.push(json!({"class": n, "what": what, "reviewed": reviewed, "told": told, "source": source}));
+            let mut note = |what: Reviewed, reviewed: Value, told: Value, source: &str| {
+                out.push(Contradiction { class: n.clone(), what, reviewed, told, source: source.into() });
             };
             let ports = self.ports();
             let same = ports.build == self.catalog.build && ports.platform.as_ref() == Some(&self.catalog.platform);
@@ -93,7 +102,7 @@ impl Target {
             if let (Some(a), Some([least, most])) = (own, k.observed.as_ref().and_then(|o| o.inputs).or(listed.copied())) {
                 // The adapter may ask for more wires than TouchDesigner, or allow fewer. It must not promise what TouchDesigner refuses.
                 if u32::from(a.min_inputs) < least || a.max_inputs.map_or(255, u32::from) > most {
-                    note("inputs", json!([a.min_inputs, a.max_inputs]), json!([least, most]), &a.evidence);
+                    note(Reviewed::Inputs, json!([a.min_inputs, a.max_inputs]), json!([least, most]), &a.evidence);
                 }
             }
             let Some(o) = &k.observed else { continue };
@@ -101,20 +110,20 @@ impl Target {
             if let (Some(a), Some(outputs)) = (own, o.outputs)
                 && u32::from(a.outputs) != outputs
             {
-                note("outputs", json!(a.outputs), json!(outputs), &a.evidence);
+                note(Reviewed::Outputs, json!(a.outputs), json!(outputs), &a.evidence);
             }
             if let (Some(a), Some(b)) = (listed, o.inputs)
                 && *a != b
             {
-                note("inputs", json!(a), json!(b), &ports.evidence);
+                note(Reviewed::Inputs, json!(a), json!(b), &ports.evidence);
             }
             let listed = self.text(n);
             let content = listed.map(|t| if t.table { "table" } else { "text" });
             if content != o.content.as_deref() {
-                note("content", json!(content), json!(o.content), listed.map_or("contracts.json does not list it", |t| &t.source));
+                note(Reviewed::Content, json!(content), json!(o.content), listed.map_or("contracts.json does not list it", |t| &t.source));
             }
             if (self.stands_under(n, None) == Fit::Yes) != o.hangs {
-                note("hierarchy", json!(!o.hangs), json!(o.hangs), "`hierarchy` in contracts.json");
+                note(Reviewed::Hierarchy, json!(!o.hangs), json!(o.hangs), "`hierarchy` in contracts.json");
             }
         }
         out
@@ -305,13 +314,15 @@ fn class(c: &Catalog, k: &mut Class, told: &Learned, source: &str) {
         .map(|x| x.0.clone())
         .collect();
     for n in &absent {
-        dispute(&mut k.params, n, format!("{SAYS} has no such parameter in a new operator"));
+        dispute(&mut k.params, n, differs(Property::Presence, "has no such parameter in a new operator".into()));
     }
     let mut added = k.observed.take().map(|o| o.added).unwrap_or_default();
+    let mut left_out = 0;
     for (n, x) in &told.params {
         if x.varies.iter().any(|v| v == WHOLE) {
-            if let Some(p) = k.params.get_mut(n) {
-                p.dynamic = vec![WHOLE.into()];
+            match k.params.get_mut(n) {
+                Some(p) => p.dynamic = vec![WHOLE.into()],
+                None => left_out += 1,
             }
             continue;
         }
@@ -319,8 +330,8 @@ fn class(c: &Catalog, k: &mut Class, told: &Learned, source: &str) {
         let later = k.params.block(n).is_some();
         match k.params.get_mut(n) {
             Some(p) => param(c, p, x, source),
-            None if later || x.hidden || !c.types.contains_key(&x.ty) => {}
-            None if view_state(x) => {}
+            None if later || view_state(x) => {}
+            None if x.hidden || !c.types.contains_key(&x.ty) => left_out += 1,
             None => {
                 let mut p = bare(x);
                 param(c, &mut p, x, source);
@@ -329,7 +340,8 @@ fn class(c: &Catalog, k: &mut Class, told: &Learned, source: &str) {
             }
         }
         if let Some(s) = x.sequence.as_ref().filter(|s| k.params.get(s).is_some_and(|p| p.ty != Params::SEQUENCE)) {
-            dispute(&mut k.params, n, format!("{SAYS} counts it to the numbered list {s:?}, which is declared as something else"));
+            let what = format!("counts it to the numbered list {s:?}, which is declared as something else");
+            dispute(&mut k.params, n, differs(Property::Sequence, what));
         }
     }
     if !told.varies.iter().any(|v| v == "groups") {
@@ -344,6 +356,7 @@ fn class(c: &Catalog, k: &mut Class, told: &Learned, source: &str) {
         content: told.text.clone().filter(|_| steady("text")),
         hangs: told.hangs && steady("hangs"),
         added,
+        left_out,
         source: source.into(),
     });
 }
@@ -367,7 +380,7 @@ fn bare(x: &Told) -> Param {
     }
 }
 
-fn dispute(all: &mut Params, name: &str, what: String) {
+fn dispute(all: &mut Params, name: &str, what: Discrepancy) {
     if let Some(p) = all.get_mut(name) {
         record(&mut p.conflicts, what);
     }
@@ -392,10 +405,12 @@ fn groups(k: &mut Class, told: &BTreeMap<String, Vec<String>>) {
                     p.group = None;
                 }
             }
-            dispute(&mut k.params, &members[0], format!("{SAYS}{DECIDES}the group {name}: {line}; declared is {g}: {}", was.join(", ")));
+            let what = format!("decides the group {name}: {line}; declared is {g}: {}", was.join(", "));
+            dispute(&mut k.params, &members[0], says(Property::Group, Outcome::Settled, what));
         }
         if k.groups.contains_key(*name) {
-            dispute(&mut k.params, &members[0], format!("{SAYS} shows {line} in one line called {name}, which is the name of another one"));
+            let what = format!("shows {line} in one line called {name}, which is the name of another one");
+            dispute(&mut k.params, &members[0], differs(Property::Group, what));
             continue;
         }
         k.groups.insert(name.to_string(), members.to_vec());
@@ -419,7 +434,7 @@ fn param(c: &Catalog, p: &mut Param, x: &Told, source: &str) {
         (a, b) if a == b || text(a) && text(b) => {}
         _ => {
             // Then nobody knows which of both the rest of the answer fits.
-            record(&mut p.conflicts, conflict("type", format!("{}, declared is {}", x.ty, p.ty)));
+            record(&mut p.conflicts, differs(Property::Type, format!("says {}, declared is {}", x.ty, p.ty)));
             return;
         }
     }
@@ -429,11 +444,11 @@ fn param(c: &Catalog, p: &mut Param, x: &Told, source: &str) {
         menu(p, x, new == ParKind::Menu, source);
     }
     if let Some(d) = fitting(&new, &x.default) {
-        fact(&mut p.default, &d, "default", new == ParKind::Float, &mut p.conflicts, source);
+        fact(&mut p.default, &d, Property::Default, new == ParKind::Float, &mut p.conflicts, source);
     }
     if let Some(r) = x.range.as_ref().filter(|_| matches!(new, ParKind::Float | ParKind::Int)) {
         // Two empty ends are a fact as well: the parameter takes every number.
-        fact(&mut p.range, &json!(r), "range", new == ParKind::Float, &mut p.conflicts, source);
+        fact(&mut p.range, &json!(r), Property::Range, new == ParKind::Float, &mut p.conflicts, source);
     }
 }
 
@@ -459,22 +474,24 @@ fn equal(a: &Value, b: &Value, single: bool) -> bool {
 }
 
 /// Takes a default or a range. It replaces what only the help says; a declaration, an earlier answer and a contract stay.
-fn fact(known: &mut Option<Fact<Value>>, told: &Value, what: &str, single: bool, conflicts: &mut Vec<String>, source: &str) {
-    if told.is_null() {
+fn fact(known: &mut Option<Fact<Value>>, new: &Value, of: Property, single: bool, conflicts: &mut Vec<Discrepancy>, source: &str) {
+    let what = of.word();
+    if new.is_null() {
         return;
     }
     let value = match known.take() {
-        Some(old) if equal(&old.value, told, single) => old.value,
+        Some(old) if equal(&old.value, new, single) => old.value,
         Some(old) if old.evidence.certain() => {
-            record(conflicts, conflict(what, format!(" {told}, declared is {}", old.value)));
+            record(conflicts, differs(of, format!("has the {what} {new}, declared is {}", old.value)));
             *known = Some(old);
             return;
         }
         Some(old) => {
-            record(conflicts, format!("{SAYS}{DECIDES}the {what}: {told}; the help says {}", old.value));
-            told.clone()
+            let rest = format!("decides the {what}: {new}; the help says {}", old.value);
+            record(conflicts, says(of, Outcome::Settled, rest));
+            new.clone()
         }
-        None => told.clone(),
+        None => new.clone(),
     };
     *known = Some(Fact { value, evidence: Evidence::Observed, source: source.into() });
 }
@@ -499,7 +516,8 @@ fn menu(p: &mut Param, x: &Told, strict: bool, source: &str) {
     if let Some(m) = old.as_ref().filter(|m| m.evidence.certain()) {
         // An earlier answer is no second source that could complete the list.
         if !same {
-            record(&mut p.conflicts, conflict("menu", format!(" {}, declared are {}", list(names), list(&m.values))));
+            let rest = format!("has the items {}, declared are {}", list(names), list(&m.values));
+            record(&mut p.conflicts, differs(Property::Menu, rest));
         }
         p.menu = old;
         return;
@@ -507,8 +525,13 @@ fn menu(p: &mut Param, x: &Told, strict: bool, source: &str) {
     let grows = may_grow(x, names);
     let page = old.as_ref().map_or(String::new(), |m| m.source.clone());
     if !missing.is_empty() && strict {
-        let what = if grows { LACKS.into() } else { format!("{DECIDES}the menu; items that only {page} names: ") };
-        record(&mut p.conflicts, format!("{SAYS}{what}{}", list(&missing)));
+        // Where the menu may grow nobody knows whether another operator has them.
+        let (outcome, what) = if grows {
+            (Outcome::Incomplete, "does not offer documented items in a new operator".to_string())
+        } else {
+            (Outcome::Settled, format!("decides the menu; items that only {page} names"))
+        };
+        record(&mut p.conflicts, says(Property::Menu, outcome, format!("{what}: {}", list(&missing))));
     }
     let told = names.iter().zip(x.menu_labels.iter().flatten()).filter(|(n, l)| n != l && !l.is_empty());
     let mut labels: BTreeMap<String, String> = old.into_iter().flat_map(|m| m.labels).collect();

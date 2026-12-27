@@ -335,7 +335,8 @@ fn says(t: &Target, class: &str, args: &str) -> Vec<Diagnostic> {
 #[test]
 fn menus_that_the_help_lists_twice_or_unclearly_are_known() {
     let menu = |c: &str, p: &str| target().catalog.classes[c].params.get(p).unwrap().menu.clone().unwrap_or_else(|| panic!("{c}.{p}"));
-    let conflicts = |c: &str, p: &str| target().catalog.classes[c].params[p].conflicts.join("; ");
+    let conflicts =
+        |c: &str, p: &str| target().catalog.classes[c].params[p].conflicts.iter().map(|c| c.text.as_str()).collect::<Vec<_>>().join("; ");
     // Several blocks of a sequence share the menu of the first.
     for p in ["comb0oper", "comb7oper"] {
         for c in ["mathmixPOP", "mathcombinePOP"] {

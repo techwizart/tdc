@@ -142,7 +142,7 @@ fn inspect(c: &Common, class: &str, param: Option<&str>) -> Res<Value> {
     let told = t.told(class, p);
     let help = json!({"label": told.label, "about": told.about, "items": items});
     Ok(json!({"ok": true, "about": head, "param": p, "help": help, "kind": format!("{:?}", t.kind(class, p)), "declared": x,
-            "default": x.default.as_ref().map_or(json!("unknown"), |d| json!(d)), "takes": t.reference(class, p), "findings": t.findings_of(class, p, x)}))
+            "default": x.default.as_ref().map_or(json!("unknown"), |d| json!(d)), "takes": t.reference(class, p), "states": t.states(class, p, x), "findings": t.findings_of(class, p, x)}))
 }
 
 fn audit(c: &Common, all: bool) -> Res<Value> {

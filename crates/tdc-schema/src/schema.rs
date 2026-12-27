@@ -2,11 +2,13 @@
 mod adapters;
 mod coverage;
 mod diff;
+mod discrepancy;
 mod import;
 mod texts;
 
 pub use adapters::{ADAPTER_FORMAT, Adapters, Capability, Contract};
 pub use diff::{Change, Differences, Side, TypeChange, What, diff};
+pub use discrepancy::{Cause, Discrepancy, Outcome, Property};
 pub use import::{BORROWED, NEIGHBOURS, QUOTES, REPEATED};
 pub use texts::{TEXTS_ENDING, TEXTS_FORMAT, Texts, Told, shorten};
 
@@ -83,7 +85,7 @@ fn without_texts(param: &mut Value) {
     }
     let Some(p) = param.as_object_mut() else { return };
     if let Some(c) = p.get_mut("conflicts").and_then(Value::as_array_mut) {
-        c.retain(|c| c.as_str().is_none_or(|c| !c.starts_with(QUOTES)));
+        c.retain(|c| c.as_str().is_none_or(|c| Discrepancy::from(c.to_string()).cause != Cause::Items));
         if c.is_empty() {
             p.remove("conflicts");
         }
@@ -115,7 +117,7 @@ pub struct Param {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unit: Option<Fact<String>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub conflicts: Vec<String>,
+    pub conflicts: Vec<Discrepancy>,
     /// Only scripts of a person can set it, as a running TouchDesigner told.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read_only: bool,
@@ -141,6 +143,9 @@ pub struct Observed {
     /// Parameters that no declaration names. Everything about them comes from the answer.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub added: Vec<String>,
+    /// Number of parameters that the answer has and the catalog leaves out: hidden ones, and those that only one of two operators had.
+    #[serde(skip)]
+    pub left_out: usize,
     pub source: String,
 }
 
@@ -268,6 +273,11 @@ impl Param {
 
 impl Class {
     /// From a plugin or a file of the project, and not from TouchDesigner itself.
+    /// Whether a running TouchDesigner of this build told what it knows about the class. A custom operator is described in no other way.
+    pub fn was_asked(&self) -> bool {
+        self.observed.is_some() || self.is_custom()
+    }
+
     pub fn is_custom(&self) -> bool {
         self.file == "custom" || self.file == "tox"
     }

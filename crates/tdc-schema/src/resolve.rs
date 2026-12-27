@@ -5,6 +5,7 @@
 mod contracts;
 mod creation;
 mod findings;
+mod states;
 mod values;
 
 pub use contracts::{
@@ -12,7 +13,8 @@ pub use contracts::{
     Names, Proof, Reads, Risk, Setting, Several, Stateless, Style, Texts, When,
 };
 pub use creation::Creation;
-pub use findings::Finding;
+pub use findings::{Finding, Resolution};
+pub use states::{Facts, State, Tally};
 pub use values::{Ends, Item, Limit, Wires, switch};
 
 use crate::schema::{ParKind, Target};

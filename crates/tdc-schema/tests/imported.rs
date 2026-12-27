@@ -42,6 +42,13 @@ fn one(p: Value) -> Param {
         .clone()
 }
 
+/// The words of the conflicts. That the file gives back the same causes is part of every comparison.
+fn said(p: &Param) -> Vec<String> {
+    let again: Param = serde_json::from_value(json!(p)).unwrap();
+    assert_eq!(again.conflicts, p.conflicts);
+    p.conflicts.iter().map(|c| c.text.clone()).collect()
+}
+
 fn values(p: &Param) -> Vec<&str> {
     p.menu.iter().flat_map(|m| &m.values).map(String::as_str).collect()
 }
@@ -52,7 +59,7 @@ fn a_list_that_stands_there_twice_is_one_list() {
     let twice = [rows(&["none", "cos", "sin"]), rows(&["none", "cos", "sin"])];
     for lists in [vec![twice.concat()], twice.to_vec()] {
         let p = one(menu("ParMenu", lists));
-        assert_eq!((values(&p), p.conflicts.clone()), (vec!["none", "cos", "sin"], vec![REPEATED.to_string()]));
+        assert_eq!((values(&p), said(&p)), (vec!["none", "cos", "sin"], vec![REPEATED.to_string()]));
         let m = p.menu.unwrap();
         assert!(!m.closed && m.evidence == Evidence::Hint && m.source == "Page.htm");
     }
@@ -62,7 +69,7 @@ fn a_list_that_stands_there_twice_is_one_list() {
 fn lists_that_differ_are_joined() {
     let p = one(menu("ParMenu", vec![rows(&["off", "system"]), vec![row("off", "OFF", ""), row("system on", "SYSTEM", "")]]));
     assert_eq!(values(&p), ["off", "system", "system on"]);
-    assert_eq!(p.conflicts, [REPEATED, "the help gives several names for the item \"SYSTEM\": \"system\", \"system on\""]);
+    assert_eq!(said(&p), [REPEATED, "the help gives several names for the item \"SYSTEM\": \"system\", \"system on\""]);
 }
 
 #[test]
@@ -70,7 +77,7 @@ fn one_name_for_several_items_is_kept_and_reported() {
     let p = one(menu("ParMenu", vec![vec![row("lt", "A < B", "less"), row("lt", "A <= B", "more"), row("gt", "A > B", "")]]));
     assert_eq!(values(&p), ["lt", "gt"]);
     assert_eq!(p.conflicts.len(), 1);
-    assert!(p.conflicts[0].contains("\"A < B\", \"A <= B\"") && p.conflicts[0].contains("missing"), "{:?}", p.conflicts);
+    assert!(p.conflicts[0].text.contains("\"A < B\", \"A <= B\"") && p.conflicts[0].text.contains("missing"), "{:?}", p.conflicts);
     assert_eq!(p.menu.unwrap().labels["lt"], "A < B");
 }
 
@@ -90,10 +97,10 @@ fn names_labels_and_descriptions_are_apart() {
 #[test]
 fn neighbours_of_the_same_line_are_no_items() {
     let p = one(menu("ParMenu", vec![rows(&["on", "off", "p", "q"])]));
-    assert_eq!((values(&p), p.conflicts.clone()), (vec!["on", "off"], vec![NEIGHBOURS.to_string()]));
+    assert_eq!((values(&p), said(&p)), (vec!["on", "off"], vec![NEIGHBOURS.to_string()]));
     // Without an item before them nothing is known, and that is no empty menu.
     let p = one(menu("ParMenu", vec![rows(&["p", "q"])]));
-    assert!(p.menu.is_none() && p.conflicts == [NEIGHBOURS]);
+    assert!(p.menu.is_none() && said(&p) == [NEIGHBOURS]);
     // An item may be called like the parameter, or like another one.
     for names in [&["on", "p", "off"][..], &["on", "p"], &["on", "q"]] {
         let p = one(menu("ParMenu", vec![rows(names)]));
@@ -104,7 +111,7 @@ fn neighbours_of_the_same_line_are_no_items() {
 #[test]
 fn an_item_without_a_name_is_reported_and_left_out() {
     let p = one(menu("ParMenu", vec![vec![row("a", "A", ""), row("", "Nameless", "")]]));
-    assert_eq!((values(&p), p.conflicts.clone()), (vec!["a"], vec!["the help gives no name for the item \"Nameless\"".to_string()]));
+    assert_eq!((values(&p), said(&p)), (vec!["a"], vec!["the help gives no name for the item \"Nameless\"".to_string()]));
 }
 
 #[test]

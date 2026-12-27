@@ -1,6 +1,6 @@
 //! Help texts of the editor as Markdown: for classes, parameters, flags, words of the language and definitions.
 use super::words::{RESERVED, Word};
-use crate::resolve::{Flag, any_of};
+use crate::resolve::{Flag, Resolution, any_of};
 use crate::schema::{Class, Menu, ParKind, Param, Target};
 
 fn kind_name(k: &ParKind) -> String {
@@ -85,7 +85,7 @@ pub(super) fn param_help(class: &str, name: &str, p: &Param, t: &Target) -> Stri
         }
     }
     // Differences that are settled are no news for the reader.
-    for f in t.findings_of(class, name, p).iter().filter(|f| f.resolution == "unresolved") {
+    for f in t.findings_of(class, name, p).iter().filter(|f| f.resolution == Resolution::Unresolved) {
         s += &format!("\n\nNote: {}; {}", f.conflict, f.why);
     }
     if RESERVED.iter().any(|r| r.0.strip_prefix(':') == Some(name)) {

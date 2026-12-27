@@ -5,10 +5,10 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 use tdl::custom::Learned;
-use tdl::learned::{Answers, SAYS};
+use tdl::learned::{Answers, Reviewed};
 use tdl::registry::Registry;
-use tdl::resolve::{Contents, Creation, Item, Proof};
-use tdl::schema::{Catalog, Class, Evidence, LABEL, ParKind, Param, Params, Target};
+use tdl::resolve::{Contents, Creation, Item, Proof, Resolution, State};
+use tdl::schema::{Catalog, Cause, Class, Discrepancy, Evidence, LABEL, Outcome, ParKind, Param, Params, Property, Target};
 
 fn registry() -> Registry {
     Registry::open(&root().join("schemas")).unwrap()
@@ -96,7 +96,7 @@ fn fixed(items: &[String]) -> bool {
 }
 
 fn says(k: &Class, p: &str) -> Vec<String> {
-    k.params.get(p).unwrap().conflicts.iter().filter(|c| c.starts_with(SAYS)).cloned().collect()
+    k.params.get(p).unwrap().conflicts.iter().filter(|c| matches!(c.cause, Cause::Told(..))).map(|c| c.text.clone()).collect()
 }
 
 fn diagnostics(t: &Target, body: &str) -> Vec<String> {
@@ -126,8 +126,8 @@ fn a_touchdesigner_that_agrees_gives_no_conflict_and_closes_what_the_help_lists(
             let a = &t.adapters.classes[n];
             counted(t, n).is_some_and(|c| u32::from(a.min_inputs) < c[0] || a.max_inputs.is_none_or(|m| u32::from(m) > c[1]))
         };
-        let left: Vec<Value> = after.contradictions().into_iter().filter(|r| !split(r["class"].as_str().unwrap())).collect();
-        assert_eq!(left, Vec::<Value>::new(), "{}", t.catalog.target());
+        let left: Vec<_> = after.contradictions().into_iter().filter(|r| !split(&r.class)).collect();
+        assert_eq!(left, vec![], "{}", t.catalog.target());
         assert!(after.learnable().is_empty());
         assert_ne!(after.fingerprint(), t.fingerprint());
         for (n, k) in &t.catalog.classes {
@@ -260,7 +260,7 @@ fn gaps_are_filled_and_declarations_stay() {
     assert_eq!(k.groups["range"], ["preoff", "postoff"]);
     assert_eq!(k.params["preoff"].group.as_deref(), Some("range"));
     let two = t.findings_of("mathCHOP", "gain", &k.params["gain"]);
-    assert_eq!(two.iter().map(|f| f.resolution).collect::<Vec<_>>(), ["unresolved"]);
+    assert_eq!(two.iter().map(|f| f.resolution).collect::<Vec<_>>(), [Resolution::Unresolved]);
     let said = diagnostics(
         &t,
         "(let [k (td/constantCHOP :id \"k\") m (td/mathCHOP :id \"m\" :inputs [k] :gain 2.0 :integer \"round\")] (outputs :m m))",
@@ -459,7 +459,7 @@ fn real() -> &'static (Target, Answers) {
 }
 const REAL: &str = "2025.33230-windows";
 
-fn found(t: &Target, class: &str, name: &str) -> Vec<(&'static str, String)> {
+fn found(t: &Target, class: &str, name: &str) -> Vec<(Resolution, String)> {
     t.findings_of(class, name, &t.catalog.classes[class].params[name]).into_iter().map(|f| (f.resolution, f.conflict)).collect()
 }
 
@@ -503,10 +503,10 @@ fn an_answer_replaces_what_the_help_says_and_nothing_that_is_surer() {
             };
             assert_eq!(now, if wins { told } else { old }, "{field} {evidence:?}");
             // Both ways the other value is on record, once, and only what nobody decided is a conflict.
-            let says: Vec<_> = found(&t, "mathCHOP", name).into_iter().filter(|f| f.1.starts_with(SAYS)).collect();
+            let says: Vec<_> = found(&t, "mathCHOP", name).into_iter().filter(|f| !f.1.is_empty()).collect();
             assert_eq!(
                 says.iter().map(|f| f.0).collect::<Vec<_>>(),
-                [if wins { "confirmed" } else { "unresolved" }],
+                [if wins { Resolution::Confirmed } else { Resolution::Unresolved }],
                 "{field} {evidence:?}"
             );
             let (c, open) = (t.coverage(), u64::from(!wins));
@@ -524,9 +524,9 @@ fn a_menu_holds_what_touchdesigner_offers_and_the_help_only_adds_a_question() {
     assert_eq!(values("geometryCOMP", "instancerottoorder"), ["rottoxform", "rotaterotto", "rottorotate"]);
     assert_eq!(values("renderTOP", "antialias"), ["aa1", "aa2", "aa4", "aa8", "aa16", "aa32"]);
     for (class, name, how, only) in [
-        ("geometryCOMP", "instancerottoorder", "confirmed", vec!["default", "prerot", "postrot"]),
-        ("addTOP", "format", "confirmed", vec!["srgba8fixed", "rgb16float", "rgb32float"]),
-        ("renderTOP", "antialias", "confirmed", vec!["aa8mid", "aa8high", "aa16low", "aa16mid", "aa16high"]),
+        ("geometryCOMP", "instancerottoorder", Resolution::Confirmed, vec!["default", "prerot", "postrot"]),
+        ("addTOP", "format", Resolution::Confirmed, vec!["srgba8fixed", "rgb16float", "rgb32float"]),
+        ("renderTOP", "antialias", Resolution::Confirmed, vec!["aa8mid", "aa8high", "aa16low", "aa16mid", "aa16high"]),
     ] {
         let rows = found(t, class, name);
         assert!(rows.len() == 1 && rows[0].0 == how && only.iter().all(|v| rows[0].1.contains(&format!("{v:?}"))), "{rows:?}");
@@ -547,7 +547,10 @@ fn a_menu_holds_what_touchdesigner_offers_and_the_help_only_adds_a_question() {
             for v in help.filter(|m| !m.is_borrowed()).iter().flat_map(|m| &m.values).filter(|v| !offered.contains(v)) {
                 only += 1;
                 assert!(matches!(t.catalog.item(p, v), Item::Unlisted(_)), "{n}.{name} {v}");
-                assert!(p.conflicts.iter().any(|c| c.starts_with(SAYS) && c.contains(&format!("{v:?}"))), "{n}.{name} {v}");
+                assert!(
+                    p.conflicts.iter().any(|c| matches!(c.cause, Cause::Told(Property::Menu, _)) && c.text.contains(&format!("{v:?}"))),
+                    "{n}.{name} {v}"
+                );
             }
         }
     }
@@ -614,7 +617,7 @@ fn lines_are_those_of_the_parameter_window() {
     let group = |p: &str| t.catalog.classes["boxSOP"].params[p].group.clone();
     assert_eq!((group("divsx"), group("divsy")), (Some("dodivs".into()), None));
     let rows = found(t, "addTOP", "tx");
-    assert!(rows.iter().any(|r| r.0 == "confirmed" && r.1.contains("tx, ty, tunit") && r.1.ends_with("t: tx, ty")), "{rows:?}");
+    assert!(rows.iter().any(|r| r.0 == Resolution::Confirmed && r.1.contains("tx, ty, tunit") && r.1.ends_with("t: tx, ty")), "{rows:?}");
     for (n, k) in &answers.classes {
         let c = &t.catalog.classes[n];
         for (g, all) in k.groups.iter().filter(|(_, all)| all.iter().all(|m| BTreeMap::contains_key(&c.params, m))) {
@@ -641,7 +644,7 @@ fn a_parameter_that_only_touchdesigner_names_is_news_and_no_conflict() {
         assert_eq!(new, k.observed.as_ref().map_or(vec![], |o| o.added.iter().collect()), "{class}");
         for p in new {
             n += 1;
-            assert_eq!(found(t, class, p), [("added", String::new())], "{class}.{p}");
+            assert_eq!(found(t, class, p), [(Resolution::Added, String::new())], "{class}.{p}");
         }
     }
     assert_eq!((n, t.conflicts(false)["added"].as_array().unwrap().len()), (14, 14));
@@ -651,14 +654,14 @@ fn a_parameter_that_only_touchdesigner_names_is_news_and_no_conflict() {
         v["params"]["brandnew"] = json!({"type": "ParInt", "label": "Brand New", "page": "New", "style": "Int", "sequence": "gain"});
     });
     let rows = found(&t, "mathCHOP", "brandnew");
-    assert_eq!(rows.iter().map(|r| r.0).collect::<Vec<_>>(), ["added", "unresolved"], "{rows:?}");
+    assert_eq!(rows.iter().map(|r| r.0).collect::<Vec<_>>(), [Resolution::Added, Resolution::Unresolved], "{rows:?}");
 }
 
 /// The contracts of the adapter promise nothing that a TouchDesigner refused, whether its answer stands beside a catalog or in the list of inputs.
 #[test]
 fn contracts_agree_with_the_inputs_that_were_counted() {
     let (t, _) = real();
-    assert_eq!(t.contradictions(), Vec::<Value>::new());
+    assert_eq!(t.contradictions(), vec![]);
     let ports = tdl::schema::Ports::parse(&read("schemas/ports.json")).unwrap();
     for (n, a) in &t.adapters.classes {
         let Some([least, most]) = ports.classes.get(n) else { continue };
@@ -682,7 +685,7 @@ fn contracts_agree_with_the_inputs_that_were_counted() {
     a.classes.get_mut("glslTOP").unwrap().max_inputs = None;
     a.classes.get_mut("feedbackTOP").unwrap().min_inputs = 0;
     let wrong = ok(Target::new(t.catalog.clone(), a)).with_ports(ports).contradictions();
-    let wrong: Vec<&str> = wrong.iter().filter(|r| r["what"] == "inputs").map(|r| r["class"].as_str().unwrap()).collect();
+    let wrong: Vec<&str> = wrong.iter().filter(|r| r.what == Reviewed::Inputs).map(|r| r.class.as_str()).collect();
     assert_eq!(wrong, ["feedbackTOP", "glslTOP"]);
 }
 
@@ -696,12 +699,12 @@ fn the_audit_tells_settled_from_open_and_open_from_contradicted() {
     for (class, k) in &t.catalog.classes {
         for (p, x) in k.params.iter().filter(|x| !x.1.conflicts.is_empty()) {
             let rows = all.iter().filter(|f| f.class == *class && f.param == *p).map(|f| &f.conflict).collect::<Vec<_>>();
-            assert!(x.conflicts.iter().all(|c| rows.contains(&c)), "{class}.{p}");
+            assert!(x.conflicts.iter().all(|c| rows.contains(&&c.text)), "{class}.{p}");
         }
     }
     assert_eq!(v["discrepancies"].as_u64().unwrap(), n("normalized") + n("confirmed") + n("inferred") + n("incomplete") + n("unresolved"));
     // A running TouchDesigner contradicts no declaration of this build. What is left are lists that the help itself mixes up.
-    assert!(all.iter().filter(|f| f.resolution == "unresolved").all(|f| f.conflict.starts_with("the help gives")));
+    assert!(all.iter().filter(|f| f.resolution == Resolution::Unresolved).all(|f| f.cause == Some(Cause::Items)));
     let a = t.audit(false);
     let menus = &t.coverage()["menus"];
     let count = |k: &str| menus[k].as_u64().unwrap();
@@ -788,13 +791,14 @@ fn the_same_evidence_judges_a_menu_the_same_on_every_class() {
         assert_eq!((code, &v["declared"]["menu"]["closed"]), (0, &json!(true)), "{class}");
     }
     // The same over the whole catalog: what the help and TouchDesigner list decides, and in many groups both kinds of operators stand.
-    type Seen = (bool, Evidence, Vec<String>, Vec<&'static str>);
+    type Seen = (bool, Evidence, Vec<String>, Vec<Resolution>);
     let mut by: BTreeMap<String, (Seen, String, BTreeSet<bool>)> = BTreeMap::new();
     for (n, k) in &answers.classes {
         for (p, x) in &k.params {
             let Some(d) = BTreeMap::get(&bare.classes[n].params, p).filter(|d| bare.kind(d) == ParKind::Menu) else { continue };
             let Some(m) = t.catalog.classes[n].params[p].menu.as_ref().filter(|_| x.menu.is_some()) else { continue };
-            let told = found(t, n, p).into_iter().filter(|f| f.1.starts_with(SAYS) && f.1.contains("items")).map(|f| f.0).collect();
+            let about = |f: &tdl::resolve::Finding| matches!(f.cause, Some(Cause::Told(Property::Menu, _)));
+            let told = t.findings_of(n, p, &t.catalog.classes[n].params[p]).iter().filter(|f| about(f)).map(|f| f.resolution).collect();
             let seen = (m.closed, m.evidence, m.values.clone(), told);
             let help = d.menu.as_ref().map(|m| (m.is_borrowed(), m.values.iter().collect::<BTreeSet<_>>()));
             let evidence = format!("{help:?} {:?} {}", x.menu, x.grows);
@@ -836,8 +840,8 @@ fn a_menu_that_may_grow_stays_open_on_every_class() {
     assert_eq!(judged(json!(["default"]), json!(["default"])), (false, vec![]));
     assert_eq!(judged(json!(["Arial", "Bold Italic"]), json!(["Arial", "Bold Italic"])), (false, vec![]));
     // Items that only the help names: settled where the list is a fixed one, a question where it may grow.
-    assert_eq!(judged(json!(["a", "b", "c"]), json!(["a", "b"])), (false, vec!["confirmed"]));
-    assert_eq!(judged(json!(["default", "c"]), json!(["default"])), (false, vec!["incomplete"]));
+    assert_eq!(judged(json!(["a", "b", "c"]), json!(["a", "b"])), (false, vec![Resolution::Confirmed]));
+    assert_eq!(judged(json!(["default", "c"]), json!(["default"])), (false, vec![Resolution::Incomplete]));
     // One that TouchDesigner itself calls dynamic gives no list at all, and the help keeps its hint.
     let (_, k) = asked("mathCHOP", |v| v["params"]["chopop"]["varies"] = json!(["menu"]));
     let p = &k.params["chopop"];
@@ -854,4 +858,189 @@ fn answers_of_an_older_form_are_refused_with_what_to_do() {
     std::fs::write(&file, real().1.to_json().replacen("tdl.learned/2", "tdl.learned/1", 1)).unwrap();
     let d = Answers::load(&file).unwrap_err();
     assert!(d.code == "E401" && d.message.contains("tdl.learned/1") && d.fixes[0].message.contains("tdl schema learn"), "{d:?}");
+}
+
+// ---- how well each property is known
+
+/// Every parameter of a target with its class.
+fn params(t: &Target) -> impl Iterator<Item = (&String, &String, &Param)> {
+    t.catalog.classes.iter().flat_map(|(n, k)| k.params.iter().map(move |(p, x)| (n, p, x)))
+}
+
+#[test]
+fn what_a_difference_means_is_not_read_from_its_words() {
+    // The files hold only words. The import wrote all of them, so all are recognized.
+    for t in targets() {
+        assert!(
+            params(t).flat_map(|x| &x.2.conflicts).all(|c| !matches!(c.cause, Cause::Other | Cause::Told(..))),
+            "{}",
+            t.catalog.target()
+        );
+    }
+    for t in [declared(None), &real().0] {
+        let mut c = t.catalog.clone();
+        for k in c.classes.values_mut() {
+            let names: Vec<String> = k.params.keys().cloned().collect();
+            for p in names {
+                k.params.get_mut(&p).unwrap().conflicts.iter_mut().for_each(|d| d.text = "said in another way".into());
+            }
+        }
+        let other = t.clone().with_catalog(c);
+        let how = |t: &Target| t.findings().into_iter().map(|f| (f.class, f.param, f.resolution, f.cause, f.why)).collect::<Vec<_>>();
+        assert_eq!(how(&other), how(t));
+        assert_eq!(other.coverage(), t.coverage());
+    }
+    // The other way round: words that only look like those of an answer decide nothing.
+    let mut p = known("mathCHOP", "gain", "default", json!(2.0), Evidence::Hint, json!(3.0)).1;
+    assert!(p.conflicts.iter().any(|c| c.cause == Cause::Told(Property::Default, Outcome::Settled)));
+    p.conflicts = vec![Discrepancy::from("a running TouchDesigner has the default 3.0, declared is 2.0".to_string())];
+    assert_eq!(declared(None).state("mathCHOP", "gain", &p, Property::Default), State::Known);
+}
+
+#[test]
+fn every_property_has_the_state_that_its_evidence_gives() {
+    let (t, _) = real();
+    let of = |class: &str, name: &str, what| t.state(class, name, &t.catalog.classes[class].params[name], what);
+    for (class, name, what, state) in [
+        ("mathCHOP", "gain", Property::Default, State::Known),
+        ("mathCHOP", "gain", Property::Range, State::Known),
+        ("mathCHOP", "gain", Property::Menu, State::NotApplicable),
+        ("renderTOP", "fillmode", Property::Menu, State::Known),
+        // It differs from one new operator to the next, or belongs to the computer.
+        ("analyzeCHOP", "scope", Property::Default, State::Dynamic),
+        // TouchDesigner was asked and gave none.
+        ("pointfileselectTOP", "red", Property::Default, State::Missing),
+        // An event has nothing to go back to.
+        ("countCHOP", "countup", Property::Default, State::NotApplicable),
+        ("accumulatePOP", "freeextragpumem", Property::Default, State::NotApplicable),
+        // Nobody asked, and the help gives one name for two items.
+        ("webrenderTOP", "audio", Property::Menu, State::Conflicting),
+    ] {
+        assert_eq!(of(class, name, what), state, "{class}.{name} {what:?}");
+    }
+    let after = |field: &str, name: &str, evidence, old: Value, told: Value, what| {
+        let (t, p) = known("mathCHOP", name, field, old, evidence, told);
+        t.state("mathCHOP", name, &p, what)
+    };
+    for (evidence, state) in [(Evidence::Hint, State::Known), (Evidence::Declared, State::Conflicting)] {
+        assert_eq!(after("default", "gain", evidence, json!(2.0), json!(3.0), Property::Default), state);
+        assert_eq!(after("range", "gain", evidence, json!([0.0, 1.0]), json!([0.0, null]), Property::Range), state);
+        assert_eq!(after("menu", "chopop", evidence, json!(["off", "x"]), json!(["off", "add"]), Property::Menu), state);
+    }
+    // One item is only where such a list starts.
+    assert_eq!(after("menu", "chopop", Evidence::Hint, json!(["off", "x"]), json!(["off"]), Property::Menu), State::Incomplete);
+    let (t, k) = asked("mathCHOP", |v| {
+        v["params"].as_object_mut().unwrap().remove("gain");
+        v["params"]["postoff"]["varies"] = json!(["default"]);
+    });
+    assert_eq!(t.state("mathCHOP", "gain", &k.params["gain"], Property::Type), State::Conflicting);
+    assert_eq!(t.state("mathCHOP", "postoff", &k.params["postoff"], Property::Default), State::Dynamic);
+}
+
+#[test]
+fn coverage_counts_everything_once_and_apart_for_operators_that_were_asked() {
+    let (real, answers) = real();
+    for t in targets().iter().chain([real]) {
+        let v = t.coverage();
+        let n = |v: &Value| v.as_u64().unwrap();
+        let groups = [&v["facts"]["observed"], &v["facts"]["not_observed"]];
+        for (what, total) in [
+            ("types", "parameters"),
+            ("menus", "parameters"),
+            ("defaults", "parameters"),
+            ("ranges", "parameters"),
+            ("inputs", "operators"),
+            ("outputs", "operators"),
+        ] {
+            for g in groups {
+                assert_eq!(g[what].as_object().unwrap().values().map(n).sum::<u64>(), n(&g[total]), "{what}");
+            }
+            if ["types", "defaults", "ranges"].contains(&what) {
+                for (state, all) in v[what].as_object().unwrap() {
+                    assert_eq!(n(all), groups.iter().map(|g| n(&g[what][state])).sum::<u64>(), "{what} {state}");
+                }
+            }
+        }
+        assert_eq!(groups.iter().map(|g| n(&g["operators"])).sum::<u64>(), t.catalog.classes.len() as u64);
+        assert_eq!(groups.iter().map(|g| n(&g["parameters"])).sum::<u64>(), n(&v["parameters"]));
+        // A default is asked of everything but a pulse, and what is still to be asked is what is missing.
+        let pulses = params(t).filter(|x| t.catalog.kind(x.2) == ParKind::Pulse).count() as u64;
+        assert!(pulses > 500 && n(&v["defaults"]["not_applicable"]) == pulses);
+        let open: usize = t.learnable().values().filter_map(|k| k.get("defaults")).sum();
+        assert_eq!(open as u64, n(&groups[1]["defaults"]["missing"]));
+        // An operator that nobody asked has nothing that varies.
+        assert_eq!((n(&groups[1]["defaults"]["dynamic"]), n(&groups[1]["left_out"])), (0, 0));
+        let row = &t.audit(false)["features"]["parameters: default"];
+        assert_eq!(["supported", "partly", "conflicting"].iter().map(|k| n(&row[*k])).sum::<u64>(), n(&v["parameters"]) - pulses);
+    }
+    let v = real.coverage();
+    let asked = &v["facts"]["observed"];
+    assert_eq!(asked["operators"], json!(answers.classes.len()));
+    // What it could not tell is little and is not mixed with what nobody asked.
+    assert!(
+        asked["defaults"]["missing"].as_u64().unwrap() < 10 && v["facts"]["not_observed"]["defaults"]["missing"].as_u64().unwrap() > 1000
+    );
+    let known = |n: &String, p: &String| {
+        BTreeMap::contains_key(&real.catalog.classes[n].params, p) || real.catalog.classes[n].params.block(p).is_some()
+    };
+    let left = answers.classes.iter().flat_map(|(n, k)| k.params.keys().map(move |p| (n, p))).filter(|(n, p)| !known(n, p)).count();
+    assert_eq!(asked["left_out"], json!(left));
+}
+
+#[test]
+fn audit_inspection_and_compiler_agree_about_every_parameter() {
+    let (t, _) = real();
+    for t in [declared(None), t] {
+        let open =
+            |r: Resolution| t.findings().into_iter().filter(|f| f.resolution == r).map(|f| (f.class, f.param)).collect::<BTreeSet<_>>();
+        let states: Vec<_> = params(t).map(|(n, p, x)| (n, p, x, t.states(n, p, x))).collect();
+        // A property is in conflict where the report has an open conflict. A settled one is history. Items of a text are only suggestions.
+        let menus = |(n, p): &(String, String)| t.catalog.kind(&t.catalog.classes[n].params[p]) != ParKind::OpenMenu;
+        let wrong = states
+            .iter()
+            .filter(|x| x.3.values().any(|s| *s == State::Conflicting))
+            .map(|x| (x.0.clone(), x.1.clone()))
+            .collect::<BTreeSet<_>>();
+        assert_eq!(wrong, open(Resolution::Unresolved).into_iter().filter(menus).collect::<BTreeSet<_>>());
+        assert!(!wrong.is_empty() && wrong.len() < 50 && open(Resolution::Confirmed).len() > wrong.len());
+        for (n, p, x, s) in &states {
+            // Only a list that is known refuses a word.
+            let refuses = matches!(t.catalog.item(x, "no such item"), Item::Refused(_));
+            assert!(!refuses || s[&Property::Menu] == State::Known, "{n}.{p}");
+            assert!(s[&Property::Default] != State::Known || x.default.is_some(), "{n}.{p}");
+            assert!(s[&Property::Default] != State::Missing || x.default.is_none(), "{n}.{p}");
+        }
+        // The audit counts exactly these.
+        let c = t.audit(false)["facts"].clone();
+        for (what, of) in
+            [("types", Property::Type), ("menus", Property::Menu), ("defaults", Property::Default), ("ranges", Property::Range)]
+        {
+            for state in State::ALL {
+                let n = states.iter().filter(|x| x.3[&of] == state).count() as u64;
+                let word = json!(state).as_str().unwrap().to_string();
+                let of = |g: &str| c[g][what][&word].as_u64().unwrap();
+                assert_eq!(of("observed") + of("not_observed"), n, "{what} {word}");
+            }
+        }
+    }
+    // The commands say the same, and the same every time.
+    let schemas = root().join("schemas");
+    let run = |args: &[&str]| {
+        let (code, out) = run_tdl(&root(), &[args, &["--catalog", REAL, "--schemas", schemas.to_str().unwrap()]].concat());
+        assert_eq!(code, 0, "{out}");
+        out
+    };
+    let audit = run(&["schema", "audit"]);
+    assert_eq!(audit, run(&["schema", "audit"]));
+    let v: Value = serde_json::from_str(&audit).unwrap();
+    assert_eq!(v["facts"], t.audit(false)["facts"]);
+    for (class, name) in [("webrenderTOP", "audio"), ("analyzeCHOP", "scope"), ("countCHOP", "countup"), ("renderTOP", "fillmode")] {
+        let v: Value = serde_json::from_str(&run(&["schema", "inspect", class, name])).unwrap();
+        assert_eq!(v["states"], json!(t.states(class, name, &t.catalog.classes[class].params[name])), "{class}.{name}");
+    }
+    let said = |field: &str| {
+        let d = diagnostics(t, &format!("(outputs :r (td/webrenderTOP :id \"r\" {field}))"));
+        d.iter().map(|d| d[..4].to_string()).filter(|d| ["E313", "W311"].contains(&d.as_str())).collect::<Vec<_>>()
+    };
+    assert_eq!(said(":audio \"nonsense\""), ["W311"]);
 }

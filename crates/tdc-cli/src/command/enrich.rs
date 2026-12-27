@@ -10,10 +10,10 @@ use tdl::client::Client;
 use tdl::custom::Learned;
 use tdl::diag::{Diagnostic, Res, err};
 use tdl::files::write_atomic;
-use tdl::learned::{Answers, SAYS};
+use tdl::learned::Answers;
 use tdl::project::Project;
-use tdl::resolve::{Creation, Finding};
-use tdl::schema::{Catalog, Change, Differences, Target};
+use tdl::resolve::{Creation, Finding, Resolution};
+use tdl::schema::{Catalog, Cause, Change, Differences, Target};
 
 /// Classes in one request. The bridge stops earlier when they take it too long.
 const GROUP: usize = 8;
@@ -259,20 +259,19 @@ fn report(t: &Target, after: &Catalog, new: &Answers, brief: bool, out: &mut Val
     params().flat_map(|x| &x.2.dynamic).for_each(|f| *dynamic.entry(f).or_default() += 1);
     let after = t.clone().with_catalog(after.clone());
     let findings: Vec<Finding> = params().flat_map(|(n, p, x)| after.findings_of(n, p, x)).collect();
-    let told = |how: &str| -> Vec<String> {
-        let all = findings.iter().filter(|f| f.resolution == how && f.conflict.starts_with(SAYS));
+    let told = |how: Resolution| -> Vec<String> {
+        let all = findings.iter().filter(|f| f.resolution == how && matches!(f.cause, Some(Cause::Told(..))));
         all.map(|f| format!("{}.{}: {}", f.class, f.param, f.conflict)).collect()
     };
     let reviewed = after.contradictions();
     out["changes"] = json!(d.counts());
     out["closed_menus"] = json!(closed);
     out["dynamic"] = json!(dynamic);
-    out["conflicts"] = json!(told("unresolved"));
-    out["incomplete"] = json!(told("incomplete"));
-    out["settled"] = json!(told("confirmed"));
-    out["added"] = findings.iter().filter(|f| f.resolution == "added").map(|f| format!("{}.{}", f.class, f.param)).collect();
-    out["contradicts_reviewed"] =
-        reviewed.into_iter().filter(|r| r["class"].as_str().is_some_and(|n| new.classes.contains_key(n))).collect();
+    out["conflicts"] = json!(told(Resolution::Unresolved));
+    out["incomplete"] = json!(told(Resolution::Incomplete));
+    out["settled"] = json!(told(Resolution::Confirmed));
+    out["added"] = findings.iter().filter(|f| f.resolution == Resolution::Added).map(|f| format!("{}.{}", f.class, f.param)).collect();
+    out["contradicts_reviewed"] = json!(reviewed.iter().filter(|r| new.classes.contains_key(&r.class)).collect::<Vec<_>>());
     if !brief {
         out["diff"] = d.changes.iter().map(row).collect();
     }

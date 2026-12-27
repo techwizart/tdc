@@ -4,7 +4,7 @@ mod menus;
 pub use menus::{BORROWED, NEIGHBOURS, QUOTES, REPEATED};
 
 use super::texts::Said;
-use super::{CATALOG_FORMAT, Catalog, Class, Evidence, Fact, LABEL, ParKind, Param, Params, Texts, bad};
+use super::{CATALOG_FORMAT, Catalog, Class, Discrepancy, Evidence, Fact, LABEL, ParKind, Param, Params, Texts, bad};
 use crate::learned::LEARNED_ENDING;
 use menus::Row;
 use serde::Deserialize;
@@ -200,7 +200,7 @@ fn param(x: &Raw, group: Option<&Raw>) -> Param {
     if let (Some(a), Some(b)) = (&x.style, &help_style)
         && a != b
     {
-        conflicts.push(format!("declared style {a}, parameter help says {b}"));
+        conflicts.push(Discrepancy::style(a, b));
     }
     let hint = |h: &Option<Hint>| {
         h.as_ref().map(|h| Fact { value: h.value.clone(), evidence: Evidence::Hint, source: Value::from(h.sources.clone()).to_string() })
