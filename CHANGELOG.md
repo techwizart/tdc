@@ -1,5 +1,14 @@
 # Changelog
 
+## Not released yet
+
+### Fixed
+
+- **`tdl sync resolve ID source` brings back all of what you deleted by hand.** A component returns with everything in it, not as an empty box, and the wires, references, exports and parents that the deletion took from other operators return with their source. What you connected otherwise stays.
+- `plan` and `send` name what is still deleted each time. `tdl verify` lists it under `deleted_by_hand` and no longer says that the network is the program.
+- `send` no longer ends with "there is no component ... for a note" after it worked, when a component was deleted or renamed by hand.
+- A program that changes something in a deleted component asks about the component, and one that needs a deleted operator says how to get it back.
+
 ## 0.2.0, early preview (2026-12-26)
 
 Every TouchDesigner operator can be used, networks that you built by hand can be taken over, and `tdl` is much more careful with your work.

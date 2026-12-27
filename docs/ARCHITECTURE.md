@@ -53,7 +53,7 @@ Paths leave out `crates/` and `src/`. Where a module has a directory of the same
 | Checks of a program; of a graph | `tdc-ir/validate.rs`, `validate/`; `graph/check.rs` |
 | What the value of a driver means, with ids; in the form of the host, with names; an input slot | `LogicalDriver` in `tdc-ir/graph/logical.rs`; `HostDriver` in `tdc-backend/snapshot.rs`; `Wire::read`. Fields and snapshots keep the JSON, because it is hashed and may hold more than this version knows |
 | TDXN: writing; reading; strict checks | `tdc-sync/tdxn.rs`; `tdxn/read.rs`; `tdxn/strict.rs` |
-| Merge with manual edits | `tdc-sync/sync/merge.rs`, one field in `sync/fields.rs`, the confirmed state in `sync/base.rs` |
+| Merge with manual edits | `tdc-sync/sync/merge.rs`, one field in `sync/fields.rs`, what was deleted by hand and comes back in `sync/restore.rs`, the confirmed state in `sync/base.rs` |
 | Steps of a plan; approvals; deletions; lost state | `tdc-sync/plan/build.rs`; `plan/approvals.rs`; `plan/removal.rs`; `plan/state.rs` |
 | Requests, recovery; transport | `tdc-sync/client/request.rs`, `client/authorize.rs`; `mcp.rs`, `mcp/http.rs` |
 | Files that are complete or not there | `tdc-sync/files.rs` |

@@ -152,6 +152,7 @@ Edits made by hand in TouchDesigner:
 | Give a field back to the program | `tdl sync release main/scale1 gain` |
 | Set a parameter to its default again | Take it out of the program, then `tdl send`. What was changed by hand stays; `(reset-to-default)` sets it back in any case |
 | Move the value into the source text | `tdl sync write-back main/scale1 gain` |
+| Get back what was deleted by hand | `tdl sync resolve main/NAME source`, for a component `main/NAME/@`, then `tdl send`. Its contents and the wires to its readers come back too |
 | Remove an operator that the program no longer has | `tdl send` names the approval, then `tdl send --approve delete:main/NAME` |
 | A control has the name of a parameter made by hand | `tdl send --approve adopt:ID#Name` takes it over with its value |
 | No answer after `send` or `apply` (exit 5, E720) | `tdl recover`. Never send again first |

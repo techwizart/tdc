@@ -39,6 +39,7 @@ pub fn merge(base: &Base, author: &Graph, live: &Snapshot, decisions: &Decisions
     let lost = m.overrides.drop_lost(&m.program, live);
     m.notes.extend(lost);
     m.note_wires_of_others();
+    m.note_deleted();
     let graph = m.overrides.apply_in(&m.program, live, t);
     if m.conflicts.is_empty() {
         m.check(&graph);
@@ -111,7 +112,8 @@ impl<'a> Merge<'a> {
         let source = json!(message);
         let (id, live) = if closes.is_empty() {
             let manual = if near.is_empty() { self.overrides.addresses(None).unwrap_or_default() } else { near };
-            (ids.first().map_or("", String::as_str), json!({"manual": manual}))
+            let deleted = self.deleted_for(graph, &ids);
+            (ids.first().map_or("", String::as_str), json!({"manual": manual, "deleted": deleted}))
         } else {
             // A person closes the loop outside of the program, so other manual values have nothing to do with it.
             ("", json!({"manual": near, "closes": closes}))
@@ -135,8 +137,7 @@ impl<'a> Merge<'a> {
         let want = s.author.fields(n);
         let here = s.owned.get(id).copied();
         if s.base.overrides.tombstones.contains(id) && here.is_none() {
-            // The note about it was given when the tombstone was made.
-            let _stays_deleted = self.deleted_by_hand(id, &want);
+            self.deleted_by_hand(n, &want);
             return;
         }
         let (Some(confirmed), Some(known)) = (s.base.confirmed.get(id), s.base.objects.get(id)) else {
@@ -144,7 +145,7 @@ impl<'a> Merge<'a> {
             return;
         };
         let Some(object) = here else {
-            self.missing(id, known, &want);
+            self.missing(n, known, &want);
             return;
         };
         if object.handle != known.handle || object.handle.is_none() && !s.live.synthetic_identity {
@@ -153,22 +154,6 @@ impl<'a> Merge<'a> {
         }
         let have = s.live.fields(object, &s.ids, s.t);
         self.present(Present { id, at, node: n, known, object, was: s.old.get(id), confirmed, have, want });
-    }
-
-    /// The program still has an operator that a person deleted. Returns whether it stays deleted.
-    #[must_use]
-    fn deleted_by_hand(&mut self, id: &str, want: &Fields) -> bool {
-        let was = self.sides.old.get(id);
-        if self.chose(id, Choice::Source) {
-            return false;
-        }
-        if was == Some(want) || self.chose(id, Choice::Live) {
-            self.overrides.tombstones.insert(id.into());
-            return true;
-        }
-        let v = Values { base: json!(was), source: json!(want), live: Value::Null };
-        self.conflict("E510", "delete_edit", id, None, v, &[Choice::Source, Choice::Live]);
-        false
     }
 
     /// The base does not know the operator, so it has to be new in the network as well.
@@ -183,10 +168,11 @@ impl<'a> Merge<'a> {
             self.identity(id, Value::Null, json!(want), json!(s.live.fields(o, &s.ids, s.t)));
             return;
         }
-        if let Some(o) = s.live.object(&n.name) {
-            let who = |name: &str, class: &str| json!({"name": name, "class": class});
-            let v = Values { base: Value::Null, source: who(&n.name, &n.class), live: who(&o.name, &o.class) };
-            self.conflict("E510", "name_taken", id, Some("name"), v, &[]);
+        if here.is_none() && self.homeless(id) {
+            self.deleted_by_hand(n, want);
+            return;
+        }
+        if self.taken(n) {
             return;
         }
         let arrived: Vec<String> = self.arrived.keys().filter(|p| p.0 == id).map(|p| p.1.clone()).collect();
@@ -197,9 +183,21 @@ impl<'a> Merge<'a> {
         }
     }
 
+    /// Whether something that is not of this program stands at the name of an operator that has to be made.
+    pub(super) fn taken(&mut self, n: &Node) -> bool {
+        let (s, id) = (self.sides, n.id.as_str());
+        let there = s.live.object(&n.name);
+        if let Some(o) = there {
+            let who = |name: &str, class: &str| json!({"name": name, "class": class});
+            let v = Values { base: Value::Null, source: who(&n.name, &n.class), live: who(&o.name, &o.class) };
+            self.conflict("E510", "name_taken", id, Some("name"), v, &[]);
+        }
+        there.is_some()
+    }
+
     /// The operator was confirmed, and the network does not show it any more.
-    fn missing(&mut self, id: &str, known: &Known, want: &Fields) {
-        let s = self.sides;
+    fn missing(&mut self, n: &Node, known: &Known, want: &Fields) {
+        let (s, id) = (self.sides, n.id.as_str());
         // The same name on another object is a substitution, not our operator.
         if let Some(other) = s.live.object(&known.name) {
             self.identity(id, json!(known), json!(want), json!(other));
@@ -209,16 +207,20 @@ impl<'a> Merge<'a> {
         } else if let Some(with) = s.shares(id).filter(|_| !self.chose(id, Choice::Source)) {
             let v = Values { base: json!(s.old.get(id)), source: json!(want), live: Value::Null };
             self.conflict("E521", "shared", id, None, v, &[Choice::Source, Choice::Live]).shares = with.clone();
-        } else if self.deleted_by_hand(id, want) {
+        } else {
+            self.deleted_by_hand(n, want);
+            if !self.overrides.tombstones.contains(id) {
+                return;
+            }
             let copy = |o: &&Object| s.live.by_logical(o).is_none() && o.class == known.class && o.opaque["claim"].is_string();
             let moved = s.live.objects.iter().filter(copy).find(|o| leaf(&o.name) == leaf(&known.name));
-            self.notes.push(match moved {
-                Some(o) => format!(
+            if let Some(o) = moved {
+                self.copied.insert(id.into());
+                self.notes.push(format!(
                     "{id} is not there any more, and {} is a copy of it: TouchDesigner cannot move an operator, only copy it. To go on with that one, put it there in the program too and take it over: `tdl plan --adopt {}`",
                     o.name, o.name
-                ),
-                None => format!("{id} was deleted by hand; a tombstone keeps it deleted. `tdl sync resolve {id} source` makes it again with the next send"),
-            });
+                ));
+            }
         }
     }
 

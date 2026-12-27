@@ -174,9 +174,21 @@ impl Model {
         let mut bad = BTreeSet::new();
         (out.over, out.tombs) = (BTreeMap::new(), BTreeSet::new());
         let mut result: BTreeMap<u8, Seen> = BTreeMap::new();
+        // What a person deleted: a part of it comes back, because the program changed it and this answer takes the program.
+        let gone = |n: &u8| !self.live.contains_key(n) && (self.seen.contains_key(n) || self.tombs.contains(n));
+        let back = |n: &u8| gone(n) && pick == Some(Pick::Source) && self.old.get(n) != self.program.get(n);
         for (n, want) in &self.program {
-            let fresh = Seen { f: want.f, w: want.w };
+            let mut fresh = Seen { f: want.f, w: want.w };
             let same = self.old.get(n) == Some(want);
+            if back(n) {
+                // It comes without the wires from what stays deleted.
+                for i in 0..2 {
+                    if want.w[i].is_some_and(|s| gone(&s) && !back(&s)) {
+                        fresh.w[i] = None;
+                        out.over.insert((*n, slot_name(i)), false);
+                    }
+                }
+            }
             match (self.live.get(n), self.seen.get(n)) {
                 (Some(l), Some(b)) => {
                     let was = &self.old[n];
@@ -204,6 +216,12 @@ impl Model {
                     }
                     for i in 0..2 {
                         let k = (*n, slot_name(i));
+                        // A wire that only the deletion took returns with its source.
+                        let taken = l.w[i] == was.w[i] || l.w[i].is_none() && was.w[i].is_some_and(|s| gone(&s));
+                        if want.w[i].is_some_and(|s| back(&s)) && taken && self.over.get(&k) != Some(&true) {
+                            r.w[i] = want.w[i];
+                            continue;
+                        }
                         match decide(was.w[i], want.w[i], b.w[i], l.w[i], self.over.get(&k).copied(), pick) {
                             Some((v, o)) => {
                                 r.w[i] = v;
