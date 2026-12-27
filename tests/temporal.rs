@@ -200,7 +200,7 @@ proptest! {
         let operand = |s: Src, i: usize, k: usize| match s {
             Src::Ext => "ext".to_string(),
             Src::Now(j) => format!("n{j}"),
-            Src::Before(j) => format!("(td/feedbackTOP :id \"f{i}x{k}\" :top (ref n{j}))"),
+            Src::Before(j) => format!("(td/feedbackTOP :id \"f{i}x{k}\" :inputs [ext] :top (ref n{j}))"),
         };
         let bs: Vec<String> = g.iter().enumerate().map(|(i, (a, b))| format!("[n{i} TOP] (cross {} {} :amount 0.25)", operand(*a, i, 0), operand(*b, i, 1))).collect();
         let text = format!("(module t) (defpatch main [[ext TOP]] (outputs :v (rec [{}] n0)))", bs.join(" "));
@@ -309,7 +309,7 @@ fn delayed_self_loops_are_accepted() {
     // The same loop through a native operator, compared with its recurrence.
     let p = ok(patch(
         "[x TOP]",
-        "(outputs :v (rec [[r TOP] (td/crossTOP :id \"mix\" :inputs [x (td/feedbackTOP :id \"fb\" :top (ref r))] :cross 0.75)] r))",
+        "(outputs :v (rec [[r TOP] (td/crossTOP :id \"mix\" :inputs [x (td/feedbackTOP :id \"fb\" :inputs [x] :top (ref r))] :cross 0.75)] r))",
     ));
     let mut s = sim(&p);
     let mut y = 0.0f32;
@@ -457,7 +457,7 @@ fn state_moves_to_a_compatible_program_only() {
 
 #[test]
 fn modeled_operator_memory_is_saved_too() {
-    let src = "(outputs :l (td/lagCHOP :id \"l\" :inputs [c] :lag1 0.1 :lag2 0.1) :r (rec [[r TOP] (td/crossTOP :id \"mix\" :inputs [x (td/feedbackTOP :id \"fb\" :top (ref r))] :cross 0.5)] r))";
+    let src = "(outputs :l (td/lagCHOP :id \"l\" :inputs [c] :lag1 0.1 :lag2 0.1) :r (rec [[r TOP] (td/crossTOP :id \"mix\" :inputs [x (td/feedbackTOP :id \"fb\" :inputs [x] :top (ref r))] :cross 0.5)] r))";
     let p = ok(patch("[c CHOP] [x TOP]", src));
     let i = inputs(&[("c", 1.0), ("x", 1.0)]);
     let (mut a, mut b) = (sim(&p), sim(&p));

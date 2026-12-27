@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use tdl::custom::Learned;
 use tdl::learned::{Answers, SAYS};
 use tdl::registry::Registry;
-use tdl::resolve::{Contents, Creation, Proof};
+use tdl::resolve::{Contents, Creation, Item, Proof};
 use tdl::schema::{Catalog, Class, Evidence, LABEL, ParKind, Param, Params, Target};
 
 fn registry() -> Registry {
@@ -237,7 +237,8 @@ fn gaps_are_filled_and_declarations_stay() {
     });
     assert_eq!((k.params[&name].ty.as_str(), k.params[&name].default.as_ref().unwrap().evidence), ("ParFloat", Evidence::Observed));
     assert_eq!(k.params["brandnew"].range.as_ref().unwrap().value, json!([0, null]));
-    assert_eq!(says(&k, "brandnew").len(), 1);
+    // Nobody contradicts it, so it is no conflict.
+    assert_eq!((says(&k, "brandnew").len(), k.observed.as_ref().unwrap().added.clone()), (0, vec!["brandnew".to_string()]));
     assert!(!k.params.contains_key("secret"));
 
     let (t, k) = asked("mathCHOP", |v| {
@@ -368,7 +369,7 @@ fn the_state_of_the_parameter_window_is_no_news() {
     told.params.insert("notdeclared".into(), serde_json::from_value(own).unwrap());
     let c = &with(t, [(name.clone(), told)]).catalog.classes[&name];
     assert!(!c.params.contains_key("pageindex"));
-    assert!(c.params["notdeclared"].conflicts.iter().any(|x| x.starts_with(SAYS)));
+    assert_eq!(c.observed.as_ref().unwrap().added, ["notdeclared"]);
 }
 
 /// Texts of an answer that a person or a computer could stand behind, with the place where they stand.
@@ -438,4 +439,292 @@ fn every_shipped_catalog_is_made_from_the_files_of_its_own_build() {
         let c = registry().catalog(Some(&key)).unwrap();
         assert!(!c.provenance.contains_key(LABEL), "{key}: {}", c.provenance[LABEL]);
     }
+}
+
+// ---- the committed answers of a real TouchDesigner
+
+/// The target with these answers in use, and the answers themselves.
+fn real() -> &'static (Target, Answers) {
+    static T: OnceLock<(Target, Answers)> = OnceLock::new();
+    T.get_or_init(|| {
+        let file = registry().file(Some(REAL));
+        (declared(Some(REAL)).clone().with_catalog(ok(Catalog::load(&file))), ok(Answers::beside(&file)).unwrap())
+    })
+}
+const REAL: &str = "2025.33230-windows";
+
+fn found(t: &Target, class: &str, name: &str) -> Vec<(&'static str, String)> {
+    t.findings_of(class, name, &t.catalog.classes[class].params[name]).into_iter().map(|f| (f.resolution, f.conflict)).collect()
+}
+
+/// A class of the default target of which one parameter is known in this way, after an answer about it.
+fn known(class: &str, name: &str, field: &str, value: Value, evidence: Evidence, told: Value) -> (Target, Param) {
+    let t = declared(None);
+    let answer = {
+        let mut v = json!(agrees(t, class));
+        v["params"][name][field] = told;
+        serde_json::from_value::<Learned>(v).unwrap()
+    };
+    let mut c = t.catalog.clone();
+    let p = c.classes.get_mut(class).unwrap().params.get_mut(name).unwrap();
+    let mut v = json!(p);
+    v[field] = if field == "menu" {
+        json!({"values": value, "closed": false, "evidence": evidence, "source": "somebody"})
+    } else {
+        json!({"value": value, "evidence": evidence, "source": "somebody"})
+    };
+    *p = serde_json::from_value(v).unwrap();
+    let t = with(&t.clone().with_catalog(c), [(class.to_string(), answer)]);
+    let p = t.catalog.classes[class].params[name].clone();
+    (t, p)
+}
+
+#[test]
+fn an_answer_replaces_what_the_help_says_and_nothing_that_is_surer() {
+    for (evidence, wins) in
+        [(Evidence::Hint, true), (Evidence::Declared, false), (Evidence::Observed, false), (Evidence::VerifiedContract, false)]
+    {
+        for (field, name, old, told) in [
+            ("default", "gain", json!(2.0), json!(3.0)),
+            ("range", "gain", json!([0.0, 1.0]), json!([0.0, null])),
+            ("menu", "chopop", json!(["off", "documented"]), json!(["off", "add"])),
+        ] {
+            let (t, p) = known("mathCHOP", name, field, old.clone(), evidence, told.clone());
+            let now = match field {
+                "default" => json!(p.default.as_ref().unwrap().value),
+                "range" => json!(p.range.as_ref().unwrap().value),
+                _ => json!(p.menu.as_ref().unwrap().values),
+            };
+            assert_eq!(now, if wins { told } else { old }, "{field} {evidence:?}");
+            // Both ways the other value is on record, once, and only what nobody decided is a conflict.
+            let says: Vec<_> = found(&t, "mathCHOP", name).into_iter().filter(|f| f.1.starts_with(SAYS)).collect();
+            assert_eq!(
+                says.iter().map(|f| f.0).collect::<Vec<_>>(),
+                [if wins { "confirmed" } else { "unresolved" }],
+                "{field} {evidence:?}"
+            );
+            let (c, open) = (t.coverage(), u64::from(!wins));
+            // The help of this build has conflicting menus of its own.
+            let own = if field == "menu" { declared(None).coverage()["menus"]["conflicting"].as_u64().unwrap() } else { 0 };
+            assert_eq!(c[format!("{field}s")]["conflicting"], json!(own + open), "{field} {evidence:?}");
+        }
+    }
+}
+
+#[test]
+fn a_menu_holds_what_touchdesigner_offers_and_the_help_only_adds_a_question() {
+    let (t, answers) = real();
+    let values = |c: &str, p: &str| t.catalog.classes[c].params[p].menu.as_ref().unwrap().values.clone();
+    assert_eq!(values("geometryCOMP", "instancerottoorder"), ["rottoxform", "rotaterotto", "rottorotate"]);
+    assert_eq!(values("renderTOP", "antialias"), ["aa1", "aa2", "aa4", "aa8", "aa16", "aa32"]);
+    for (class, name, how, only) in [
+        ("geometryCOMP", "instancerottoorder", "confirmed", vec!["default", "prerot", "postrot"]),
+        ("addTOP", "format", "confirmed", vec!["srgba8fixed", "rgb16float", "rgb32float"]),
+        // Nobody looked at what a new one depends on.
+        ("renderTOP", "antialias", "incomplete", vec!["aa8mid", "aa8high", "aa16low", "aa16mid", "aa16high"]),
+    ] {
+        let rows = found(t, class, name);
+        assert!(rows.len() == 1 && rows[0].0 == how && only.iter().all(|v| rows[0].1.contains(&format!("{v:?}"))), "{rows:?}");
+        let help = &declared(Some(REAL)).catalog.classes[class].params[name].menu.as_ref().unwrap().values;
+        assert!(only.iter().all(|v| help.iter().any(|h| h == v) && !values(class, name).iter().any(|x| x == v)), "{class}.{name}");
+    }
+    // The same for every menu: an offered word is right, one that only the help has is a warning, and no list is complete that lacks one.
+    let mut only = 0;
+    for (n, k) in &answers.classes {
+        for (name, x) in &k.params {
+            let Some(p) = BTreeMap::get(&t.catalog.classes[n].params, name).filter(|p| t.catalog.kind(p) == ParKind::Menu) else {
+                continue;
+            };
+            let Some(offered) = &x.menu else { continue };
+            assert_eq!(&p.menu.as_ref().unwrap().values, offered, "{n}.{name}");
+            assert!(offered.iter().all(|v| t.catalog.item(p, v) == Item::Listed), "{n}.{name}");
+            let help = BTreeMap::get(&declared(Some(REAL)).catalog.classes[n].params, name).and_then(|p| p.menu.as_ref());
+            for v in help.filter(|m| !m.is_borrowed()).iter().flat_map(|m| &m.values).filter(|v| !offered.contains(v)) {
+                only += 1;
+                assert!(matches!(t.catalog.item(p, v), Item::Unlisted(_)), "{n}.{name} {v}");
+                assert!(p.conflicts.iter().any(|c| c.starts_with(SAYS) && c.contains(&format!("{v:?}"))), "{n}.{name} {v}");
+            }
+        }
+    }
+    assert!(only > 182, "{only}");
+    // Inspection and the compiler say the same.
+    let (code, out) = run_tdl(
+        &root(),
+        &["schema", "inspect", "renderTOP", "antialias", "--catalog", REAL, "--schemas", root().join("schemas").to_str().unwrap()],
+    );
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!((code, &v["declared"]["menu"]["values"]), (0, &json!(["aa1", "aa2", "aa4", "aa8", "aa16", "aa32"])));
+    assert_eq!(v["findings"][0]["resolution"], "incomplete");
+    let said = |word: &str| {
+        let d =
+            diagnostics(t, &format!("(outputs :r (td/renderTOP :id \"r\" :camera (ref (td/cameraCOMP :id \"c\")) :antialias \"{word}\"))"));
+        d.into_iter().filter(|d| d.contains("antialias")).collect::<Vec<_>>()
+    };
+    assert_eq!(said("aa8"), Vec::<String>::new());
+    assert!(said("aa8high")[0].starts_with("W311"), "{:?}", said("aa8high"));
+}
+
+#[test]
+fn suggestions_of_a_text_stay_and_are_as_sure_as_the_weakest() {
+    let (t, _) = real();
+    // What a pattern may name depends on the operator before it, so what the help lists is still worth a proposal.
+    for (class, name) in [("deletePOP", "pattern0pattern"), ("randomPOP", "map0parm")] {
+        let (p, help) = (&t.catalog.classes[class].params[name], &declared(Some(REAL)).catalog.classes[class].params[name]);
+        let (m, h) = (p.menu.as_ref().unwrap(), help.menu.as_ref().unwrap());
+        assert!(h.values.iter().all(|v| m.values.contains(v)) && !m.closed, "{class}.{name}");
+        assert_eq!((m.evidence, &m.source), (Evidence::Hint, &h.source), "{class}.{name}");
+    }
+}
+
+#[test]
+fn numbers_are_compared_with_the_precision_of_their_parameter() {
+    let (t, _) = real();
+    let p = &t.catalog.classes["nvidiaupscalerTOP"].params["strength"];
+    let d = p.default.as_ref().unwrap();
+    assert_eq!((&d.value, d.evidence, p.conflicts.len()), (&json!(0.4), Evidence::Observed, 0));
+    let agree =
+        |class: &str, name: &str, a: Value, b: Value| known(class, name, "default", a, Evidence::Declared, b).1.conflicts.is_empty();
+    assert!(agree("mathCHOP", "gain", json!(0.4), json!(0.4000000059604645)));
+    assert!(agree("mathCHOP", "gain", json!(0.4000000059604645), json!(0.4)));
+    assert!(!agree("mathCHOP", "gain", json!(0.4), json!(0.4000001)));
+    assert!(!agree("mathCHOP", "gain", json!(0.4), json!(0.41)));
+    // A whole number is never rounded.
+    let whole = |b: u64| agree("constantTOP", "resolutionw", json!(16777217), json!(b));
+    assert_eq!(declared(None).catalog.kind(&declared(None).catalog.classes["constantTOP"].params["resolutionw"]), ParKind::Int);
+    assert!(whole(16777217) && !whole(16777216));
+    let ends = |b: Value| known("mathCHOP", "gain", "range", json!([0.1, 0.4]), Evidence::Declared, b).1.conflicts.is_empty();
+    assert!(ends(json!([0.10000000149011612, 0.4000000059604645])) && !ends(json!([0.1, null])));
+}
+
+#[test]
+fn lines_are_those_of_the_parameter_window() {
+    let (t, answers) = real();
+    let of = |c: &str, g: &str| t.catalog.classes[c].groups.get(g).cloned().unwrap_or_default();
+    assert_eq!(
+        (of("addTOP", "t"), of("addTOP", "p")),
+        (vec!["tx".into(), "ty".into(), "tunit".into()], vec!["px".into(), "py".into(), "punit".into()])
+    );
+    // One that only shares a member gives way as a whole.
+    assert_eq!((of("boxSOP", "dodivs"), of("boxSOP", "divs")), (vec!["dodivs".into(), "divsx".into()], Vec::<String>::new()));
+    let group = |p: &str| t.catalog.classes["boxSOP"].params[p].group.clone();
+    assert_eq!((group("divsx"), group("divsy")), (Some("dodivs".into()), None));
+    let rows = found(t, "addTOP", "tx");
+    assert!(rows.iter().any(|r| r.0 == "confirmed" && r.1.contains("tx, ty, tunit") && r.1.ends_with("t: tx, ty")), "{rows:?}");
+    for (n, k) in &answers.classes {
+        let c = &t.catalog.classes[n];
+        for (g, all) in k.groups.iter().filter(|(_, all)| all.iter().all(|m| BTreeMap::contains_key(&c.params, m))) {
+            assert!(c.groups.values().any(|x| x.len() == all.len() && all.iter().all(|m| x.contains(m))), "{n} {g}");
+        }
+        for (p, x) in &c.params {
+            assert!(x.group.as_ref().is_none_or(|g| c.groups.get(g).is_none_or(|all| all.contains(p))), "{n}.{p}");
+            assert!(c.groups.values().filter(|all| all.contains(p)).count() <= 1, "{n}.{p} stands in two lines");
+        }
+    }
+    // The unit still belongs to the numbers beside it, and not to itself.
+    let shown = tdl::show::show(t, &["addTOP".into()], true).0;
+    assert!(shown.lines().any(|l| l.trim_start().starts_with("tx ty") && l.contains("unit: tunit")), "{shown}");
+    assert!(!shown.lines().any(|l| l.trim_start().starts_with("tunit") && l.contains("unit: tunit")), "{shown}");
+}
+
+#[test]
+fn a_parameter_that_only_touchdesigner_names_is_news_and_no_conflict() {
+    let (t, _) = real();
+    let bare = &declared(Some(REAL)).catalog;
+    let mut n = 0;
+    for (class, k) in &t.catalog.classes {
+        let new: Vec<&String> = k.params.keys().filter(|p| !BTreeMap::contains_key(&bare.classes[class].params, *p)).collect();
+        assert_eq!(new, k.observed.as_ref().map_or(vec![], |o| o.added.iter().collect()), "{class}");
+        for p in new {
+            n += 1;
+            assert_eq!(found(t, class, p), [("added", String::new())], "{class}.{p}");
+        }
+    }
+    assert_eq!((n, t.conflicts(false)["added"].as_array().unwrap().len()), (14, 14));
+    assert!(BTreeMap::contains_key(&t.catalog.classes["nullPOP"].params, "bypass"));
+    // One that does contradict a declaration is new and a conflict.
+    let (t, _) = asked("mathCHOP", |v| {
+        v["params"]["brandnew"] = json!({"type": "ParInt", "label": "Brand New", "page": "New", "style": "Int", "sequence": "gain"});
+    });
+    let rows = found(&t, "mathCHOP", "brandnew");
+    assert_eq!(rows.iter().map(|r| r.0).collect::<Vec<_>>(), ["added", "unresolved"], "{rows:?}");
+}
+
+/// The contracts of the adapter promise nothing that a TouchDesigner refused, whether its answer stands beside a catalog or in the list of inputs.
+#[test]
+fn contracts_agree_with_the_inputs_that_were_counted() {
+    let (t, _) = real();
+    assert_eq!(t.contradictions(), Vec::<Value>::new());
+    let ports = tdl::schema::Ports::parse(&read("schemas/ports.json")).unwrap();
+    for (n, a) in &t.adapters.classes {
+        let Some([least, most]) = ports.classes.get(n) else { continue };
+        assert!(u32::from(a.min_inputs) >= *least && a.max_inputs.map_or(*most >= 255, |m| u32::from(m) <= *most), "{n}");
+    }
+    assert_eq!(ports.classes["feedbackTOP"], [1, 1]);
+    let k = &t.adapters.classes["feedbackTOP"];
+    assert_eq!((k.min_inputs, k.max_inputs), (1, Some(1)));
+    for t in targets() {
+        let loops = |inputs: &str| {
+            let text = format!(
+                "(let [s (td/constantTOP :id \"s\")] (outputs :v (rec [[m TOP] (td/levelTOP :id \"m\" :inputs [f]) [f TOP] (td/feedbackTOP :id \"f\" {inputs} :top (ref m))] m) :s s))"
+            );
+            diagnostics(t, &text).into_iter().filter(|d| d.starts_with("E320")).collect::<Vec<_>>()
+        };
+        assert_eq!((loops("").len(), loops(":inputs [s]").len()), (1, 0), "{}", t.catalog.target());
+    }
+    // One that promises more is found, also for a class that has no answer of its own.
+    assert!(t.catalog.classes["glslTOP"].observed.is_none());
+    let mut a = t.adapters.clone();
+    a.classes.get_mut("glslTOP").unwrap().max_inputs = None;
+    a.classes.get_mut("feedbackTOP").unwrap().min_inputs = 0;
+    let wrong = ok(Target::new(t.catalog.clone(), a)).with_ports(ports).contradictions();
+    let wrong: Vec<&str> = wrong.iter().filter(|r| r["what"] == "inputs").map(|r| r["class"].as_str().unwrap()).collect();
+    assert_eq!(wrong, ["feedbackTOP", "glslTOP"]);
+}
+
+#[test]
+fn the_audit_tells_settled_from_open_and_open_from_contradicted() {
+    let (t, _) = real();
+    let v = t.conflicts(false);
+    let n = |k: &str| v["resolutions"][k].as_u64().unwrap();
+    // Nothing is left out: every text that the catalog recorded has a row.
+    let all = t.findings();
+    for (class, k) in &t.catalog.classes {
+        for (p, x) in k.params.iter().filter(|x| !x.1.conflicts.is_empty()) {
+            let rows = all.iter().filter(|f| f.class == *class && f.param == *p).map(|f| &f.conflict).collect::<Vec<_>>();
+            assert!(x.conflicts.iter().all(|c| rows.contains(&c)), "{class}.{p}");
+        }
+    }
+    assert_eq!(v["discrepancies"].as_u64().unwrap(), n("normalized") + n("confirmed") + n("inferred") + n("incomplete") + n("unresolved"));
+    // A running TouchDesigner contradicts no declaration of this build. What is left are lists that the help itself mixes up.
+    assert!(all.iter().filter(|f| f.resolution == "unresolved").all(|f| f.conflict.starts_with("the help gives")));
+    let a = t.audit(false);
+    let menus = &t.coverage()["menus"];
+    let count = |k: &str| menus[k].as_u64().unwrap();
+    let kinds = t.catalog.classes.values().flat_map(|k| k.params.values()).filter(|p| t.catalog.kind(p) == ParKind::Menu).count() as u64;
+    assert_eq!(count("closed") + count("open") + count("incomplete") + count("conflicting") + count("unknown"), kinds);
+    assert_eq!(a["features"]["parameters: menu"]["partly"].as_u64().unwrap(), count("unknown") + count("incomplete"));
+    assert_eq!(a["discrepancies"]["added"].as_array().unwrap().len() as u64, n("added"));
+    for how in ["unresolved", "incomplete"] {
+        let rows = a["discrepancies"][how].as_array().unwrap();
+        assert_eq!(rows.iter().map(|r| r["parameters"].as_u64().unwrap()).sum::<u64>(), n(how), "{how}");
+    }
+}
+
+#[test]
+fn merging_again_changes_nothing() {
+    let (t, answers) = real();
+    let mut once = declared(Some(REAL)).catalog.clone();
+    ok(answers.extend(&mut once));
+    assert_eq!(once.to_json(), t.catalog.to_json());
+    let mut twice = once.clone();
+    ok(answers.extend(&mut twice));
+    assert!(twice == once, "an answer that is there already confirms itself");
+    // Class by class, in the other order.
+    let mut one = declared(Some(REAL)).catalog.clone();
+    for (n, k) in answers.classes.iter().rev() {
+        let mut a = Answers::new(&one, false);
+        a.classes.insert(n.clone(), k.clone());
+        ok(a.extend(&mut one));
+    }
+    assert_eq!(one.to_json(), once.to_json());
 }

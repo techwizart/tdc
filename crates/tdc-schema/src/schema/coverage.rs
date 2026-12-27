@@ -1,13 +1,13 @@
 //! How much of a target is known, for people who decide whether a catalog is good enough.
 use super::{LABEL, NEIGHBOURS, ParKind, Param, REPEATED, Target};
-use crate::learned::disputes;
+use crate::learned::{disputes, resolution};
 use crate::resolve::{Contents, Fit, Proof};
 use crate::rules::OPERATIONS;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 impl Target {
-    /// Numbers of facts by how well they are known. A conflicting menu is open too, and some of its items may be missing.
+    /// Numbers of facts by how well they are known. A conflicting or incomplete menu is open too, and some of its items may be missing.
     pub fn coverage(&self) -> Value {
         let classes = &self.catalog.classes;
         let all: Vec<(&str, &str, &Param)> =
@@ -23,6 +23,8 @@ impl Target {
             }
             x.conflicts.iter().any(|c| !c.starts_with("declared style") && c != NEIGHBOURS && c != REPEATED) && x.menu.is_some()
         };
+        // Nothing contradicts the list that is used, and the help names more.
+        let lacking = |x: &Param| x.conflicts.iter().any(|c| resolution(c) == Some("incomplete"));
         let closed = |x: &Param| x.menu.as_ref().is_some_and(|m| m.closed);
         let references = |known: bool| {
             let known = |r: crate::resolve::Reference| (r.evidence != Proof::Unresolved) == known;
@@ -41,7 +43,8 @@ impl Target {
             },
             "menus": {
                 "closed": count(&|x| menu(x) && closed(x)),
-                "open": count(&|x| menu(x) && x.menu.is_some() && !closed(x) && !doubtful(x)),
+                "open": count(&|x| menu(x) && x.menu.is_some() && !closed(x) && !doubtful(x) && !lacking(x)),
+                "incomplete": count(&|x| menu(x) && !doubtful(x) && lacking(x)),
                 "conflicting": count(&|x| menu(x) && doubtful(x)),
                 "unknown": count(&|x| menu(x) && x.menu.is_none()),
             },
@@ -91,14 +94,16 @@ impl Target {
         out
     }
 
-    /// The conflicts that nobody settled, each with a few of its parameters.
+    /// The conflicts that nobody settled and what is only partly known, each with a few of its parameters.
     fn open_conflicts(&self) -> Value {
         let full = self.conflicts(false);
-        let open = full["unresolved"].as_array().into_iter().flatten().map(|r| {
+        let row = |r: &Value| {
             let params = r["parameters"].as_array().map_or(&[][..], Vec::as_slice);
             json!({"conflict": r["conflict"], "why": r["why"], "parameters": params.len(), "such_as": params.iter().take(3).collect::<Vec<_>>()})
-        });
-        json!({"total": full["discrepancies"], "resolutions": full["resolutions"], "unresolved": open.collect::<Vec<_>>()})
+        };
+        let short = |how: &str| full[how].as_array().into_iter().flatten().map(row).collect::<Vec<_>>();
+        json!({"total": full["discrepancies"], "resolutions": full["resolutions"], "unresolved": short("unresolved"), "incomplete": short("incomplete"),
+            "added": full["added"]})
     }
 
     /// The same numbers by what a program can do with a feature, and every place where the sources disagree. `supported`: known well enough to
@@ -141,7 +146,7 @@ impl Target {
             "features": {
                 "operators": row([len(classes.len()), 0, 0, 0], "every class of the catalog has a constructor".into()),
                 "parameters: type": row([known, n("/types/from_the_help") + n("/types/unknown"), styles, 0], "partly: any value is accepted, with a warning unless the help agrees".into()),
-                "parameters: menu": row([n("/menus/closed") + n("/menus/open"), n("/menus/unknown"), n("/menus/conflicting"), 0], format!("{} lists are complete; an unknown word is only a warning elsewhere", n("/menus/closed"))),
+                "parameters: menu": row([n("/menus/closed") + n("/menus/open"), n("/menus/unknown") + n("/menus/incomplete"), n("/menus/conflicting"), 0], format!("{} lists are complete; an unknown word is only a warning elsewhere. partly: of {} the help names more items than a new operator has, {} are not known", n("/menus/closed"), n("/menus/incomplete"), n("/menus/unknown"))),
                 "parameters: default": row([n("/defaults/known") - n("/defaults/conflicting"), n("/defaults/unknown"), n("/defaults/conflicting"), 0], "partly: a program that relies on a default cannot be checked".into()),
                 "parameters: range": row([n("/ranges/known") - n("/ranges/conflicting"), len(numbers).saturating_sub(n("/ranges/known")), n("/ranges/conflicting"), 0], "of numbers; partly: a value outside is not noticed".into()),
                 "parameters: description": row([len(told), n("/parameters") - len(told), 0, 0], self.texts().problem.clone().unwrap_or_default()),

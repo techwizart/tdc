@@ -138,6 +138,9 @@ pub struct Observed {
     /// Has a connector at the top and one at the bottom.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hangs: bool,
+    /// Parameters that no declaration names. Everything about them comes from the answer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub added: Vec<String>,
     pub source: String,
 }
 

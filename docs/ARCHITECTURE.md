@@ -83,15 +83,18 @@ test enforces this. Files are read at run time, so a new catalog or a renamed op
 - `schemas/td-KEY.help.json` (`schema/texts.rs`) holds what the help says about operators, parameters, menu items and inputs, each text once. `Target` reads it when somebody asks
   for the first text, which no build does unless it explains a mistake. No fingerprint covers it, nor labels, nor conflicts that quote labels.
 - `schemas/td-KEY.learned.json` (`learned.rs`) holds what a TouchDesigner of this build and platform answered, one class per line. `Catalog::load` adds it to the declarations, so everything downstream
-  sees one catalog; `Catalog::load_declared` leaves it out. It fills gaps with evidence `Observed` and never replaces a declaration: a contradiction becomes a conflict of the parameter that begins with
-  "a running TouchDesigner". The bridge says what two new operators do not agree about, `portable` drops what belongs to a computer and the state of the parameter window before anything is stored, and `menu` closes
+  sees one catalog; `Catalog::load_declared` leaves it out. It fills gaps with evidence `Observed` and replaces what is only a hint of the help; what is
+  `certain` stays. Lines of the parameter window replace declared groups. Every difference becomes a text of the parameter that begins with "a running TouchDesigner", and `resolution` tells from it whether it is settled
+  (`confirmed`), `incomplete` or `unresolved`. A parameter that nobody declared stands in `Observed::added`. Merging the same answers again changes nothing: an earlier answer is no second source. Numbers of a parameter with
+  single precision are compared with that precision. The bridge says what two new operators do not agree about, `portable` drops what belongs to a computer and the state of the parameter window before anything is stored, and `menu` closes
   a list only if the help has exactly the same and the operator is harmless. The facts are part of the fingerprint, labels are not. `creation` in `contracts.json` names the parameters by which `Target::creations` sees that
   an operator is not harmless, or the operators whose declarations hide it; `ports.json` shows of which others somebody made one before. The rest is unknown and has to be named, also a class that declares nothing of
   its own, unless `plain` names it with a source. Plugins go through the same rule once their parameters are known. A question that makes an operator is sent once and never repeated (`Client::describe`).
 - `adapters/KEY.json` belongs to one catalog. It is used if the default adapters were not reviewed for the build (`Registry::adapters_for`). `Adapters::assumed_for` makes it: the
   same checks that refuse a wrong rule (`rules.rs`) decide which rules are left out.
 - A menu holds the names that a program writes (`values`) and what a person sees (`labels`). A `ParMenu` with a closed list rejects other names, with an open one it warns (W311), without one it asks (W312). A `ParStrMenu` is a text whose items
-  are suggestions: it takes every text and gives neither. Where the help repeats a list, goes on with the parameters of the same line, or gives one name to
+  are suggestions: it takes every text and gives neither. Once a running TouchDesigner told the items of a `ParMenu`, only those are `values`; items that only the help
+  names are recorded beside it. Where the help repeats a list, goes on with the parameters of the same line, or gives one name to
   several items, the useful part is kept and the parameter lists the conflict (`tdl schema conflicts`). A menu that the help leaves out is taken over when
   at least two other classes of the family have the same list for the same parameter (name and page, or a long text of the help); its `source` names them.
 - `schemas/adapters/stage-a.json` holds what the compiler assumes beyond the catalog: ports, effects, delays, the operator and

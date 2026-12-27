@@ -343,6 +343,6 @@ impl<'a> Lower<'a> {
             Some(b) => g.replacen(&format!("{}0", b.sequence), &format!("{}{}", b.sequence, b.index), 1),
             None => g,
         };
-        Some(format!("{g}unit")).filter(|u| c.params.contains_key(u))
+        Some(format!("{g}unit")).filter(|u| u != param && c.params.contains_key(u))
     }
 }

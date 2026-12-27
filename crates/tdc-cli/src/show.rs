@@ -108,7 +108,7 @@ fn block(t: &Target, class: &str, all: bool) -> Option<String> {
         }
         let mut text =
             if p.ty == Params::SEQUENCE { format!("numbered: {n}0..., {n}1..., as many as needed") } else { kind(t, class, n, p) };
-        if let Some(u) = p.group.as_ref().map(|g| format!("{g}unit")).filter(|u| k.params.contains_key(u)) {
+        if let Some(u) = p.group.as_ref().map(|g| format!("{g}unit")).filter(|u| u != n && k.params.contains_key(u)) {
             text += &format!("  unit: {u}");
         }
         if let Some((_, r)) = p.ends() {

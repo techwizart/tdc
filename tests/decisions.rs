@@ -113,7 +113,7 @@ fn a_range_means_the_same_everywhere() {
 /// Counts that a running TouchDesigner told hold for a document as they hold for a program, also where no adapter describes the operator.
 #[test]
 fn numbers_of_wires_mean_the_same_everywhere() {
-    let least_one = Observed { inputs: Some([1, 1]), outputs: Some(1), content: None, hangs: false, source: "test".into() };
+    let least_one = Observed { inputs: Some([1, 1]), outputs: Some(1), content: None, hangs: false, added: vec![], source: "test".into() };
     let here = changed(|c| c.classes.get_mut("waveCHOP").unwrap().observed = Some(least_one));
     let ports =
         json!({"format": Ports::FORMAT, "build": "2099.1", "platform": "Windows", "evidence": "test", "classes": {"waveCHOP": [1, 1]}});

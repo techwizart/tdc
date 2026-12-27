@@ -46,7 +46,7 @@ TouchDesigner on another computer: [BRIDGE.md](BRIDGE.md) explains the setup, `t
 | `tdl schema show mathCHOP nullTOP ... [--all]` | Parameters, labels, menus and inputs of several classes, short and as text. `--all` also says what every parameter and menu item does |
 | `tdl schema inspect mathCHOP [gain]` | Class or parameter with evidence and description |
 | `tdl new DIR [URL] [--catalog KEY]` | A project directory with a first program, `AGENTS.md` and a skill for coding agents. With a key it gets its own copy of that catalog. In an existing project it brings the skill up to date |
-| `tdl schema conflicts [--all]` | Where the sources of the catalog disagree about a parameter, how that is resolved, and what stays open |
+| `tdl schema conflicts [--all]` | Where the sources of the catalog disagree about a parameter and how that is resolved. Open are `unresolved`, a real contradiction, and `incomplete`, where only something is not known |
 | `tdl schema find WORD [FAMILY] [--all]` | Classes by a part of their name, by a parameter, or by what the help says. Several words in quotes have to stand together |
 | `tdl schema generate --install DIR` | Declarations of an installation, from its files alone, see [A new TouchDesigner build](#a-new-touchdesigner-build) |
 | `tdl schema diff [OLD] NEW [--brief]` | Two catalogs, or the one in use and another. In a project also what that means for its program |
@@ -91,7 +91,7 @@ TouchDesigner on another computer: [BRIDGE.md](BRIDGE.md) explains the setup, `t
 | `2025.33550-macos-arm64` | the files of 2025.33550 for macOS | none |
 | `2025.33230-windows` | the files of 2025.33230 for Windows | 401 operators, asked from a real 2025.33230 on Windows |
 
-The answers fill defaults, limits and numbers of inputs, and where they contradict a declaration, `tdl schema conflicts` lists both. For the other 289 operators of 2025.33230 only the declarations are known; 23 of them are declared there, but that TouchDesigner does not make them. Descriptions are
+The answers fill defaults, limits, menus and numbers of inputs and count more than the help; `tdl schema conflicts --all` lists every difference. For the other 289 operators of 2025.33230 only the declarations are known; 23 of them are declared there, but that TouchDesigner does not make them. Descriptions are
 borrowed from the default catalog if that has its file `.help.json`; `tdl schema generate` makes those of the build itself. Select it with `catalog = "2025.33230-windows"` in `tdl.toml`, or `tdl new DIR URL --catalog 2025.33230-windows`.
 
 ### A new TouchDesigner build
@@ -143,7 +143,10 @@ tdl lock
   everything that differs between the two is listed as `dynamic` and stays unknown. A limit counts only where TouchDesigner clamps the value; `[null, null]` means that there is none.
 - **Menus.** A menu is closed, so that another word is an error, only if TouchDesigner lists exactly the items that the help of this build lists, and only for operators that are made
   without a question. Of a camera or a file importer both may list the one item of a new operator, and a camera or a file adds more. Any doubt leaves a menu open.
-- **Conflicts.** Where TouchDesigner contradicts a declaration, the declaration stays and `conflicts` names both. `contradicts_reviewed` does the same for adapters and contracts.
+  The items are those that TouchDesigner offers. One that only the help names, such as `"aa8high"` of the anti-aliasing of a Render TOP, is a warning (W311).
+- **Differences.** An answer counts more than the help. `settled` lists where it took the place of a default, a range, a menu or a group of parameters, with what stood there before. `incomplete` lists menus of
+  which the help names more items than a new operator has, where nobody knows whether a device or a file adds them. `added` lists parameters that no declaration names.
+- **Conflicts.** Where TouchDesigner contradicts what is declared, such as a type, the declaration stays and `conflicts` names both. `contradicts_reviewed` does the same for adapters and contracts.
   Correct the source that is wrong; no option overwrites it.
 - **Operators that are not made.** What may open a device, use the network, read files or run code is left out, with the parameter that shows it (`creation` in `contracts.json`). So
   is an operator that nobody ever made this way, or whose declaration shows no parameter of its own. An approved or named one shares no request with others. Name such an operator to ask for it: `tdl schema learn renderTOP`. Where something speaks against it, the message has the approval,
@@ -299,7 +302,7 @@ reads it in the network of the operator, and `tdl` does not know what it finds. 
 
 **Operators that nobody described.** Every class of the catalog works, also where `tdl` knows nothing but its parameters: any output with `port`, any number of inputs with gaps,
 what comes out of a component. The optimizer never merges, removes or moves such an operator, the simulator says that it has no value, and `unresolved` lists what is open. A loop needs
-an operator that waits for the next frame: Feedback TOP (`:top`), Feedback POP (`:targetpop`) or Feedback CHOP, through which a loop of wires may go. Every other loop is an error (E410).
+an operator that waits for the next frame: Feedback TOP (`:top`; it needs a wire that gives the size), Feedback POP (`:targetpop`) or Feedback CHOP, through which a loop of wires may go. Every other loop is an error (E410).
 
 `td/CLASS` reserves `:id :named :inputs :pars :flags :after :resource :content :under`. Write a parameter with such a name as
 `:pars {:id "1"}`, for example the MIDI ID of a MIDI In CHOP. Operator classes and parameter names are exactly those of the catalog.

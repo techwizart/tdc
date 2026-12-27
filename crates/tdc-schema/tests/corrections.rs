@@ -172,12 +172,14 @@ fn the_report_accounts_for_every_discrepancy() {
     let t = target();
     let v = t.conflicts(false);
     let n = |k: &str| v["resolutions"][k].as_u64().unwrap();
-    assert_eq!(v["discrepancies"].as_u64().unwrap(), n("normalized") + n("confirmed") + n("inferred") + n("unresolved"));
-    let listed: usize = v["unresolved"].as_array().unwrap().iter().map(|g| g["parameters"].as_array().unwrap().len()).sum();
-    assert_eq!(listed as u64, n("unresolved"));
+    assert_eq!(v["discrepancies"].as_u64().unwrap(), n("normalized") + n("confirmed") + n("inferred") + n("incomplete") + n("unresolved"));
+    for how in ["unresolved", "incomplete"] {
+        let listed: usize = v[how].as_array().unwrap().iter().map(|g| g["parameters"].as_array().unwrap().len()).sum();
+        assert_eq!(listed as u64, n(how));
+    }
     let all = t.conflicts(true);
     let rows = all["parameters"].as_array().unwrap();
-    assert_eq!(rows.len() as u64, v["discrepancies"].as_u64().unwrap() + n("corrected"));
+    assert_eq!(rows.len() as u64, v["discrepancies"].as_u64().unwrap() + n("corrected") + n("added"));
     let of = |c: &str, p: &str| rows.iter().find(|r| r["class"] == c && r["param"] == p).unwrap().clone();
     let r = of("geometryCOMP", "instanceop");
     assert_eq!((&r["resolution"], &r["conflict"]), (&json!("inferred"), &json!("declared style SOP, parameter help says OP")));
@@ -191,7 +193,8 @@ fn the_report_accounts_for_every_discrepancy() {
     // Without the corrections every discrepancy is open and nothing is hidden. Only lists that were read completely need no correction.
     let bare = plain().conflicts(false);
     let read = plain().findings().iter().filter(|f| f.why == "every item is known").count() as u64;
-    assert_eq!(bare["resolutions"]["unresolved"].as_u64().unwrap() + read, bare["discrepancies"].as_u64().unwrap());
+    let open = ["unresolved", "incomplete"].iter().map(|k| bare["resolutions"][k].as_u64().unwrap()).sum::<u64>();
+    assert_eq!(open + read, bare["discrepancies"].as_u64().unwrap());
     assert_eq!(bare["resolutions"]["normalized"], json!(read));
 }
 

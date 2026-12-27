@@ -153,9 +153,12 @@ class Learning(Rig):
         self.assertEqual({n: menu(n)["closed"] for n in words}, {"chopop": False, "chanop": False, "match": False, "postop": True})
         self.assertIn("brandnew", menu("chopop")["values"])
         self.assertEqual(menu("chopop")["labels"]["brandnew"], "BRANDNEW")
-        # An item that is only missing in a new operator stays, and a person hears of it.
-        self.assertIn("len", menu("chanop")["values"])
-        self.assertEqual([c for c in v["conflicts"] if "chanop" in c], ['mathCHOP.chanop: a running TouchDesigner does not offer documented items in a new operator: "len"'])
+        # An item that only the help names is none, and a person hears of it.
+        self.assertNotIn("len", menu("chanop")["values"])
+        self.assertEqual([c for c in v["settled"] if "chanop" in c], ['mathCHOP.chanop: a running TouchDesigner decides the menu; items that only Math_CHOP.htm names: "len"'])
+        self.assertEqual((v["conflicts"], v["incomplete"]), ([], []))
+        self.edit_file("src/main.tdl", ":gain 2.0", ':gain 2.0 :chanop "len"')
+        self.assertIn("W311", json.dumps(self.ok("check")["diagnostics"]))
         self.assertNotIn("Realtek (R) Audio", menu("match")["values"])
         self.assertEqual((menu("lagunit", "lagCHOP")["values"], menu("lagunit", "lagCHOP")["closed"]), (["samples", "frames", "seconds"], False))
         self.assertEqual(self.inspect("lagCHOP", "overshootunit")["dynamic"], ["default", "menu"])
@@ -196,9 +199,11 @@ class Learning(Rig):
         td.hooks["made"] = made
         v = self.learn("mathCHOP", "noiseTOP", "--write")
         self.assertIn("mathCHOP.gain: a running TouchDesigner says ParInt, declared is ParFloat", v["conflicts"])
-        self.assertIn("noiseTOP.offset: a running TouchDesigner has the default 0.75, declared is 0.5", v["conflicts"])
+        # The default stood only in the help, so it gives way.
+        self.assertIn("noiseTOP.offset: a running TouchDesigner decides the default: 0.75; the help says 0.5", v["settled"])
+        self.assertEqual(len(v["conflicts"]), 1)
         gain, offset = self.inspect("mathCHOP", "gain"), self.inspect("noiseTOP", "offset")
-        self.assertEqual((gain["type"], gain.get("default"), offset["default"]["value"]), ("ParFloat", None, 0.5))
+        self.assertEqual((gain["type"], gain.get("default"), offset["default"]["value"]), ("ParFloat", None, 0.75))
         self.assertEqual([(r["class"], r["what"], r["told"]) for r in v["contradicts_reviewed"]], [("mathCHOP", "inputs", [3, 9999])])
         a = self.ok("schema", "audit")
         self.assertEqual((a["features"]["parameters: type"]["conflicting"], a["features"]["inputs: number"]["conflicting"]), (2, 1))

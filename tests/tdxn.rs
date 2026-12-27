@@ -657,7 +657,7 @@ fn other_outputs_use_port() {
 fn feedback(extra: Vec<Object>) -> Vec<Object> {
     let mut v = vec![
         object("frame", "constantTOP"),
-        set(object("fb", "feedbackTOP"), "top", json!("mix")),
+        set(wired(object("fb", "feedbackTOP"), &[Some(("frame", 0))]), "top", json!("mix")),
         wired(object("mix", "crossTOP"), &[Some(("frame", 0)), Some(("fb", 0))]),
         wired(object("out", "nullTOP"), &[Some(("mix", 0))]),
     ];
@@ -668,13 +668,19 @@ fn feedback(extra: Vec<Object>) -> Vec<Object> {
 #[test]
 fn delayed_cycles_go_through_rec() {
     let (i, _) = accept(&host(feedback(vec![])));
-    assert!(i.source.contains("cycle-1 (rec [[fb TOP] (td/feedbackTOP :id \"fb\" :top (ref mix))\n"), "{}", i.source);
+    assert!(i.source.contains("cycle-1 (rec [[fb TOP] (td/feedbackTOP :id \"fb\" :inputs [frame] :top (ref mix))\n"), "{}", i.source);
     assert!(i.source.contains("mix (get cycle-1 :mix)") && i.source.contains("(outputs :out out)"), "{}", i.source);
-    let alone = host(vec![set(object("fb", "feedbackTOP"), "top", json!("fb"))]);
+    let start = || object("start", "constantTOP");
+    let looped = |n: &str| set(wired(object(n, "feedbackTOP"), &[Some(("start", 0))]), "top", json!(n));
+    let alone = host(vec![start(), looped("fb")]);
     assert!(accept(&alone).0.source.contains("(outputs :fb fb)"));
     // Many loops stay flat, so the reader depth does not limit the network size.
-    let many = (0..300).map(|n| set(object(&format!("f{n}"), "feedbackTOP"), "top", json!(format!("f{n}")))).collect();
-    assert_eq!(accept(&host(many)).1.nodes.len(), 300);
+    let many = (0..300).map(|n| looped(&format!("f{n}"))).chain([start()]).collect();
+    assert_eq!(accept(&host(many)).1.nodes.len(), 301);
+    // Without the wire that gives the size TouchDesigner has an error there, and no program can say it.
+    let (i, g) = accept(&host(vec![set(object("fb", "feedbackTOP"), "top", json!("fb"))]));
+    assert!(g.nodes.is_empty());
+    reported(&i, "fb: ", "requires 1 wire");
 }
 
 #[test]
@@ -709,12 +715,13 @@ fn cycles_without_a_delay_are_opened_or_left_out() {
 #[test]
 fn a_loop_keeps_the_second_output_of_an_operator_in_it() {
     let s = host(vec![
-        set(object("fb", "feedbackTOP"), "top", json!("mix")),
+        object("start", "constantTOP"),
+        set(wired(object("fb", "feedbackTOP"), &[Some(("start", 0))]), "top", json!("mix")),
         wired(object("sw", "switchTOP"), &[Some(("fb", 0))]),
         wired(object("mix", "compositeTOP"), &[Some(("sw", 1))]),
     ]);
     let (i, g) = accept(&s);
-    assert_eq!(g.nodes.len(), 3);
+    assert_eq!(g.nodes.len(), 4);
     assert!(i.source.contains(":top (ref mix)") && i.source.contains("(port sw 1)"), "{}", i.source);
 }
 

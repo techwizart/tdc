@@ -409,7 +409,7 @@ class OP:
         self._names, self._counted = {}, 0
         self.nodeX, self.nodeY, self.comment, self.color = 0, 0, "", (0.5, 0.5, 0.5)
         self._outer = None
-        self.isCustom, self.label, self.minInputs = bool(c.get("custom")), kind, {"feedbackTOP": 1, "crossTOP": 2}.get(kind, 0)
+        self.isCustom, self.label, self.minInputs = bool(c.get("custom")), kind, {"feedbackTOP": 1, "blurTOP": 1, "crossTOP": 2}.get(kind, 0)
         self.nodeWidth, self.nodeHeight, self.utility = 130, 90, False
         # As the help describes them: which operators have which flag, and that only components can stop cooking.
         self._flags = dict.fromkeys(("render", "display", "viewer", "bypass", "lock", "activeViewer", "cloneImmune"), False)

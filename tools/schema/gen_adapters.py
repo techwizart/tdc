@@ -3,6 +3,7 @@ import json, sys
 SPEC = "Typed_Lisp_TD_Spec_0.2 section 1.1 profile rule"
 HYP = "model hypothesis from the offline help; live conformance pending"
 MEASURED = "order from the offline help; rounding measured on build 2025.33230 with scripts/optimizer-conformance.py"
+PORTS = "number of inputs asked from build 2025.33230, schemas/ports.json; " + HYP
 MENU = "menu names from the offline help; " + HYP
 def c(cap, ev, lo, hi, fam, out=1, effects=(), **kw):
     return dict(capability=cap, evidence=ev, min_inputs=lo, max_inputs=hi, input_family=fam, outputs=out, effects=list(effects), **kw)
@@ -24,9 +25,10 @@ k = {
  "constantTOP": c(S, HYP, 0, 1, "TOP"),
  "nullTOP": c(M, HYP, 1, 1, "TOP", model=dict(kind="identity")),
  "inTOP": c(S, HYP, 0, 1, "TOP"),
- "feedbackTOP": c(M, HYP, 0, 1, "TOP", model=dict(kind="delay", source="top"), stateful=True, delayed_params=["top"]),
+ "feedbackTOP": c(M, PORTS, 1, 1, "TOP", model=dict(kind="delay", source="top"), stateful=True, delayed_params=["top"]),
  "transformTOP": c(S, HYP, 1, 1, "TOP"),
- "glslTOP": c(S, HYP, 0, None, "TOP", effects=["GpuCode"]),
+ "glslTOP": c(S, PORTS, 0, 3, "TOP", effects=["GpuCode"]),
+ "glslmultiTOP": c(S, HYP, 0, None, "TOP", effects=["GpuCode"]),
  "renderTOP": c(S, HYP, 0, 0, None),
  "boxSOP": c(M, HYP, 0, 1, "SOP", model=dict(kind="record")),
  "textDAT": c(S, HYP, 0, 1, "DAT"),
@@ -61,32 +63,19 @@ lowering = {
  "blend": r("crossTOP", operands=dict(amount="cross")),
  "frame-delay": r("feedbackTOP", operands=dict(source="top"), notes=["feedbackTOP start value and frame order are not confirmed"]),
  "text": r("textDAT"),
+ "export": r("selectCHOP", "offline help, CHOP Export: with this method a channel is exported if its name resolves to path:parameter; live conformance pending",
+    dict(exportmethod="autoname", renamefrom="*"), dict(source="chops", channel="channames", name="renameto")),
  # A component of the program, and the operators that lead a wire in and out, per family.
  "component": r("baseCOMP"),
  **{k + " " + f: r(o + f, operands=dict(order="connectorder")) for k, o in (("enter", "in"), ("leave", "out")) for f in ["CHOP", "TOP", "SOP", "POP", "DAT", "MAT"]},
 }
 inputs = {f: r("in" + f) for f in ["CHOP", "TOP", "SOP", "POP", "DAT", "MAT"]}
-def fk(lang, classes, param=None, values=None, required=(), callbacks=None, ev=HYP):
-    return dict(language=lang, evidence=ev, classes=classes, code_param=param, values=values or {},
-                required_options=list(required), callbacks=callbacks or {})
-PIXEL = ["alpha", "color-space", "resolution"]
-foreign = {
- "python-callback": fk("python", ["scriptCHOP", "scriptTOP", "scriptSOP", "scriptDAT"], "callbacks",
-    callbacks=dict(onCook="scriptOp", onSetupParameters="scriptOp", onGetCookLevel="scriptOp", onPulse="par"),
-    ev="offline help, Script*_Class pages; " + HYP),
- "python-events": fk("python", ["chopexecuteDAT", "datexecuteDAT", "parameterexecuteDAT", "opexecuteDAT", "panelexecuteDAT", "executeDAT"]),
- "glsl-pixel": fk("glsl", ["glslTOP"], "pixeldat", dict(mode="vertexpixel"), PIXEL, ev=MENU),
- "glsl-compute": fk("glsl", ["glslTOP"], "computedat", dict(mode="compute"), ["dispatch"], ev=MENU),
- "glsl-material": fk("glsl", ["glslMAT"], "pdat"),
-}
 code = dict(evidence="naming conventions of the declared classes and parameters; review them for every new catalog",
   class_prefixes=["script", "glsl", "cplusplus"], class_substrings=["execute"], classes=["evaluateDAT", "expressionCHOP"],
   param_suffixes=["callbacks", "callback", "script", "expr"], param_shapes=[["ext", "object"]], params_of_code_classes=["file"])
-doc = dict(format="tdl.adapters/2", lowering=lowering, inputs=inputs, foreign=foreign, code=code, name="stage-a", builds=["2025.33230", "2025.33550"],
+doc = dict(format="tdl.adapters/2", lowering=lowering, inputs=inputs, code=code, name="stage-a", builds=["2025.33230", "2025.33550"],
   live_status="no rule has been checked in a running TouchDesigner",
   slice_fields={"constantCHOP": ["const0value"], "mathCHOP": ["gain"], "nullCHOP": []},
-  uniform_bindings={"glslTOP": dict(name_param="vec{n}name", value_params=["vec{n}valuex","vec{n}valuey","vec{n}valuez","vec{n}valuew"], max=32,
-    evidence="names and values of the vec sequence from the catalog; adding blocks observed in build 2025.33230")},
   classes=k)
 if len(sys.argv) != 2:
     sys.exit("usage: gen_adapters.py schemas/adapters/stage-a.json")

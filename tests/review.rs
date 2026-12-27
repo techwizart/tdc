@@ -352,13 +352,17 @@ fn r05_strict_validation_uses_every_known_contract() {
         ),
         ("missing input", json!([{"name": "n", "type": "nullCHOP"}]), "E320"),
         ("output", json!([c(), {"name": "n", "type": "nullCHOP", "inputs": [{"source": "c", "out": 1}]}]), "E320"),
-        ("reference", json!([{"name": "f", "type": "feedbackTOP", "parameters": {"top": "ghost"}}]), "E320"),
-        ("reference family", json!([c(), {"name": "f", "type": "feedbackTOP", "parameters": {"top": "c"}}]), "E210"),
+        ("reference", json!([top(), {"name": "f", "type": "feedbackTOP", "inputs": ["t"], "parameters": {"top": "ghost"}}]), "E320"),
+        (
+            "reference family",
+            json!([c(), top(), {"name": "f", "type": "feedbackTOP", "inputs": ["t"], "parameters": {"top": "c"}}]),
+            "E210",
+        ),
         ("expression reference", json!([c(), math(json!({"gain": "=op('ghost')[0]"}))]), "E320"),
         ("bind reference", json!([c(), math(json!({"gain": "~op('ghost').par.gain"}))]), "E320"),
         ("empty expression", json!([c(), math(json!({"gain": "="}))]), "E210"),
-        ("pulse driver", json!([{"name": "f", "type": "feedbackTOP", "parameters": {"resetpulse": "=1"}}]), "E210"),
-        ("stored pulse", json!([{"name": "f", "type": "feedbackTOP", "parameters": {"resetpulse": true}}]), "E210"),
+        ("pulse driver", json!([top(), {"name": "f", "type": "feedbackTOP", "inputs": ["t"], "parameters": {"resetpulse": "=1"}}]), "E210"),
+        ("stored pulse", json!([top(), {"name": "f", "type": "feedbackTOP", "inputs": ["t"], "parameters": {"resetpulse": true}}]), "E210"),
     ];
     for (what, ops, want) in cases {
         let d = doc(ops);
@@ -371,8 +375,8 @@ fn r05_strict_validation_uses_every_known_contract() {
     for good in [
         json!([c(), math(json!({"gain": 2})), {"name": "n", "type": "nullCHOP", "inputs": ["m"]}]),
         json!([c(), math(json!({"gain": "=op('c')[0] * me.time.frame"}))]),
-        json!([top(), {"name": "f", "type": "feedbackTOP", "parameters": {"top": "t"}}]),
-        json!([{"name": "f", "type": "feedbackTOP", "parameters": {"top": "../elsewhere/x*"}}]),
+        json!([top(), {"name": "f", "type": "feedbackTOP", "inputs": ["t"], "parameters": {"top": "t"}}]),
+        json!([top(), {"name": "f", "type": "feedbackTOP", "inputs": ["t"], "parameters": {"top": "../elsewhere/x*"}}]),
     ] {
         ok(tdxn::check(&doc(good), target()));
     }

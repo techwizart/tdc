@@ -94,10 +94,10 @@
     "top"
    ],
    "effects": [],
-   "evidence": "model hypothesis from the offline help; live conformance pending",
+   "evidence": "number of inputs asked from build 2025.33230, schemas/ports.json; model hypothesis from the offline help; live conformance pending",
    "input_family": "TOP",
    "max_inputs": 1,
-   "min_inputs": 0,
+   "min_inputs": 1,
    "model": {
     "kind": "delay",
     "source": "top"
@@ -121,9 +121,9 @@
    "effects": [
     "GpuCode"
    ],
-   "evidence": "model hypothesis from the offline help; live conformance pending",
+   "evidence": "number of inputs asked from build 2025.33230, schemas/ports.json; model hypothesis from the offline help; live conformance pending",
    "input_family": "TOP",
-   "max_inputs": null,
+   "max_inputs": 3,
    "min_inputs": 0,
    "outputs": 1
   },

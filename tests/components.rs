@@ -60,7 +60,7 @@ fn wires_pass_every_border_on_their_way() {
   (let [s (td/constantCHOP :id "s")
         a (component (let [b (component (let [x (td/nullCHOP :id "x" :inputs [s])] x)) y (td/nullCHOP :id "y" :inputs [b])] {:x b :y y}))
         c (component (let [d (component (td/mathCHOP :id "z" :inputs [(get a :x) (get a :y) s]))] d))
-        r (td/feedbackTOP :id "r" :top (ref (external "img" TOP)))]
+        r (td/feedbackTOP :id "r" :inputs [(external "img" TOP)] :top (ref (external "img" TOP)))]
     (outputs :v c :r r)))"#,
     );
     let from = |n: &str| named(&g, n).inputs.iter().flatten().map(|w| format!("{}:{}", w.src, w.out)).collect::<Vec<_>>();

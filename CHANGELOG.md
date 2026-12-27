@@ -7,6 +7,10 @@
 - **The skill for coding agents is one file.** `LANGUAGE.md` and `REFERENCE.md` are gone: `tdl explain`, `tdl schema`, `tdl COMMAND --help` and docs/USAGE.md say what they said about `tdl`. `tdl new .` brings `SKILL.md` up to date and leaves the two old files in `.agents/skills/tdl` alone; delete them.
 - `tdl explain` says more about `component`, `rec`, `module`, `use`, `define-syntax`, `external` and `with`, and for codes such as E510, E712 and E721 a `repair`.
 - **`2025.33230-windows` is made from the files of that build now**, no longer from those of 2025.33550. `colormixPOP`, `delaunayPOP` and 25 parameters of other operators are gone, for example the transform of `pointfileinPOP`, because 2025.33230 does not have them; `cameraCOMP` has `quadreprojsop` instead of `quadreprojop`. Menus follow that build as well. The 354 operators were asked again, and 47 more answered, among them the camera, the light and the audio filters. A project with a `tdl.lock` for it needs `tdl lock`. One with a copy of the catalog, made by `tdl new --catalog`, keeps the old one until you replace the copy.
+- **What a running TouchDesigner told counts more than the help**, in catalogs with answers such as `2025.33230-windows`. An item of a menu that only the help names is a warning now (W311), for example `:antialias "aa8high"`, where TouchDesigner has `"aa8"`. Defaults, ranges and groups of parameters follow the answers as well. Declared types and reviewed contracts stay.
+- **A Feedback TOP without an input is an error** (E320), and so is a GLSL TOP with more than 3. TouchDesigner refuses both. Give the feedback the image it starts with, `:inputs [start]`.
+- `tdl schema audit`, `conflicts` and `learn` tell settled differences, `incomplete` knowledge and real conflicts (`unresolved`) apart, and list `added` parameters.
+- Every project with a `tdl.lock` needs `tdl lock` once, because contracts changed.
 - The packages have the folder `agents` instead of `skills`.
 
 ### Fixed
@@ -14,6 +18,7 @@
 - **`tdl sync resolve ID source` brings back all of what you deleted by hand.** A component returns with everything in it, not as an empty box, and the wires, references, exports and parents that the deletion took from other operators return with their source. What you connected otherwise stays.
 - `plan` and `send` name what is still deleted each time. `tdl verify` lists it under `deleted_by_hand` and no longer says that the network is the program.
 - `send` no longer ends with "there is no component ... for a note" after it worked, when a component was deleted or renamed by hand.
+- 0.4 and 0.4000000059604645 are the same default of a parameter with single precision.
 - `tdl schema learn --again` compares new answers with the declarations alone. Before, an earlier answer could confirm itself.
 - A program that changes something in a deleted component asks about the component, and one that needs a deleted operator says how to get it back.
 
