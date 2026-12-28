@@ -19,11 +19,16 @@ class Components(Rig):
         # Of an operator without one the numbers were asked from another build than that of the catalog, so they only warn and name both.
         self.source('(outputs :b (td/blurTOP :id "b"))')
         found = json.dumps(self.ok("check")["diagnostics"])
-        self.assertIn("blurTOP needs at least 1 wire(s), found 0; that is known for 2025.33230 Windows, not for 2025.33550 Windows", found)
-        # Without the list the program looks right, and the host refuses it before anything changes.
+        self.assertIn("blurTOP needs at least 1 wire(s), found 0; that is known for TouchDesigner 2025.33230 Windows, not for 2025.33550 Windows", found)
+        # Where nobody counted, the program looks right, and the host refuses it before anything changes.
         schemas = os.path.join(self.tmp, "schemas")
         shutil.copytree(self.env["TDL_SCHEMAS"], schemas)
-        os.remove(os.path.join(schemas, "ports.json"))
+        catalog = os.path.join(schemas, "td-2025.33550-windows.json")
+        with open(catalog, encoding="utf-8") as f:
+            c = json.load(f)
+        del c["classes"]["blurTOP"]["inputs"]
+        with open(catalog, "w", encoding="utf-8") as f:
+            json.dump(c, f)
         self.env["TDL_SCHEMAS"] = schemas
         self.plan()
         self.fails(1, "needs at least 1 input(s)", *self.apply_args())

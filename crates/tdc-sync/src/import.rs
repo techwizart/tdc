@@ -95,11 +95,6 @@ struct Op<'a> {
 }
 
 impl<'a> Op<'a> {
-    /// The contract about inputs. A component of the program gets its connectors from what stands in it.
-    fn ports(&self) -> Option<&'a Contract> {
-        self.contract.filter(|_| !self.open)
-    }
-
     /// Parameters that name operators, with the logical ids.
     fn refs(&self) -> impl Iterator<Item = (&String, &[String])> {
         self.params.iter().filter_map(|(k, p)| match p {

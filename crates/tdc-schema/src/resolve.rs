@@ -132,11 +132,7 @@ impl Target {
     /// becomes. `tdl lock` pins them.
     pub fn facts(&self) -> BTreeMap<String, String> {
         let digest = |v: Value| crate::canon::digest(&v);
-        let ports = self.ports();
-        let mut out = BTreeMap::from([
-            ("contracts".to_string(), digest(self.contracts().facts())),
-            ("ports".to_string(), digest(json!([ports.build, ports.platform, ports.classes]))),
-        ]);
+        let mut out = BTreeMap::from([("contracts".to_string(), digest(self.contracts().facts()))]);
         let tox: BTreeMap<&String, Value> =
             self.sources().iter().map(|(n, x)| (n, json!([x.tox.path, x.tox.sha256, x.tox.class, x.tox.inputs, x.tox.outputs]))).collect();
         if !tox.is_empty() {

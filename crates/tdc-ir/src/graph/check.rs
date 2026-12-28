@@ -51,15 +51,16 @@ impl<'a> Slice<'a> {
         // The kernel compares interned identifiers, so duplicates keep their first number.
         let next = self.index.len() as u32;
         let id = *self.index.entry(n.id.as_str()).or_insert(next);
-        let k = t.adapters.classes.get(&n.class);
         // A component of the program gets its connectors from what stands in it, not from its class.
-        let inputs = k.filter(|_| !is_component(&n.id));
+        let inputs = t.takes(&n.class).filter(|k| k.certain && !is_component(&n.id));
+        // The kernel counts in bytes. What does not fit is no limit there.
+        let small = |n: usize| u8::try_from(n).unwrap_or(UNKNOWN);
         self.rows.push(NodeRow {
             id,
             family: family(&n.family),
-            input_family: inputs.and_then(|k| k.input_family.as_deref()).map_or(UNKNOWN, family),
-            max_inputs: inputs.and_then(|k| k.max_inputs).unwrap_or(UNKNOWN),
-            outputs: k.map_or(UNKNOWN, |k| k.outputs),
+            input_family: inputs.and_then(|k| k.family).map_or(UNKNOWN, family),
+            max_inputs: inputs.map_or(UNKNOWN, |k| small(k.most)),
+            outputs: t.outputs(&n.class).map_or(UNKNOWN, |n| small(n as usize)),
         });
     }
 
@@ -112,7 +113,7 @@ impl<'a> Slice<'a> {
         // A component gives at each connector what stands behind it. A file lists that, for others nobody knows it here.
         let known = from.is_some_and(|s| match t.tox(&s.class) {
             Some(x) => (w.out as usize) < x.outputs.len(),
-            None => t.adapters.classes.get(&s.class).is_none_or(|k| w.out < u32::from(k.outputs)),
+            None => t.outputs(&s.class).is_none_or(|n| w.out < n),
         });
         let (src, src_out) = if known {
             let id = self.fresh();

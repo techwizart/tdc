@@ -12,7 +12,9 @@ pub enum What {
     Removed,
     /// Family or parent of a class.
     Lineage,
-    /// What a running TouchDesigner told about a class.
+    /// How many inputs a class has.
+    Inputs,
+    /// What else a running TouchDesigner told about a class.
     Observed,
     /// Parameters of a group.
     Members,
@@ -159,6 +161,9 @@ fn class_changes(name: &str, x: &Class, y: &Class) -> Vec<Change> {
     let mut changed: Vec<Change> = more.iter().map(|p| of(p, What::Added)).chain(fewer.iter().map(|p| of(p, What::Removed))).collect();
     if (&x.family, &x.parent) != (&y.family, &y.parent) {
         changed.push(Change::of(name, What::Lineage).sides(json!([x.family, x.parent]), json!([y.family, y.parent])));
+    }
+    if x.inputs != y.inputs {
+        changed.push(Change::of(name, What::Inputs).sides(json!(x.inputs), json!(y.inputs)));
     }
     if x.observed != y.observed {
         changed.push(Change::of(name, What::Observed).sides(json!(x.observed), json!(y.observed)));

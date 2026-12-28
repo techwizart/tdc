@@ -36,14 +36,15 @@ fn tdl(dir: &Path, args: &[&str]) -> Run {
 #[test]
 fn schema_show_is_short_and_takes_several_classes() {
     let d = demo();
-    let r = tdl(d.path(), &["schema", "show", "lagCHOP", "constantCHOP", "glslTOP"]);
+    let r = tdl(d.path(), &["schema", "show", "lagCHOP", "constantCHOP", "blurTOP"]);
     assert_eq!((r.code, r.err.as_str()), (0, ""));
     for want in [
-        "lagCHOP  1 to ",
+        // TouchDesigner has a second input, which nothing here can use.
+        "lagCHOP  1 input\n",
         "  lag1 lag2          float  unit: lagunit",
         "numbered: const0..., const1..., as many as needed",
         // The numbers come from another build than the catalog, and the text says so.
-        "glslTOP  0 to 3 inputs (in 2025.33230 Windows)\n",
+        "blurTOP  1 input (in TouchDesigner 2025.33230 Windows)\n",
         "  + common (described with --all): autoexportroot ",
     ] {
         assert!(r.out.contains(want), "{want:?} is missing in\n{}", r.out);
@@ -237,7 +238,7 @@ fn corrections_reach_every_command() {
 fn the_lock_pins_every_fact_that_decides_what_is_accepted() {
     let d = demo();
     let own = tempfile::tempdir().unwrap();
-    for f in ["default.json", "td-2025.33550-windows.json", "adapters/stage-a.json", "contracts.json", "ports.json"] {
+    for f in ["default.json", "td-2025.33550-windows.json", "adapters/stage-a.json", "contracts.json"] {
         put(own.path(), f, &read(&format!("schemas/{f}")));
     }
     let run = |args: &[&str]| tdl(d.path(), &[&["--schemas", own.path().to_str().unwrap()], args].concat());
@@ -249,30 +250,29 @@ fn the_lock_pins_every_fact_that_decides_what_is_accepted() {
     let reset = |file: &str| put(own.path(), file, &read(&format!("schemas/{file}")));
     assert!(run(&["schema", "audit"]).json()["lock"].as_str().unwrap().contains("there is no tdl.lock"));
     assert_eq!(run(&["lock"]).code, 0);
-    assert!(run(&["schema", "audit"]).json()["lock"].as_str().unwrap().contains("pins catalog, adapters, contracts and ports"));
+    assert!(run(&["schema", "audit"]).json()["lock"].as_str().unwrap().contains("pins catalog, adapters and contracts"));
     // Better words are no other fact.
     edit("contracts.json", &|v| v["references"][0]["source"] = json!("said in another way"));
-    edit("ports.json", &|v| v["evidence"] = json!("said in another way"));
     assert_eq!(run(&["check"]).code, 0);
-    reset("ports.json");
     type Edit = fn(&mut Value);
-    let edits: [(&str, &str, Edit); 8] = [
-        ("contracts.json", "contracts", |v| v["references"][0]["accepts"] = json!(["TOP"])),
-        ("contracts.json", "contracts", |v| v["outputs"] = json!([])),
-        ("contracts.json", "contracts", |v| v["delays"] = json!([])),
-        ("contracts.json", "contracts", |v| v["hierarchy"] = json!([])),
-        ("contracts.json", "contracts", |v| v["texts"][0]["classes"] = json!(["textDAT"])),
-        ("contracts.json", "contracts", |v| v["builds"] = json!(["2099.1"])),
-        ("ports.json", "ports", |v| v["classes"]["mathCHOP"] = json!([3, 3])),
-        ("ports.json", "ports", |v| v["build"] = json!("2025.33550")),
+    let edits: [(&str, &str, Edit); 7] = [
+        ("contracts.json", "tdl.lock: contracts.", |v| v["references"][0]["accepts"] = json!(["TOP"])),
+        ("contracts.json", "tdl.lock: contracts.", |v| v["outputs"] = json!([])),
+        ("contracts.json", "tdl.lock: contracts.", |v| v["delays"] = json!([])),
+        ("contracts.json", "tdl.lock: contracts.", |v| v["hierarchy"] = json!([])),
+        ("contracts.json", "tdl.lock: contracts.", |v| v["texts"][0]["classes"] = json!(["textDAT"])),
+        ("contracts.json", "tdl.lock: contracts.", |v| v["builds"] = json!(["2099.1"])),
+        ("td-2025.33550-windows.json", "the catalog or the adapters differ", |v| {
+            v["classes"]["mathCHOP"]["inputs"]["value"] = json!([3, 3])
+        }),
     ];
     for (file, what, f) in edits {
         edit(file, &f);
         let r = run(&["check"]);
         let said = r.json()["diagnostics"][0].clone();
         assert_eq!((r.code, &said["code"]), (4, &json!("E401")), "{file}");
-        assert!(said["message"].as_str().unwrap().contains(&format!("tdl.lock: {what}.")), "{said}");
-        assert!(said["fixes"][0]["message"].as_str().unwrap().contains("run `tdl lock`"), "{said}");
+        assert!(said["message"].as_str().unwrap().contains(what), "{said}");
+        assert!(said["fixes"].to_string().contains("`tdl lock`"), "{said}");
         reset(file);
         assert_eq!(run(&["check"]).code, 0);
     }

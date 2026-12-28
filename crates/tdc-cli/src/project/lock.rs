@@ -17,7 +17,7 @@ pub struct Lock {
     pub abi: String,
     /// Fingerprint of catalog and adapters per target.
     pub targets: BTreeMap<String, String>,
-    /// Digests of what decides beside them which programs are accepted: contracts of parameters, numbers of inputs, components from files.
+    /// Digests of what decides beside them which programs are accepted: contracts of parameters, components from files.
     pub facts: BTreeMap<String, BTreeMap<String, String>>,
     /// Level and version of the optimizer rules, if the optimizer is on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -64,7 +64,7 @@ impl Project {
         }
     }
 
-    /// Compares what a lock file says about contracts, inputs and components.
+    /// Compares what a lock file says about contracts and components.
     fn check_facts(&self, locked: &BTreeMap<String, String>) -> Res<()> {
         let now = self.target.facts();
         let other: Vec<&str> = locked
@@ -91,7 +91,7 @@ impl Project {
             return if d.code == "E401" { Ok("tdl.lock pins other declarations; `tdl lock` pins these") } else { Err(d) };
         }
         Ok(if l.targets.contains_key(&self.name) {
-            "tdl.lock pins catalog, adapters, contracts and ports"
+            "tdl.lock pins catalog, adapters and contracts"
         } else {
             "tdl.lock does not name this target; `tdl lock` adds it"
         })

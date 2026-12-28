@@ -9,7 +9,7 @@ use tdl::graph::Graph;
 use tdl::lower::Level;
 use tdl::optimizer::{OptLevel, Options};
 use tdl::resolve::{Contents, Contracts, Fit};
-use tdl::schema::{ParKind, Params, Ports, Target};
+use tdl::schema::{ParKind, Params, Target};
 use tdl::snapshot::Snapshot;
 
 /// Every shipped catalog as the program loads it.
@@ -21,8 +21,7 @@ fn targets() -> &'static [Target] {
 fn load_targets() -> Vec<Target> {
     let load = |p: std::path::PathBuf| {
         let t = Target::load(&p, &root().join("schemas/adapters/stage-a.json")).expect("the catalog loads");
-        let t = t.with_contracts(&Contracts::parse(&read("schemas/contracts.json")).unwrap());
-        t.with_ports(Ports::parse(&read("schemas/ports.json")).unwrap())
+        t.with_contracts(&Contracts::parse(&read("schemas/contracts.json")).unwrap())
     };
     let mut files: Vec<_> = std::fs::read_dir(root().join("schemas")).unwrap().map(|f| f.unwrap().path()).collect();
     let catalog = |n: &str| n.starts_with("td-") && ![".help.json", ".learned.json", ".declared.json"].iter().any(|e| n.ends_with(e));
@@ -63,7 +62,7 @@ fn value(t: &Target, class: &str, name: &str, k: &str, before: &mut Vec<String>)
         ParKind::Bool => "true".into(),
         ParKind::Str => "\"word\"".into(),
         ParKind::Menu | ParKind::OpenMenu => tdl::syntax::quote(
-            p.menu.as_ref().map_or("word", |m| if m.is_numbered() { "1" } else { m.values.first().map_or("word", String::as_str) }),
+            p.menu.as_ref().map_or("word", |m| if m.numbers.is_some() { "1" } else { m.values.first().map_or("word", String::as_str) }),
         ),
         ParKind::Pulse => return None,
         ParKind::Ref(w) => {
@@ -100,7 +99,7 @@ fn bindings(t: &Target, class: &str, x: &str, form: &str, end: &str) -> String {
     let mut more = String::new();
     // A component gets its connectors from what stands in it.
     if c.family != "COMP" {
-        let least = t.takes(class).map_or(0, |x| x.least).max(t.adapters.classes.get(class).map_or(0, |k| k.min_inputs.into()));
+        let least = t.takes(class).map_or(0, |x| x.least);
         let wires: Vec<String> = (0..least).map(|i| format!("{x}_w{i}")).collect();
         before.extend(wires.iter().map(|w| format!("{w} (td/{} :id \"{w}\")", source(t, &c.family))));
         more += &format!(" :inputs [{}]", wires.join(" "));

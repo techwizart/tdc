@@ -387,10 +387,10 @@ fn r05_hints_and_gaps_stay_unknown() {
     let d = doc(json!([
         {"name": "c", "type": "constantCHOP"},
         {"name": "m", "type": "mathCHOP", "inputs": ["c"], "parameters": {"chopop": "brandnew"}},
-        {"name": "w", "type": "waveCHOP", "inputs": ["c"]},
+        {"name": "w", "type": "audiofileinCHOP", "inputs": ["c"]},
     ]));
     let open = ok(tdxn::validate(&d, target())).join("\n");
-    assert!(open.contains("brandnew") && open.contains("inputs of waveCHOP are not described"), "{open}");
+    assert!(open.contains("brandnew") && open.contains("inputs of audiofileinCHOP are not described"), "{open}");
     // The same facts reject once the evidence is strong enough.
     let (mut c, a) = target().clone().into_parts();
     let menu = c.classes.get_mut("mathCHOP").unwrap().params.get_mut("chopop").unwrap().menu.as_mut().unwrap();

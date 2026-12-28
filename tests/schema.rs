@@ -208,8 +208,10 @@ fn fingerprints_survive_reload_and_key_order() {
 #[test]
 fn malformed_catalogs_and_adapters_are_rejected() {
     type Edit = fn(&mut Value);
-    let edits: [(&str, Edit); 9] = [
+    let edits: [(&str, Edit); 11] = [
         ("format", |c| c["format"] = json!("tdl.catalog/99")),
+        ("items with names and numbers", |c| c["classes"]["mathCHOP"]["params"]["chopop"]["menu"]["numbers"] = json!(3)),
+        ("inputs where an earlier version had them", |c| c["classes"]["mathCHOP"]["observed"] = json!({"inputs": [1, 1], "source": "x"})),
         ("no classes", |c| c["classes"] = json!({})),
         ("class table missing", |c| drop(c.as_object_mut().unwrap().remove("classes"))),
         ("family", |c| c["classes"]["mathCHOP"]["family"] = json!("TOP")),
@@ -371,7 +373,9 @@ fn a_text_with_a_menu_takes_every_text() {
         let free = open.into_iter().filter(|p| target().settings(class, p).count() == 0);
         let args: String = free.map(|p| format!(":{p} \"any text (1-3) *\" ")).collect();
         if !args.is_empty() {
-            let bad: Vec<String> = says(target(), class, &format!(":pars {{{args}}}")).iter().map(|d| d.to_string()).collect();
+            let bad = says(target(), class, &format!(":pars {{{args}}}"));
+            // Nothing is wired here, which is another matter.
+            let bad: Vec<String> = bad.iter().filter(|d| !d.message.contains("wire(s)")).map(|d| d.to_string()).collect();
             assert!(bad.is_empty(), "{class}: {bad:?}");
             tried += 1;
         }
@@ -379,7 +383,7 @@ fn a_text_with_a_menu_takes_every_text() {
     assert!(tried > 0);
     // The attribute that an operator makes has the name that the author chooses.
     for (class, args) in [("mathPOP", ":outputattrscope \"Fresh\""), ("mathmixPOP", ":comb0scopea \"Fat\" :comb0result \"Fat\"")] {
-        assert_eq!(codes(&says(target(), class, args)), Vec::<&str>::new());
+        assert!(says(target(), class, args).iter().all(|d| d.message.contains("wire(s)")), "{class}");
     }
 }
 
@@ -392,7 +396,10 @@ fn an_open_menu_never_refuses() {
         let pars = |v: &dyn Fn(&tdl::schema::Param) -> String| {
             let all: String = menus().map(|(p, x)| format!(":{p} {} ", tdl::syntax::quote(&v(x)))).collect();
             // Another parameter of the operator may ask for something; here only the menus count.
-            says(target(), class, &format!(":pars {{{all}}}")).into_iter().filter(|d| !d.code.starts_with("W32")).collect::<Vec<_>>()
+            says(target(), class, &format!(":pars {{{all}}}"))
+                .into_iter()
+                .filter(|d| !d.code.starts_with("W32") && !d.message.contains("wire(s)"))
+                .collect::<Vec<_>>()
         };
         let known = |x: &tdl::schema::Param| x.menu.as_ref().map(|m| m.values[0].clone());
         let good = pars(&|x| known(x).unwrap_or("x".into()));
@@ -423,31 +430,28 @@ fn a_wire_from_an_operator_needs_no_adapter() {
     assert!(l.certificate.unresolved.iter().any(|u| u.contains("effects and state of waveCHOP")), "{:?}", l.certificate.unresolved);
 }
 
-fn ports(build: &str, platform: Option<&str>) -> tdl::schema::Ports {
-    let mut v = json!({"format": "tdl.ports/1", "build": build, "evidence": "asked", "classes": {"blurTOP": [1, 1]}});
-    if let Some(p) = platform {
-        v["platform"] = json!(p);
-    }
-    ok(tdl::schema::Ports::parse(&v.to_string()))
+fn counted(build: &str, platform: &str) -> Target {
+    let v = json!({"format": "tdl.ports/1", "build": build, "platform": platform, "evidence": "asked", "classes": {"blurTOP": [1, 1]}});
+    let mut c = target().catalog.clone();
+    c.classes.values_mut().for_each(|k| k.inputs = None);
+    ok(tdl::learning::Ports::parse(&v.to_string())).fill(&mut c);
+    target().clone().with_catalog(c)
 }
 
 #[test]
 fn ports_of_another_build_or_platform_only_warn() {
     let two = "(let [r (td/rampTOP :id \"r\") b (td/blurTOP :id \"b\" :inputs [r r])] (outputs :b b))";
     let c = &target().catalog;
-    let own = target().clone().with_ports(ports(&c.build, Some(&c.platform)));
+    let own = counted(&c.build, &c.platform);
     assert_eq!(code(job(&own, two, false)), "E320");
-    assert!(own.takes("blurTOP").unwrap().elsewhere.is_none());
-    for (build, platform, names) in
-        [("2024.1", Some(c.platform.as_str()), "2024.1"), (&c.build, Some("Test Bed"), "Test Bed"), (&c.build, None, "unknown platform")]
-    {
-        let t = target().clone().with_ports(ports(build, platform));
+    assert!(own.takes("blurTOP").unwrap().certain);
+    for (build, platform, names) in [("2024.1", c.platform.as_str(), "2024.1"), (&c.build, "Test Bed", "Test Bed")] {
+        let t = counted(build, platform);
         let w = ok(job(&t, two, false)).warnings;
         assert_eq!(codes(&w), ["W312"], "{build} {platform:?}");
         // Never silently: the message names both builds.
         assert!(w[0].message.contains(names) && w[0].message.contains(&c.target()), "{}", w[0].message);
         assert_eq!(code(job(&t, two, true)), "W312");
-        assert_eq!(t.fingerprint(), own.fingerprint());
         // A program that keeps within the numbers is not affected.
         ok(job(&t, "(let [r (td/rampTOP :id \"r\") b (td/blurTOP :id \"b\" :inputs [r])] (outputs :b b))", false));
     }
@@ -520,11 +524,10 @@ fn coverage_counts_every_parameter_and_class_once() {
 // Digests say that something changed, and the number beside each of them how much there is. A change that is meant gets a new row here, with its reason in
 // the commit. What is wrong today and not worth keeping stands apart, as a test that has to fail: `KNOWN BUG`.
 
-/// Every shipped catalog as the program loads it: with its answers, the adapter, the contracts and the list of inputs.
+/// Every shipped catalog as the program loads it: with its answers, the adapter and the contracts.
 fn shipped() -> Vec<Target> {
     let r = tdl::registry::Registry::open(&root().join("schemas")).unwrap();
-    let ports = || tdl::schema::Ports::parse(&read("schemas/ports.json")).unwrap();
-    r.keys().unwrap().iter().map(|k| r.target(Some(k), None).unwrap().with_ports(ports())).collect()
+    r.keys().unwrap().iter().map(|k| r.target(Some(k), None).unwrap()).collect()
 }
 
 fn short(v: &Value) -> String {
@@ -552,7 +555,7 @@ fn baseline(t: &Target) -> Vec<(&'static str, usize, String)> {
         _ => Value::Null,
     };
     let ports = |n: &str| {
-        let takes = t.takes(n).map(|k| json!([k.least, k.most, k.elsewhere.is_some()]));
+        let takes = t.takes(n).map(|k| json!([k.least, k.most, k.certain]));
         json!([n, takes, t.outputs(n), t.gives(n).is_some(), t.input_family(n, 0), t.stands_under(n, None) == tdl::resolve::Fit::Yes])
     };
     let names: Vec<String> = c.classes.keys().cloned().collect();
@@ -586,9 +589,9 @@ fn the_facts_of_every_shipped_catalog_stay_the_same() {
                 ("severity", 12449, "3cd9046ed97b"),
                 ("states", 20653, "a24ac3da8f46"),
                 ("findings", 1012, "e410f6645b24"),
-                ("ports", 690, "9c3a92ce6640"),
-                ("shown", 61514, "032028a0b220"),
-                ("lock", 690, "5895890f20c1"),
+                ("ports", 690, "6511d6a5dc24"),
+                ("shown", 61514, "1c840487f98e"),
+                ("lock", 690, "a0c4ab92f0b3"),
             ],
         ),
         (
@@ -601,9 +604,9 @@ fn the_facts_of_every_shipped_catalog_stay_the_same() {
                 ("severity", 12313, "228f806ebb81"),
                 ("states", 20667, "fa5188373c9c"),
                 ("findings", 717, "e0103efcca69"),
-                ("ports", 690, "ff58c8b2a1ba"),
-                ("shown", 60075, "6766a63e858b"),
-                ("lock", 690, "a05f89b0295d"),
+                ("ports", 690, "6f370cf40770"),
+                ("shown", 60075, "760cfad5ec34"),
+                ("lock", 690, "246d5008afd6"),
             ],
         ),
         (
@@ -616,9 +619,9 @@ fn the_facts_of_every_shipped_catalog_stay_the_same() {
                 ("severity", 12332, "c098dca594bd"),
                 ("states", 20704, "2803d5cf40c3"),
                 ("findings", 716, "a14cf9c3e6ed"),
-                ("ports", 692, "49f0cf7cb5b5"),
-                ("shown", 60187, "021dff2da298"),
-                ("lock", 692, "6675061d3a06"),
+                ("ports", 692, "3fe596dc5ef3"),
+                ("shown", 60187, "8239e79c1e5e"),
+                ("lock", 692, "56bcd4f33fb0"),
             ],
         ),
     ];
@@ -725,7 +728,8 @@ fn silent() -> Vec<&'static str> {
         ("input_indices_hint", json!([7])),
         ("max_inputs_hint", json!(7)),
         ("groups", json!({"other": ["gain"]})),
-        ("observed", json!({"inputs": [1, 1], "source": "x"})),
+        ("inputs", json!({"value": [1, 1], "evidence": "Observed", "source": "x"})),
+        ("observed", json!({"outputs": 1, "source": "x"})),
     ];
     let top = [("provenance", json!({"other": "x"})), ("unknown_metadata", json!(["other"])), ("types", json!({"ParOther": "Par['int']"}))];
     // A field that is new in a catalog has to be tried here as well.

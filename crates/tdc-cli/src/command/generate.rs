@@ -8,8 +8,8 @@ use tdl::diag::{Diagnostic, Res, err};
 use tdl::extract::extract;
 use tdl::files::{publish, write_atomic};
 use tdl::learned::Answers;
-use tdl::learning;
-use tdl::project::{PORTS, read_file, registry};
+use tdl::learning::{self, Ports};
+use tdl::project::{read_file, registry};
 use tdl::registry::Registry;
 use tdl::schema::{Catalog, TEXTS_ENDING, Target};
 
@@ -57,9 +57,12 @@ pub(super) fn generate(c: &Common, a: &GenerateArgs) -> Res<Value> {
     if let Some(p) = &a.raw {
         write_atomic(p, &read.raw)?;
     }
-    let (catalog, texts) = Catalog::import_with_texts(&read.raw, a.texts == Length::Full)?;
+    let (mut catalog, texts) = Catalog::import_with_texts(&read.raw, a.texts == Length::Full)?;
     let (key, mut notes, mut dropped) = (catalog.key(), read.notes, vec![]);
     notes.extend(another_platform(&known, &catalog));
+    if let Some(p) = known.ports()? {
+        p.fill(&mut catalog);
+    }
     let mut rules = known.adapters(None)?;
     let reviewed = rules.reviewed(&catalog.build);
     if !reviewed {
@@ -108,7 +111,12 @@ pub(super) fn generate(c: &Common, a: &GenerateArgs) -> Res<Value> {
 /// A doubt about the platform. A copy often lacks the program file that names it, but a catalog of the directory may have the very same declarations.
 fn another_platform(known: &Registry, made: &Catalog) -> Option<String> {
     let all = known.keys().ok()?.into_iter().filter_map(|k| Catalog::load_declared(&known.file(Some(&k))).ok());
-    let same: Vec<Catalog> = all.filter(|c| c.classes == made.classes).collect();
+    // How sure the numbers of inputs are depends on the platform, and no file of an installation has them.
+    let bare = all.map(|mut c| {
+        c.classes.values_mut().for_each(|k| k.inputs = None);
+        c
+    });
+    let same: Vec<Catalog> = bare.filter(|c| c.classes == made.classes).collect();
     let other = !same.is_empty() && same.iter().all(|c| c.platform != made.platform);
     let names = same.iter().map(Catalog::target).collect::<Vec<_>>().join(", ");
     other.then(|| {
@@ -132,8 +140,8 @@ fn others(known: &Registry, dir: &Path, key: &str) -> Res<Vec<(PathBuf, Vec<u8>)
     let usual = known.default_adapters();
     let mut out = vec![];
     // Without a review for this build the rules of the catalog count, and the others are only what they came from.
-    let rules =
-        [tdl::resolve::FILE, learning::FILE, PORTS, "cook/offline.json", &format!("adapters/{usual}.json")].map(|n| known.dir.join(n));
+    let rules = [tdl::resolve::FILE, learning::FILE, Ports::FILE, "cook/offline.json", &format!("adapters/{usual}.json")]
+        .map(|n| known.dir.join(n));
     // Accepted answers about other builds show which texts are no secret. Those about this one belong to a catalog that is not here.
     let own = Answers::place(&known.file(Some(key)));
     for from in rules.into_iter().chain(known.answers()?).filter(|p| p.is_file() && *p != own) {

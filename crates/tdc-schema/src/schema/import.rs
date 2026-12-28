@@ -186,6 +186,7 @@ fn class(c: &Catalog, op: &Operator, said: &mut Said) -> Class {
         doc: op.docs.title.clone(),
         input_indices_hint: op.docs.input_indices.clone(),
         max_inputs_hint: op.docs.max_inputs_hint,
+        inputs: None,
         params: op.params.iter().map(&mut one).collect::<Params>(),
         groups: op.groups.iter().filter(|g| g.1.members.len() > 1).map(|(g, x)| (g.clone(), x.members.clone())).collect(),
         observed: None,

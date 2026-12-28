@@ -2,7 +2,7 @@
 use super::{Options, TargetInfo, read_file};
 use crate::diag::Res;
 use crate::registry::{Registry, is_path};
-use crate::schema::{Adapters, Catalog, Ports, Target, Texts};
+use crate::schema::{Adapters, Catalog, Target, Texts};
 use std::path::{Path, PathBuf};
 
 /// Schema directory, when it is not next to the project or the program.
@@ -63,17 +63,10 @@ pub(super) fn with_custom(dir: &Path, t: Target, learning: bool) -> Res<Target> 
     c.extend(t)
 }
 
-/// File in the schema directory with the numbers of inputs that a running TouchDesigner stated.
-pub const PORTS: &str = "ports.json";
-
-/// Adds what is known about inputs and references beyond the catalog, if the schema directory has it. Projects with their own catalog files
+/// Adds what is known about references beyond the catalog, if the schema directory has it. Projects with their own catalog files
 /// use it too. None of it is part of the fingerprint, which says what an accepted program becomes; `tdl lock` pins it separately.
-pub fn with_facts(schemas: Option<&Path>, dir: &Path, mut t: Target) -> Res<Target> {
+pub fn with_facts(schemas: Option<&Path>, dir: &Path, t: Target) -> Res<Target> {
     let Ok(r) = registry(schemas, dir) else { return Ok(t) };
-    let ports = r.dir.join(PORTS);
-    if ports.is_file() {
-        t = t.with_ports(Ports::parse(&read_file(&ports)?)?);
-    }
     Ok(match r.contracts()? {
         Some(c) => t.with_contracts(&c),
         None => t,

@@ -92,7 +92,7 @@ test enforces this. Files are read at run time, so a new catalog or a renamed op
   the help of this build has it, or an accepted answer has it for a parameter of the same name (`Learning::review`), of any build, because what a word means for privacy does not depend on the build. How a name looks proves nothing. There is no list of words: the accepted answers are the review, and `shipped_answers_hold_facts_about_operators_and_nothing_about_a_computer` pins those that only the review covers. Of a menu with private items the ones known for this very menu stay; it is open and `filtered` then. The file keeps `varies` for what differed and `filtered` for what was left out, and no value of either.
   `menu` takes one without names for one with numbers only where `numbered` in `learning.json` says so for this build and platform (`targets`) and nothing says that it grows or differs, and closes
   a list only if the help has exactly the same for this parameter and `may_grow` finds nothing against it: neither a reviewed `grows` in `learning.json`, nor an item that was left out, nor the list itself. `Creation` only decides what may be made to ask. The facts are part of the fingerprint, labels are not. `creation` in `learning.json` names the parameters by which `Learning::creations` sees that
-  an operator is not harmless, or the operators whose declarations hide it; `ports.json` shows of which others somebody made one before. The rest is unknown and has to be named, also a class that declares nothing of
+  an operator is not harmless, or the operators whose declarations hide it; `ports.json` shows of which others somebody made one before (`Learning::made`). The rest is unknown and has to be named, also a class that declares nothing of
   its own, unless `plain` names it with a source. Plugins go through the same rule once their parameters are known. A question that makes an operator is sent once and never repeated (`Client::describe`).
 - `adapters/KEY.json` belongs to one catalog. It is used if the default adapters were not reviewed for the build (`Registry::adapters_for`). `Adapters::assumed_for` makes it: the
   same checks that refuse a wrong rule (`rules.rs`) decide which rules are left out.
@@ -113,7 +113,7 @@ test enforces this. Files are read at run time, so a new catalog or a renamed op
   Each correction has a source and is `confirmed` (the list is complete) or `inferred` (what only the declaration allows is a warning). The catalog
   keeps the declaration. For a build that the file does not name, a correction only makes a declaration doubtful: what one of both allows is a warning. `Target::reference`, `kind` and `fit` in `tdc-schema/src/resolve.rs` join both; the type checker, lowering, import, TDXN,
   the editor and the reports ask there. The file is not part of the target fingerprint: it decides which programs are accepted, never what an accepted
-  program becomes, so confirmed networks stay valid. `tdl.lock` pins it apart from that, with the numbers of inputs and the components from files (`Target::facts`), and leaves out
+  program becomes, so confirmed networks stay valid. `tdl.lock` pins it apart from that, with the components from files (`Target::facts`), and leaves out
   the words that only explain. `lock.rs` refuses a file that has only one of both for a target.
   The same file says which references take several operators (`several`), what a value has to agree with (`settings`: a range, an order of two
   values, a mode or a companion in another parameter, or the names of the channels in another operator), how channels get their names (`names`) and which operators keep nothing between two cooks (`stateless`). `outputs` names the families whose operators always have an output, so a wire may start there,
@@ -322,9 +322,11 @@ queue; the main thread takes it from there, once per frame and from a wall-clock
   are Annotate components with the utility flag, so snapshots and plans do not see them.
 - **Numbered parameters.** The catalog lists the first block of a sequence; `Params::block` in `tdc-schema/src/schema.rs` derives the others. TouchDesigner
   changes the number of blocks only through `numBlocks`, so the bridge adds blocks when a plan sets one and takes away those that it added itself.
-- **Inputs of an operator.** `schemas/ports.json` holds the smallest and largest number, measured in a running TouchDesigner by a script that `tdl schema learn` replaced,
-  and the build and platform that were asked. With a catalog of another build or platform a wrong number of wires is a warning (W312) that names both. It
-  finds mistakes before sending; the bridge checks again. `tdl schema learn` gets the same numbers for the build of the catalog, and then they are certain.
+- **Inputs of an operator.** `Target::takes` is the one answer to how many wires an operator takes; the compiler, the checks of a graph, TDXN, the import and `schema show` all ask there.
+  An adapter that somebody reviewed for the build counts first, because it knows what `tdl` can use: TouchDesigner has a second input at a Lag CHOP, the model here has none. `schema audit` reports an adapter
+  that allows more than TouchDesigner. For all other operators the catalog has the smallest and largest number (`Class::inputs`) with its evidence. What this build and platform told is `Observed`, and a wrong
+  number is an error (E320). What another one told is a `Hint`, and gives only a warning (W312) that names both. `schema generate` takes the numbers from `schemas/ports.json`, which were counted in one running
+  TouchDesigner, and an answer of `schema learn` replaces them. No other command reads that file. A component of the program has the connectors that its contents give it, so no number counts there. The bridge checks again.
 - **Docked operators.** What TouchDesigner docks at an operator, such as the help texts of a shader, is deleted with it and does not count as a user of it.
 - **Inputs at once.** A plan names one input slot at a time. The host writes the last state of an operator in one step, because operators with
   any number of inputs cannot hold the gaps in between.

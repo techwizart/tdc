@@ -106,7 +106,7 @@ impl Catalog {
             None => Item::NoList,
             Some(m) if m.values.iter().any(|v| v == word) => Item::Listed,
             // TouchDesigner keeps a higher number as well. That shows how it stores one, and not that there is such an item.
-            Some(m) if m.is_numbered() && number.is_some() => {
+            Some(m) if m.numbers.is_some() && number.is_some() => {
                 if number <= m.numbers {
                     Item::Listed
                 } else {
@@ -153,14 +153,14 @@ impl Contract {
     /// The inputs as the adapter describes them.
     pub fn takes(&self) -> Takes<'_> {
         let most = self.max_inputs.map_or(usize::MAX, usize::from);
-        Takes { least: self.min_inputs.into(), most, evidence: &self.evidence, elsewhere: None }
+        Takes { least: self.min_inputs.into(), most, family: self.input_family.as_deref(), evidence: &self.evidence, certain: true }
     }
 }
 
 impl Target {
     /// Family that an input takes, if that is known.
     pub fn input_family(&self, class: &str, slot: usize) -> Option<&str> {
-        self.inlet(class, slot).or_else(|| self.adapters.classes.get(class)?.input_family.as_deref())
+        self.inlet(class, slot).or_else(|| self.takes(class)?.family)
     }
 
     /// Whether an input takes a wire of this family. What a component gives stands in its network, so its own family says nothing.

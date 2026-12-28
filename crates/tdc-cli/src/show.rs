@@ -83,7 +83,7 @@ fn block(t: &Target, class: &str, all: bool) -> Option<String> {
             (a, b) if b > 999 => format!("{a} or more inputs"),
             (a, b) => format!("{a} to {b} inputs"),
         };
-        n + &k.elsewhere.map_or(String::new(), |b| format!(" (in {b})"))
+        if k.certain { n } else { format!("{n} (in {})", k.evidence) }
     });
     let mut out = format!("{class}{}\n", wires.map_or(String::new(), |w| format!("  {w}")));
     if let Some(x) = t.tox(class) {

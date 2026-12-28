@@ -99,9 +99,9 @@ impl Target {
         let none = if self.catalog.is_a(class, "COMP") { State::NotApplicable } else { State::Missing };
         let own = self.adapters.classes.contains_key(class);
         let wrong = |what| against.iter().any(|c| c.class == class && c.what == what);
-        let inputs = match self.takes(class) {
+        let inputs = match self.catalog.classes.get(class).and_then(|k| k.inputs.as_ref()) {
             _ if wrong(Reviewed::Inputs) => State::Conflicting,
-            Some(t) if t.elsewhere.is_none() => State::Known,
+            Some(f) if f.evidence.certain() => State::Known,
             Some(_) => State::Inferred,
             None if own => State::Known,
             None => none,

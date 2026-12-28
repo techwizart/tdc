@@ -40,7 +40,7 @@ impl Target {
         let ports = |f: &dyn Fn(&str) -> bool| classes.keys().filter(|n| f(n)).count();
         let own = |n: &str| self.adapters.classes.contains_key(n);
         let told = |n: &str| !own(n) && self.outputs(n).is_some();
-        let asked = |n: &str| self.takes(n).map(|k| k.elsewhere.is_none());
+        let asked = |n: &str| classes[n].inputs.as_ref().map(|f| f.evidence.certain());
         json!({
             "parameters": all.len(),
             "types": total["types"],
@@ -102,7 +102,7 @@ impl Target {
                 note("ranges", self.state(n, name, p, Property::Range) == State::Missing);
             }
             let wires = k.family != "COMP";
-            note("inputs", wires && self.takes(n).is_none_or(|t| t.elsewhere.is_some()));
+            note("inputs", wires && k.inputs.as_ref().is_none_or(|f| !f.evidence.certain()));
             note("outputs", wires && self.outputs(n).is_none());
             open.retain(|_, n| *n > 0);
             if !open.is_empty() {

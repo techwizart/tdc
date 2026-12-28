@@ -27,9 +27,8 @@ fn targets() -> &'static [Target] {
     T.get_or_init(|| {
         let r = registry();
         let load = |key: String| {
-            let ports = tdl::schema::Ports::parse(&read("schemas/ports.json")).unwrap();
             let bare = Catalog::load_declared(&r.file(Some(&key))).unwrap();
-            r.target(Some(&key), None).unwrap().with_ports(ports).with_catalog(bare)
+            r.target(Some(&key), None).unwrap().with_catalog(bare)
         };
         r.keys().unwrap().into_iter().map(load).collect()
     })
@@ -42,11 +41,9 @@ fn declared(key: Option<&str>) -> &'static Target {
     targets().iter().find(|t| t.catalog.key() == key).unwrap()
 }
 
-/// The numbers of inputs that `ports.json` has from the very build of a target.
+/// The numbers of inputs that somebody counted in the very build of a target.
 fn counted(t: &Target, name: &str) -> Option<[u32; 2]> {
-    let p = tdl::schema::Ports::parse(&read("schemas/ports.json")).unwrap();
-    let same = p.build == t.catalog.build && p.platform.as_ref() == Some(&t.catalog.platform);
-    p.classes.get(name).copied().filter(|_| same)
+    t.catalog.classes[name].inputs.as_ref().filter(|f| f.evidence.certain()).map(|f| f.value)
 }
 
 /// A TouchDesigner that agrees with every declaration, as it answers for one class.
@@ -151,7 +148,7 @@ fn a_touchdesigner_that_agrees_gives_no_conflict_and_closes_what_the_help_lists(
             let new = &after.catalog.classes[n];
             assert_eq!(new.params.keys().collect::<Vec<_>>(), k.params.keys().collect::<Vec<_>>());
             assert_eq!(new.groups, k.groups, "{n}");
-            assert_eq!(new.observed.as_ref().unwrap().inputs.is_some(), k.family != "COMP");
+            assert_eq!(new.inputs.as_ref().is_some_and(|f| f.evidence.certain()), k.family != "COMP");
             for (p, x) in &k.params {
                 let y = &new.params[p];
                 assert_eq!(says(new, p), Vec::<String>::new(), "{n}.{p}");
@@ -310,10 +307,10 @@ fn numbers_of_connectors_find_mistakes_offline() {
     assert!(!diagnostics(bare, &body("(port a 1)")).iter().any(|d| d.starts_with("E320")));
     let (t, _) = asked("rampTOP", |v| (v["outputs"], v["max_inputs"]) = (json!(1), json!(0)));
     assert!(diagnostics(&t, &body("(port a 1)"))[0].starts_with("E320"));
-    assert_eq!(t.takes("rampTOP").map(|k| (k.most, k.elsewhere)), Some((0, None)));
+    assert_eq!(t.takes("rampTOP").map(|k| (k.most, k.certain)), Some((0, true)));
     // A component has the connectors that its contents give it, so a new one says nothing about the class.
     let (t, k) = asked("baseCOMP", |v| (v["outputs"], v["max_inputs"]) = (json!(0), json!(0)));
-    assert_eq!((k.observed.unwrap().inputs, t.outputs("baseCOMP"), t.takes("baseCOMP")), (None, None, None));
+    assert_eq!((k.inputs, t.outputs("baseCOMP"), t.takes("baseCOMP")), (None, None, None));
 }
 
 #[test]
@@ -829,7 +826,7 @@ fn contracts_agree_with_the_inputs_that_were_counted() {
         assert!(hangs(t, "forceCOMP", None) && hangs(t, "forceCOMP", Some("nullCOMP")));
         assert!(!hangs(t, "constraintCOMP", None) && !hangs(t, "forceCOMP", Some("constraintCOMP")));
     }
-    let ports = tdl::schema::Ports::parse(&read("schemas/ports.json")).unwrap();
+    let ports = ok(tdl::learning::Ports::parse(&read("schemas/ports.json")));
     for (n, a) in &t.adapters.classes {
         let Some([least, most]) = ports.classes.get(n) else { continue };
         assert!(u32::from(a.min_inputs) >= *least && a.max_inputs.map_or(*most >= 255, |m| u32::from(m) <= *most), "{n}");
@@ -851,7 +848,7 @@ fn contracts_agree_with_the_inputs_that_were_counted() {
     let mut a = t.adapters.clone();
     a.classes.get_mut("glslTOP").unwrap().max_inputs = None;
     a.classes.get_mut("feedbackTOP").unwrap().min_inputs = 0;
-    let wrong = ok(Target::new(t.catalog.clone(), a)).with_ports(ports).contradictions();
+    let wrong = ok(Target::new(t.catalog.clone(), a)).contradictions();
     let wrong: Vec<&str> = wrong.iter().filter(|r| r.what == Reviewed::Inputs).map(|r| r.class.as_str()).collect();
     assert_eq!(wrong, ["feedbackTOP", "glslTOP"]);
 }
@@ -1392,7 +1389,7 @@ fn every_menu_of_an_operator_that_was_asked_is_known_or_dynamic() {
     let mut numbered = 0;
     for (n, k) in &answers.classes {
         for (p, x) in &t.catalog.classes[n].params {
-            let Some(m) = x.menu.as_ref().filter(|m| m.is_numbered()) else { continue };
+            let Some(m) = x.menu.as_ref().filter(|m| m.numbers.is_some()) else { continue };
             numbered += 1;
             // The default is one of the numbers, and no list was thrown away for it.
             let d = x.default.as_ref().unwrap().value.as_str().unwrap();

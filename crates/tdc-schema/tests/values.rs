@@ -52,7 +52,7 @@ fn a_stored_value_is_of_its_kind() {
 
 #[test]
 fn wires_are_counted_and_so_are_the_gaps_between_them() {
-    let t = Takes { least: 1, most: 2, evidence: "test", elsewhere: None };
+    let t = Takes { least: 1, most: 2, family: None, evidence: "test", certain: true };
     assert_eq!([(1, 1), (2, 2), (1, 2)].map(|(n, slots)| t.wires(n, slots)), [None; 3]);
     assert_eq!(t.wires(0, 0), Some(Wires::Few(1)));
     assert_eq!(t.wires(1, 3), Some(Wires::Many(2)));

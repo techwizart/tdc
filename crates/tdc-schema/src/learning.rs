@@ -2,7 +2,7 @@
 //! that somebody accepted before. Only that command and `schema audit` need them. A program is compiled with what came of them, the catalog.
 use crate::learned::Answers;
 use crate::resolve::{Contents, Proof, Several, Stateless, names};
-use crate::schema::{Catalog, Class, ParKind, Param, Target};
+use crate::schema::{Catalog, Class, Evidence, Fact, ParKind, Param, Target};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_syntax::diag::{Diagnostic, Res};
@@ -25,6 +25,43 @@ pub struct Learning {
     /// Texts of accepted answers, by the name of their parameter. See `review`.
     #[serde(skip)]
     reviewed: BTreeMap<String, BTreeSet<String>>,
+    /// Operators of which somebody made a throw-away one before: those of `Ports`.
+    #[serde(skip)]
+    pub(crate) made: BTreeSet<String>,
+}
+
+/// Smallest and largest number of inputs, counted in one running TouchDesigner. `schema generate` writes them into a catalog, and nobody else needs the file.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ports {
+    pub format: String,
+    pub build: String,
+    pub platform: String,
+    pub evidence: String,
+    pub classes: BTreeMap<String, [u32; 2]>,
+}
+
+impl Ports {
+    /// File in the schema directory.
+    pub const FILE: &str = "ports.json";
+    pub const FORMAT: &str = "tdl.ports/1";
+
+    pub fn parse(text: &str) -> Res<Ports> {
+        let bad = |m: String| Diagnostic::error("E401", format!("{}: {m}", Self::FILE));
+        let p: Ports = serde_json::from_str(text).map_err(|e| bad(e.to_string()))?;
+        if p.format == Self::FORMAT { Ok(p) } else { Err(bad(format!("unsupported format `{}`", p.format))) }
+    }
+
+    /// Gives a catalog the numbers: as a fact for the build and platform that was asked, and as a hint for any other.
+    pub fn fill(&self, c: &mut Catalog) {
+        let from = format!("{} {}", self.build, self.platform);
+        let evidence = if from == c.target() { Evidence::Observed } else { Evidence::Hint };
+        for (n, value) in &self.classes {
+            if let Some(k) = c.classes.get_mut(n) {
+                k.inputs = Some(Fact { value: *value, evidence, source: format!("TouchDesigner {from}") });
+            }
+        }
+    }
 }
 
 /// Parameters by which one sees that an operator may do something to the computer or the project as soon as it exists. An operator that has one
@@ -192,7 +229,7 @@ impl Learning {
             || self.plain.iter().any(|r| r.classes.iter().any(|c| c == class));
         // Without a parameter of its own the declaration hides what the operator does.
         let shows = !component && own.iter().any(|(_, p)| p.page != SHARED);
-        if reviewed || shows && t.ports().classes.contains_key(class) {
+        if reviewed || shows && self.made.contains(class) {
             return Creation::Harmless;
         }
         Creation::Unknown(

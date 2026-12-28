@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use tdc_ir::contracts::uses;
 use tdc_ir::flow::{Flow, Need, Uses};
 use tdc_ir::graph::{UNDER, folder_of};
-use tdc_schema::resolve::Fit;
+use tdc_schema::resolve::{Fit, Wires};
 use tdc_schema::schema::ParKind;
 use tdc_types::types::FAMILIES;
 
@@ -17,19 +17,17 @@ impl<'a> Importer<'a> {
         if op.trouble.is_some() {
             return op.trouble.clone();
         }
-        let filled = op.wires.len();
-        if let Some(c) = op.ports()
-            && filled < c.min_inputs as usize
-        {
-            return Some(format!("the adapter requires {} wire(s), found {filled}", c.min_inputs));
+        // A component of the program gets its connectors from what stands in it.
+        let takes = self.target.takes(&op.object.class).filter(|k| k.certain && !op.open);
+        let (filled, slots) = (op.wires.len(), op.wires.iter().map(|w| w.slot + 1).max().unwrap_or(0));
+        match takes.and_then(|k| k.wires(filled, slots)) {
+            Some(Wires::Few(least)) => Some(format!("{} needs at least {least} wire(s), found {filled}", op.object.class)),
+            Some(Wires::Many(most)) => Some(format!("{} accepts at most {most} wires, and input {} is filled", op.object.class, slots - 1)),
+            None => op.wires.iter().find_map(|w| self.input_problem(op, w)),
         }
-        op.wires.iter().find_map(|w| self.input_problem(op, w))
     }
 
     fn input_problem(&self, op: &Op, Input { slot, id, out }: &Input) -> Option<String> {
-        if op.ports().and_then(|c| c.max_inputs).is_some_and(|m| *slot >= m as usize) {
-            return Some(format!("input {slot} is outside the slots that the compiler accepts"));
-        }
         let class = match self.place(id) {
             Place::Lost(n) => return Some(format!("input {slot} reads {n}, which stays in the overlay")),
             Place::External(n, _) if !plain_path(n) => {
@@ -41,12 +39,13 @@ impl<'a> Importer<'a> {
             Place::External(_, c) => c,
             Place::Sibling(i) => Some(self.ops[i].object.class.as_str()),
         };
-        let outputs = class.and_then(|c| self.target.adapters.classes.get(c)).map(|c| c.outputs as u64);
-        if *out > u32::MAX as u64 || outputs.is_some_and(|n| *out >= n) {
-            return Some(format!("input {slot} reads output {out}, which the adapter does not describe"));
+        let outputs = class.and_then(|c| self.target.outputs(c)).map_or(u64::from(u32::MAX), u64::from);
+        if *out >= outputs {
+            return Some(format!("input {slot} reads output {out}, which the operator does not have"));
         }
         let got = class.and_then(|c| self.target.outlet(c, *out as usize))?;
-        let want = self.target.inlet(&op.object.class, *slot).or(op.ports().and_then(|c| c.input_family.as_deref()))?;
+        let of = &op.object.class;
+        let want = if op.open { self.target.inlet(of, *slot) } else { self.target.input_family(of, *slot) }?;
         (got != want).then(|| format!("input {slot} joins {got} to {want}"))
     }
 

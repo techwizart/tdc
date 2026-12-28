@@ -76,20 +76,15 @@ pub struct Contradiction {
 }
 
 impl Target {
-    /// Where a running TouchDesigner of this build contradicts what somebody reviewed about a class: the adapter, the contracts, the list of
-    /// inputs. The reviewed facts stay in use until somebody changes them.
+    /// Where a running TouchDesigner of this build contradicts what somebody reviewed about a class: the adapter or the contracts. The reviewed facts stay in use until somebody changes them.
     pub fn contradictions(&self) -> Vec<Contradiction> {
         let mut out = vec![];
         for (n, k) in self.catalog.classes.iter().filter(|(_, k)| !k.is_custom()) {
             let mut note = |what: Reviewed, reviewed: Value, told: Value, source: &str| {
                 out.push(Contradiction { class: n.clone(), what, reviewed, told, source: source.into() });
             };
-            let ports = self.ports();
-            let same = ports.build == self.catalog.build && ports.platform.as_ref() == Some(&self.catalog.platform);
-            let listed = ports.classes.get(n).filter(|_| same);
             let own = self.adapters.classes.get(n).filter(|_| self.adapters.reviewed(&self.catalog.build));
-            // An answer, or else the list of inputs, which somebody asked for in the same way.
-            if let (Some(a), Some([least, most])) = (own, k.observed.as_ref().and_then(|o| o.inputs).or(listed.copied())) {
+            if let (Some(a), Some([least, most])) = (own, k.inputs.as_ref().filter(|f| f.evidence.certain()).map(|f| f.value)) {
                 // The adapter may ask for more wires than TouchDesigner, or allow fewer. It must not promise what TouchDesigner refuses.
                 if u32::from(a.min_inputs) < least || a.max_inputs.map_or(255, u32::from) > most {
                     note(Reviewed::Inputs, json!([a.min_inputs, a.max_inputs]), json!([least, most]), &a.evidence);
@@ -100,11 +95,6 @@ impl Target {
                 && u32::from(a.outputs) != outputs
             {
                 note(Reviewed::Outputs, json!(a.outputs), json!(outputs), &a.evidence);
-            }
-            if let (Some(a), Some(b)) = (listed, o.inputs)
-                && *a != b
-            {
-                note(Reviewed::Inputs, json!(a), json!(b), &ports.evidence);
             }
             let listed = self.text(n);
             let content = listed.map(|t| if t.table { "table" } else { "text" });
@@ -433,8 +423,10 @@ fn class(c: &Catalog, k: &mut Class, told: &Learned, source: &str) {
     }
     // What stands in a component decides about its connectors.
     let wires = k.family != "COMP";
+    if wires && steady("min_inputs") && steady("max_inputs") {
+        k.inputs = Some(Fact { value: [told.min_inputs, told.max_inputs], evidence: Evidence::Observed, source: source.into() });
+    }
     k.observed = Some(Observed {
-        inputs: (wires && steady("min_inputs") && steady("max_inputs")).then_some([told.min_inputs, told.max_inputs]),
         outputs: (wires && steady("outputs")).then_some(told.outputs),
         content: told.text.clone().filter(|_| steady("text")),
         hangs: told.hangs && steady("hangs"),

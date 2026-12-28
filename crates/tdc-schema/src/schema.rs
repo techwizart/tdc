@@ -56,7 +56,8 @@ pub struct Menu {
     pub closed: bool,
     pub evidence: Evidence,
     pub source: String,
-    /// The highest number of an item, where the items have no names and somebody reviewed that. `values` is empty then.
+    /// The highest number of an item, where the items have no names and somebody reviewed that. A program writes the number as text, such as `"15"` for
+    /// a mask of four channels. `values` is empty then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub numbers: Option<u32>,
     /// What the interface shows for a name, where that differs from it. Not part of a fingerprint.
@@ -68,11 +69,6 @@ impl Menu {
     /// Whether the list is that of other classes, because the help of this one has none.
     pub fn is_borrowed(&self) -> bool {
         self.source.starts_with(BORROWED)
-    }
-
-    /// Whether the items have numbers and no names. A program writes the number as text, such as `"15"` for a mask of four channels.
-    pub fn is_numbered(&self) -> bool {
-        self.numbers.is_some()
     }
 
     /// The name behind a label, for people who write what they see.
@@ -148,10 +144,9 @@ pub struct Param {
 
 /// What a running TouchDesigner of this build and platform told about the class itself.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Observed {
-    /// Smallest and largest number of inputs, and the number of outputs. Absent for components, whose contents decide.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub inputs: Option<[u32; 2]>,
+    /// Number of outputs. Absent for components, whose contents decide.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outputs: Option<u32>,
     /// `text` or `table` where a person writes the content.
@@ -246,6 +241,10 @@ pub struct Class {
     pub input_indices_hint: Vec<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_inputs_hint: Option<u32>,
+    /// Smallest and largest number of inputs, as a TouchDesigner told it. Of another build or platform it is only a hint. Absent for components, whose
+    /// contents decide. `Target::takes` says what follows from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inputs: Option<Fact<[u32; 2]>>,
     pub params: Params,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub groups: BTreeMap<String, Vec<String>>,
@@ -304,8 +303,12 @@ impl Class {
 }
 
 impl Catalog {
+    /// What to do with a file that this version cannot read.
+    const AGAIN: &str = "take the catalog of this version of `tdl`, or delete the file and make it with `tdl schema generate --install DIR`; answers beside it are kept";
+
     pub fn parse(bytes: &[u8]) -> Res<Catalog> {
-        let c: Catalog = serde_json::from_slice(bytes).map_err(|e| Diagnostic::error("E401", format!("invalid catalog: {e}")))?;
+        let c: Catalog =
+            serde_json::from_slice(bytes).map_err(|e| Diagnostic::error("E401", format!("invalid catalog: {e}")).fix(Self::AGAIN, None))?;
         c.validate()?;
         Ok(c)
     }
@@ -355,7 +358,7 @@ impl Catalog {
     pub(crate) fn validate(&self) -> Res<()> {
         if self.format != CATALOG_FORMAT {
             let m = format!("unsupported catalog format `{}`, this version reads `{CATALOG_FORMAT}`", self.format);
-            return Err(Diagnostic::error("E401", m).fix("delete the catalog and make it with `tdl schema generate --install DIR`", None));
+            return Err(Diagnostic::error("E401", m).fix(Self::AGAIN, None));
         }
         if self.classes.is_empty() {
             return bad("catalog has no classes");
@@ -365,6 +368,9 @@ impl Catalog {
                 return bad(format!("class {name} does not belong to family `{}`", c.family));
             }
             for (p, x) in &c.params {
+                if x.menu.as_ref().is_some_and(|m| m.numbers.is_some() && !(m.closed && m.values.is_empty())) {
+                    return bad(format!("{name}.{p}: a menu whose items have numbers has no names and is closed"));
+                }
                 let Some(m) = x.menu.as_ref().filter(|m| m.closed) else { continue };
                 if !m.evidence.certain() {
                     return bad(format!("{name}.{p}: a hint cannot close a menu"));
@@ -545,9 +551,6 @@ pub struct TargetData {
 pub struct Target {
     data: TargetData,
     digest: OnceLock<String>,
-    ports: Ports,
-    /// Who told the ports, if that was another build or platform.
-    asked: Option<String>,
     contracts: Resolved,
     tox: BTreeMap<String, crate::custom::Sourced>,
     /// Files with the texts, the one of this catalog first, and what was found. They are read when somebody asks for the first text.
@@ -555,39 +558,16 @@ pub struct Target {
     texts: OnceLock<Texts>,
 }
 
-/// Smallest and largest number of inputs per class, as a running host states them. Not part of the fingerprint: it only finds mistakes earlier
-/// that the host would refuse anyway.
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Ports {
-    pub format: String,
-    pub build: String,
-    /// Platform that was asked. Without it the numbers count as those of another platform.
-    #[serde(default)]
-    pub platform: Option<String>,
-    pub evidence: String,
-    pub classes: BTreeMap<String, [u32; 2]>,
-}
-
-/// How many wires an operator takes.
+/// How many wires an operator takes, and of which family where that is known for all of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Takes<'a> {
     pub least: usize,
     pub most: usize,
+    pub family: Option<&'a str>,
+    /// Who says so.
     pub evidence: &'a str,
-    /// Build and platform that were asked, where they are not those of the catalog. Then the numbers refuse nothing.
-    pub elsewhere: Option<&'a str>,
-}
-
-impl Ports {
-    pub const FORMAT: &str = "tdl.ports/1";
-    pub fn parse(text: &str) -> Res<Ports> {
-        let p: Ports = serde_json::from_str(text).map_err(|e| Diagnostic::error("E401", format!("invalid list of inputs: {e}")))?;
-        if p.format != Self::FORMAT {
-            return Err(Diagnostic::error("E401", format!("unsupported format `{}` of the list of inputs", p.format)));
-        }
-        Ok(p)
-    }
+    /// Without it the numbers come from another build or platform, and refuse nothing.
+    pub certain: bool,
 }
 
 impl std::ops::Deref for Target {
@@ -608,8 +588,6 @@ impl Target {
         Ok(Target {
             data: TargetData { catalog, adapters },
             digest: Default::default(),
-            ports: Ports::default(),
-            asked: None,
             contracts: Resolved::default(),
             tox: BTreeMap::new(),
             help: vec![],
@@ -670,9 +648,6 @@ impl Target {
     pub(crate) fn sources(&self) -> &BTreeMap<String, crate::custom::Sourced> {
         &self.tox
     }
-    pub(crate) fn ports(&self) -> &Ports {
-        &self.ports
-    }
     pub(crate) fn sourced(&self, class: &str) -> Option<&crate::custom::Sourced> {
         self.tox.get(class)
     }
@@ -696,28 +671,21 @@ impl Target {
     pub fn inlet(&self, class: &str, slot: usize) -> Option<&str> {
         self.tox(class)?.inputs.get(slot).map(String::as_str).filter(|f| !f.is_empty())
     }
-    pub fn with_ports(self, ports: Ports) -> Target {
-        let c = &self.catalog;
-        let asked = (ports.build != c.build || ports.platform.as_ref() != Some(&c.platform))
-            .then(|| format!("{} {}", ports.build, ports.platform.as_deref().unwrap_or("on an unknown platform")));
-        Target { ports, asked, ..self }
-    }
     pub(crate) fn resolved(self, contracts: Resolved) -> Target {
         Target { contracts, ..self }
     }
     pub(crate) fn contracts(&self) -> &Resolved {
         &self.contracts
     }
-    /// Smallest and largest number of wires that the host takes, and who says so.
+    /// How many wires an operator takes. This is the one place that decides it. An adapter that somebody reviewed for this build says what `tdl` needs, which is
+    /// never more than TouchDesigner allows (`contradictions`). For all other operators the number counts that a TouchDesigner told.
     pub fn takes(&self, class: &str) -> Option<Takes<'_>> {
-        let told = self.catalog.classes.get(class).and_then(|k| k.observed.as_ref());
-        // The reviewed list counts first where it is for this build.
-        let listed = self.asked.is_none() && self.ports.classes.contains_key(class);
-        if let Some((o, [least, most])) = told.filter(|_| !listed).and_then(|o| Some((o, o.inputs?.map(|n| n as usize)))) {
-            return Some(Takes { least, most, evidence: &o.source, elsewhere: None });
+        if let Some(k) = self.adapters.classes.get(class).filter(|_| self.adapters.reviewed(&self.catalog.build)) {
+            return Some(k.takes());
         }
-        let [least, most] = self.ports.classes.get(class)?.map(|n| n as usize);
-        Some(Takes { least, most, evidence: &self.ports.evidence, elsewhere: self.asked.as_deref() })
+        let f = self.catalog.classes.get(class)?.inputs.as_ref()?;
+        let [least, most] = f.value.map(|n| n as usize);
+        Some(Takes { least, most, family: None, evidence: &f.source, certain: f.evidence.certain() })
     }
     /// How many outputs an operator has: as reviewed, or else as a running TouchDesigner of this build told.
     pub fn outputs(&self, class: &str) -> Option<u32> {

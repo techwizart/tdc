@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use tdl::expand::Budget;
 use tdl::resolve::Contracts;
-use tdl::schema::{Catalog, Evidence, Fact, Menu, Observed, Ports, Target};
+use tdl::schema::{Catalog, Evidence, Fact, Menu, Target};
 use tdl::tdxn;
 
 /// The target of the tests with another state of its catalog.
@@ -120,12 +120,9 @@ fn a_range_means_the_same_everywhere() {
 /// Counts that a running TouchDesigner told hold for a document as they hold for a program, also where no adapter describes the operator.
 #[test]
 fn numbers_of_wires_mean_the_same_everywhere() {
-    let least_one =
-        Observed { inputs: Some([1, 1]), outputs: Some(1), content: None, hangs: false, added: vec![], left_out: 0, source: "test".into() };
-    let here = changed(|c| c.classes.get_mut("waveCHOP").unwrap().observed = Some(least_one));
-    let ports =
-        json!({"format": Ports::FORMAT, "build": "2099.1", "platform": "Windows", "evidence": "test", "classes": {"waveCHOP": [1, 1]}});
-    let elsewhere = changed(|_| ()).with_ports(ok(Ports::parse(&ports.to_string())));
+    let one = |evidence| Some(Fact { value: [1, 1], evidence, source: "TouchDesigner 2099.1 Windows".into() });
+    let told = |evidence| changed(|c| c.classes.get_mut("waveCHOP").unwrap().inputs = one(evidence));
+    let (here, elsewhere) = (told(Evidence::Observed), told(Evidence::Hint));
     let doubt = || Want::Taken { warns: Some("W312"), open: Some("2099.1") };
     for (what, t, wires, want) in [
         ("right", &here, 1, QUIET),

@@ -5,7 +5,7 @@ use crate::elab::{Elab, V};
 use std::rc::Rc;
 use tdc_ir::ir::*;
 use tdc_schema::resolve::{Fit, Item, Proof, any_of};
-use tdc_schema::schema::{Class, ParKind, Param, Params, nearest};
+use tdc_schema::schema::{Class, Menu, ParKind, Param, Params, nearest};
 use tdc_syntax::diag::{Diagnostic, Res};
 use tdc_syntax::syntax::{Node, Origin, Syn};
 use tdc_types::scalar::Lit;
@@ -405,12 +405,11 @@ impl Elab<'_> {
         }
         let d = match cat.item(p, key) {
             Item::Free | Item::Listed => return Ok(()),
-            Item::Refused(m) if m.is_numbered() => {
+            Item::Refused(Menu { numbers: Some(most), source, .. }) => {
                 let such = p.default.as_ref().and_then(|d| d.value.as_str()).unwrap_or("0");
                 let what = format!("the items of {class}.{param} have numbers and no names, and TouchDesigner takes {key:?} for \"0\"");
-                let most = m.numbers.unwrap_or_default();
                 return self.fail("E313", what, &x.origin).map_err(|d: Box<Diagnostic>| {
-                    d.contract(&m.source).fix(format!("write a number from 0 to {most} as text; the default is {such:?}"), None)
+                    d.contract(source).fix(format!("write a number from 0 to {most} as text; the default is {such:?}"), None)
                 });
             }
             Item::Refused(m) => {
@@ -418,12 +417,11 @@ impl Elab<'_> {
                     .fail("E313", format!("{class}.{param} has no menu item {key:?}"), &x.origin)
                     .map_err(|d: Box<Diagnostic>| d.contract(&m.source));
             }
-            Item::Unlisted(m) if m.is_numbered() => {
-                let most = m.numbers.unwrap_or_default();
+            Item::Unlisted(Menu { numbers: Some(most), source, .. }) => {
                 let what = format!(
                     "the items of {class}.{param} have the numbers 0 to {most}; TouchDesigner keeps {key:?}, but nobody knows an item with that number"
                 );
-                Diagnostic::warning("W311", what).contract(&m.source)
+                Diagnostic::warning("W311", what).contract(source)
             }
             Item::Unlisted(m) => {
                 let d = Diagnostic::warning("W311", format!("{key:?} is not among the known items of {class}.{param}")).contract(&m.source);

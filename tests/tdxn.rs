@@ -630,7 +630,7 @@ fn references_name_siblings_or_external_operators() {
     reported(&i, "r.geometry: ", "declared type");
     reported(&i, "sel.chops: ", "relative path");
     reported(&i, "r.lights: ", "declared type");
-    reported(&i, "n: ", "requires 1 wire");
+    reported(&i, "n: ", "needs at least 1 wire");
 }
 
 #[test]
@@ -680,7 +680,7 @@ fn delayed_cycles_go_through_rec() {
     // Without the wire that gives the size TouchDesigner has an error there, and no program can say it.
     let (i, g) = accept(&host(vec![set(object("fb", "feedbackTOP"), "top", json!("fb"))]));
     assert!(g.nodes.is_empty());
-    reported(&i, "fb: ", "requires 1 wire");
+    reported(&i, "fb: ", "needs at least 1 wire");
 }
 
 #[test]
@@ -763,10 +763,10 @@ fn unknown_and_opaque_data_stays_in_the_overlay() {
         ("odd: ", "not in the catalog"),
         // No Out operator stands behind this connector.
         ("math1: ", "reads a connector of ctl that has nothing behind it"),
-        ("math2: ", "requires 1 wire"),
+        ("math2: ", "needs at least 1 wire"),
         ("null1: ", "reads math2, which stays in the overlay"),
         // The component itself is in the program, although nothing in it is.
-        ("ctl/deep: ", "requires 1 wire"),
+        ("ctl/deep: ", "needs at least 1 wire"),
         ("ctl: `storage`", ""),
         ("ctl: `custom_pars`", ""),
         ("null1: `flags`", ""),

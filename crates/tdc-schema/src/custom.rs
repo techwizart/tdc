@@ -274,7 +274,7 @@ impl Learned {
             family: self.family.clone(),
             parent: self.family.clone(),
             file: "custom".into(),
-            max_inputs_hint: Some(self.max_inputs),
+            inputs: Some(Fact { value: [self.min_inputs, self.max_inputs], evidence: Evidence::Observed, source: source.into() }),
             params: self.params.iter().map(|(k, p)| (k.clone(), param(p))).collect(),
             ..Class::default()
         }

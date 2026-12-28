@@ -2,9 +2,10 @@
 //!
 //! A schema directory holds `default.json`, catalogs `td-KEY.json` with their texts `td-KEY.help.json` and sources, and `adapters/NAME.json`. A key
 //! contains build and platform, for example `2025.33550-windows`. `adapters/KEY.json` is for one catalog only, for a build that the default
-//! file does not cover. `contracts.json` and `ports.json` hold what was reviewed and measured, `learning.json` the rules for asking a TouchDesigner.
+//! file does not cover. `contracts.json` holds what was reviewed. Only `schema generate`, `learn` and `audit` read
+//! `ports.json`, the inputs that were counted, and `learning.json`, the rules for asking a TouchDesigner.
 use crate::learned::{Answers, LEARNED_ENDING};
-use crate::learning::{self, Learning};
+use crate::learning::{self, Learning, Ports};
 use crate::resolve::{self, Contracts};
 use crate::schema::{Adapters, Catalog, DECLARED_ENDING, TEXTS_ENDING, Target, Texts};
 use serde::{Deserialize, Serialize};
@@ -103,12 +104,7 @@ impl Registry {
 
     /// Reviewed corrections of the catalogs, if the directory has them.
     pub fn contracts(&self) -> Res<Option<Contracts>> {
-        let p = self.dir.join(resolve::FILE);
-        if !p.is_file() {
-            return Ok(None);
-        }
-        let text = std::fs::read_to_string(&p).map_err(|e| Diagnostic::error("E801", format!("cannot read {}: {e}", p.display())))?;
-        Contracts::parse(&text).map(Some)
+        self.text(resolve::FILE)?.map(|t| Contracts::parse(&t)).transpose()
     }
 
     /// Files with accepted answers about any build, sorted.
@@ -120,12 +116,23 @@ impl Registry {
 
     /// What `tdl schema learn` may ask and keep. A directory without the rules allows nothing unasked.
     pub fn learning(&self) -> Res<Learning> {
-        let p = self.dir.join(learning::FILE);
-        let read = || std::fs::read_to_string(&p).map_err(|e| Diagnostic::error("E801", format!("cannot read {}: {e}", p.display())));
-        let mut out = if p.is_file() { Learning::parse(&read()?)? } else { Learning::default() };
+        let mut out = self.text(learning::FILE)?.map_or_else(|| Ok(Learning::default()), |t| Learning::parse(&t))?;
+        out.made = self.ports()?.into_iter().flat_map(|p| p.classes.into_keys()).collect();
         // A file of an older form shows nothing.
         self.answers()?.iter().filter_map(|p| Answers::load(p).ok()).for_each(|a| out.review(&a));
         Ok(out)
+    }
+
+    /// Numbers of inputs that somebody counted, for `schema generate`.
+    pub fn ports(&self) -> Res<Option<Ports>> {
+        self.text(Ports::FILE)?.map(|t| Ports::parse(&t)).transpose()
+    }
+
+    /// A file of the directory, if it is there.
+    fn text(&self, name: &str) -> Res<Option<String>> {
+        let p = self.dir.join(name);
+        let read = || std::fs::read_to_string(&p).map_err(|e| Diagnostic::error("E801", format!("cannot read {}: {e}", p.display())));
+        p.is_file().then(read).transpose()
     }
 
     fn names(&self) -> Res<Vec<String>> {
