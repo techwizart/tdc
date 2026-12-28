@@ -9,38 +9,27 @@
    "effects": [],
    "evidence": "model hypothesis from the offline help; live conformance pending",
    "input_family": "SOP",
-   "max_inputs": 1,
-   "min_inputs": 0,
    "model": {
     "kind": "record"
-   },
-   "outputs": 1
+   }
   },
   "buttonCOMP": {
    "capability": "structural_rules",
    "effects": [],
    "evidence": "model hypothesis from the offline help; live conformance pending",
-   "input_family": null,
-   "max_inputs": 1,
-   "min_inputs": 0,
-   "outputs": 1
+   "input_family": null
   },
   "cameraCOMP": {
    "capability": "structural_rules",
    "effects": [],
    "evidence": "model hypothesis from the offline help; live conformance pending",
-   "input_family": "COMP",
-   "max_inputs": 1,
-   "min_inputs": 0,
-   "outputs": 1
+   "input_family": "COMP"
   },
   "compositeTOP": {
    "capability": "modeled_semantics",
    "effects": [],
    "evidence": "model hypothesis from the offline help; live conformance pending",
    "input_family": "TOP",
-   "max_inputs": null,
-   "min_inputs": 1,
    "model": {
     "fold": {
      "param": "operand",
@@ -50,43 +39,33 @@
      }
     },
     "kind": "combine"
-   },
-   "outputs": 1
+   }
   },
   "constantCHOP": {
    "capability": "modeled_semantics",
    "effects": [],
    "evidence": "Typed_Lisp_TD_Spec_0.2 section 1.1 profile rule",
-   "input_family": null,
-   "max_inputs": 0,
-   "min_inputs": 0,
+   "input_family": "CHOP",
    "model": {
     "kind": "constant",
     "value": "const0value"
-   },
-   "outputs": 1
+   }
   },
   "constantTOP": {
    "capability": "structural_rules",
    "effects": [],
    "evidence": "model hypothesis from the offline help; live conformance pending",
-   "input_family": "TOP",
-   "max_inputs": 1,
-   "min_inputs": 0,
-   "outputs": 1
+   "input_family": "TOP"
   },
   "crossTOP": {
    "capability": "modeled_semantics",
    "effects": [],
    "evidence": "model hypothesis from the offline help; live conformance pending",
    "input_family": "TOP",
-   "max_inputs": 2,
-   "min_inputs": 2,
    "model": {
     "amount": "cross",
     "kind": "blend"
-   },
-   "outputs": 1
+   }
   },
   "feedbackTOP": {
    "capability": "modeled_semantics",
@@ -94,15 +73,12 @@
     "top"
    ],
    "effects": [],
-   "evidence": "number of inputs asked from build 2025.33230, schemas/ports.json; model hypothesis from the offline help; live conformance pending",
+   "evidence": "model hypothesis from the offline help; live conformance pending",
    "input_family": "TOP",
-   "max_inputs": 1,
-   "min_inputs": 1,
    "model": {
     "kind": "delay",
     "source": "top"
    },
-   "outputs": 1,
    "stateful": true
   },
   "glslMAT": {
@@ -111,21 +87,15 @@
     "GpuCode"
    ],
    "evidence": "model hypothesis from the offline help; live conformance pending",
-   "input_family": null,
-   "max_inputs": 0,
-   "min_inputs": 0,
-   "outputs": 1
+   "input_family": null
   },
   "glslTOP": {
    "capability": "structural_rules",
    "effects": [
     "GpuCode"
    ],
-   "evidence": "number of inputs asked from build 2025.33230, schemas/ports.json; model hypothesis from the offline help; live conformance pending",
-   "input_family": "TOP",
-   "max_inputs": 3,
-   "min_inputs": 0,
-   "outputs": 1
+   "evidence": "model hypothesis from the offline help; live conformance pending",
+   "input_family": "TOP"
   },
   "glslmultiTOP": {
    "capability": "structural_rules",
@@ -133,51 +103,36 @@
     "GpuCode"
    ],
    "evidence": "model hypothesis from the offline help; live conformance pending",
-   "input_family": "TOP",
-   "max_inputs": null,
-   "min_inputs": 0,
-   "outputs": 1
+   "input_family": "TOP"
   },
   "inCHOP": {
    "capability": "structural_rules",
    "effects": [],
    "evidence": "model hypothesis from the offline help; live conformance pending",
-   "input_family": "CHOP",
-   "max_inputs": 1,
-   "min_inputs": 0,
-   "outputs": 1
+   "input_family": "CHOP"
   },
   "inTOP": {
    "capability": "structural_rules",
    "effects": [],
    "evidence": "model hypothesis from the offline help; live conformance pending",
-   "input_family": "TOP",
-   "max_inputs": 1,
-   "min_inputs": 0,
-   "outputs": 1
+   "input_family": "TOP"
   },
   "infoCHOP": {
    "capability": "structural_rules",
    "effects": [],
    "evidence": "model hypothesis from the offline help; live conformance pending",
-   "input_family": "CHOP",
-   "max_inputs": 1,
-   "min_inputs": 0,
-   "outputs": 1
+   "input_family": "CHOP"
   },
   "lagCHOP": {
    "capability": "modeled_semantics",
    "effects": [],
    "evidence": "model hypothesis from the offline help; live conformance pending",
    "input_family": "CHOP",
-   "max_inputs": 1,
-   "min_inputs": 1,
    "model": {
     "attack": "lag1",
     "kind": "lag",
     "release": "lag2"
    },
-   "outputs": 1,
    "state_safe_params": [
     "lag1",
     "lag2"
@@ -193,21 +148,16 @@
    "effects": [],
    "evidence": "model hypothesis from the offline help; live conformance pending",
    "input_family": "TOP",
-   "max_inputs": 1,
-   "min_inputs": 1,
    "model": {
     "gain": "brightness1",
     "kind": "combine"
-   },
-   "outputs": 1
+   }
   },
   "limitCHOP": {
    "capability": "modeled_semantics",
    "effects": [],
    "evidence": "model hypothesis from the offline help; live conformance pending",
    "input_family": "CHOP",
-   "max_inputs": 1,
-   "min_inputs": 1,
    "model": {
     "high": "max",
     "kind": "clamp",
@@ -215,16 +165,13 @@
     "when": {
      "type": "clamp"
     }
-   },
-   "outputs": 1
+   }
   },
   "mathCHOP": {
    "capability": "modeled_semantics",
    "effects": [],
    "evidence": "order from the offline help; rounding measured on build 2025.33230 with scripts/optimizer-conformance.py",
    "input_family": "CHOP",
-   "max_inputs": null,
-   "min_inputs": 1,
    "model": {
     "fold": {
      "param": "chopop",
@@ -250,7 +197,6 @@
      }
     }
    },
-   "outputs": 1,
    "state_safe_params": [
     "gain",
     "postoff"
@@ -262,10 +208,7 @@
     "DeviceRead"
    ],
    "evidence": "model hypothesis from the offline help; live conformance pending",
-   "input_family": null,
-   "max_inputs": 0,
-   "min_inputs": 0,
-   "outputs": 1
+   "input_family": null
   },
   "midioutCHOP": {
    "capability": "structural_rules",
@@ -273,34 +216,25 @@
     "ExternalWrite"
    ],
    "evidence": "model hypothesis from the offline help; live conformance pending",
-   "input_family": "CHOP",
-   "max_inputs": 1,
-   "min_inputs": 1,
-   "outputs": 1
+   "input_family": "CHOP"
   },
   "nullCHOP": {
    "capability": "modeled_semantics",
    "effects": [],
    "evidence": "Typed_Lisp_TD_Spec_0.2 section 1.1 profile rule",
    "input_family": "CHOP",
-   "max_inputs": 1,
-   "min_inputs": 1,
    "model": {
     "kind": "identity"
-   },
-   "outputs": 1
+   }
   },
   "nullTOP": {
    "capability": "modeled_semantics",
    "effects": [],
    "evidence": "model hypothesis from the offline help; live conformance pending",
    "input_family": "TOP",
-   "max_inputs": 1,
-   "min_inputs": 1,
    "model": {
     "kind": "identity"
-   },
-   "outputs": 1
+   }
   },
   "oscinCHOP": {
    "capability": "structural_rules",
@@ -308,10 +242,7 @@
     "ReadInput"
    ],
    "evidence": "model hypothesis from the offline help; live conformance pending",
-   "input_family": null,
-   "max_inputs": 0,
-   "min_inputs": 0,
-   "outputs": 1
+   "input_family": null
   },
   "oscoutCHOP": {
    "capability": "structural_rules",
@@ -319,19 +250,13 @@
     "ExternalWrite"
    ],
    "evidence": "model hypothesis from the offline help; live conformance pending",
-   "input_family": "CHOP",
-   "max_inputs": 1,
-   "min_inputs": 1,
-   "outputs": 1
+   "input_family": "CHOP"
   },
   "renderTOP": {
    "capability": "structural_rules",
    "effects": [],
    "evidence": "model hypothesis from the offline help; live conformance pending",
-   "input_family": null,
-   "max_inputs": 0,
-   "min_inputs": 0,
-   "outputs": 1
+   "input_family": null
   },
   "scriptCHOP": {
    "capability": "structural_rules",
@@ -339,10 +264,7 @@
     "HostCode"
    ],
    "evidence": "model hypothesis from the offline help; live conformance pending",
-   "input_family": "CHOP",
-   "max_inputs": null,
-   "min_inputs": 0,
-   "outputs": 1
+   "input_family": "CHOP"
   },
   "scriptDAT": {
    "capability": "structural_rules",
@@ -350,10 +272,7 @@
     "HostCode"
    ],
    "evidence": "model hypothesis from the offline help; live conformance pending",
-   "input_family": "DAT",
-   "max_inputs": null,
-   "min_inputs": 0,
-   "outputs": 1
+   "input_family": "DAT"
   },
   "scriptSOP": {
    "capability": "structural_rules",
@@ -361,10 +280,7 @@
     "HostCode"
    ],
    "evidence": "model hypothesis from the offline help; live conformance pending",
-   "input_family": "SOP",
-   "max_inputs": null,
-   "min_inputs": 0,
-   "outputs": 1
+   "input_family": "SOP"
   },
   "scriptTOP": {
    "capability": "structural_rules",
@@ -372,46 +288,31 @@
     "HostCode"
    ],
    "evidence": "model hypothesis from the offline help; live conformance pending",
-   "input_family": "TOP",
-   "max_inputs": null,
-   "min_inputs": 0,
-   "outputs": 1
+   "input_family": "TOP"
   },
   "sliderCOMP": {
    "capability": "structural_rules",
    "effects": [],
    "evidence": "model hypothesis from the offline help; live conformance pending",
-   "input_family": null,
-   "max_inputs": 1,
-   "min_inputs": 0,
-   "outputs": 1
+   "input_family": null
   },
   "textDAT": {
    "capability": "structural_rules",
    "effects": [],
    "evidence": "model hypothesis from the offline help; live conformance pending",
-   "input_family": "DAT",
-   "max_inputs": 1,
-   "min_inputs": 0,
-   "outputs": 1
+   "input_family": "DAT"
   },
   "transformTOP": {
    "capability": "structural_rules",
    "effects": [],
    "evidence": "model hypothesis from the offline help; live conformance pending",
-   "input_family": "TOP",
-   "max_inputs": 1,
-   "min_inputs": 1,
-   "outputs": 1
+   "input_family": "TOP"
   },
   "windowCOMP": {
    "capability": "structural_rules",
    "effects": [],
    "evidence": "model hypothesis from the offline help; live conformance pending",
-   "input_family": null,
-   "max_inputs": 0,
-   "min_inputs": 0,
-   "outputs": 1
+   "input_family": null
   }
  },
  "code": {
@@ -444,7 +345,7 @@
    "file"
   ]
  },
- "format": "tdl.adapters/2",
+ "format": "tdl.adapters/3",
  "inputs": {
   "CHOP": {
    "class": "inCHOP",
