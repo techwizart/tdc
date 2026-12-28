@@ -96,9 +96,9 @@ TouchDesigner on another computer: [BRIDGE.md](BRIDGE.md) explains the setup, `t
 |---|---|---|
 | `2025.33550-windows`, the default | the files of 2025.33550 for Windows | none |
 | `2025.33550-macos-arm64` | the files of 2025.33550 for macOS | none |
-| `2025.33230-windows` | the files of 2025.33230 for Windows | 401 operators, asked from a real 2025.33230 on Windows |
+| `2025.33230-windows` | the files of 2025.33230 for Windows | of a real 2025.33230 on Windows |
 
-The answers fill defaults, limits, menus and numbers of inputs and count more than the help; `tdl schema conflicts --all` lists every difference. For the other 289 operators of 2025.33230 only the declarations are known; 23 of them are declared there, but that TouchDesigner does not make them. Descriptions are
+The answers fill defaults, limits, menus and numbers of inputs and count more than the help; `tdl schema conflicts --all` lists every difference. `tdl schema audit` says how many operators were asked (`learning.answers_in_use`), how well each kind of fact is known (`facts`), and which operators still have gaps; of those only the declarations are known. Descriptions are
 borrowed from the default catalog if that has its file `.help.json`; `tdl schema generate` makes those of the build itself. Select it with `catalog = "2025.33230-windows"` in `tdl.toml`, or `tdl new DIR URL --catalog 2025.33230-windows`.
 
 ### A new TouchDesigner build
@@ -173,7 +173,7 @@ tdl lock
   | `state` | Meaning |
   |---|---|
   | `not_needed` | The catalog holds no answers |
-  | `consistent` | The catalog is what follows from its sources |
+  | `consistent` | The catalog is what follows from its sources. If `unexplained` stands beside it, it lists facts of the sources that the catalog lacks without a reason; that is a mistake of `tdl`, please report it |
   | `differs` | It is not, after an interrupted write or a merge in Git. `tdl schema learn CLASS --write` with a class that was answered before makes it again without asking |
   | `missing` | The catalog holds answers and a source is gone. It works, but `learn` refuses to go on. `generate` makes lost declarations again; without the file of the answers it refuses too, because they would be lost |
   | `unusable` | A source cannot be read, or is about another build |

@@ -4,6 +4,8 @@
 
 ### Changed
 
+- `tdl schema audit` names facts that a catalog lost on the way from its sources without a reason (`learning.sources.unexplained`). The shipped catalogs have none.
+- Where TouchDesigner uses one name for several menu items, such as `bltaltec` of `:comb0oper`, all of their labels are shown.
 - **`tdl schema learn` reaches more operators.** `2025.33230-windows` has answers about 446 operators, 32 more, and the numbers of inputs of all 646 that have a fixed one, 190 more. So a wrong number of wires is an error (E320) there for those too. Run `tdl lock` once.
   - Operators that TouchDesigner has and does not list, such as `pitchCHOP`, are made out of a Null. The numbers of inputs come without any operator. Both need **bridge 3.0.3**; with 3.0.2 everything goes on as before.
   - Cache, Trail, Texture 3D, POP to CHOP, POP to DAT and DMX Fixture need no approval any more: `active` turns no device on there.

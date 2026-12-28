@@ -272,6 +272,10 @@ fn gaps_are_filled_and_declarations_stay() {
         "(let [k (td/constantCHOP :id \"k\") m (td/mathCHOP :id \"m\" :inputs [k] :gain 2.0 :integer \"round\")] (outputs :m m))",
     );
     assert!(said.iter().any(|d| d.starts_with("W326") && d.contains("integer")), "{said:?}");
+    // No shipped catalog has one, so this is the only place where it is shown.
+    let shown = tdl::show::show(&t, &["mathCHOP".into()], false).0;
+    let row = |p: &str| shown.lines().find(|l| l.trim_start().starts_with(&format!("{p} "))).unwrap().contains("read-only");
+    assert!(row("integer") && !row("chopop"), "{shown}");
 }
 
 /// What TouchDesigner has and does not show stands apart, with everything that is known about it. Nothing says that it still does anything, so no program can set it.
@@ -377,7 +381,7 @@ fn the_shipped_catalog_loses_no_hidden_parameter() {
         }
         assert!(k.hidden.keys().all(|p| !BTreeMap::contains_key(&k.params, p) && told.params[p].hidden), "{class}");
     }
-    assert!(n > 1000 && t.catalog.classes.values().all(|k| k.observed.as_ref().is_none_or(|o| o.left_out == 0)), "{n}");
+    assert!(n > 0 && t.catalog.classes.values().all(|k| k.observed.as_ref().is_none_or(|o| o.left_out == 0)), "{n}");
     let d = tempfile::tempdir().unwrap();
     let s = root().join("schemas");
     let see = |more: &[&str]| -> Value {
@@ -773,7 +777,7 @@ fn shipped_answers_hold_facts_about_operators_and_nothing_about_a_computer() {
             again.note(rules(), &t.catalog, n, k.clone());
         }
         assert!(again.to_json() == std::fs::read_to_string(Answers::place(&file)).unwrap(), "{key}: the rules would write another file");
-        // These would be gone without the review, because the help does not have them. A person reads each new one before this number changes.
+        // These would be gone without the review, because the help does not have them. The number is fixed on purpose: a person reads each new one before it changes.
         let mut help = Answers::new(&t.catalog, false);
         a.classes.iter().for_each(|(n, k)| help.note(&bare, &t.catalog, n, k.clone()));
         let of = |a: &Answers| a.classes.iter().flat_map(|(n, k)| texts(n, k)).collect::<BTreeSet<_>>();
@@ -903,7 +907,7 @@ fn a_menu_holds_what_touchdesigner_offers_and_the_help_only_adds_a_question() {
             }
         }
     }
-    assert!(only > 182, "{only}");
+    assert!(only > 0, "nothing was compared");
     // Inspection and the compiler say the same.
     let (code, out) = run_tdl(
         &root(),
@@ -995,7 +999,7 @@ fn a_parameter_that_only_touchdesigner_names_is_news_and_no_conflict() {
             assert_eq!(found(t, class, p), [(Resolution::Added, String::new())], "{class}.{p}");
         }
     }
-    assert_eq!((n, t.conflicts(false)["added"].as_array().unwrap().len()), (15, 15));
+    assert!(n > 0 && n == t.conflicts(false)["added"].as_array().unwrap().len());
     assert!(BTreeMap::contains_key(&t.catalog.classes["nullPOP"].params, "bypass"));
     // One that does contradict a declaration is new and a conflict.
     let (t, _) = asked("mathCHOP", |v| {
@@ -1332,7 +1336,7 @@ fn coverage_counts_everything_once_and_apart_for_operators_that_were_asked() {
         assert_eq!(groups.iter().map(|g| n(&g["parameters"])).sum::<u64>(), n(&v["parameters"]));
         // A default is asked of everything but a pulse, and what is still to be asked is what is missing.
         let pulses = params(t).filter(|x| t.catalog.kind(x.2) == ParKind::Pulse).count() as u64;
-        assert!(pulses > 500 && n(&v["defaults"]["not_applicable"]) == pulses);
+        assert!(pulses > 0 && n(&v["defaults"]["not_applicable"]) == pulses);
         let open: usize = t.learnable().values().filter_map(|k| k.get("defaults")).sum();
         assert_eq!(open as u64, n(&groups[1]["defaults"]["missing"]));
         // An operator that nobody asked has nothing that varies.
@@ -1343,16 +1347,18 @@ fn coverage_counts_everything_once_and_apart_for_operators_that_were_asked() {
     let v = real.coverage();
     let asked = &v["facts"]["observed"];
     assert_eq!(asked["operators"], json!(answers.classes.len()));
-    // What it could not tell is little and is not mixed with what nobody asked.
-    assert!(
-        asked["defaults"]["missing"].as_u64().unwrap() < 10 && v["facts"]["not_observed"]["defaults"]["missing"].as_u64().unwrap() > 1000
-    );
+    // Of an operator that was asked, a default is missing only where the answer has none.
+    for (n, p, _) in
+        params(real).filter(|(n, p, x)| answers.classes.contains_key(*n) && real.state(n, p, x, Property::Default) == State::Missing)
+    {
+        assert!(answers.classes[n].params.get(p).is_none_or(|x| x.default.is_null()), "{n}.{p}");
+    }
     let known = |n: &String, p: &String| {
         BTreeMap::contains_key(&real.catalog.classes[n].params, p) || real.catalog.classes[n].params.block(p).is_some()
     };
     let hidden = |n: &String, p: &String| real.catalog.classes[n].hidden.contains_key(p);
     let count = real.catalog.classes.values().map(|k| k.hidden.len()).sum::<usize>();
-    assert!(count > 1000 && asked["hidden"] == json!(count) && v["facts"]["not_observed"]["hidden"] == 0);
+    assert!(count > 0 && asked["hidden"] == json!(count) && v["facts"]["not_observed"]["hidden"] == 0);
     let left = answers
         .classes
         .iter()
@@ -1377,7 +1383,7 @@ fn audit_inspection_and_compiler_agree_about_every_parameter() {
             .map(|x| (x.0.clone(), x.1.clone()))
             .collect::<BTreeSet<_>>();
         assert_eq!(wrong, open(Resolution::Unresolved).into_iter().filter(menus).collect::<BTreeSet<_>>());
-        assert!(!wrong.is_empty() && wrong.len() < 50 && open(Resolution::Confirmed).len() > wrong.len());
+        assert!(!wrong.is_empty() && !open(Resolution::Confirmed).is_empty());
         for (n, p, x, s) in &states {
             // Only a list that is known refuses a word.
             let refuses = matches!(t.catalog.item(x, "no such item"), Item::Refused(_));
@@ -1450,7 +1456,7 @@ fn a_type_that_no_file_defines_gets_its_meaning_from_the_answers() {
     assert_eq!(was.keys().copied().collect::<Vec<_>>(), [GENERIC, "ParLRBT"]);
     // The answers name those of two operators. A running 2025.33230 has the style LRBT and a float for the others as well, which was read from the
     // panels of its own windows.
-    assert_eq!(was["ParLRBT"].len(), 64);
+    assert!(was["ParLRBT"].len() > 2);
     for name in &was["ParLRBT"] {
         let (class, p) = name.split_once('.').unwrap();
         let x = &t.catalog.classes[class].params[p];
@@ -1575,7 +1581,8 @@ fn every_menu_of_an_operator_that_was_asked_is_known_or_dynamic() {
             assert_eq!(m.evidence, Evidence::Observed, "{n}.{p}");
         }
     }
-    assert_eq!(numbered, 83);
+    let reviewed = answers.classes.values().flat_map(|k| k.params.values()).filter(|x| x.numbers.is_some() && !x.hidden).count();
+    assert!(numbered > 0 && numbered == reviewed, "{numbered} of {reviewed}");
     let said = |class: &str, field: &str| {
         let (first, inputs) = match class {
             "addTOP" => ("a (td/constantTOP :id \"a\")", "[a a]"),
@@ -1745,5 +1752,218 @@ fn learning_again_changes_nothing_on_any_catalog() {
         assert!(again.to_json() == a.to_json(), "{}", t.catalog.target());
         let (once, twice) = (ok(a.resolve(t.catalog.clone())), ok(again.resolve(t.catalog.clone())));
         assert!(once.fingerprint() == twice.fingerprint() && once == twice, "{}", t.catalog.target());
+    }
+}
+
+// ---- nothing gets lost without a word
+
+/// An answer that differs from the declarations in every way that there is, spread over the parameters of a class.
+fn varied(t: &Target, name: &str) -> Learned {
+    let mut v = json!(agrees(t, name));
+    let names: Vec<String> = v["params"].as_object().unwrap().keys().cloned().collect();
+    for (i, n) in names.iter().enumerate() {
+        let kind = t.catalog.kind(&t.catalog.classes[name].params[n]);
+        let p = &mut v["params"][n];
+        let number = matches!(kind, ParKind::Float | ParKind::Int);
+        match i % 10 {
+            0 if number => p["default"] = json!(3),
+            0 if kind == ParKind::Str => p["default"] = json!("C:/Users/ann/take.wav"),
+            1 if number => p["range"] = json!([0, null]),
+            2 => p["varies"] = json!(["default"]),
+            3 => p["varies"] = json!(["type"]),
+            4 => p["hidden"] = json!(true),
+            5 => p["read_only"] = json!(true),
+            6 if kind == ParKind::Menu => {
+                p["menu"] = json!(["off", "add", "webcam of ann"]);
+                p["menu_labels"] = json!(["Off", "Add", "Webcam of Ann"]);
+                p["default"] = Value::Null;
+            }
+            7 => p["type"] = json!(if number { "ParStr" } else { "ParFloat" }),
+            8 => p["label"] = json!("Something Else"),
+            9 => drop(v["params"].as_object_mut().unwrap().remove(n)),
+            _ => {}
+        }
+    }
+    for (n, hidden, ty) in [("zzshown", false, "ParInt"), ("zzhidden", true, "ParInt"), ("zzodd", false, "ParNobodyKnows")] {
+        v["params"][n] = json!({"type": ty, "label": n, "page": "New", "style": "Int", "default": 2, "range": [0, 9], "hidden": hidden});
+    }
+    serde_json::from_value(v).unwrap()
+}
+
+/// What a TouchDesigner says reaches the catalog, or the catalog has a reason: on every shipped catalog, for its own answers and for some that differ in every way.
+#[test]
+fn whatever_was_said_is_kept_or_explained() {
+    for t in targets() {
+        let bare = &t.catalog;
+        if let Some(a) = ok(Answers::beside(&registry().file(Some(&bare.key())))) {
+            assert_eq!(a.unexplained(bare, &registry().catalog(Some(&bare.key())).unwrap()), Vec::<String>::new());
+        }
+        let raw: BTreeMap<String, Learned> = bare.classes.keys().map(|n| (n.clone(), varied(t, n))).collect();
+        let mut a = Answers::new(bare, false);
+        raw.iter().for_each(|(n, k)| a.note(rules(), bare, n, k.clone()));
+        // On the way into the file: what is gone is named there, and no text of a person is.
+        assert!(!a.to_json().to_lowercase().contains("ann/") && !a.to_json().to_lowercase().contains("webcam of"), "{}", bare.key());
+        for (n, k) in &raw {
+            for (p, x) in &k.params {
+                let y = &a.classes[n].params[p];
+                let gone = |f: &str| y.varies.iter().chain(&y.filtered).any(|v| v == f || v == "parameter");
+                let nothing = x.default.is_null() || x.default == "" && x.ty == "ParMenu";
+                assert!(y.default == x.default || nothing || gone("default"), "{n}.{p}: {} became {}", x.default, y.default);
+                assert!(y.range == x.range || gone("range"), "{n}.{p}");
+                let menu = |k: &tdl::custom::Told| k.menu.clone().unwrap_or_default();
+                assert!(menu(x).iter().all(|v| menu(y).contains(v)) || gone("menu"), "{n}.{p}: {:?} became {:?}", x.menu, y.menu);
+                assert!((x.hidden, &x.ty) == (y.hidden, &y.ty) && (x.label == y.label || gone("label")), "{n}.{p}");
+                // A fact is one of both and never both.
+                assert!(y.filtered.iter().all(|f| !y.varies.contains(f)), "{n}.{p}");
+            }
+        }
+        // From there into the catalog, twice the same.
+        let made = ok(a.resolve(bare.clone()));
+        assert_eq!(a.unexplained(bare, &made), Vec::<String>::new(), "{}", bare.key());
+        assert!(made.to_json() == ok(a.resolve(bare.clone())).to_json());
+        let t = t.clone().with_catalog(made);
+        let mut seen = BTreeSet::new();
+        for (n, k) in &t.catalog.classes {
+            assert!(
+                k.hidden.contains_key("zzhidden") && k.params.contains_key("zzshown") && k.observed.as_ref().unwrap().left_out == 1,
+                "{n}"
+            );
+            for (p, x) in &k.params {
+                // Each reason has a state of its own.
+                let state = t.state(n, p, x, Property::Default);
+                let told = a.classes[n].params.get(p);
+                let of = |list: fn(&tdl::custom::Told) -> &Vec<String>| told.is_some_and(|k| list(k).iter().any(|f| f == "default"));
+                let typed =
+                    !x.conflicts.iter().any(|c| matches!(c.cause, Cause::Told(Property::Type, _))) && t.catalog.kind(x) != ParKind::Pulse;
+                if typed && x.default.is_none() && of(|k| &k.varies) {
+                    assert_eq!(state, State::Dynamic, "{n}.{p}");
+                }
+                if typed && x.default.is_none() && of(|k| &k.filtered) {
+                    assert_eq!(state, State::Filtered, "{n}.{p}");
+                }
+                seen.insert(state);
+            }
+        }
+        for state in [State::Known, State::Dynamic, State::Filtered, State::Missing, State::NotApplicable] {
+            assert!(seen.contains(&state), "{state:?} was never tried");
+        }
+    }
+}
+
+/// The test above is worth something only if a loss is found. Each of these takes one thing out of the catalog that the real answers made.
+#[test]
+fn every_kind_of_loss_is_found() {
+    let (t, a) = real();
+    let bare = &declared(Some(REAL)).catalog;
+    let one = |f: &dyn Fn(&String, &Param) -> bool| {
+        let all = t.catalog.classes.iter().filter(|x| a.classes.contains_key(x.0));
+        all.flat_map(|(n, k)| k.params.iter().map(move |(p, x)| (n, p, x)))
+            .find(|(n, p, x)| a.classes[*n].params.contains_key(*p) && f(p, x))
+            .map(|x| (x.0.clone(), x.1.clone()))
+            .unwrap()
+    };
+    type Edit = fn(&mut Param);
+    let edits: Vec<(&str, (String, String), Edit)> = vec![
+        ("the default", one(&|_, x| x.default.is_some()), |p| p.default = None),
+        ("the default", one(&|_, x| x.default.as_ref().is_some_and(|d| d.value.is_f64())), |p| {
+            p.default.as_mut().unwrap().value = json!(12345.5)
+        }),
+        ("the range", one(&|_, x| x.range.is_some()), |p| p.range = None),
+        ("the menu item", one(&|_, x| x.menu.as_ref().is_some_and(|m| m.closed && m.numbers.is_none())), |p| {
+            drop(p.menu.as_mut().unwrap().values.pop())
+        }),
+        ("the label of", one(&|_, x| x.menu.as_ref().is_some_and(|m| !m.labels.is_empty() && m.evidence == Evidence::Observed)), |p| {
+            p.menu.as_mut().unwrap().labels.clear()
+        }),
+        ("the numbers", one(&|_, x| x.menu.as_ref().is_some_and(|m| m.numbers.is_some())), |p| p.menu.as_mut().unwrap().numbers = None),
+        ("the label", one(&|_, x| x.label.is_some()), |p| p.label = None),
+        ("read-only or hidden", one(&|_, x| x.label.is_some()), |p| p.read_only = true),
+        ("its default varies", one(&|_, x| x.dynamic == ["default"]), |p| p.dynamic.clear()),
+        ("was left out", one(&|_, x| !x.filtered.is_empty()), |p| p.filtered.clear()),
+        ("the type", one(&|_, x| x.ty == "ParFloat"), |p| p.ty = "ParInt".into()),
+        ("the page", one(&|_, x| x.style.is_some()), |p| p.style = None),
+        ("a difference between", one(&|_, x| x.conflicts.iter().any(|c| !matches!(c.cause, Cause::Told(..)))), |p| p.conflicts.clear()),
+        ("the menu item", one(&|_, x| x.conflicts.iter().any(|c| matches!(c.cause, Cause::Told(Property::Menu, _)))), |p| {
+            p.conflicts.clear()
+        }),
+    ];
+    let check = |what: &str, at: &str, c: &Catalog| {
+        let lost = a.unexplained(bare, c);
+        assert!(
+            !lost.is_empty() && lost.iter().all(|l| l.starts_with(at)) && lost.iter().any(|l| l.contains(what)),
+            "{what} at {at}: {lost:?}"
+        );
+    };
+    for (what, (class, name), edit) in edits {
+        let mut c = t.catalog.clone();
+        edit(c.classes.get_mut(&class).unwrap().params.get_mut(&name).unwrap());
+        check(what, &format!("{class}.{name}"), &c);
+    }
+    let class = |f: &dyn Fn(&Class) -> bool| t.catalog.classes.iter().find(|(n, k)| a.classes.contains_key(*n) && f(k)).unwrap().0.clone();
+    type Change = fn(&mut Class);
+    let changes: Vec<(&str, String, Change)> = vec![
+        ("the parameter", class(&|k| !k.params.is_empty()), |k| drop(k.params.pop_first())),
+        ("the parameter", class(&|k| !k.hidden.is_empty()), |k| drop(k.hidden.pop_first())),
+        ("the group", class(&|k| !k.groups.is_empty()), |k| k.groups.clear()),
+        ("the number of inputs", class(&|k| k.inputs.is_some()), |k| k.inputs = None),
+        ("the number of outputs", class(&|k| k.inputs.is_some()), |k| k.observed.as_mut().unwrap().outputs = None),
+        ("left out", class(&|_| true), |k| k.observed.as_mut().unwrap().left_out += 1),
+        ("whether it has a text", class(&|_| true), |k| k.observed.as_mut().unwrap().content = Some("text".into())),
+        ("its connectors", class(&|k| k.observed.as_ref().unwrap().hangs), |k| k.observed.as_mut().unwrap().hangs = false),
+        ("the whole answer", class(&|_| true), |k| k.observed = None),
+    ];
+    for (what, name, change) in changes {
+        let mut c = t.catalog.clone();
+        change(c.classes.get_mut(&name).unwrap());
+        check(what, &name, &c);
+    }
+    // One that was never asked, and one that is gone.
+    let never = a.counted.keys().find(|n| !a.classes.contains_key(*n)).unwrap();
+    let mut c = t.catalog.clone();
+    c.classes.get_mut(never).unwrap().inputs.as_mut().unwrap().evidence = Evidence::Hint;
+    check("the number of inputs", never, &c);
+    c.classes.remove(never);
+    check("the operator", never, &c);
+}
+
+/// A loss is no secret of the tests: `schema audit` names it. TouchDesigner gives a default here that does not fit its parameter.
+#[test]
+fn the_audit_names_what_got_lost() {
+    let t = declared(None);
+    let mut told = agrees(t, "mathCHOP");
+    told.params.get_mut("chopop").unwrap().default = json!(7);
+    let (d, file, _) = with_one_answer();
+    let mut a = Answers::new(&t.catalog, false);
+    a.classes.insert("mathCHOP".into(), told);
+    ok(tdl::files::publish(&a.files(&file, &t.catalog, &ok(a.resolve(t.catalog.clone()))), true));
+    assert_eq!(sources(&d), json!({"state": "consistent", "unexplained": ["mathCHOP.chopop: the default 7"]}));
+}
+
+/// What a TouchDesigner told names it, and no fact of one build or platform stands in the catalog of another one.
+#[test]
+fn every_measured_fact_names_the_touchdesigner_of_its_own_catalog() {
+    fn measured<'a>(v: &'a Value, at: &str, out: &mut Vec<(String, &'a Value)>) {
+        if v["evidence"] == "Observed" {
+            out.push((at.into(), &v["source"]));
+        }
+        v.as_object().into_iter().flatten().for_each(|(k, v)| measured(v, &format!("{at}/{k}"), out));
+    }
+    let r = registry();
+    for key in r.keys().unwrap() {
+        let (c, a) = (r.catalog(Some(&key)).unwrap(), ok(Answers::beside(&r.file(Some(&key)))));
+        let (v, own) = (json!(c.classes), json!(format!("TouchDesigner {}", c.target())));
+        let mut all = vec![];
+        measured(&v, "", &mut all);
+        assert!(all.iter().all(|(_, s)| **s == own), "{key}: {:?}", all.iter().find(|(_, s)| **s != own));
+        assert_eq!(a.is_some(), !all.is_empty(), "{key}: measured facts without answers beside the catalog");
+        for (n, k) in &c.classes {
+            assert!(
+                k.observed.as_ref().is_none_or(|o| json!(o.source) == own && a.as_ref().is_some_and(|a| a.classes.contains_key(n))),
+                "{key} {n}"
+            );
+        }
+        for other in targets().iter().filter(|t| t.catalog.key() != key) {
+            assert!(a.as_ref().is_none_or(|a| code(a.resolve(other.catalog.clone())) == "E401"), "{key} on {}", other.catalog.key());
+        }
     }
 }

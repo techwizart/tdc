@@ -297,13 +297,21 @@ fn report(t: &Target, after: &Catalog, new: &Answers, brief: bool, out: &mut Val
 
 /// Whether the catalog `own` follows from its sources, for `tdl schema audit`. It works without them, so a problem with them is a report and no error.
 fn sources(p: &Project, own: &Catalog, told: &Res<Option<Answers>>) -> Value {
+    let mut lost = vec![];
     let made = match told {
         Err(d) => Err(d.clone()),
-        Ok(told) => Catalog::load_declared(&p.catalog).and_then(|c| told.as_ref().map_or(Ok(c.clone()), |t| t.resolve(c))),
+        Ok(None) => Catalog::load_declared(&p.catalog),
+        Ok(Some(told)) => Catalog::load_declared(&p.catalog).and_then(|c| {
+            let made = told.resolve(c.clone())?;
+            lost = told.unexplained(&c, &made);
+            Ok(made)
+        }),
     };
     let (state, why, repair) = match made {
         Ok(_) if !own.is_enriched() && matches!(told, Ok(None)) => return json!({"state": "not_needed", "why": "the catalog holds no answers"}),
-        Ok(c) if c == *own => return json!({"state": "consistent"}),
+        Ok(c) if c == *own && lost.is_empty() => return json!({"state": "consistent"}),
+        // Something that was said is gone, and nothing in the catalog says why.
+        Ok(c) if c == *own => return json!({"state": "consistent", "unexplained": lost}),
         Ok(_) => (
             "differs",
             "the catalog is not what follows from the declarations and the answers beside it. A write stopped early, or one of the files changed".into(),

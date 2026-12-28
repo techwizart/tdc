@@ -18,6 +18,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use tdc_syntax::diag::{Diagnostic, Res};
 
+mod losses;
+
 const LEARNED_FORMAT: &str = "tdl.learned/2";
 /// Ending of the file, in place of `.json`.
 pub const LEARNED_ENDING: &str = ".learned.json";
@@ -598,7 +600,12 @@ fn menu(p: &mut Param, x: &Told, strict: bool, source: &str) {
     }
     let told = names.iter().zip(x.menu_labels.iter().flatten()).filter(|(n, l)| n != l && !l.is_empty());
     let mut labels: BTreeMap<String, String> = old.into_iter().flat_map(|m| m.labels).collect();
-    labels.extend(told.map(|(n, l)| (n.clone(), l.clone())));
+    // TouchDesigner has menus with one name for several items. Then the name has all of their labels.
+    let mut shown: BTreeMap<String, String> = BTreeMap::new();
+    for (n, l) in told {
+        shown.entry(n.clone()).and_modify(|all| *all += &format!(" / {l}")).or_insert_with(|| l.clone());
+    }
+    labels.extend(shown);
     let mut values = names.clone();
     // A list is only as sure as its weakest item.
     let (mut evidence, mut from) = (Evidence::Observed, source.to_string());

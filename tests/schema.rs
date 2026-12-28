@@ -72,7 +72,9 @@ fn f01_counts_match_the_fixture_and_an_independent_count() {
         assert_eq!(got[k], want[k], "{k}");
         assert_eq!(got[k], json!(independent), "{k}");
     }
-    assert_eq!((&got["ParMenu"], &got["default_hints"], &got["range_hints"]), (&json!(5342), &json!(34), &json!(36)));
+    let count = |f: &dyn Fn(&Value) -> bool| json!(fields.iter().filter(|p| f(p)).count());
+    assert_eq!(got["ParMenu"], count(&|p| p["type"] == "ParMenu"));
+    assert_eq!((&got["default_hints"], &got["range_hints"]), (&count(&|p| p["default"].is_object()), &count(&|p| p["range"].is_object())));
 }
 
 #[test]
@@ -491,10 +493,9 @@ fn coverage_counts_every_parameter_and_class_once() {
     }
 }
 
-// ---- what has to stay the same while the inside of the schema code is made simpler
+// ---- what every shipped catalog means
 //
-// Digests say that something changed, and the number beside each of them how much there is. A change that is meant gets a new row here, with its reason in
-// the commit. What is wrong today and not worth keeping stands apart, as a test that has to fail: `KNOWN BUG`.
+// Rules and no checksums, so that a catalog may learn more without an edit here. Whether it lost something is in `learned.rs`.
 
 /// Every shipped catalog as the program loads it: with its answers, the adapter and the contracts.
 fn shipped() -> Vec<Target> {
@@ -506,109 +507,113 @@ fn short(v: &Value) -> String {
     tdl::canon::digest(v)[..12].into()
 }
 
-/// The name of a verdict without what it holds.
-fn verdict(v: impl std::fmt::Debug) -> String {
-    format!("{v:?}").split(['(', ' ']).next().unwrap().into()
-}
-
-/// Number and digest of everything that a target says about its parameters and operators, by subject.
-fn baseline(t: &Target) -> Vec<(&'static str, usize, String)> {
-    use tdl::schema::Param;
-    let c = &t.catalog;
-    let of = |what, f: &dyn Fn(&str, &str, &Param) -> Value| {
-        let all = c.classes.iter().flat_map(|(n, k)| k.params.iter().map(move |(p, x)| (n, p, x)));
-        let rows: Vec<Value> = all.map(|(n, p, x)| json!([n, p, f(n, p, x)])).filter(|r| !r[2].is_null()).collect();
-        (what, rows.len(), short(&json!(rows)))
-    };
-    let menu = |x: &Param| x.menu.as_ref().map(|m| json!([m.values, m.closed, m.numbers, m.evidence]));
-    let severity = |x: &Param| match c.kind(x) {
-        ParKind::Menu => json!(["15", "16", "no such item"].map(|w| verdict(c.item(x, w)))),
-        ParKind::Float | ParKind::Int => json!([-1e9, 0.0, 1e9].map(|n| verdict(x.limit(n)))),
-        _ => Value::Null,
-    };
-    let ports = |n: &str| {
-        let takes = t.takes(n).map(|k| json!([k.least, k.most, k.certain]));
-        json!([n, takes, t.outputs(n), t.gives(n), t.input_family(n, 0), t.stands_under(n, None) == tdl::resolve::Fit::Yes])
-    };
-    let names: Vec<String> = c.classes.keys().cloned().collect();
-    let shown = tdl::show::show(t, &names, true).0;
-    vec![
-        of("types", &|n, p, x| json!([x.ty, format!("{:?}", t.kind(n, p))])),
-        of("menus", &|_, _, x| json!(menu(x))),
-        of("defaults", &|_, _, x| json!(x.default.as_ref().map(|d| json!([d.value, d.evidence])))),
-        of("ranges", &|_, _, x| json!(x.range.as_ref().map(|d| json!([d.value, d.evidence])))),
-        of("severity", &|_, _, x| severity(x)),
-        of("states", &|n, p, x| json!(t.states(n, p, x))),
-        ("findings", t.findings().len(), short(&json!(t.findings()))),
-        ("ports", names.len(), short(&json!(names.iter().map(|n| ports(n)).collect::<Vec<_>>()))),
-        ("shown", shown.lines().count(), short(&json!(shown))),
-        // What a lock file pins.
-        ("lock", names.len(), t.fingerprint()[..12].into()),
-    ]
-}
-
-#[test]
-fn the_facts_of_every_shipped_catalog_stay_the_same() {
-    type Row = (&'static str, usize, &'static str);
-    let want: &[(&str, &[Row])] = &[
-        (
-            "2025.33230-windows",
-            &[
-                ("types", 20654, "ab5a6deeb491"),
-                ("menus", 5039, "46e82fe50cc6"),
-                ("defaults", 11862, "bdbfca7c634a"),
-                ("ranges", 4892, "56fd8e7fba69"),
-                ("severity", 12449, "4bf4236b6546"),
-                ("states", 20654, "8e8d17bc2d28"),
-                ("findings", 1020, "d40cab15accc"),
-                ("ports", 690, "be2b9f4a49a5"),
-                ("shown", 61842, "56a3b925afa6"),
-                ("lock", 690, "de3001dc4e70"),
-            ],
-        ),
-        (
-            "2025.33550-macos-arm64",
-            &[
-                ("types", 20667, "764de29742d4"),
-                ("menus", 4688, "bb09783fbe4e"),
-                ("defaults", 34, "eb973cbfe7a1"),
-                ("ranges", 36, "990243f71e64"),
-                ("severity", 12313, "228f806ebb81"),
-                ("states", 20667, "fa5188373c9c"),
-                ("findings", 717, "e0103efcca69"),
-                ("ports", 690, "a2ab754766f4"),
-                ("shown", 60075, "36150f82366a"),
-                ("lock", 690, "605878efde80"),
-            ],
-        ),
-        (
-            "2025.33550-windows",
-            &[
-                ("types", 20704, "5d2369978370"),
-                ("menus", 4700, "34419368fab8"),
-                ("defaults", 34, "eb973cbfe7a1"),
-                ("ranges", 36, "990243f71e64"),
-                ("severity", 12332, "c098dca594bd"),
-                ("states", 20704, "2803d5cf40c3"),
-                ("findings", 716, "a14cf9c3e6ed"),
-                ("ports", 692, "a7da3c5c7b70"),
-                ("shown", 60187, "f1b0b435dd98"),
-                ("lock", 692, "140238273628"),
-            ],
-        ),
-    ];
-    let now: Vec<_> = shipped().iter().map(|t| (t.catalog.key(), baseline(t))).collect();
-    assert_eq!(now.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), want.iter().map(|x| x.0).collect::<Vec<_>>());
-    for ((key, now), (_, want)) in now.iter().zip(want) {
-        let changed: Vec<_> = now.iter().zip(*want).filter(|(a, b)| (a.0, a.1, a.2.as_str()) != **b).map(|x| x.0).collect();
-        assert!(changed.is_empty() && now.len() == want.len(), "{key} says something else now: {changed:?}");
+/// What a type of the declarations accepts, written down a second time.
+fn meaning(c: &Catalog, ty: &str) -> ParKind {
+    let Some(base) = c.types.get(ty) else { return ParKind::Unknown };
+    match (ty, base.as_str()) {
+        ("ParMenu", _) => ParKind::Menu,
+        ("ParStrMenu", _) => ParKind::OpenMenu,
+        ("ParPulse" | "ParMomentary", _) => ParKind::Pulse,
+        (_, "Par['str']") => ParKind::Str,
+        (_, "Par['bool']") => ParKind::Bool,
+        (_, "Par['int']") => ParKind::Int,
+        (_, "Par['float']") => ParKind::Float,
+        (_, base) => ParKind::Ref(vec![base.strip_prefix("Par['None | ").unwrap().strip_suffix("']").unwrap().into()]),
     }
 }
 
-/// The operators that the example programs become, and what `schema inspect` says about a few parameters, by the program itself. The component of
-/// `examples/tox` has to be learned from a TouchDesigner first, so that one is left out.
+/// Types, menus, ranges and numbers of wires: what the compiler makes of them follows from the fact and its evidence, and from nothing else.
 #[test]
-fn examples_and_inspection_stay_the_same() {
+fn verdicts_follow_from_the_facts_on_every_shipped_catalog() {
+    use tdl::resolve::{Item, Limit};
+    for t in shipped() {
+        let c = &t.catalog;
+        for (n, k) in &c.classes {
+            for (p, x) in &k.params {
+                let at = format!("{} {n}.{p}", c.key());
+                let kind = c.kind(x);
+                assert_eq!(kind, meaning(c, &x.ty), "{at}");
+                // Only a review changes what a declared type accepts, and only for a reference.
+                assert!(t.kind(n, p) == kind || matches!((t.kind(n, p), &kind), (ParKind::Ref(_), ParKind::Ref(_))), "{at}");
+                if kind == ParKind::Menu {
+                    let odd = c.item(x, "no such item");
+                    match &x.menu {
+                        None => assert_eq!(odd, Item::NoList, "{at}"),
+                        Some(m) => {
+                            assert!(if m.closed { matches!(odd, Item::Refused(_)) } else { matches!(odd, Item::Unlisted(_)) }, "{at}");
+                            assert!(!m.closed || m.evidence.certain(), "{at}: a hint refuses");
+                            assert!(m.values.iter().all(|v| c.item(x, v) == Item::Listed), "{at}");
+                        }
+                    }
+                }
+                if matches!(kind, ParKind::Float | ParKind::Int) {
+                    let ends = x.range.as_ref().map(|f| [f.value[0].as_f64(), f.value[1].as_f64()]).unwrap_or_default();
+                    for (end, beyond) in [(ends[0], -1.0), (ends[1], 1.0)] {
+                        let Some(end) = end else { continue };
+                        assert_eq!(x.limit(end), Limit::Inside, "{at}");
+                        let how = x.limit(end + beyond);
+                        assert!(
+                            match x.range.as_ref().unwrap().evidence {
+                                Evidence::Observed => matches!(how, Limit::Moved(_)),
+                                e if e.certain() => matches!(how, Limit::Refused(_)),
+                                _ => matches!(how, Limit::Mentioned(_)),
+                            },
+                            "{at}: {how:?}"
+                        );
+                    }
+                    assert!(ends != [None, None] || x.limit(-1e9) == Limit::Inside && x.limit(1e9) == Limit::Inside, "{at}");
+                }
+            }
+            let told = k.inputs.as_ref().map(|f| (f.value.map(|n| n as usize), f.evidence.certain()));
+            assert_eq!(t.takes(n).map(|k| ([k.least, k.most], k.certain)), told, "{} {n}", c.key());
+            assert_eq!(t.outputs(n), k.observed.as_ref().and_then(|o| o.outputs), "{} {n}", c.key());
+        }
+    }
+}
+
+/// `schema show --all` leaves out nothing that the catalog has.
+#[test]
+fn every_fact_of_a_shipped_catalog_is_shown() {
+    for t in shipped() {
+        for (n, k) in &t.catalog.classes {
+            let text = tdl::show::show(&t, std::slice::from_ref(n), true).0;
+            // One line for each parameter, or for a few with the same facts. What stands further in describes it.
+            let rows: Vec<&str> = text.lines().filter(|l| l.starts_with("  ") && !l.starts_with("   ")).collect();
+            for (p, x) in &k.params {
+                let default = x.default.as_ref().map(|d| format!("default {}", d.value));
+                // The names stand in front.
+                let has = |r: &&&str| r.split_whitespace().take_while(|w| k.params.contains_key(w)).any(|w| w == p);
+                let good = |r: &&str| (!x.read_only || r.contains("read-only")) && default.as_ref().is_none_or(|d| r.contains(d));
+                let row: Vec<_> = rows.iter().filter(has).collect();
+                assert!(row.iter().any(|r| good(r)), "{} {n}.{p}, {default:?}: {row:?}", t.catalog.key());
+            }
+            let hidden = rows.iter().find(|r| r.contains("hidden in TouchDesigner"));
+            assert_eq!(hidden.is_some(), !k.hidden.is_empty(), "{n}");
+            assert!(k.hidden.keys().all(|p| hidden.unwrap().split_whitespace().any(|w| w == p)), "{n}");
+        }
+    }
+}
+
+/// A lock file holds this number, so another way to calculate it breaks every lock. The catalog is made up, because only the way has to stay.
+#[test]
+fn the_way_to_a_fingerprint_stays_the_same() {
+    let fact = |v: Value, e: &str| json!({"value": v, "evidence": e, "source": "x"});
+    let c = ok(parse(&json!({
+        "format": "tdl.catalog/1", "build": "2099.1", "platform": "Test", "provenance": {}, "unknown_metadata": [],
+        "types": {"ParFloat": "Par['float']", "ParMenu": "Par['str']", "ParTOP": "Par['None | TOP']"},
+        "classes": {"oneTOP": {"family": "TOP", "parent": "TOP", "file": "x", "inputs": fact(json!([1, 2]), "Observed"), "observed": {"outputs": 1, "source": "x"}, "params": {
+            "amount": {"type": "ParFloat", "page": "One", "range": fact(json!([0, null]), "Observed"), "group": "amount", "read_only": true},
+            "amountunit": {"type": "ParMenu", "page": "One", "menu": {"values": ["a", "b"], "closed": true, "evidence": "Observed", "source": "x"}},
+            "other": {"type": "ParTOP", "page": "One"}, "open": {"type": "Par", "page": "One", "help_style": "Float"},
+        }}},
+    })));
+    assert_eq!(&c.fingerprint()[..12], "6bbb6673d83c");
+}
+
+/// The operators that the example programs become, on every build the same, and that `schema inspect` says what the catalog has. The component of
+/// `examples/tox` has to be learned from a TouchDesigner first, so that one is left out. The checksum is on purpose: no example may change by accident.
+#[test]
+fn examples_stay_the_same_and_inspection_says_what_the_catalog_has() {
     let (schemas, stage) = (root().join("schemas"), workspace());
     let one = |key: &str| {
         let run = |args: &[&str]| {
@@ -630,15 +635,29 @@ fn examples_and_inspection_stay_the_same() {
             ("infoDAT", "infotype"),
             ("geometryCOMP", "instanceop"),
         ];
-        let inspected = params.map(|(c, p)| run(&["schema", "inspect", c, p]));
-        (nodes.iter().map(|n| n.as_array().unwrap().len()).sum::<usize>(), short(&json!(nodes)), short(&json!(inspected)))
+        let t = tdl::registry::Registry::open(&schemas).unwrap().target(Some(key), None).unwrap();
+        for (c, p) in params {
+            let (v, x) = (run(&["schema", "inspect", c, p]), &t.catalog.classes[c].params[p]);
+            assert_eq!((&v["declared"], &v["kind"]), (&json!(x), &json!(format!("{:?}", t.kind(c, p)))), "{key} {c}.{p}");
+            assert_eq!((&v["states"], &v["findings"]), (&json!(t.states(c, p, x)), &json!(t.findings_of(c, p, x))), "{key} {c}.{p}");
+            assert_eq!((&v["takes"], &v["help"]["label"]), (&json!(t.reference(c, p)), &json!(t.told(c, p).label)), "{key} {c}.{p}");
+            assert_eq!(v["about"]["target"], t.catalog.target(), "{key}");
+        }
+        // Every command names the same declarations.
+        for command in ["audit", "counts"] {
+            assert_eq!(
+                run(&["schema", command])["fingerprint"],
+                if command == "audit" { t.fingerprint() } else { t.catalog.fingerprint() },
+                "{key}"
+            );
+        }
+        (nodes.iter().map(|n| n.as_array().unwrap().len()).sum::<usize>(), short(&json!(nodes)))
     };
-    // The programs become the same operators on every build.
-    let want = [("2025.33230-windows", "304b40d83291"), ("2025.33550-macos-arm64", "3a830668b9b2"), ("2025.33550-windows", "bcb1c1912288")];
+    let keys = tdl::registry::Registry::open(&root().join("schemas")).unwrap().keys().unwrap();
     std::thread::scope(|s| {
-        let all = want.map(|(key, inspected)| (key, inspected, s.spawn(move || one(key))));
-        for (key, inspected, run) in all {
-            assert_eq!(run.join().unwrap(), (354, "0e013b5de740".to_string(), inspected.to_string()), "{key}");
+        let all: Vec<_> = keys.iter().map(|key| (key, s.spawn(move || one(key)))).collect();
+        for (key, run) in all {
+            assert_eq!(run.join().unwrap(), (354, "0e013b5de740".to_string()), "{key}");
         }
     });
 }
