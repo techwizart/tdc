@@ -562,7 +562,7 @@ fn the_facts_of_every_shipped_catalog_stay_the_same() {
                 ("states", 20653, "60c4da6248b6"),
                 ("findings", 1012, "e410f6645b24"),
                 ("ports", 690, "b35eb7c58729"),
-                ("shown", 61514, "45925a2111f3"),
+                ("shown", 61659, "1f11771e9d8c"),
                 ("lock", 690, "9556e6f2011e"),
             ],
         ),
@@ -634,7 +634,7 @@ fn examples_and_inspection_stay_the_same() {
         (nodes.iter().map(|n| n.as_array().unwrap().len()).sum::<usize>(), short(&json!(nodes)), short(&json!(inspected)))
     };
     // The programs become the same operators on every build.
-    let want = [("2025.33230-windows", "1680aeee458d"), ("2025.33550-macos-arm64", "c415e06ad928"), ("2025.33550-windows", "19ba247aba31")];
+    let want = [("2025.33230-windows", "304b40d83291"), ("2025.33550-macos-arm64", "3a830668b9b2"), ("2025.33550-windows", "bcb1c1912288")];
     std::thread::scope(|s| {
         let all = want.map(|(key, inspected)| (key, inspected, s.spawn(move || one(key))));
         for (key, inspected, run) in all {
@@ -762,12 +762,14 @@ fn what_a_fingerprint_leaves_out_decides_nothing() {
         for k in c.classes.values_mut() {
             (k.file, k.doc, k.input_indices_hint, k.max_inputs_hint) = (String::new(), None, vec![], None);
             k.groups.clear();
+            k.hidden.clear();
             k.inputs.iter_mut().for_each(|f| f.source.clear());
             k.observed.iter_mut().for_each(|o| (o.content, o.hangs, o.added, o.left_out) = (None, false, vec![], 0));
             let units: Vec<String> = k.params.keys().filter_map(|n| n.strip_suffix("unit")).map(String::from).collect();
             for p in k.params.values_mut() {
                 let likely = whole.likely(p).is_some();
                 (p.label, p.style, p.default, p.conflicts, p.dynamic, p.filtered) = (None, None, None, vec![], vec![], vec![]);
+                p.hidden = false;
                 p.help_style.take_if(|_| !likely);
                 p.group.take_if(|g| !units.contains(g));
                 p.range.iter_mut().for_each(|r| r.source.clear());

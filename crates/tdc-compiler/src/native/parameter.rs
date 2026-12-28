@@ -48,6 +48,11 @@ impl Checker<'_> {
                     d = d.fix(format!("`{k}` is a group; write its parameters one by one: {}", all.join(" ")), None);
                 } else if matches!(k, "class" | "as" | "initial") && c.family == "COMP" {
                     d = d.fix(format!("`:{k}` belongs to a component with a network: `(component :class {class} :{k} ... body)`"), None);
+                } else if c.hidden.contains_key(k) {
+                    d.message = format!(
+                        "{class}.{k} is hidden in TouchDesigner, so nobody knows whether it still does anything, and a program cannot set it"
+                    );
+                    d = d.fix(format!("`tdl schema inspect {class} {k}` shows what is known about it"), None);
                 } else if let Some(n) = self.target.meant(class, k) {
                     d = d.fix(self.target.proposal(class, &n), Some(format!(":{n}")));
                 }

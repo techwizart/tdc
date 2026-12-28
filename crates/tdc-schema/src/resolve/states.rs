@@ -1,8 +1,9 @@
 //! How well a property is known. The audit counts these states and `schema inspect` shows them, so both say the same.
 use super::Resolution;
 use crate::learned::WHOLE;
-use crate::schema::{Class, Evidence, ParKind, Param, Property, Target};
+use crate::schema::{Cause, Class, Evidence, ParKind, Param, Property, Target};
 use serde::Serialize;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -91,6 +92,18 @@ impl Target {
     /// The states of one parameter.
     pub fn states(&self, class: &str, name: &str, p: &Param) -> BTreeMap<Property, State> {
         Property::COVERED.into_iter().map(|of| (of, self.state(class, name, p, of))).collect()
+    }
+
+    /// What a new operator has of a parameter, `null` where nobody knows. That a parameter is greyed out follows from the values of others, so no catalog says it.
+    pub fn status(&self, class: &str, p: &Param) -> Value {
+        let asked = self.catalog.classes.get(class).is_some_and(|k| k.was_asked() && !k.is_custom());
+        let absent = p.conflicts.iter().any(|c| matches!(c.cause, Cause::Told(Property::Presence, _)));
+        // A heading, or a numbered list that a new operator does not have yet, got no answer.
+        let told = asked && !absent && (p.label.is_some() || p.default.as_ref().is_some_and(|d| d.evidence.certain()));
+        let fact = |of: &str, x: bool| (told && !p.dynamic.iter().any(|d| d == of || d == WHOLE)).then_some(x);
+        json!({
+            "present": (told || asked && absent).then_some(!absent), "hidden": fact("hidden", p.hidden), "read_only": fact("read_only", p.read_only), "disabled": null,
+        })
     }
 
     /// How well the numbers of inputs and outputs of a class are known.

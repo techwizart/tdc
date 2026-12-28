@@ -176,6 +176,7 @@ fn class(c: &Catalog, op: &Operator, said: &mut Said) -> Class {
         (p.clone(), param)
     };
     Class {
+        hidden: Params::default(),
         family: op.family.clone(),
         parent: op.parent.clone(),
         file: op.file.clone(),

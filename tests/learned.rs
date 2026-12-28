@@ -251,7 +251,7 @@ fn gaps_are_filled_and_declarations_stay() {
     assert_eq!(k.params["brandnew"].range.as_ref().unwrap().value, json!([0, null]));
     // Nobody contradicts it, so it is no conflict.
     assert_eq!((says(&k, "brandnew").len(), k.observed.as_ref().unwrap().added.clone()), (0, vec!["brandnew".to_string()]));
-    assert!(!k.params.contains_key("secret"));
+    assert!(!k.params.contains_key("secret") && k.hidden.contains_key("secret"));
 
     let (t, k) = asked("mathCHOP", |v| {
         v["params"].as_object_mut().unwrap().remove("gain");
@@ -271,6 +271,137 @@ fn gaps_are_filled_and_declarations_stay() {
         "(let [k (td/constantCHOP :id \"k\") m (td/mathCHOP :id \"m\" :inputs [k] :gain 2.0 :integer \"round\")] (outputs :m m))",
     );
     assert!(said.iter().any(|d| d.starts_with("W326") && d.contains("integer")), "{said:?}");
+}
+
+/// What TouchDesigner has and does not show stands apart, with everything that is known about it. Nothing says that it still does anything, so no program can set it.
+#[test]
+fn hidden_parameters_stand_apart_with_what_is_known() {
+    let par = |ty: &str, more: Value| {
+        let mut v = json!({"type": ty, "label": "Old One", "page": "Old", "style": "Float", "hidden": true});
+        v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        v
+    };
+    let change = |hidden: bool| {
+        move |v: &mut Value| {
+            for (n, p) in [
+                ("oldnum", par("ParInt", json!({"range": [0, 9], "default": 3}))),
+                ("oldlocked", par("ParFloat", json!({"read_only": true, "default": 0.5}))),
+                ("oldmenu", par("ParMenu", json!({"menu": ["xyz", "Webcam of Ann"], "default": "xyz"}))),
+                ("oldpulse", par("ParPulse", json!({"default": false}))),
+                ("oldodd", par("ParNobodyKnows", json!({}))),
+                ("oldvaries", par("ParInt", json!({"varies": ["type"]}))),
+            ] {
+                v["params"][n] = p;
+                v["params"][n]["hidden"] = json!(hidden);
+            }
+            // One that is declared as well stays with the others.
+            v["params"]["gain"]["hidden"] = json!(hidden);
+            v["groups"]["oldnum"] = json!(["oldnum", "oldlocked"]);
+        }
+    };
+    let (plain, was) = asked("mathCHOP", |_| {});
+    let (t, k) = asked("mathCHOP", change(true));
+    assert_eq!(k.hidden.keys().collect::<Vec<_>>(), ["oldlocked", "oldmenu", "oldnum", "oldpulse"]);
+    assert!(k.hidden.values().all(|p| p.hidden && p.label.as_deref() == Some("Old One") && p.page == "Old"));
+    let value = |p: &str| k.hidden[p].default.as_ref().map(|d| (d.value.clone(), d.evidence));
+    assert_eq!((value("oldnum"), value("oldpulse")), (Some((json!(3), Evidence::Observed)), None));
+    assert_eq!((k.hidden["oldnum"].range.as_ref().unwrap().value.clone(), k.hidden["oldnum"].read_only), (json!([0, 9]), false));
+    assert!(k.hidden["oldlocked"].read_only && k.hidden["oldlocked"].group.as_deref() == Some("oldnum"));
+    // The privacy filter holds here too, and what nobody can judge is only counted.
+    assert_eq!(k.hidden["oldmenu"].filtered, ["menu"]);
+    assert!(!json!(k).to_string().contains("Webcam"));
+    assert_eq!((k.observed.as_ref().unwrap().left_out, &k.observed.as_ref().unwrap().added), (2, &vec![]));
+    // The others are the same but for the one that is hidden.
+    let mut shown = k.params.clone();
+    assert!(std::mem::take(&mut shown.get_mut("gain").unwrap().hidden));
+    assert_eq!((shown, &k.groups), (was.params.clone(), &was.groups));
+    // Nothing of it decides about a program, so no lock changes. The comparison names it all the same.
+    let d = tdl::schema::Differences::between(&plain.catalog, &t.catalog);
+    let of =
+        |d: &tdl::schema::Differences| d.changes.iter().filter_map(|c| Some((c.param.clone()?, json!(c.what)))).collect::<BTreeMap<_, _>>();
+    let names = ["gain", "oldlocked", "oldmenu", "oldnum", "oldpulse"];
+    assert_eq!(of(&d), names.iter().map(|n| (n.to_string(), json!("hidden"))).collect());
+    assert_eq!((d.catalog_changed, d.compatibility_review_required, plain.fingerprint()), (false, false, t.fingerprint()));
+    // One that TouchDesigner shows again counts.
+    let (again, _) = asked("mathCHOP", change(false));
+    let d = tdl::schema::Differences::between(&t.catalog, &again.catalog);
+    assert!(d.catalog_changed && again.fingerprint() != t.fingerprint());
+    assert_eq!(
+        d.changes.iter().filter(|c| c.param.as_deref() == Some("oldnum")).map(|c| json!(c.what)).collect::<Vec<_>>(),
+        ["added", "hidden"]
+    );
+    // A program is told why, and a wrong name leads nobody there.
+    let math = |t: &Target, more: &str| {
+        diagnostics(t, &format!("(let [k (td/constantCHOP :id \"k\") m (td/mathCHOP :id \"m\" :inputs [k] {more})] (outputs :m m))"))
+    };
+    assert!(math(&t, ":oldnum 3")[0].starts_with("E302 mathCHOP.oldnum is hidden in TouchDesigner"));
+    assert!(math(&t, ":oldnumm 3")[0].starts_with("E302 mathCHOP has no parameter"));
+    assert_eq!(math(&t, ":gain 2.0"), math(&plain, ":gain 2.0"));
+    assert!(math(&again, ":oldnum 3").is_empty(), "{:?}", math(&again, ":oldnum 3"));
+    let (short, long) = (tdl::show::show(&t, &["mathCHOP".into()], false).0, tdl::show::show(&t, &["mathCHOP".into()], true).0);
+    assert!(
+        !short.contains("oldnum") && long.contains("hidden in TouchDesigner, no program can set them: oldlocked oldmenu oldnum oldpulse")
+    );
+    // What a new operator has of each one.
+    let status = |t: &Target, p: &str| {
+        let k = &t.catalog.classes["mathCHOP"];
+        let s = t.status("mathCHOP", k.params.get(p).or(k.hidden.get(p)).unwrap());
+        assert_eq!(s["disabled"], Value::Null);
+        ["present", "hidden", "read_only"].map(|f| s[f].as_bool())
+    };
+    assert_eq!(status(&t, "oldnum"), [Some(true), Some(true), Some(false)]);
+    assert_eq!(status(&t, "oldlocked"), [Some(true), Some(true), Some(true)]);
+    assert_eq!(status(&t, "integer"), [Some(true), Some(false), Some(false)]);
+    assert_eq!(status(declared(None), "gain"), [None; 3]);
+    let (gone, _) = asked("mathCHOP", |v| drop(v["params"].as_object_mut().unwrap().remove("gain")));
+    assert_eq!(status(&gone, "gain"), [Some(false), None, None]);
+}
+
+/// The catalog of the build that was asked keeps everything about hidden parameters that its answers have.
+#[test]
+fn the_shipped_catalog_loses_no_hidden_parameter() {
+    let (t, answers) = real();
+    let mut n = 0;
+    for (class, told) in &answers.classes {
+        let k = &t.catalog.classes[class];
+        for (name, x) in told.params.iter().filter(|x| x.1.hidden) {
+            let p = k.hidden.get(name).or(k.params.get(name)).unwrap_or_else(|| panic!("{class}.{name}"));
+            n += 1;
+            assert!(p.hidden && p.read_only == x.read_only, "{class}.{name}");
+            assert_eq!((&p.dynamic.contains(&"default".into()), &p.filtered), (&x.varies.contains(&"default".into()), &x.filtered));
+            let pulse = t.catalog.kind(p) == ParKind::Pulse;
+            assert_eq!(p.default.is_some(), !x.default.is_null() && !pulse, "{class}.{name}");
+            assert!(x.menu.is_none() || p.menu.is_some(), "{class}.{name}");
+            assert!(x.range.is_none() || p.range.is_some(), "{class}.{name}");
+        }
+        assert!(k.hidden.keys().all(|p| !BTreeMap::contains_key(&k.params, p) && told.params[p].hidden), "{class}");
+    }
+    assert!(n > 1000 && t.catalog.classes.values().all(|k| k.observed.as_ref().is_none_or(|o| o.left_out == 0)), "{n}");
+    let d = tempfile::tempdir().unwrap();
+    let s = root().join("schemas");
+    let see = |more: &[&str]| -> Value {
+        let (code, out) = run_tdl(
+            d.path(),
+            &[&["schema", "inspect"], more, &["--catalog", "2025.33230-windows", "--schemas", s.to_str().unwrap()]].concat(),
+        );
+        assert_eq!(code, 0, "{out}");
+        serde_json::from_str(&out).unwrap()
+    };
+    let v = see(&["addTOP", "parmcolorspace"]);
+    assert_eq!(v["status"], json!({"present": true, "hidden": true, "read_only": false, "disabled": null, "programs_can_set_it": false}));
+    assert_eq!(
+        (&v["kind"], &v["default"]["value"], &v["help"]["label"]),
+        (&json!("Menu"), &json!("srgb"), &json!("Parameter Color Space"))
+    );
+    assert!(v["declared"]["menu"]["values"].as_array().unwrap().len() > 5);
+    let both = |v: Value| [v["status"]["hidden"].clone(), v["status"]["programs_can_set_it"].clone()];
+    assert_eq!(
+        (both(see(&["handleCOMP", "tx"])), both(see(&["addTOP", "format"]))),
+        ([json!(true), json!(true)], [json!(false), json!(true)])
+    );
+    // A heading has no answer.
+    assert_eq!(see(&["mathmixPOP", "comb0summary"])["status"]["present"], Value::Null);
+    assert_eq!(see(&["addTOP"])["declared"]["hidden"], json!(["parmcolorspace", "parmreferencewhite"]));
 }
 
 #[test]
@@ -1138,7 +1269,15 @@ fn coverage_counts_everything_once_and_apart_for_operators_that_were_asked() {
     let known = |n: &String, p: &String| {
         BTreeMap::contains_key(&real.catalog.classes[n].params, p) || real.catalog.classes[n].params.block(p).is_some()
     };
-    let left = answers.classes.iter().flat_map(|(n, k)| k.params.keys().map(move |p| (n, p))).filter(|(n, p)| !known(n, p)).count();
+    let hidden = |n: &String, p: &String| real.catalog.classes[n].hidden.contains_key(p);
+    let count = real.catalog.classes.values().map(|k| k.hidden.len()).sum::<usize>();
+    assert!(count > 1000 && asked["hidden"] == json!(count) && v["facts"]["not_observed"]["hidden"] == 0);
+    let left = answers
+        .classes
+        .iter()
+        .flat_map(|(n, k)| k.params.keys().map(move |p| (n, p)))
+        .filter(|(n, p)| !known(n, p) && !hidden(n, p))
+        .count();
     assert_eq!(asked["left_out"], json!(left));
 }
 

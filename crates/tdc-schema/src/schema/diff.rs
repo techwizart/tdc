@@ -27,13 +27,15 @@ pub enum What {
     Range,
     Group,
     ReadOnly,
+    /// Whether TouchDesigner shows a parameter, and everything about one that it does not show and no program can set.
+    Hidden,
     Dynamic,
     Filtered,
 }
 
 impl What {
     /// Fields of a parameter that are compared, with their names in a catalog. Those that a fingerprint covers have to be among them.
-    const FIELDS: [(What, &str); 11] = [
+    const FIELDS: [(What, &str); 12] = [
         (What::Type, "type"),
         (What::Page, "page"),
         (What::Style, "style"),
@@ -43,6 +45,7 @@ impl What {
         (What::Range, "range"),
         (What::Group, "group"),
         (What::ReadOnly, "read_only"),
+        (What::Hidden, "hidden"),
         (What::Dynamic, "dynamic"),
         (What::Filtered, "filtered"),
     ];
@@ -77,8 +80,13 @@ impl Change {
     /// Additions cannot invalidate an existing program, and neither can what only says how something is known. Everything else can.
     fn breaks(&self) -> bool {
         match self.what {
-            What::Added | What::Style | What::HelpStyle | What::Dynamic | What::Filtered => false,
+            What::Added | What::Style | What::HelpStyle | What::Hidden | What::Dynamic | What::Filtered => false,
             What::Members => self.before != Some(Value::Null),
+            // How many parameters were counted or added says nothing by itself. Those that count are changes of their own.
+            What::Observed => {
+                let of = |v: &Option<Value>| ["outputs", "content", "hangs"].map(|f| v.as_ref().map_or(Value::Null, |v| v[f].clone()));
+                of(&self.before) != of(&self.after)
+            }
             _ => true,
         }
     }
@@ -173,6 +181,12 @@ fn class_changes(name: &str, x: &Class, y: &Class) -> Vec<Change> {
         let (u, v) = (x.groups.get(g), y.groups.get(g));
         if u != v {
             changed.push(Change { group: Some(g.clone()), ..Change::of(name, What::Members) }.sides(json!(u), json!(v)));
+        }
+    }
+    for p in x.hidden.keys().chain(y.hidden.keys().filter(|p| !BTreeMap::contains_key(&x.hidden, *p))) {
+        let (u, v) = (x.hidden.get(p), y.hidden.get(p));
+        if u != v {
+            changed.push(of(p, What::Hidden).sides(json!(u), json!(v)));
         }
     }
     for (p, u, v) in x.params.iter().filter_map(|(p, u)| Some((p, u, y.params.get(p)?))) {

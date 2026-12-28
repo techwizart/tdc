@@ -193,7 +193,18 @@ words under `states`:
 | `missing` | Nobody knows it. For an operator under `observed` TouchDesigner gave no answer |
 | `not_applicable` | There is no such thing: the default of a pulse, the range of a text, the number of inputs of a component |
 
-`left_out` counts parameters that TouchDesigner has and the catalog does not list: hidden ones, and those that only one of two new operators had. `discrepancies` is something else, the record of how the sources differed. Most
+**Hidden parameters.** TouchDesigner has some that it does not show, mostly kept for old projects: `hidden` counts them. Whether they still do anything is not known, so a program cannot set them (E302), and no suggestion or list names them. `tdl schema inspect CLASS`
+and `schema show CLASS --all` list their names, and `tdl schema inspect CLASS PARAM` shows one with its type, menu, default and range. For every parameter its `status` says what a new operator has:
+
+| `status` | Meaning; `null` where nobody knows |
+|---|---|
+| `present` | A new operator has it. `false`: it is declared, and this TouchDesigner does not have it |
+| `hidden` | TouchDesigner does not show it |
+| `read_only` | TouchDesigner refuses a value (W326) |
+| `disabled` | Always `null`: whether it is greyed out depends on the values of other parameters |
+| `programs_can_set_it` | `tdl` takes it in a program |
+
+`left_out` counts parameters that TouchDesigner has and the catalog does not know at all: those of an unknown type, and those that only one of two new operators had. `discrepancies` is something else, the record of how the sources differed. Most
 of it is settled and says nothing against what is in use.
 
 ### Loops

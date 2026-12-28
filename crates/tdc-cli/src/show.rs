@@ -148,6 +148,10 @@ fn block(t: &Target, class: &str, all: bool) -> Option<String> {
     if !shared.is_empty() {
         out += &format!("  + common (described with --all): {}\n", shared.join(" "));
     }
+    if all && !k.hidden.is_empty() {
+        let names: Vec<&str> = k.hidden.keys().map(String::as_str).collect();
+        out += &format!("  + hidden in TouchDesigner, no program can set them: {}\n", names.join(" "));
+    }
     Some(out)
 }
 

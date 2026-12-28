@@ -120,6 +120,9 @@ pub struct Param {
     /// Only scripts of a person can set it, as a running TouchDesigner told.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read_only: bool,
+    /// A running TouchDesigner has it and does not show it. Whether it still does anything is not known.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
     /// Facts, by name, that a running TouchDesigner told only for one operator. They are unknown for the class.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dynamic: Vec<String>,
@@ -144,7 +147,7 @@ pub struct Observed {
     /// Parameters that no declaration names. Everything about them comes from the answer.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub added: Vec<String>,
-    /// Number of parameters that the answer has and the catalog leaves out: hidden ones, and those that only one of two operators had.
+    /// Number of parameters that the answer has and the catalog leaves out: those of a type that nobody knows, and those that only one of two operators had.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub left_out: usize,
     pub source: String,
@@ -186,6 +189,10 @@ impl Params {
             self.0.contains_key(&first).then(|| Block { sequence: s.clone(), index, first })
         })
     }
+}
+
+fn none(p: &Params) -> bool {
+    p.is_empty()
 }
 
 impl std::ops::Deref for Params {
@@ -232,6 +239,9 @@ pub struct Class {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inputs: Option<Fact<[u32; 2]>>,
     pub params: Params,
+    /// Parameters that no declaration names and that TouchDesigner does not show. No program can set them, so they stand apart: only an inspection looks here.
+    #[serde(default, skip_serializing_if = "none")]
+    pub hidden: Params,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub groups: BTreeMap<String, Vec<String>>,
     /// Absent where nobody asked.
@@ -388,7 +398,19 @@ impl Catalog {
     }
 
     fn class_facts(&self, k: &Class) -> String {
-        let Class { family, parent, inputs, observed, params, file: _, doc: _, input_indices_hint: _, max_inputs_hint: _, groups: _ } = k;
+        let Class {
+            family,
+            parent,
+            inputs,
+            observed,
+            params,
+            hidden: _,
+            file: _,
+            doc: _,
+            input_indices_hint: _,
+            max_inputs_hint: _,
+            groups: _,
+        } = k;
         let inputs = inputs.as_ref().map(|f| (f.value, f.evidence.certain()));
         let outputs = observed.as_ref().and_then(|o| o.outputs);
         let params = params.iter().map(|(n, p)| (n.as_str(), self.param_facts(k, p)));
@@ -408,6 +430,7 @@ impl Catalog {
             default: _,
             label: _,
             style: _,
+            hidden: _,
             conflicts: _,
             dynamic: _,
             filtered: _,

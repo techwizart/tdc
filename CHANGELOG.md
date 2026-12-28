@@ -4,6 +4,7 @@
 
 ### Changed
 
+- **`2025.33230-windows` keeps the 1,445 parameters that TouchDesigner has and does not show**, with their menus, defaults and ranges. `tdl schema inspect addTOP parmcolorspace` shows one; `status` tells hidden, read-only and missing parameters apart, for every parameter. Programs cannot set them, suggestions do not name them, and no project has to be locked again.
 - **The skill for coding agents is one file.** `LANGUAGE.md` and `REFERENCE.md` are gone: `tdl explain`, `tdl schema`, `tdl COMMAND --help` and docs/USAGE.md say what they said about `tdl`. `tdl new .` brings `SKILL.md` up to date and leaves the two old files in `.agents/skills/tdl` alone; delete them.
 - `tdl explain` says more about `component`, `rec`, `module`, `use`, `define-syntax`, `external` and `with`, and for codes such as E510, E712 and E721 a `repair`.
 - **`2025.33230-windows` is made from the files of that build now**, no longer from those of 2025.33550. `colormixPOP`, `delaunayPOP` and 25 parameters of other operators are gone, for example the transform of `pointfileinPOP`, because 2025.33230 does not have them; `cameraCOMP` has `quadreprojsop` instead of `quadreprojop`. Menus follow that build as well. The 354 operators were asked again, and 47 more answered, among them the camera, the light and the audio filters. A project with a `tdl.lock` for it needs `tdl lock`. One with a copy of the catalog, made by `tdl new --catalog`, keeps the old one until you replace the copy.

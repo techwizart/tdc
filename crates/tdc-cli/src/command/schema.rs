@@ -118,7 +118,7 @@ fn show(c: &Common, classes: &[String], all: bool) -> Res<Output> {
 }
 
 fn inspect(c: &Common, class: &str, param: Option<&str>) -> Res<Value> {
-    let t = Ctx::new(c, None)?.p.target;
+    let mut t = Ctx::new(c, None)?.p.target;
     let k = t.catalog.classes.get(class).ok_or_else(|| {
         let near = did_you_mean(class, t.catalog.classes.keys().map(String::as_str));
         Diagnostic::error("E301", format!("no class {class} in {}{}", t.catalog.target(), near))
@@ -131,18 +131,37 @@ fn inspect(c: &Common, class: &str, param: Option<&str>) -> Res<Value> {
     let Some(p) = param else {
         let (own, x) = (t.host_class(class), t.texts());
         let help = json!({"label": x.class(own).label, "about": x.class(own).about, "inputs": x.inputs(own).collect::<BTreeMap<_, _>>()});
-        return Ok(json!({"ok": true, "about": head, "help": help, "declared": k}));
+        let mut v = json!({"ok": true, "about": head, "help": help, "declared": k});
+        // Their names are enough here. With a name the command shows one of them.
+        if !k.hidden.is_empty() {
+            v["declared"]["hidden"] = json!(k.hidden.keys().collect::<Vec<_>>());
+        }
+        return Ok(v);
     };
+    let shown = k.params.contains_key(p);
+    if !shown && k.hidden.contains_key(p) {
+        // Everything below works for it as for the others.
+        let mut c = t.catalog.clone();
+        let k = c.classes.get_mut(class).expect("found above");
+        let mut hidden = std::mem::take(&mut k.hidden);
+        k.params.append(&mut hidden);
+        t = t.with_catalog(c);
+    }
+    let k = &t.catalog.classes[class];
     let x = k.params.get(p).ok_or_else(|| {
         let near = did_you_mean(p, k.params.keys().map(String::as_str));
         Diagnostic::error("E302", format!("{class} has no parameter {p}{}", near))
     })?;
+    let mut status = t.status(class, x);
+    status["programs_can_set_it"] = json!(shown);
     let items: BTreeMap<&String, &str> =
         x.menu.iter().flat_map(|m| &m.values).map(|v| (v, t.told_item(class, p, v))).filter(|i| !i.1.is_empty()).collect();
     let told = t.told(class, p);
     let help = json!({"label": told.label, "about": told.about, "items": items});
-    Ok(json!({"ok": true, "about": head, "param": p, "help": help, "kind": format!("{:?}", t.kind(class, p)), "declared": x,
-            "default": x.default.as_ref().map_or(json!("unknown"), |d| json!(d)), "takes": t.reference(class, p), "states": t.states(class, p, x), "findings": t.findings_of(class, p, x)}))
+    Ok(
+        json!({"ok": true, "about": head, "param": p, "help": help, "kind": format!("{:?}", t.kind(class, p)), "declared": x, "status": status,
+            "default": x.default.as_ref().map_or(json!("unknown"), |d| json!(d)), "takes": t.reference(class, p), "states": t.states(class, p, x), "findings": t.findings_of(class, p, x)}),
+    )
 }
 
 fn audit(c: &Common, all: bool) -> Res<Value> {

@@ -385,15 +385,19 @@ fn class(c: &Catalog, k: &mut Class, told: &Learned, source: &str) {
             continue;
         }
         // A later block of a numbered list is declared like the first one.
-        let later = k.params.block(n).is_some();
+        let later = k.params.block(n).is_some() || k.hidden.block(n).is_some();
         match k.params.get_mut(n) {
             Some(p) => param(c, p, x, source),
             None if later || view_state(x) => {}
-            None if x.hidden || !c.types.contains_key(&x.ty) => left_out += 1,
+            None if !c.types.contains_key(&x.ty) => left_out += 1,
             None => {
                 let style = Some(x.style.clone()).filter(|s| !s.is_empty());
                 let mut p = Param { ty: x.ty.clone(), page: x.page.clone(), style, ..Param::default() };
                 param(c, &mut p, x, source);
+                if x.hidden {
+                    k.hidden.insert(n.clone(), p);
+                    continue;
+                }
                 k.params.insert(n.clone(), p);
                 added.push(n.clone());
             }
@@ -406,6 +410,11 @@ fn class(c: &Catalog, k: &mut Class, told: &Learned, source: &str) {
     let steady = |f: &str| !told.varies.iter().any(|v| v == f);
     if steady("groups") {
         groups(k, &told.groups);
+        for (g, all) in &told.groups {
+            for m in all.iter().filter(|m| *m != g) {
+                k.hidden.get_mut(m).into_iter().for_each(|p| p.group = Some(g.clone()));
+            }
+        }
     }
     // What stands in a component decides about its connectors.
     let wires = k.family != "COMP";
@@ -466,6 +475,7 @@ fn groups(k: &mut Class, told: &BTreeMap<String, Vec<String>>) {
 
 fn param(c: &Catalog, p: &mut Param, x: &Told, source: &str) {
     p.label = Some(x.label.clone()).filter(|l| !l.is_empty());
+    p.hidden = x.hidden;
     let (old, new) = (c.kind(p), c.kind_of(&x.ty));
     let text = |k: &ParKind| matches!(k, ParKind::Str | ParKind::OpenMenu);
     match (&old, &new) {

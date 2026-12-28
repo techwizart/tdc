@@ -16,7 +16,8 @@ impl Target {
             let mut v = json!(self.tallies(&|k| k.was_asked() == asked));
             v["operators"] = json!(these().count());
             v["parameters"] = json!(these().map(|k| k.params.len()).sum::<usize>());
-            // Parameters that TouchDesigner has and the catalog leaves out.
+            // Parameters that TouchDesigner has and does not show, and those that the catalog leaves out.
+            v["hidden"] = json!(these().map(|k| k.hidden.len()).sum::<usize>());
             v["left_out"] = json!(these().filter_map(|k| k.observed.as_ref()).map(|o| o.left_out).sum::<usize>());
             v
         };
