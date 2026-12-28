@@ -30,7 +30,7 @@ fn difference(g: &Graph, live: &Snapshot) -> Vec<Operation> {
     let mut live = live.clone();
     live.synthetic_identity = true;
     tdxn::assume_identity(&mut live, g);
-    let g = tdl::sync::steady(g, None, &live);
+    let g = tdl::sync::steady(g, None, &live, target());
     let none = BTreeSet::new();
     ok(build(&Request { graph: &g, live: &live, target: target(), deletes: &none, approvals: &none })).operations
 }
@@ -247,10 +247,9 @@ fn code_in_a_component_keeps_its_connector() {
 }
 
 #[test]
-fn what_a_program_cannot_say_stays_in_the_overlay() {
+fn a_connector_that_a_person_named_keeps_its_name() {
     let (_, live) = round(&program(BOX));
     let mut hand = live.clone();
-    // A person gave the In operator a name of its own, which no program can.
     for o in &mut hand.objects {
         o.logical_id = None;
         o.owner = None;
@@ -261,12 +260,21 @@ fn what_a_program_cannot_say_stays_in_the_overlay() {
             w["src"] = json!("box/hand");
         }
     }
+    // The compiler would call it otherwise, so the source names the In operators itself.
     let i = again(&hand);
-    assert!(!i.source.contains("(component"), "{}", i.source);
-    assert!(i.report.iter().any(|l| l.starts_with("box: its network is not taken apart, because")), "{:#?}", i.report);
-    for o in hand.objects.iter().filter(|o| o.name.starts_with("box/")) {
-        assert!(i.report.iter().any(|l| l.starts_with(&format!("{}: ", o.name)) && l.ends_with("stays in the overlay")), "{}", o.name);
-    }
+    assert!(!i.report.iter().any(|l| l.contains("stays in the overlay")), "{:#?}", i.report);
+    let g = at(&i.source, OptLevel::O0);
+    assert!(hand.objects.iter().all(|o| g.nodes.iter().any(|n| n.name == o.name && n.class == o.class)), "{}", i.source);
+    assert!(
+        i.source.contains("(component :id \"box\" :inputs [") && i.source.contains("(td/inCHOP :id \"hand\" :connectorder"),
+        "{}",
+        i.source
+    );
+}
+
+#[test]
+fn what_a_program_cannot_say_stays_in_the_overlay() {
+    let (_, live) = round(&program(BOX));
     // What a person did to an operator that the compiler makes itself is said, because no form of the source holds it.
     let mut touched = live.clone();
     touched.objects.iter_mut().find(|o| o.name == "box/in_b").unwrap().flags.insert("bypass".into(), true);

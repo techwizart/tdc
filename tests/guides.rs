@@ -20,6 +20,7 @@ fn check(program: &str, files: &[(&str, &str)]) -> (bool, String) {
 
 /// Blocks that show only a part of a program: how they begin, and a program around them. `@` is the block.
 const PARTS: &[(&str, &str)] = &[
+    ("(let [film (td/constantTOP", "(defpatch main [] @)"),
     ("(let [clock (td/lfoCHOP", "(defpatch main [] @)"),
     ("(let [skin (td/phongMAT", "(defpatch main [] @)"),
     // Without a frame: `around` takes these apart.

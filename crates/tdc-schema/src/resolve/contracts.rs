@@ -388,6 +388,10 @@ impl Contracts {
         if let Some(k) = c.components.iter().find(|k| k.classes.is_empty() || k.source.is_empty() || k.evidence == Proof::Unresolved) {
             return bad(format!("{:?} needs classes, a source and `confirmed` or `inferred`", k.classes));
         }
+        // Such a row refuses a network that TouchDesigner takes, so a guess is not enough.
+        if let Some(k) = c.components.iter().find(|k| k.contents == Contents::Own && k.evidence != Proof::Confirmed) {
+            return bad(format!("{:?}: that TouchDesigner decides what is in a component has to be confirmed", k.classes));
+        }
         if let Some(f) =
             c.flags.iter().find(|f| [&f.name, &f.attribute, &f.about, &f.source].iter().any(|s| s.is_empty()) || f.accepts.is_empty())
         {

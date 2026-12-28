@@ -71,9 +71,9 @@ impl Merge<'_> {
     /// Whether one of these operators gives the wire. A wire at a component also needs the operator behind the connector.
     fn carries(&self, g: &Graph, id: &str, slot: usize, wire: &Value, of: &dyn Fn(&str) -> bool) -> bool {
         let Some(src) = wire["src"].as_str() else { return false };
-        let borders = |at: &str, side: &str, k: u64| {
+        let borders = |at: &str, side: &'static str, k: u64| {
             // Only a component has such connectors, so nothing else needs the search.
-            at.ends_with("/@") && g.borders().get(&(at, side, k as u32)).is_some_and(|i| of(&g.nodes[*i].id))
+            at.ends_with("/@") && g.borders(self.sides.t).get(&(at, side, k as u32)).is_some_and(|i| of(&g.nodes[*i].id))
         };
         of(src) || borders(src, LEAVE, wire["out"].as_u64().unwrap_or(0)) || borders(id, ENTER, slot as u64)
     }

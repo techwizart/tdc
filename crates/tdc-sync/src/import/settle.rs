@@ -159,7 +159,7 @@ impl<'a> Importer<'a> {
     }
 
     /// Leaves only references that type-check and that do not close a cycle within one frame.
-    pub(super) fn settle_references(&mut self) {
+    pub(super) fn settle_references(&mut self) -> bool {
         let all = self.ops.iter().enumerate().flat_map(|(i, o)| o.refs().map(move |(k, ids)| (i, k.clone(), ids.to_vec())));
         let refs: Vec<(usize, String, Vec<String>)> = all.collect();
         let mut now = self.within_frame();
@@ -181,6 +181,13 @@ impl<'a> Importer<'a> {
         while let Some((i, k)) = self.unsupported_in_rec() {
             self.demote(i, &k, "a `rec` form cannot express this reference");
         }
+        // Without a reference that could stay as it is, the component stays closed.
+        let edges = self.edges();
+        let rings: Vec<usize> =
+            components(&edges).into_iter().filter(|c| cyclic(c, &edges)).flatten().filter(|i| self.ops[*i].open).collect();
+        let why = "it stands in a loop of wires, and `rec` holds only operators";
+        self.learned.closed.extend(rings.iter().map(|i| (self.ops[*i].object.name.clone(), why.to_string())));
+        rings.is_empty()
     }
 
     /// The last reference on a circle of values, as the compiler sees it.

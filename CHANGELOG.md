@@ -24,6 +24,12 @@
 - `tdl schema learn` keeps the known items of a menu when others may be private, instead of none. The menu stays open and counts as `filtered`.
 - Rules that only matter for `tdl schema learn` moved from `contracts.json` to `learning.json`, and the format of `contracts.json` is `tdl.contracts/3`. A schema directory of your own needs both files from this version. The list of harmless words is gone: a text is kept if the help has it, or if an accepted answer has it for a parameter of the same name. That menus such as `:chanmask` hold numbers counts only for 2025.33230 on Windows, where it was seen.
 - **How many inputs an operator takes stands in the catalog**, with who told it, and everything that checks wires asks one place. Before, the numbers came from three files. `ports.json` is read only by `tdl schema generate`, `learn` and `audit`, and `tdl.lock` pins the numbers with the catalog. A catalog of your own from before with answers is refused: run `tdl schema generate` again, which keeps the answers beside it. One without answers works, but says nothing about numbers of wires until you do that.
+- **An In or Out operator that you write into a component is its connector.** Before, the compiler made a second one beside it, and your own stayed empty. So `:inputs` of a component takes `(none)` and one source twice where such operators stand in it.
+- **An import takes apart components with any connectors**: inputs that nothing is connected to, outputs that nobody reads, one source at two inputs, gaps in the connect order, names of your own, and components that only pass something on. Before, the whole network in such a component stayed out of the source.
+- An empty input before a wire is a warning (W312) where an operator takes any number of wires: TouchDesigner closes such gaps, and `send` stopped halfway.
+- `tdl plan --against` a document no longer plans to set the place of a connector that stands at the first place anyway.
+- A program can fill a glTF Out COMP, a Shared Mem In COMP and a Shared Mem Out COMP. TouchDesigner keeps what is put into them.
+- `tdl` says that a TDXN document has more inputs than it reads (E460) instead of calling the document wrong (E320).
 - **`unresolved` lists only questions about your program.** Operators whose effects and state `tdl` does not know are counted by class in `unmodeled`, in `check`, `build` and `plan`. Before, each of them gave two lines in `unresolved`. Strict mode refuses both as before. An operator that runs code stays in `unresolved`.
 - **The simulator no longer guesses.** It says `unsupported` for what stands in a component that is bypassed, locked or stopped, for a number outside of the range that TouchDesigner keeps, for a Box SOP with an input, for a Feedback TOP without `:top`, and for everything that a feedback or a lag takes over from a frame that was unsupported. Before, it went on with a number.
 - `simulation` in `readiness` runs two ticks and is `partial` if some operator is needed by no output. Before, such a program was `modeled`.
@@ -45,6 +51,7 @@
 
 ### Fixed
 
+- An import of a component in a loop of wires wrote a program that did not compile. The component is one operator of the source now, and the report says why.
 - The preview of `tdl schema learn` is what `--write` makes. Before, an answer that changed a type which only answers define was shown as a conflict with the earlier answer. `type_changes` names such types now, because they hold for other operators as well.
 - **`tdl sync resolve ID source` brings back all of what you deleted by hand.** A component returns with everything in it, not as an empty box, and the wires, references, exports and parents that the deletion took from other operators return with their source. What you connected otherwise stays.
 - `plan` and `send` name what is still deleted each time. `tdl verify` lists it under `deleted_by_hand` and no longer says that the network is the program.

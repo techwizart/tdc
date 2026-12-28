@@ -1,5 +1,5 @@
 //! Strict validation of a TDXN document against the catalog. Independent of the lowering code.
-use super::{MAX_SLOTS, check_schema, whole};
+use super::{MAX_SLOTS, check_schema, too_far, whole};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_ir::graph::valid_name;
@@ -236,8 +236,11 @@ impl Strict<'_> {
     fn connections(&mut self, at: &Place, key: &str, list: &Value) -> Res<BTreeSet<u64>> {
         let mut used = BTreeSet::new();
         for (slot, src, out) in wires(list) {
-            if slot >= MAX_SLOTS || !used.insert(slot) {
-                return at.fail("E320", format!("{key} repeats slot {slot} or uses an unreasonable index"));
+            if slot >= MAX_SLOTS {
+                return Err(too_far(at.name, slot));
+            }
+            if !used.insert(slot) {
+                return at.fail("E320", format!("{key} repeats slot {slot}"));
             }
             let path = at.path;
             let near = src.strip_prefix(path).and_then(|x| x.strip_prefix('/')).unwrap_or(src);

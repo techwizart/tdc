@@ -184,7 +184,7 @@ fn the_cook_model_claims_nothing_about_an_unconfirmed_loop() {
             inputs: &Default::default(),
             cooking: true,
         };
-        let g = ok(at(body, OptLevel::O0)).direct();
+        let g = ok(at(body, OptLevel::O0)).direct(target());
         let n = tdl::cook::network::Network::build(&g, &r);
         n.cycles.iter().map(Vec::len).collect::<Vec<_>>()
     };
@@ -329,7 +329,7 @@ fn components_stand_under_each_other() {
         inputs: &Default::default(),
         cooking: true,
     };
-    let n = tdl::cook::network::Network::build(&g.direct(), &r);
+    let n = tdl::cook::network::Network::build(&g.direct(target()), &r);
     let d = n.deps.iter().find(|d| d.to == n.index["main/hand"]).expect("a dependency");
     assert_eq!((d.from, d.asks, d.tells), (n.index["main/arm/@"], tdl::cook::Tri::Maybe, tdl::cook::Tri::Maybe));
     let with = |body: &str| {

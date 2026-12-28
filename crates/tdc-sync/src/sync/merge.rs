@@ -19,7 +19,7 @@ pub fn merge(base: &Base, author: &Graph, live: &Snapshot, decisions: &Decisions
     if live.root != base.root || live.project != base.project {
         return Err(Diagnostic::error("E712", "the snapshot belongs to a different project or root"));
     }
-    let kept = steady(author, Some(&base.author), live);
+    let kept = steady(author, Some(&base.author), live, t);
     // Switches that people move while they work say only how a new operator starts.
     let mut open = kept.clone();
     let owned = live.owned();

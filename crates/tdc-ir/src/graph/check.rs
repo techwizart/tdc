@@ -164,13 +164,22 @@ impl Graph {
             s.index.insert(name, id);
             s.source(id, if fam == "COMP" { UNKNOWN } else { family(fam) });
         }
-        let borders = self.borders();
+        let borders = self.borders(t);
         for n in &self.nodes {
             for (slot, w) in n.inputs.iter().enumerate().filter_map(|(slot, w)| Some((slot, w.as_ref()?))) {
                 // A component gives what the operator behind its output gives.
                 let inner = borders.get(&(w.src.as_str(), LEAVE, w.out)).map(|i| Wire { src: self.nodes[*i].id.clone(), out: 0 });
                 let w = inner.unwrap_or_else(|| w.clone());
                 let from = self.node(&w.src).filter(|s| s.family == "COMP");
+                // An In operator says what its connector takes.
+                if let Some(i) = borders.get(&(n.id.as_str(), ENTER, slot as u32))
+                    && let Some(got) =
+                        from.map_or_else(|| s.find(&w.src).and_then(|x| s.family_of(x)), |s| t.outlet(&s.class, w.out as usize))
+                    && got != self.nodes[*i].family
+                {
+                    let want = &self.nodes[*i].family;
+                    return fail("E320", n, format!("connector {slot} of {} takes a {want} wire, found {got}", n.name));
+                }
                 s.wire(t, n, slot, w, from)?;
             }
         }
@@ -267,7 +276,7 @@ impl Graph {
     /// The shortest instantaneous cycle that leads through one of the operators with such an id: ids, and the parameter where it is only that.
     pub fn circle(&self, t: &Target, which: &dyn Fn(&str) -> bool) -> Option<Vec<(&str, Option<&str>)>> {
         let index: BTreeMap<&str, usize> = self.nodes.iter().enumerate().map(|(i, n)| (n.id.as_str(), i)).collect();
-        let borders = self.borders();
+        let borders = self.borders(t);
         let mut all: Vec<Uses> = self.nodes.iter().map(|n| Uses { class: &n.class, ..Uses::default() }).collect();
         let at = |id: &str| index.get(id).copied();
         for (to, n) in self.nodes.iter().enumerate() {

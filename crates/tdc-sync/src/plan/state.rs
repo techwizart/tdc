@@ -3,13 +3,14 @@ use super::{Operation, Plan, Request};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_backend::snapshot::Snapshot;
-use tdc_ir::graph::{Driver, FLAG, Graph, Node, container, is_state};
+use tdc_ir::graph::{Driver, FLAG, Graph, Node, connector, container, is_state};
 use tdc_schema::resolve::Memory;
 use tdc_schema::schema::Target;
 
 /// What a change of these fields does to the memory of an operator: `keep`, `unknown`, or nothing where it has none.
-pub(super) fn impact(n: &Node, touched: &[String], g: &Graph, t: &Target) -> Option<&'static str> {
-    let edge = n.id.ends_with("/@") || g.edges.contains(&n.id);
+pub(super) fn impact(n: &Node, touched: &[String], t: &Target) -> Option<&'static str> {
+    // An In or Out operator only passes on what it gets.
+    let edge = n.id.ends_with("/@") || connector(t, &n.class).is_some();
     if touched.is_empty() || edge {
         return None;
     }
@@ -36,7 +37,7 @@ pub(super) fn lost_images(p: &mut Plan, r: &Request, resized: &BTreeMap<&str, Ve
     if !r.graph.nodes.iter().any(|n| t.memory(&n.class).is_some()) {
         return;
     }
-    let real = r.graph.direct();
+    let real = r.graph.direct(t);
     for n in real.nodes.iter().filter(|n| r.live.by_id(&n.id).is_some()) {
         let Some(from) = t.memory(&n.class).and_then(|m| resized_source(&real, n, m, resized)) else { continue };
         p.state.insert(n.id.clone(), "unknown".into());

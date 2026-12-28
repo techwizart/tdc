@@ -218,7 +218,7 @@ impl<'a> Draft<'a> {
         for (key, before, after) in changes {
             self.change(n, o, &key, before, after)?;
         }
-        if let Some(i) = impact(n, &touched, g, t)
+        if let Some(i) = impact(n, &touched, t)
             && self.plan.state.get(&n.id).is_none_or(|s| s != "reset")
         {
             self.plan.state.insert(n.id.clone(), i.into());

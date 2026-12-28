@@ -141,7 +141,7 @@ impl Checker<'_> {
         for (k, at, v) in &f.options {
             match *k {
                 "class" | "as" | "id" => {}
-                "inputs" if v.vector().is_none_or(|v| !v.is_empty()) => inputs = Some(self.component_inputs(v)?),
+                "inputs" if v.vector().is_none_or(|v| !v.is_empty()) => inputs = Some(self.inputs(v)?),
                 "inputs" => {
                     return Err(no_connectors(
                         at,
@@ -296,17 +296,6 @@ impl Checker<'_> {
         params.extend(more);
         let t = e.ty.clone();
         Ok(self.expr(form, Kind::Builtin("with", vec![e], params), t))
-    }
-
-    fn component_inputs(&mut self, v: &Syn) -> Res<Expr> {
-        let e = self.inputs(v)?;
-        if let Kind::List(all) = &e.kind
-            && let Some(i) = all.iter().position(|x| x.ty == Ty::Empty)
-        {
-            let m = "a connector of a component always gets something, so `(none)` has no place here";
-            return Err(v.vector().and_then(|v| v.get(i)).unwrap_or(v).error("E211", m));
-        }
-        Ok(e)
     }
 
     /// The class that `:class` names, if a program can fill components of it.

@@ -342,6 +342,7 @@ For the others nobody knows: a list or a pattern is a warning (W312), and TouchD
 **Operators that nobody described.** Every class of the catalog works, also where `tdl` knows nothing but its parameters: any output with `port`, any number of inputs with gaps,
 what comes out of a component. The optimizer never merges, removes or moves such an operator, the simulator says that it has no value, and `unmodeled` counts it. A loop needs
 an operator that waits for the next frame: Feedback TOP (`:top`; it needs a wire that gives the size), Feedback POP (`:targetpop`) or Feedback CHOP, through which a loop of wires may go. Every other loop is an error (E410).
+A component can stand in such a loop as a member of `rec` with the family of what it gives: `[c TOP] (get (component ...) :look)`.
 
 `td/CLASS` reserves `:id :named :inputs :pars :flags :after :resource :content :under`. Write a parameter with such a name as
 `:pars {:id "1"}`, for example the MIDI ID of a MIDI In CHOP. Operator classes and parameter names are exactly those of the catalog.
@@ -373,6 +374,24 @@ Components may contain components. A connector keeps its place when the program 
 of others stay. To choose the order yourself, write it: `(component :inputs [clock beat] ...)`. Everything named there gets a connector, even if only
 code in the component reads it, for example an expression of a file that says `op('in_clock')`.
 
+*Connectors of your own.* An In or Out operator that you write into a component **is** its connector, as in TouchDesigner: it keeps its name, its label and its place. `:inputs` then fills the connectors in their order, also with
+`(none)` or with one source twice, and outside of the component you read the Out operator:
+
+```lisp
+(let [film (td/constantTOP :id "film")
+      box (component :inputs [(none) film]
+            (let [level (td/inCHOP :id "level" :connectorder 0.0)
+                  image (td/inTOP :id "image" :connectorder 1.0)
+                  look (td/nullTOP :id "look" :inputs [image])
+                  out1 (td/outTOP :id "out1" :inputs [look])]
+              {:out1 out1 :level level}))
+      view (td/nullTOP :id "view" :inputs [(get box :out1)])]
+  (outputs :view view))
+```
+
+What the body reads from outside without such an operator gets a connector after them. Two that have the same `:connectorder` cannot be told apart, so a wire to one of them is an error (E320). An import writes this form where
+a component has connectors that the compiler would make otherwise.
+
 *Names and places.* TouchDesigner cannot move an operator into another network, and a new id is a new component. So moving an operator into or out of a
 component, or giving a component another `:id`, makes it again: the plan says which operator that is and asks with `delete:...`. To rename a component and
 keep everything in it, rename it in TouchDesigner: the program follows, also with later changes, and `tdl sync pull` records the name. Give the
@@ -394,7 +413,7 @@ parameters stand beside it like those of an operator, before the controls and th
 
 | Before the body | Meaning |
 |---|---|
-| `:class CLASS` | Class of the component. Without it a Base COMP. Classes that TouchDesigner fills itself, such as FBX or Animation, are refused; make them with `td/CLASS` |
+| `:class CLASS` | Class of the component. Without it a Base COMP. Classes of which TouchDesigner decides the contents, such as FBX or Time, are refused; make them with `td/CLASS` |
 | `:tx 0.0`, `:pars {:tx 0.0}` | Parameters, checked like those of `td/CLASS`. They may use the controls of the component |
 | `:as self` | A name for the component in its own body and parameters: `(ref self)`, `(td-expr F32 :reads {:me self} :body (param :me :tx))` |
 | `:id "name"` | Another name than the one of the `let` |

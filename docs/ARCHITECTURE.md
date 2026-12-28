@@ -248,7 +248,9 @@ name. A text with a wildcard is a constant, and nothing is translated in it.
 
 An id says where an operator stands: `main/leg/@` is the component, `main/leg/@/knee` an operator in it. The sign cannot occur in a name of a
 program. `lower::components` runs last. It makes the components and leads every wire
-through an operator on each side of a border, with an id such as `main/leg/@/in/clock`. Their connect order is written explicitly, so the number
+through an operator on each side of a border, with an id such as `main/leg/@/in/clock`. An In or Out operator that the program names itself is the connector, and only the missing ones are made, after those. `graph/connectors.rs` is the one place that says which operators are connectors and in
+which order (`connector`, `Graph::borders`); lowering, the checks, adoption and the import ask there. The import first tries what the compiler makes, then names the operators itself (`Learned::named`), and leaves a component closed
+only if neither gives the same wires. Their connect order is written explicitly, so the number
 of a connector is known without asking the host. The optimizer, the merge and the kernel need no notion of a component; the checks of the graph
 follow a wire to the operator behind a connector. `Graph::direct` takes the borders out again for the cook model. Operator names in graphs, plans and snapshots are paths from the root;
 code (`op('../clock')`) and what TouchDesigner stores in an operator parameter are relative to the operator. `graph::relative`,

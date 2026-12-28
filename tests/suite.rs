@@ -15,6 +15,7 @@ mod drivers;
 mod extract;
 mod foreign;
 mod guides;
+mod handmade;
 mod histories;
 mod identity;
 mod instances;

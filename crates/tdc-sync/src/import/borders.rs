@@ -4,7 +4,9 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_backend::lower::Level;
 use tdc_backend::snapshot::{Object, local};
-use tdc_ir::graph::{CLONE, CONTROLS, ENTER, EXTERNAL, FLAG, INITIAL, INSIDE, LEAVE, LogicalDriver, ROOT_NAME, folder_of, valid_path};
+use tdc_ir::graph::{
+    CLONE, CONTROLS, ENTER, EXTERNAL, FLAG, INITIAL, INSIDE, LEAVE, LogicalDriver, ROOT_NAME, connector, folder_of, valid_path,
+};
 use tdc_schema::resolve::Contents;
 
 impl<'a> Importer<'a> {
@@ -93,12 +95,11 @@ impl<'a> Importer<'a> {
 
     fn find_borders(&mut self) {
         let s = self.snapshot;
-        let sides = self.border_classes();
         let mut found: BTreeMap<(&str, &'static str), Vec<(f64, &Object)>> = BTreeMap::new();
         for o in s.objects.iter().filter(|o| self.open.contains(folder_of(&o.name)) && !self.of_others(o)) {
-            let Some((side, order)) = sides.get(o.class.as_str()) else { continue };
-            let place = o.params.get(*order).map_or(Some(0.0), |v| v["value"].as_f64()).unwrap_or(-1.0);
-            found.entry((folder_of(&o.name), *side)).or_default().push((place, o));
+            let Some((side, order)) = connector(self.target, &o.class) else { continue };
+            let place = o.params.get(order).map_or(Some(0.0), |v| v["value"].as_f64()).unwrap_or(-1.0);
+            found.entry((folder_of(&o.name), side)).or_default().push((place, o));
         }
         // A connector that only operators outside of the source read is made by nothing in it, so its operator has to be there itself.
         let read: BTreeSet<(&str, u64)> =
@@ -106,6 +107,10 @@ impl<'a> Importer<'a> {
         for ((home, side), mut list) in found {
             // Equal places count by name.
             list.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.name.cmp(&b.1.name)));
+            self.connectors.insert((home, side), list.iter().map(|x| x.1.name.as_str()).collect());
+            if self.learned.named.contains(home) {
+                continue;
+            }
             for (k, (_, o)) in list.iter().enumerate() {
                 let wired = match side {
                     ENTER => self.object(home).and_then(|h| h.inputs.get(k)).is_some_and(|w| w["src"].is_string()),
@@ -118,18 +123,6 @@ impl<'a> Importer<'a> {
                 }
             }
         }
-    }
-
-    /// The class of an In or Out operator, the side it stands at and the parameter with its place.
-    fn border_classes(&self) -> BTreeMap<&'a str, (&'static str, &'a str)> {
-        let mut sides = BTreeMap::new();
-        for (k, r) in &self.target.adapters.lowering {
-            let side = [("enter ", ENTER), ("leave ", LEAVE)].into_iter().find(|x| k.starts_with(x.0));
-            if let (Some((_, side)), Some(order)) = (side, r.operands.get("order")) {
-                sides.insert(r.class.as_str(), (side, order.as_str()));
-            }
-        }
-        sides
     }
 
     /// Operator and output that a wire of the snapshot names.
@@ -163,7 +156,9 @@ impl<'a> Importer<'a> {
     pub(super) fn real(&self, name: &'a str, out: u64) -> Option<(&'a str, u64)> {
         let (mut name, mut out) = (name, out);
         for _ in 0..=self.snapshot.objects.len() {
-            let next = if self.open.contains(name) {
+            let next = if self.open.contains(name) && self.learned.named.contains(name) {
+                return Some((self.connectors.get(&(name, LEAVE))?.get(usize::try_from(out).ok()?)?, 0));
+            } else if self.open.contains(name) {
                 let b = self.borders.get(&(name, LEAVE, usize::try_from(out).ok()?))?;
                 self.object(b)?.inputs.first()?
             } else if let Some((home, _, k)) = self.border_at.get(name).filter(|b| b.1 == ENTER) {

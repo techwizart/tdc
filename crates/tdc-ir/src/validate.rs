@@ -7,7 +7,7 @@ pub use settings::settings;
 
 use crate::contracts::uses;
 use crate::flow::{Flow, Need, Place, Uses, entangled, reached, readers};
-use crate::graph::is_component;
+use crate::graph::{ENTER, connector, container, is_component};
 use crate::ir::*;
 use crate::kernel::rank::Dep;
 use std::collections::{BTreeMap, BTreeSet};
@@ -274,7 +274,45 @@ fn unknown_facts(p: &Program, t: &Target, b: &Binding, out: &mut BTreeSet<String
 
 /// Numbers of wires that another build or platform would not take. Nobody asked the one of the program, so they are only warnings.
 pub fn doubtful_ports(p: &Program, t: &Target) -> Vec<Diagnostic> {
-    p.bindings.iter().filter_map(|b| ports(t, b)).filter(|d| !d.is_error()).collect()
+    let one = |b: &Binding| ports(t, b).filter(|d| !d.is_error()).or_else(|| gap(t, b));
+    p.bindings.iter().filter_map(one).collect()
+}
+
+/// Whether every connector that a component asks for has something to stand on: an In operator in it, or a source for the one that the compiler makes. One connector serves every
+/// reader, so only In operators of the program can get the same source twice. Asked before any optimization, which may make two sources one.
+pub fn connectors(p: &Program, t: &Target) -> Res<()> {
+    let enters = |b: &Binding| matches!(&b.rhs, Rhs::Native(x) if connector(t, &x.class).is_some_and(|c| c.0 == ENTER));
+    for b in p.bindings.iter().filter(|b| is_component(&b.path)) {
+        let Rhs::Native(x) = &b.rhs else { continue };
+        let own = p.bindings.iter().filter(|i| enters(i) && container(&i.path) == Some(&b.path)).count();
+        for (i, w) in x.inputs.iter().enumerate().skip(own) {
+            let (code, m) = match w {
+                None => {
+                    ("E211", "`(none)` leaves a connector of a component empty, but no In operator in it says what that connector takes")
+                }
+                Some(_) if x.inputs[..i].contains(w) => {
+                    ("E202", "`:inputs` of a component names an operator twice; one connector serves every reader in it")
+                }
+                Some(_) => continue,
+            };
+            let fix = "write the In operators of the component yourself, each with a `:connectorder`; they are its first connectors";
+            return Err(Diagnostic::error(code, m).at(&b.origin.span).path(&b.path).fix(fix, None));
+        }
+    }
+    Ok(())
+}
+
+/// An empty input that TouchDesigner may not keep. A running 2025.33230 closed the gaps of operators that take any number of wires, and then the network is another one.
+fn gap(t: &Target, b: &Binding) -> Option<Diagnostic> {
+    let x = wired(b).filter(|x| t.takes(&x.class).is_some_and(|k| k.is_open()))?;
+    let last = x.inputs.iter().rposition(Option::is_some)?;
+    let i = x.inputs[..last].iter().position(Option::is_none)?;
+    let m = format!(
+        "input {i} of {} is empty, but TouchDesigner closes such gaps where an operator takes any number of wires: the next one may move there",
+        b.path
+    );
+    let d = Diagnostic::warning("W312", m).at(&b.origin.span).path(&b.path);
+    Some(*d.fix("leave `(none)` out, or put an operator there that gives nothing, such as a black image", None))
 }
 
 /// An operator with connectors of its own. A component of the program gets them from what stands in it.

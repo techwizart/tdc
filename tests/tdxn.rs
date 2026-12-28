@@ -350,9 +350,10 @@ fn malformed_input_is_an_error_and_never_a_panic() {
             assert_eq!(code(tdxn::check(&v, target())), "E330", "{text:?}");
         }
     }
+    // What the reader does not hold is a limit of its own, and no fault of the document.
     for w in [json!({"source": "a", "index": u64::MAX}), json!({"source": "a", "index": 1e30}), json!({"source": "a", "index": 4096})] {
         let d = doc(json!([{"name": "a", "type": "constantCHOP"}, {"name": "b", "type": "mathCHOP", "inputs": [w]}]));
-        assert_eq!(code(tdxn::read(&d, "main", target())), "E320");
+        assert_eq!(code(tdxn::read(&d, "main", target())), "E460");
     }
     let twice = json!([{"source": "a", "index": 1}, "a"]);
     assert_eq!(code(tdxn::read(&doc(json!([{"name": "b", "type": "mathCHOP", "inputs": twice}])), "main", target())), "E320");
@@ -439,7 +440,7 @@ fn accept(s: &Snapshot) -> (Imported, Graph) {
     // Adoption is a separate decision. The preview assumes that it has already happened.
     live.synthetic_identity = true;
     tdxn::assume_identity(&mut live, &g);
-    let g = tdl::sync::steady(&g, None, &live);
+    let g = tdl::sync::steady(&g, None, &live, target());
     let none = BTreeSet::new();
     let p = ok(build(&Request { graph: &g, live: &live, target: target(), deletes: &none, approvals: &none }));
     assert!(p.operations.is_empty(), "{:?}\n{}", p.operations, i.source);
@@ -823,7 +824,7 @@ fn invalid_requests_are_errors() {
     assert!(accept(&s).0.report.iter().any(|l| l.contains("the program is empty")));
 }
 
-const CLASSES: [&str; 17] = [
+const CLASSES: [&str; 18] = [
     "baseCOMP",
     "geometryCOMP",
     "inCHOP",
@@ -841,6 +842,7 @@ const CLASSES: [&str; 17] = [
     "cameraCOMP",
     "eventCHOP",
     "opexecuteDAT",
+    "outTOP",
 ];
 const NAMES: [&str; 9] = ["a", "b", "ref", "let", "n1", "true", "c_2", "port", "Z"];
 
@@ -931,6 +933,20 @@ fn a_network() -> impl Strategy<Value = Vec<Object>> {
     let boxes = (an_object("", "box"), inside("box"), an_object("box", "in"), inside("box/in"))
         .prop_map(|(a, b, c, d)| [vec![a], b, vec![c], d].concat());
     (flat, prop_oneof![Just(vec![]), boxes]).prop_map(|(a, b)| [a, b].concat())
+}
+
+/// A host lists no place where a connector has the default one, and the compiler writes 0.
+#[test]
+fn a_connector_at_the_default_place_is_not_planned_again() {
+    for wires in [vec![], vec![Some(("a", 0))]] {
+        for reader in [false, true] {
+            let mut all = vec![object("a", "constantTOP"), wired(object("box", "baseCOMP"), &wires), object("box/in_a", "inTOP")];
+            if reader {
+                all.push(wired(object("box/b", "nullTOP"), &[Some(("box/in_a", 0))]));
+            }
+            accept(&host(all));
+        }
+    }
 }
 
 proptest! {

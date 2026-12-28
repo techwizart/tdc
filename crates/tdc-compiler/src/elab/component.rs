@@ -72,7 +72,7 @@ impl Elab<'_> {
         let name = home.path.trim_end_matches(INSIDE).trim_end_matches('/');
         let (prefix, binder) = name.rsplit_once('/').unwrap_or((name, ""));
         let scope = Scope { prefix: prefix.into(), binder: Some(unescape(binder)) };
-        let inputs = c.inputs.as_ref().map_or(Ok(vec![]), |x| self.connectors(x, env))?;
+        let inputs = c.inputs.as_ref().map_or(Ok(vec![]), |x| self.wires(x, env))?;
         params.extend(self.within(scope, |s| s.params(&class, &c.params, env))?);
         // What its parameters need stands before it, what is in it comes after it.
         let i = self.bindings.iter().position(|b| b.id == id).expect("just made");
@@ -118,15 +118,6 @@ impl Elab<'_> {
     pub(crate) fn controls_of(&self, id: VId) -> Option<PVal> {
         let Rhs::Native(n) = &self.bindings.iter().find(|b| b.id == id)?.rhs else { return None };
         n.params.iter().find(|p| p.0 == CONTROLS).map(|p| p.1.clone())
-    }
-
-    fn connectors(&mut self, x: &Expr, env: &mut Vec<V>) -> Res<Vec<Option<PortRef>>> {
-        let all = self.wires(x, env)?;
-        if (1..all.len()).any(|i| all[..i].contains(&all[i])) {
-            let m = "`:inputs` of a component names an operator twice; one connector serves every reader in it";
-            return self.fail("E202", m, &x.origin);
-        }
-        Ok(all)
     }
 
     /// Refuses a reference that means the operator in a component although the component fits as well. The checker asks wherever the type shows
