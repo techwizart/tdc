@@ -12,8 +12,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use tdl::custom::{Custom, FORMAT};
 use tdl::diag::{Diagnostic, Res, err};
+use tdl::learning::Creation;
 use tdl::project::{CUSTOM, read_file};
-use tdl::resolve::Creation;
 
 #[derive(Args, Default)]
 pub(super) struct LearnArgs {

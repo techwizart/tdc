@@ -67,7 +67,10 @@ impl Target {
         if is(Resolution::Unresolved) {
             return State::Conflicting;
         }
+        let named = |all: &[String]| all.iter().any(|d| d == of.word() || d == WHOLE);
         let evidence = match of {
+            // The rest of the list may still be there.
+            Property::Menu if named(&p.filtered) => return State::Filtered,
             Property::Menu if p.menu.is_some() && is(Resolution::Incomplete) => return State::Incomplete,
             Property::Type if kind == ParKind::Unknown => self.catalog.likely(p).map(|_| Evidence::Hint),
             Property::Menu => p.menu.as_ref().map(|m| m.evidence),
@@ -75,7 +78,6 @@ impl Target {
             Property::Range => p.range.as_ref().map(|r| r.evidence),
             _ => Some(Evidence::Declared),
         };
-        let named = |all: &[String]| all.iter().any(|d| d == of.word() || d == WHOLE);
         match evidence {
             Some(e) if e.certain() => State::Known,
             // The help cannot know that it differs from one operator to the next.

@@ -8,6 +8,7 @@ use tdl::diag::{Diagnostic, Res, err};
 use tdl::extract::extract;
 use tdl::files::{publish, write_atomic};
 use tdl::learned::Answers;
+use tdl::learning;
 use tdl::project::{PORTS, read_file, registry};
 use tdl::registry::Registry;
 use tdl::schema::{Catalog, TEXTS_ENDING, Target};
@@ -131,11 +132,13 @@ fn others(known: &Registry, dir: &Path, key: &str) -> Res<Vec<(PathBuf, Vec<u8>)
     let usual = known.default_adapters();
     let mut out = vec![];
     // Without a review for this build the rules of the catalog count, and the others are only what they came from.
-    for name in [tdl::resolve::FILE, PORTS, "cook/offline.json", &format!("adapters/{usual}.json")] {
-        let from = known.dir.join(name);
-        if from.is_file() {
-            out.push((dir.join(name), read_file(&from)?.into_bytes()));
-        }
+    let rules =
+        [tdl::resolve::FILE, learning::FILE, PORTS, "cook/offline.json", &format!("adapters/{usual}.json")].map(|n| known.dir.join(n));
+    // Accepted answers about other builds show which texts are no secret. Those about this one belong to a catalog that is not here.
+    let own = Answers::place(&known.file(Some(key)));
+    for from in rules.into_iter().chain(known.answers()?).filter(|p| p.is_file() && *p != own) {
+        let name = from.strip_prefix(&known.dir).expect("a file of this directory");
+        out.push((dir.join(name), read_file(&from)?.into_bytes()));
     }
     out.push((dir.join("default.json"), Registry::choice(key, usual).into_bytes()));
     Ok(out)

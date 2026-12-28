@@ -8,7 +8,7 @@ use tdl::client::Client;
 use tdl::custom::Learned;
 use tdl::diag::{Diagnostic, Res, err};
 use tdl::files::write_atomic;
-use tdl::resolve::Creation;
+use tdl::learning::Creation;
 use tdl::schema::Target;
 
 /// Learns custom operators. TouchDesigner says which classes it has without making one; which of them the catalog lacks. A plugin that the project
@@ -33,7 +33,8 @@ pub(super) fn learn(x: &Ctx, a: &LearnArgs) -> Res<Value> {
         there.iter().filter(|n| in_use.contains(*n) || file.classes.contains_key(*n)).cloned().collect()
     };
     know_approvals(&a.approve, wanted.iter())?;
-    let rules = t.creations();
+    let rules = x.p.learning()?;
+    let rules = rules.creations(t);
     let risky: BTreeMap<String, String> = wanted
         .iter()
         .filter(|n| !a.approve.contains(&Creation::approval(n)))

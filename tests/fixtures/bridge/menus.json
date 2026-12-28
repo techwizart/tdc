@@ -22,5 +22,7 @@
   {"of": "pbrMAT.metallicmapanisotropy", "type": "ParMenu", "names": ["Arial", "Consolas"], "default": "Arial", "keeps": {"filtered": ["default", "menu"]}, "state": "filtered"},
   {"of": "mathCHOP.scope", "type": "ParStrMenu", "names": ["Mic of A. Person"], "default": "Mic of A. Person", "keeps": {"filtered": ["default", "menu"]}},
   {"of": "baseCOMP.opviewer", "type": "ParOP", "names": null, "default": "/project1/view", "keeps": {"filtered": ["default"]}},
-  {"of": "baseCOMP.opviewer", "type": "ParOP", "names": null, "default": "./../view", "keeps": {"filtered": ["default"]}}
+  {"of": "baseCOMP.opviewer", "type": "ParOP", "names": null, "default": "./../view", "keeps": {"filtered": ["default"]}},
+  {"of": "pbrMAT.metallicmapanisotropy", "type": "ParMenu", "names": ["off", "studio_pc", "2x"], "labels": ["None", "PC of A. Person", "2x"], "default": "off", "keeps": {"menu": ["off", "2x"], "menu_labels": ["None", "2x"], "default": "off", "filtered": ["menu"]}, "state": "filtered", "words": {"off": "listed", "2x": "listed", "studio_pc": "unlisted"}},
+  {"of": "mathCHOP.chopop", "type": "ParMenu", "names": ["webcam1", "off", "general"], "default": "webcam1", "keeps": {"menu": ["off"], "filtered": ["default", "menu"]}, "state": "filtered", "words": {"off": "listed", "add": "unlisted", "general": "unlisted"}}
 ]}

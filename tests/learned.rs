@@ -6,12 +6,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 use tdl::custom::Learned;
 use tdl::learned::{Answers, Reviewed};
+use tdl::learning::{Creation, Learning};
 use tdl::registry::Registry;
-use tdl::resolve::{Contents, Creation, Item, Proof, Resolution, State};
+use tdl::resolve::{Contents, Item, Proof, Resolution, State};
 use tdl::schema::{Catalog, Cause, Class, Discrepancy, Evidence, GENERIC, LABEL, Outcome, ParKind, Param, Params, Property, Target};
 
 fn registry() -> Registry {
     Registry::open(&root().join("schemas")).unwrap()
+}
+
+/// What may be asked and kept, as `tdl schema learn` has it.
+fn rules() -> &'static Learning {
+    static L: OnceLock<Learning> = OnceLock::new();
+    L.get_or_init(|| registry().learning().unwrap())
 }
 
 /// Every target of the repository with the list of inputs, before a TouchDesigner told anything.
@@ -79,8 +86,12 @@ fn put_files(told: &Answers, declared: &Catalog, at: &std::path::Path) -> Catalo
 }
 
 fn with(t: &Target, told: impl IntoIterator<Item = (String, Learned)>) -> Target {
+    by(rules(), t, told)
+}
+
+fn by(rules: &Learning, t: &Target, told: impl IntoIterator<Item = (String, Learned)>) -> Target {
     let mut a = Answers::new(&t.catalog, false);
-    told.into_iter().for_each(|(n, k)| a.note(t, &t.catalog, &n, k));
+    told.into_iter().for_each(|(n, k)| a.note(rules, &t.catalog, &n, k));
     let c = ok(a.resolve(t.catalog.clone()));
     ok(Catalog::parse(c.to_json().as_bytes()));
     t.clone().with_catalog(c)
@@ -149,7 +160,7 @@ fn a_touchdesigner_that_agrees_gives_no_conflict_and_closes_what_the_help_lists(
                 let menu = t.catalog.kind(x) == ParKind::Menu;
                 // The help of this parameter and TouchDesigner name the same items, and nothing speaks for more of them. A list of other classes is
                 // no such source, and a text has none.
-                let whole = x.menu.as_ref().is_some_and(|m| fixed(&m.values)) && !t.menu_grows(n, p);
+                let whole = x.menu.as_ref().is_some_and(|m| fixed(&m.values)) && !rules().grows(n, p);
                 assert_eq!(y.menu.as_ref().is_some_and(|m| m.closed), documented && menu && whole, "{n}.{p}");
                 if let (Some(a), Some(b)) = (&x.menu, &y.menu) {
                     assert_eq!(a.values, b.values, "{n}.{p}");
@@ -169,7 +180,7 @@ fn a_touchdesigner_that_agrees_gives_no_conflict_and_closes_what_the_help_lists(
 #[test]
 fn only_harmless_operators_are_made_unasked() {
     for t in targets() {
-        let (all, code) = (t.creations(), &t.adapters.code);
+        let (all, code) = (rules().creations(t), &t.adapters.code);
         assert_eq!(all.len(), t.catalog.classes.len());
         for (n, how) in &all {
             let k = &t.catalog.classes[*n];
@@ -199,14 +210,14 @@ fn only_harmless_operators_are_made_unasked() {
         };
         c.classes.insert("futureCHOP".into(), row(json!({"amount": {"type": "ParFloat", "page": "Future"}})));
         c.classes.insert("remoteCHOP".into(), row(json!({"localaddress": {"type": "ParStrMenu", "page": "Future"}})));
-        let t = t.clone().with_catalog(c);
-        assert!(matches!(t.creations()["futureCHOP"], Creation::Unknown(_)));
-        let Creation::Risky(why) = &t.creations()["remoteCHOP"] else { panic!("a network address") };
+        let t = &t.clone().with_catalog(c);
+        assert!(matches!(rules().creations(t)["futureCHOP"], Creation::Unknown(_)));
+        let Creation::Risky(why) = &rules().creations(t)["remoteCHOP"] else { panic!("a network address") };
         assert!(why[0].contains("network") && why[0].contains("localaddress"), "{why:?}");
     }
     // Some say nothing about themselves in their declarations, others only in the name of a reference.
     for t in targets() {
-        let all = t.creations();
+        let all = rules().creations(t);
         for n in [
             "nuitrackCHOP",
             "nuitrackTOP",
@@ -233,7 +244,7 @@ fn only_harmless_operators_are_made_unasked() {
     }
     // Without the reviewed rules nobody knows anything.
     let bare = Target::new(registry().catalog(None).unwrap(), registry().adapters(None).unwrap()).unwrap();
-    assert!(bare.creations().values().all(|c| matches!(c, Creation::Unknown(_))));
+    assert!(Learning::default().creations(&bare).values().all(|c| matches!(c, Creation::Unknown(_))));
 }
 
 #[test]
@@ -318,7 +329,7 @@ fn labels_decide_nothing_and_the_file_is_always_the_same() {
     assert_eq!((a.told("mathCHOP", "gain").label, b.told("mathCHOP", "gain").label), ("one", "two"));
     let file = |order: &[&str]| {
         let mut x = Answers::new(&t.catalog, false);
-        order.iter().for_each(|n| x.note(t, &t.catalog, n, agrees(t, n)));
+        order.iter().for_each(|n| x.note(rules(), &t.catalog, n, agrees(t, n)));
         x
     };
     let told = file(&["mathCHOP", "nullCHOP"]);
@@ -352,7 +363,7 @@ fn a_new_project_takes_the_answers_along() {
     copy_dir(&root().join("schemas"), &schemas);
     let t = declared(None);
     let mut a = Answers::new(&t.catalog, false);
-    a.note(t, &t.catalog, "mathCHOP", agrees(t, "mathCHOP"));
+    a.note(rules(), &t.catalog, "mathCHOP", agrees(t, "mathCHOP"));
     let resolved = put_files(&a, &t.catalog, &Registry::open(&schemas).unwrap().file(None));
     // The answers beside a catalog are no catalog.
     assert_eq!(Registry::open(&schemas).unwrap().keys().unwrap(), registry().keys().unwrap());
@@ -393,7 +404,7 @@ fn every_shipped_catalog_is_what_follows_from_its_sources() {
 fn with_one_answer() -> (tempfile::TempDir, std::path::PathBuf, Vec<(std::path::PathBuf, Vec<u8>)>) {
     let t = declared(None);
     let mut a = Answers::new(&t.catalog, false);
-    a.note(t, &t.catalog, "mathCHOP", agrees(t, "mathCHOP"));
+    a.note(rules(), &t.catalog, "mathCHOP", agrees(t, "mathCHOP"));
     let resolved = ok(a.resolve(t.catalog.clone()));
     let d = tempfile::tempdir().unwrap();
     let schemas = d.path().join("schemas");
@@ -550,6 +561,8 @@ fn shipped_answers_hold_facts_about_operators_and_nothing_about_a_computer() {
         assert!(private(bad), "{bad}");
     }
     let r = registry();
+    // The rules alone, as if nobody had accepted anything yet.
+    let bare = ok(Learning::parse(&read("schemas/learning.json")));
     let mut files = 0;
     for key in r.keys().unwrap() {
         let file = r.file(Some(&key));
@@ -560,9 +573,15 @@ fn shipped_answers_hold_facts_about_operators_and_nothing_about_a_computer() {
         // Judged again from the declarations of this catalog, it is the same file to the byte.
         let mut again = Answers::new(&t.catalog, false);
         for (n, k) in &a.classes {
-            again.note(t, &t.catalog, n, k.clone());
+            again.note(rules(), &t.catalog, n, k.clone());
         }
         assert!(again.to_json() == std::fs::read_to_string(Answers::place(&file)).unwrap(), "{key}: the rules would write another file");
+        // These would be gone without the review, because the help does not have them. A person reads each new one before this number changes.
+        let mut help = Answers::new(&t.catalog, false);
+        a.classes.iter().for_each(|(n, k)| help.note(&bare, &t.catalog, n, k.clone()));
+        let of = |a: &Answers| a.classes.iter().flat_map(|(n, k)| texts(n, k)).collect::<BTreeSet<_>>();
+        let read = &of(&a) - &of(&help);
+        assert_eq!((read.len(), &tdl::canon::digest(&json!(read))[..12]), (2181, "e01b115ea944"), "{key}");
         for (n, k) in &a.classes {
             for (at, text) in texts(n, k) {
                 assert!(!private(&text), "{key}: {at} says {text:?}");
@@ -874,7 +893,7 @@ fn merging_again_changes_nothing() {
     assert!(once == t.catalog && once.to_json() == ok(answers.resolve(bare.clone())).to_json());
     // Noted one by one, in the other order.
     let mut other = Answers::new(bare, false);
-    answers.classes.iter().rev().for_each(|(n, k)| other.note(declared(Some(REAL)), bare, n, k.clone()));
+    answers.classes.iter().rev().for_each(|(n, k)| other.note(rules(), bare, n, k.clone()));
     assert!(ok(other.resolve(bare.clone())) == once);
 }
 
@@ -888,7 +907,7 @@ fn a_replaced_answer_leaves_nothing_behind() {
         let mut v = json!(agrees(t, class));
         params.iter().for_each(|p| v["params"][p] = json!({"type": ty, "label": "x", "page": "x", "style": "", "default": 1}));
         let mut a = Answers::new(bare, false);
-        a.note(t, bare, class, serde_json::from_value(v).unwrap());
+        a.note(rules(), bare, class, serde_json::from_value(v).unwrap());
         a
     };
     let borders = |ty| of("layoutTOP", ["borderl", "borderr", "borderb", "bordert"], ty);
@@ -917,7 +936,7 @@ fn a_replaced_answer_leaves_nothing_behind() {
 #[test]
 fn the_same_evidence_judges_a_menu_the_same_on_every_class() {
     let (t, answers) = real();
-    let (bare, how) = (&declared(Some(REAL)).catalog, t.creations());
+    let (bare, how) = (&declared(Some(REAL)).catalog, rules().creations(t));
     // Of these three only the first is made unasked.
     assert_eq!(how["addTOP"], Creation::Harmless);
     assert!(matches!((&how["depthTOP"], &how["renderTOP"]), (Creation::Unknown(_), Creation::Unknown(_))));
@@ -1005,9 +1024,9 @@ fn a_menu_that_may_grow_stays_open_on_every_class() {
         // Its neighbours are judged by themselves.
         assert!(k.params.values().any(|p| p.menu.as_ref().is_some_and(|m| m.closed)), "{class}");
     }
-    assert!(t.menu_grows("textCOMP", "formatting") && !t.menu_grows("textCOMP", "type"));
+    assert!(rules().grows("textCOMP", "formatting") && !rules().grows("textCOMP", "type"));
     // The same on an operator that is made without a question.
-    assert_eq!(t.creations()["mathCHOP"], Creation::Harmless);
+    assert_eq!(rules().creations(t)["mathCHOP"], Creation::Harmless);
     let judged = |help: Value, offered: Value| {
         let (t, p) = known("mathCHOP", "chopop", "menu", help, Evidence::Hint, offered);
         (p.menu.unwrap().closed, found(&t, "mathCHOP", "chopop").into_iter().map(|f| f.0).collect::<Vec<_>>())
@@ -1339,8 +1358,11 @@ fn what_touchdesigner_says_about_a_menu_reaches_the_compiler_or_is_named_as_dyna
         let menu = if c["names"].is_null() && c["type"] == "ParMenu" { json!([]) } else { c["names"].clone() };
         v["params"][name] = json!({"type": c["type"], "label": "x", "page": "x", "style": "x", "menu": menu, "menu_labels": c["labels"], "default": c["default"]});
         let mut a = Answers::new(&t.catalog, false);
-        a.note(t, &t.catalog, class, serde_json::from_value(v).unwrap());
-        let kept = json!(a.classes[class].params[name]);
+        a.note(rules(), &t.catalog, class, serde_json::from_value(v).unwrap());
+        let once = a.classes[class].clone();
+        a.note(rules(), &t.catalog, class, once.clone());
+        assert_eq!(a.classes[class], once, "{c}: judged again it is another answer");
+        let kept = json!(once.params[name]);
         for f in ["menu", "menu_labels", "numbers", "default", "varies", "filtered"] {
             assert_eq!(kept.get(f), c["keeps"].get(f), "{c}: {f}");
         }
@@ -1404,12 +1426,12 @@ fn every_menu_of_an_operator_that_was_asked_is_known_or_dynamic() {
 #[test]
 fn a_menu_has_numbers_only_where_a_review_and_the_answer_agree() {
     let t = declared(Some(REAL));
-    // What becomes of a menu without names, with this default, this mark of the bridge and these contracts.
-    let after = |t: &Target, class: &str, name: &str, default: &str, varies: &[&str]| {
+    // What becomes of a menu without names, with this default, this mark of the bridge and these rules.
+    let judged = |rules: &Learning, t: &Target, class: &str, name: &str, default: &str, varies: &[&str]| {
         let mut v = json!(agrees(t, class));
         v["params"][name] =
             json!({"type": "ParMenu", "label": "x", "page": "x", "style": "x", "menu": [], "default": default, "varies": varies});
-        let t = with(t, [(class.to_string(), serde_json::from_value::<Learned>(v).unwrap())]);
+        let t = by(rules, t, [(class.to_string(), serde_json::from_value::<Learned>(v).unwrap())]);
         let p = t.catalog.classes[class].params[name].clone();
         (
             p.menu.as_ref().and_then(|m| m.numbers),
@@ -1417,25 +1439,30 @@ fn a_menu_has_numbers_only_where_a_review_and_the_answer_agree() {
             matches!(t.catalog.item(&p, "word"), Item::Refused(_)),
         )
     };
+    let after = |t: &Target, class: &str, name: &str, default: &str, varies: &[&str]| judged(rules(), t, class, name, default, varies);
     assert_eq!(after(t, "addTOP", "chanmask", "15", &[]), (Some(15), State::Known, true));
+    // Nobody looked at the same menu in another build or on another platform.
+    for other in targets().iter().filter(|o| o.catalog.target() != t.catalog.target()) {
+        assert_eq!(after(other, "addTOP", "chanmask", "15", &[]), (None, State::Missing, false), "{}", other.catalog.target());
+    }
     // The default is higher than the review allows, or no number at all: then the review is about something else.
     assert_eq!(after(t, "addTOP", "chanmask", "40", &[]).0, None);
     assert_eq!(after(t, "addTOP", "chanmask", "red", &[]).0, None);
     // Two operators do not agree about it.
     assert_eq!(after(t, "addTOP", "chanmask", "15", &["menu"]), (None, State::Dynamic, false));
-    // A contract says that the menu grows, which counts more, also against one that says how many numbers it has.
+    // A rule says that the menu grows, which counts more, also against one that says how many numbers it has.
     assert_eq!(after(t, "gltfinCOMP", "scene", "0", &[]), (None, State::Dynamic, false));
-    let mut c: Value = serde_json::from_str(&read("schemas/contracts.json")).unwrap();
+    let mut c: Value = serde_json::from_str(&read("schemas/learning.json")).unwrap();
     c["grows"].as_array_mut().unwrap().push(json!({"params": ["addTOP.chanmask"], "source": "a test"}));
-    let grows = t.clone().with_contracts(&ok(tdl::resolve::Contracts::parse(&c.to_string())));
-    assert_eq!(after(&grows, "addTOP", "chanmask", "15", &[]), (None, State::Dynamic, false));
+    let grows = ok(Learning::parse(&c.to_string()));
+    assert_eq!(judged(&grows, t, "addTOP", "chanmask", "15", &[]), (None, State::Dynamic, false));
     // Without the review nothing is concluded from the same answer.
     c["grows"].as_array_mut().unwrap().pop();
-    c.as_object_mut().unwrap().remove("numbered");
-    let bare = t.clone().with_contracts(&ok(tdl::resolve::Contracts::parse(&c.to_string())));
-    assert_eq!(after(&bare, "addTOP", "chanmask", "15", &[]), (None, State::Missing, false));
+    c["numbered"] = json!([]);
+    let bare = ok(Learning::parse(&c.to_string()));
+    assert_eq!(judged(&bare, t, "addTOP", "chanmask", "15", &[]), (None, State::Missing, false));
     // The words of the help stay a hint then, where a review would have thrown them out.
-    assert_eq!(after(&bare, "filletSOP", "primtype", "0", &[]), (None, State::Inferred, false));
+    assert_eq!(judged(&bare, t, "filletSOP", "primtype", "0", &[]), (None, State::Inferred, false));
 }
 
 #[test]
@@ -1463,10 +1490,73 @@ fn a_fact_that_was_left_out_is_told_apart_from_one_that_differs() {
     });
     let p = &k.params["const0name"];
     assert_eq!((&p.dynamic[..], &p.filtered[..], p.default.is_some()), (&["default".to_string()][..], &[][..], false));
-    // Reviewed words are words of TouchDesigner, and a word that looks like one of a developer is not enough.
-    let c: Value = serde_json::from_str(&read("schemas/contracts.json")).unwrap();
-    let words: Vec<&str> = c["public"]["words"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
-    assert!(words.iter().all(|w| !private(w) && t.reviewed_word(w)) && !t.reviewed_word("webcam1") && !t.reviewed_word("studio_pc"));
+}
+
+/// A text that somebody accepted for one parameter is no secret there, and nowhere else.
+#[test]
+fn a_reviewed_text_counts_only_for_its_parameter() {
+    let t = declared(None);
+    let kept = |rules: &Learning, class: &str, name: &str, default: &str| {
+        let mut v = json!(agrees(t, class));
+        v["params"][name] = json!({"type": "ParStr", "label": "x", "page": "x", "style": "x", "default": default});
+        let mut a = Answers::new(&t.catalog, false);
+        a.note(rules, &t.catalog, class, serde_json::from_value(v).unwrap());
+        (a.classes[class].params[name].default == default, a.classes[class].params[name].filtered.clone())
+    };
+    let gone = (false, vec!["default".to_string()]);
+    // The answers of 2025.33230 have it, which serves another build as well.
+    assert_eq!(kept(rules(), "constantCHOP", "const0name", "chan1"), (true, vec![]));
+    assert_eq!(kept(rules(), "textTOP", "text", "chan1"), gone);
+    assert_eq!(kept(rules(), "constantCHOP", "const0name", "studio_pc"), gone);
+    // Somebody writes it into the file of the answers. What a stand-in says there is no review.
+    let mut a = Answers::new(&t.catalog, false);
+    a.classes.insert("constantCHOP".into(), agrees(t, "constantCHOP"));
+    a.classes.get_mut("constantCHOP").unwrap().params.get_mut("const0name").unwrap().default = json!("studio_pc");
+    for modeled in [true, false] {
+        a.modeled = modeled;
+        let mut own = rules().clone();
+        own.review(&a);
+        assert_eq!(kept(&own, "constantCHOP", "const0name", "studio_pc").0, !modeled);
+        assert_eq!(kept(&own, "textTOP", "text", "studio_pc"), gone);
+    }
+}
+
+/// The known items of a menu stay without the private ones, and nothing that was left out makes the list look complete.
+#[test]
+fn a_menu_with_a_private_item_keeps_the_others_and_stays_open() {
+    let t = declared(None);
+    let items = |k: &Class| k.params["chopop"].menu.as_ref().map(|m| (m.values.clone(), m.closed, m.evidence, m.labels.clone())).unwrap();
+    let (whole, _) = asked("mathCHOP", |_| {});
+    let (known, closed, ..) = items(&whole.catalog.classes["mathCHOP"]);
+    assert!(closed && known == t.catalog.classes["mathCHOP"].params["chopop"].menu.as_ref().unwrap().values);
+    let (now, k) = asked("mathCHOP", |v| {
+        let menu = v["params"]["chopop"]["menu"].as_array_mut().unwrap();
+        // A word that only another menu has may be the name of something here.
+        menu.splice(1..1, [json!("studio_pc"), json!("general")]);
+        let labels: Vec<Value> = (0..menu.len())
+            .map(|i| json!(if i == 1 { "PC of A. Person".into() } else { menu[i].as_str().unwrap().to_uppercase() }))
+            .collect();
+        v["params"]["chopop"]["menu_labels"] = json!(labels);
+    });
+    let (values, closed, evidence, labels) = items(&k);
+    assert_eq!((&values, closed, evidence), (&known, false, Evidence::Observed));
+    // Each label is still that of its own item.
+    assert!(!labels.is_empty() && labels.iter().all(|(n, l)| *l == n.to_uppercase()), "{labels:?}");
+    let p = &k.params["chopop"];
+    assert_eq!((&p.filtered[..], &p.dynamic[..]), (&["menu".to_string()][..], &[][..]));
+    assert_eq!(now.state("mathCHOP", "chopop", p, Property::Menu), State::Filtered);
+    assert!(matches!((now.catalog.item(p, &known[0]), now.catalog.item(p, "studio_pc")), (Item::Listed, Item::Unlisted(_))));
+    assert!(!json!(now.catalog).to_string().contains("studio_pc") && !json!(now.catalog).to_string().contains("A. Person"));
+    // Items that only the help has are a question then and not settled.
+    let (now, _) = asked("mathCHOP", |v| {
+        let menu = v["params"]["chopop"]["menu"].as_array_mut().unwrap();
+        *menu.last_mut().unwrap() = json!("studio_pc");
+    });
+    assert_eq!(found(&now, "mathCHOP", "chopop").into_iter().map(|f| f.0).collect::<Vec<_>>(), [Resolution::Incomplete]);
+    // The items of a text only say what there is, so none of them stays, and the help keeps its suggestions.
+    let (_, k) = asked("mathmixPOP", |v| v["params"]["comb0result"]["menu"].as_array_mut().unwrap().push(json!("studio_pc")));
+    let p = &k.params["comb0result"];
+    assert_eq!((p.menu.as_ref().unwrap().evidence, &p.filtered[..]), (Evidence::Hint, &["menu".to_string()][..]));
 }
 
 /// Answers about every operator of every catalog: taken twice, noted twice and in another order they give the same catalog.
@@ -1474,9 +1564,9 @@ fn a_fact_that_was_left_out_is_told_apart_from_one_that_differs() {
 fn learning_again_changes_nothing_on_any_catalog() {
     for t in targets() {
         let mut a = Answers::new(&t.catalog, false);
-        t.catalog.classes.keys().for_each(|n| a.note(t, &t.catalog, n, agrees(t, n)));
+        t.catalog.classes.keys().for_each(|n| a.note(rules(), &t.catalog, n, agrees(t, n)));
         let mut again = Answers::new(&t.catalog, false);
-        a.classes.iter().rev().for_each(|(n, k)| again.note(t, &t.catalog, n, k.clone()));
+        a.classes.iter().rev().for_each(|(n, k)| again.note(rules(), &t.catalog, n, k.clone()));
         assert!(again.to_json() == a.to_json(), "{}", t.catalog.target());
         let (once, twice) = (ok(a.resolve(t.catalog.clone())), ok(again.resolve(t.catalog.clone())));
         assert!(once.fingerprint() == twice.fingerprint() && once == twice, "{}", t.catalog.target());

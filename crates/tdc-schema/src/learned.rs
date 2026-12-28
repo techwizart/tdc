@@ -5,6 +5,7 @@
 //! What belongs to one operator or one computer is no fact about a class. The bridge marks what two new operators do not agree about, and
 //! `portable` leaves out every text of which nothing shows that it is public. The file says which of both it was, and holds neither value.
 use crate::custom::{Learned, Told};
+use crate::learning::Learning;
 use crate::resolve::Fit;
 use crate::resolve::switch;
 use crate::schema::{
@@ -173,11 +174,11 @@ impl Answers {
         self.classes.contains_key(class) || self.failed.contains_key(class)
     }
 
-    /// Notes an answer, without what belongs to one operator or one computer. The contracts of `t` say which menus grow, which have only numbers and which
-    /// words are reviewed. Whether an operator may be made to ask it is another question, and no evidence.
-    pub fn note(&mut self, t: &Target, declared: &Catalog, class: &str, told: Learned) {
+    /// Notes an answer, without what belongs to one operator or one computer. `rules` say which menus grow, which have only numbers and which texts are
+    /// reviewed. Whether an operator may be made to ask it is another question, and no evidence.
+    pub fn note(&mut self, rules: &Learning, declared: &Catalog, class: &str, told: Learned) {
         self.failed.remove(class);
-        self.classes.insert(class.into(), portable(told, t, declared, class));
+        self.classes.insert(class.into(), portable(told, rules, declared, class));
     }
 
     /// Notes that no operator could be made. The reason may pass, so an earlier answer stays.
@@ -268,10 +269,10 @@ fn view_state(x: &Told) -> bool {
     x.page.is_empty() && x.ty == "ParPython"
 }
 
-/// What shows that a text names no computer, device, file or person: the help of this build has it, or somebody reviewed it. How a text looks proves
+/// What shows that a text names no computer, device, file or person: the help of this build has it, or somebody reviewed it for such a parameter. How a text looks proves
 /// nothing, because `webcam1` and `studio_pc` look like the words of a developer.
 struct Public<'a> {
-    t: &'a Target,
+    rules: &'a Learning,
     declared: &'a Catalog,
 }
 
@@ -282,33 +283,33 @@ impl Public<'_> {
 
     /// The help lists fonts too, and which of them a computer has is its own business. So a name with a capital or a space counts only where the help
     /// of the same parameter has it, which the caller knows.
-    fn word(&self, w: &str) -> bool {
+    fn word(&self, name: &str, w: &str) -> bool {
         let plain = !w.contains(char::is_whitespace) && !w.starts_with(char::is_uppercase);
         // A sign such as `*` says nothing, and neither does a small number.
         let empty = !w.contains(char::is_alphanumeric) || w.len() <= 2 && w.bytes().all(|b| b.is_ascii_digit());
-        empty || self.t.reviewed_word(w) || plain && self.menus().any(|m| m.values.iter().any(|v| v == w))
+        empty || self.rules.is_reviewed(name, w) || plain && self.menus().any(|m| m.values.iter().any(|v| v == w))
     }
 
     /// Whether what the interface shows for an item is such a text, or only the name of it in other letters.
-    fn label(&self, name: &str, label: &str) -> bool {
+    fn label(&self, name: &str, item: &str, label: &str) -> bool {
         let letters = |s: &str| s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
-        letters(name) == letters(label) || self.word(label) || self.menus().any(|m| m.labels.values().any(|l| l == label))
+        letters(item) == letters(label) || self.word(name, label) || self.menus().any(|m| m.labels.values().any(|l| l == label))
     }
 }
 
 /// An answer without everything that need not hold for another operator, project or computer. `varies` keeps what the bridge saw to differ between two
 /// operators, and `filtered` what is left out here.
-fn portable(mut k: Learned, t: &Target, declared: &Catalog, class: &str) -> Learned {
-    let public = Public { t, declared };
-    let declared = declared.classes.get(class);
+fn portable(mut k: Learned, rules: &Learning, catalog: &Catalog, class: &str) -> Learned {
+    let public = Public { rules, declared: catalog };
+    let declared = catalog.classes.get(class);
     k.params.retain(|n, p| !view_state(p) || declared.is_some_and(|d| d.params.contains_key(n)));
     for (n, p) in &mut k.params {
         let known = declared.and_then(|d| d.params.get(n));
-        settle(p, known.and_then(|k| k.menu.as_ref()).filter(|m| !m.is_borrowed()), &public);
-        p.grows = t.menu_grows(class, n);
+        settle(p, n, known.and_then(|k| k.menu.as_ref()).filter(|m| !m.is_borrowed()), &public);
+        p.grows = rules.grows(class, n);
         let nameless = p.ty == "ParMenu" && p.menu.is_none() && !hides(&p.varies, "menu") && !hides(&p.filtered, "menu");
         let first = p.default.as_str().and_then(|d| d.parse::<u32>().ok());
-        p.numbers = t.menu_numbers(class, n).filter(|most| nameless && first.is_some_and(|n| n <= *most));
+        p.numbers = rules.numbers(catalog, class, n).filter(|most| nameless && first.is_some_and(|n| n <= *most));
         if known.is_some() {
             // The declarations have both, and every command reads this file.
             (p.page, p.style) = (String::new(), String::new());
@@ -322,23 +323,29 @@ fn hides(all: &[String], fact: &str) -> bool {
     all.iter().any(|v| v == fact || v == WHOLE)
 }
 
-fn settle(p: &mut Told, documented: Option<&Menu>, public: &Public) {
+fn settle(p: &mut Told, name: &str, documented: Option<&Menu>, public: &Public) {
     // An answer that is judged again has lost these values before.
     let mut held = std::mem::take(&mut p.filtered);
     p.menu = p.menu.take().filter(|m| !m.is_empty());
     // TouchDesigner has a name that ends with a tab, and the help has it without. A space at the end tells nothing.
     let listed = |n: &str| documented.is_some_and(|d| d.values.iter().any(|v| v.trim() == n.trim()));
-    let known = |n: &str| listed(n) || public.word(n);
+    let known = |n: &str| listed(n) || public.word(name, n);
     if let Some(m) = &p.menu {
-        let steady = match p.ty.as_str() {
-            "ParMenu" => m.iter().all(|n| known(n)) && (documented.is_some() || m.len() > 1),
-            // The items of a text are suggestions and mostly depend on what is there: channels, attributes, fonts, devices.
-            _ => m.iter().all(|n| listed(n)),
-        };
-        held.extend((!steady).then(|| "menu".to_string()));
-        // A default that the menu does not offer is no value of a new operator.
-        let offered = p.default.as_str().is_none_or(|d| p.ty != "ParMenu" || m.iter().any(|n| n == d));
+        let strict = p.ty == "ParMenu";
+        // The items of a text are suggestions and mostly depend on what is there: channels, attributes, fonts, devices.
+        let steady = m.iter().all(|n| if strict { known(n) } else { listed(n) }) && (!strict || documented.is_some() || m.len() > 1);
+        // A default that the menu does not offer is no value of a new operator. Of a list with gaps nobody knows.
+        let offered = !strict || hides(&held, "menu") || p.default.as_str().is_none_or(|d| m.iter().any(|n| n == d));
         p.varies.extend((!offered).then(|| "default".to_string()));
+        if !steady {
+            held.push("menu".into());
+            // What is known of this very menu stays. A word that only another menu has may say what there is on this computer.
+            let stays: Vec<bool> = m.iter().map(|n| strict && (listed(n) || public.rules.is_reviewed(name, n))).collect();
+            for list in [&mut p.menu, &mut p.menu_labels].into_iter().flatten() {
+                let mut stays = stays.iter();
+                list.retain(|_| stays.next() == Some(&true));
+            }
+        }
     }
     if p.ty == "ParMenu" && p.default == "" {
         p.default = Value::Null;
@@ -353,12 +360,13 @@ fn settle(p: &mut Told, documented: Option<&Menu>, public: &Public) {
     p.varies.iter_mut().filter(|v| *v == "type").for_each(|v| *v = WHOLE.into());
     let said = std::mem::take(&mut p.varies);
     let gone = |f: &str| hides(&said, f) || hides(&held, f);
-    p.menu.take_if(|_| gone("menu"));
+    // A single item that no help names shows nothing, whether TouchDesigner has only this one or the others are private.
+    p.menu.take_if(|m| m.is_empty() || m.len() < 2 && documented.is_none() || hides(&said, "menu"));
     let labels = p.menu.is_some() && !gone("menu_labels");
     p.menu_labels.take_if(|_| !labels);
     // A label only explains, so one that may be private is left empty and the item stays.
     for (n, l) in p.menu.iter().flatten().zip(p.menu_labels.iter_mut().flatten()) {
-        if !public.label(n, l) {
+        if !public.label(name, n, l) {
             l.clear();
         }
     }
@@ -554,10 +562,10 @@ fn fact(known: &mut Option<Fact<Value>>, new: &Value, of: Property, single: bool
 }
 
 /// Whether another operator may offer more than this list. The help is no witness against that, because it describes a new operator as well. Either
-/// somebody reviewed that the items follow a mode, a file or a device, or the list shows it: a single item is only where such a menu starts, and names
+/// somebody reviewed that the items follow a mode, a file or a device, or some were left out, or the list shows it: a single item is only where such a menu starts, and names
 /// with a capital or a space are those of things that a computer or a file has, such as fonts and channels.
 fn may_grow(x: &Told, names: &[String]) -> bool {
-    x.grows || names.len() < 2 || names.iter().any(|n| n.contains(' ') || n.starts_with(char::is_uppercase))
+    x.grows || hides(&x.filtered, "menu") || names.len() < 2 || names.iter().any(|n| n.contains(' ') || n.starts_with(char::is_uppercase))
 }
 
 /// The menu of a parameter. The items are those that TouchDesigner offers. The list is complete if it cannot grow and the help of the same build names

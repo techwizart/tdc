@@ -143,13 +143,16 @@ tdl lock
   everything that differs between the two is listed as `dynamic` and stays unknown. A limit counts only where TouchDesigner clamps the value; `[null, null]` means that there is none.
 - **Menus.** A menu is closed, so that another word is an error, only if TouchDesigner lists exactly the items that the help of this build lists for this parameter. Each menu is judged by itself; whether the
   operator is made without a question plays no part. A menu that may grow stays open: one with a single item, which is only a start value, one with names of things such as fonts or channels, and one of which the help says that
-  its items follow a mode, a file or a device (`grows` in `contracts.json`). Any doubt leaves a menu open.
+  its items follow a mode, a file or a device (`grows` in `learning.json`). Any doubt leaves a menu open.
+- **What stays out.** Answers go into files that you share, so a text stays only if the help of this build has it, or if an accepted answer in the schema directory has it for a parameter of the same name. Anything
+  else, and every path, may name a computer, a device, a file or a person: it is left out and listed as `filtered`, without its value. Of a menu the other known items stay, and the menu is open then.
+  To take in a text that you read and know to be harmless, write it to its parameter in `td-KEY.learned.json` and ask with `--again`.
   The items are those that TouchDesigner offers. One that only the help names, such as `"aa8high"` of the anti-aliasing of a Render TOP, is a warning (W311).
 - **Differences.** An answer counts more than the help. `settled` lists where it took the place of a default, a range, a menu or a group of parameters, with what stood there before. `incomplete` lists menus of
   which the help names more items than a new operator has, where the menu may grow. `added` lists parameters that no declaration names.
 - **Conflicts.** Where TouchDesigner contradicts what is declared, such as a type, the declaration stays and `conflicts` names both. `contradicts_reviewed` does the same for adapters and contracts.
   Correct the source that is wrong; no option overwrites it.
-- **Operators that are not made.** What may open a device, use the network, read files or run code is left out, with the parameter that shows it (`creation` in `contracts.json`). So
+- **Operators that are not made.** What may open a device, use the network, read files or run code is left out, with the parameter that shows it (`creation` in `learning.json`). So
   is an operator that nobody ever made this way, or whose declaration shows no parameter of its own. An approved or named one shares no request with others. Name such an operator to ask for it: `tdl schema learn renderTOP`. Where something speaks against it, the message has the approval,
   `--approve create:CLASS`.
 - **Files.** Answers wait in `.tdl/learned/KEY.json`. If the connection breaks, the same command goes on. It asks one by one

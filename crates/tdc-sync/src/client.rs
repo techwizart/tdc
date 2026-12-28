@@ -223,7 +223,7 @@ impl Client {
     /// something, so this is asked only once and never repeated.
     pub fn describe(&mut self, names: &[String], detail: bool) -> Res<Value> {
         let tool = self.describing()?;
-        let approvals: Vec<String> = names.iter().map(|n| tdc_schema::resolve::Creation::approval(n)).collect();
+        let approvals: Vec<String> = names.iter().map(|n| tdc_schema::learning::Creation::approval(n)).collect();
         answer(self.mcp.call(&tool, json!({"session": self.info.session, "names": names, "detail": detail, "approvals": approvals})))
     }
 

@@ -3,16 +3,14 @@
 //! The catalog keeps every declaration as it was found. `schemas/contracts.json` holds reviewed corrections, each with its evidence and only
 //! for the builds that it names. `Target::reference` joins both, and everything that looks at a reference asks there.
 mod contracts;
-mod creation;
 mod findings;
 mod states;
 mod values;
 
 pub use contracts::{
     Black, Contents, Contracts, Correction, Custom, Delays, FILE, FORMAT, Flag, Gives, Keeps, Length, LengthRule, Loads, Memory, NameRule,
-    Names, Numbered, Proof, Public, Reads, Risk, Setting, Several, Stateless, Style, Texts, When,
+    Names, Proof, Reads, Setting, Several, Stateless, Style, Texts, When,
 };
-pub use creation::Creation;
 pub use findings::{Finding, Resolution};
 pub use states::{State, Tally};
 pub use values::{Ends, Item, Limit, Wires, switch};
@@ -31,9 +29,6 @@ pub struct Resolved {
     components: BTreeMap<String, Keeps>,
     flags: Vec<Flag>,
     several: Vec<Several>,
-    grows: Vec<Several>,
-    numbered: Vec<Numbered>,
-    public: Option<Public>,
     settings: Vec<Setting>,
     names: Vec<Names>,
     lengths: Vec<Length>,
@@ -47,8 +42,6 @@ pub struct Resolved {
     reads: Vec<Reads>,
     hierarchy: Vec<Gives>,
     texts: Vec<Texts>,
-    creation: Vec<Risk>,
-    plain: Vec<Stateless>,
     /// The builds that somebody compared with the corrections, where this one is not among them. Then a correction only makes a declaration
     /// doubtful.
     elsewhere: Option<String>,
@@ -103,12 +96,6 @@ impl Resolved {
             reads,
             hierarchy,
             texts,
-            // These decide what is asked and how an answer is noted, not what is accepted. A noted answer is part of the catalog.
-            grows: _,
-            numbered: _,
-            public: _,
-            creation: _,
-            plain: _,
             elsewhere,
             reviewed,
         } = self;
@@ -188,22 +175,6 @@ impl Target {
         } else {
             Fit::No
         }
-    }
-
-    /// Whether somebody reviewed that the items of a menu follow something else, so that no list of them is complete.
-    pub fn menu_grows(&self, class: &str, name: &str) -> bool {
-        self.contracts().grows.iter().any(|s| s.params.iter().any(|p| names(p, class, name)))
-    }
-
-    /// The highest number of a menu whose items have no names, if somebody reviewed that it is one. One that grows has no highest number.
-    pub fn menu_numbers(&self, class: &str, name: &str) -> Option<u32> {
-        let row = self.contracts().numbered.iter().find(|s| s.params.iter().any(|p| names(p, class, name)));
-        row.filter(|_| !self.menu_grows(class, name)).map(|s| s.most)
-    }
-
-    /// Whether a word that no help names was reviewed as one of TouchDesigner.
-    pub fn reviewed_word(&self, word: &str) -> bool {
-        self.contracts().public.as_ref().is_some_and(|p| p.words.contains(word))
     }
 
     /// Whether a reference takes several operators or a pattern of names.
@@ -392,7 +363,7 @@ impl Target {
 }
 
 /// Whether `CLASS.NAME` of a row, with its wildcards, means this parameter.
-fn names(row: &str, class: &str, name: &str) -> bool {
+pub(crate) fn names(row: &str, class: &str, name: &str) -> bool {
     // Asked for every row and parameter of a program, so a row of another class has to be dismissed at once.
     let of = |c: &str| row.strip_prefix(c)?.strip_prefix('.');
     let Some(n) = of(class).or_else(|| of("*")) else { return false };

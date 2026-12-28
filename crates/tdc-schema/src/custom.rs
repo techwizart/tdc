@@ -131,7 +131,8 @@ pub struct Told {
     /// Facts that belong to one operator.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub varies: Vec<String>,
-    /// Facts that TouchDesigner told and that are left out here, because nothing shows that they name no computer, device, file or person.
+    /// Facts that TouchDesigner told and that are left out here, because nothing shows that they name no computer, device, file or person. Of a menu the
+    /// known items stay.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub filtered: Vec<String>,
 }

@@ -2,8 +2,9 @@
 //!
 //! A schema directory holds `default.json`, catalogs `td-KEY.json` with their texts `td-KEY.help.json` and sources, and `adapters/NAME.json`. A key
 //! contains build and platform, for example `2025.33550-windows`. `adapters/KEY.json` is for one catalog only, for a build that the default
-//! file does not cover.
-use crate::learned::LEARNED_ENDING;
+//! file does not cover. `contracts.json` and `ports.json` hold what was reviewed and measured, `learning.json` the rules for asking a TouchDesigner.
+use crate::learned::{Answers, LEARNED_ENDING};
+use crate::learning::{self, Learning};
 use crate::resolve::{self, Contracts};
 use crate::schema::{Adapters, Catalog, DECLARED_ENDING, TEXTS_ENDING, Target, Texts};
 use serde::{Deserialize, Serialize};
@@ -110,6 +111,28 @@ impl Registry {
         Contracts::parse(&text).map(Some)
     }
 
+    /// Files with accepted answers about any build, sorted.
+    pub fn answers(&self) -> Res<Vec<PathBuf>> {
+        let mut all: Vec<PathBuf> = self.names()?.into_iter().filter(|n| n.ends_with(LEARNED_ENDING)).map(|n| self.dir.join(n)).collect();
+        all.sort();
+        Ok(all)
+    }
+
+    /// What `tdl schema learn` may ask and keep. A directory without the rules allows nothing unasked.
+    pub fn learning(&self) -> Res<Learning> {
+        let p = self.dir.join(learning::FILE);
+        let read = || std::fs::read_to_string(&p).map_err(|e| Diagnostic::error("E801", format!("cannot read {}: {e}", p.display())));
+        let mut out = if p.is_file() { Learning::parse(&read()?)? } else { Learning::default() };
+        // A file of an older form shows nothing.
+        self.answers()?.iter().filter_map(|p| Answers::load(p).ok()).for_each(|a| out.review(&a));
+        Ok(out)
+    }
+
+    fn names(&self) -> Res<Vec<String>> {
+        let files = std::fs::read_dir(&self.dir).map_err(|e| Diagnostic::error("E801", format!("{}: {e}", self.dir.display())))?;
+        Ok(files.filter_map(|f| f.ok()?.file_name().into_string().ok()).collect())
+    }
+
     /// File of a set of cook contracts.
     pub fn cook(&self, name: &str) -> Res<PathBuf> {
         if !plain(name) {
@@ -124,8 +147,7 @@ impl Registry {
 
     /// Keys of all catalogs in the directory, sorted.
     pub fn keys(&self) -> Res<Vec<String>> {
-        let files = std::fs::read_dir(&self.dir).map_err(|e| Diagnostic::error("E801", format!("{}: {e}", self.dir.display())))?;
-        let mut v: Vec<String> = files.filter_map(|f| key_of(f.ok()?.file_name().to_str()?).map(str::to_string)).collect();
+        let mut v: Vec<String> = self.names()?.iter().filter_map(|n| key_of(n)).map(str::to_string).collect();
         v.sort();
         Ok(v)
     }

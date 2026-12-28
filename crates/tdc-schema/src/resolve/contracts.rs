@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use tdc_syntax::diag::{Diagnostic, Res};
 
-pub const FORMAT: &str = "tdl.contracts/1";
+pub const FORMAT: &str = "tdl.contracts/2";
 
 /// File in the schema directory.
 pub const FILE: &str = "contracts.json";
@@ -257,25 +257,6 @@ pub struct Loads {
     pub source: String,
 }
 
-/// Parameters by which one sees that an operator may do something to the computer or the project as soon as it exists. An operator that has one
-/// is not made only to look at it, unless somebody asks for exactly that.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Risk {
-    /// What it may do, in words.
-    pub why: String,
-    /// Names, with `*` at the beginning for every name with this end.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub params: Vec<String>,
-    /// Types of the catalog.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub types: Vec<String>,
-    /// Operators whose parameters do not show it.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub classes: Vec<String>,
-    pub source: String,
-}
-
 /// Operator that makes a black, transparent image as large as its input.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -349,21 +330,6 @@ pub struct Texts {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Numbered {
-    pub params: Vec<String>,
-    pub most: u32,
-    pub source: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Public {
-    pub source: String,
-    pub words: std::collections::BTreeSet<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Contracts {
     pub format: String,
     pub builds: Vec<String>,
@@ -377,15 +343,6 @@ pub struct Contracts {
     pub custom: Vec<Custom>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub several: Vec<Several>,
-    /// Menus whose items follow something else, such as another parameter, a file or a device.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub grows: Vec<Several>,
-    /// Menus whose items have numbers and no names, each with the highest number. That a new operator lists nothing is no proof of it.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub numbered: Vec<Numbered>,
-    /// Words of TouchDesigner that the help forgot, so that they are no secret of a computer.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub public: Option<Public>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub settings: Vec<Setting>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -411,21 +368,18 @@ pub struct Contracts {
     pub hierarchy: Vec<Gives>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub texts: Vec<Texts>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub creation: Vec<Risk>,
-    /// Operators that declare no parameter of their own, although there is nothing to hide.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub plain: Vec<Stateless>,
 }
 
 impl Contracts {
     pub fn parse(text: &str) -> Res<Contracts> {
-        let c: Contracts =
-            serde_json::from_str(text).map_err(|e| Diagnostic::error("E401", format!("invalid parameter contracts: {e}")))?;
+        let invalid = |e: serde_json::Error| Diagnostic::error("E401", format!("invalid parameter contracts: {e}"));
         let bad = |m: String| Err(Diagnostic::error("E401", format!("parameter contracts: {m}")));
-        if c.format != FORMAT {
-            return bad(format!("unsupported format `{}`", c.format));
+        let v: Value = serde_json::from_str(text).map_err(invalid)?;
+        if v["format"] != FORMAT {
+            return bad(format!("unsupported format {}, this version reads \"{FORMAT}\"", v["format"]))
+                .map_err(|d: Box<Diagnostic>| d.fix(format!("take `{FILE}` and `learning.json` from the schemas of this version"), None));
         }
+        let c: Contracts = serde_json::from_value(v).map_err(invalid)?;
         for r in &c.references {
             if r.accepts.is_empty() || r.source.is_empty() || r.evidence == Proof::Unresolved {
                 return bad(format!("{:?} needs a list, a source and `confirmed` or `inferred`", r.params));
@@ -446,9 +400,7 @@ impl Contracts {
         if let Some(p) = c
             .several
             .iter()
-            .chain(&c.grows)
             .flat_map(|s| &s.params)
-            .chain(c.numbered.iter().flat_map(|s| &s.params))
             .chain(c.settings.iter().flat_map(|s| &s.params))
             .chain(c.reads.iter().flat_map(|s| &s.params))
             .find(two)
@@ -471,10 +423,7 @@ impl Contracts {
         let sources = c
             .several
             .iter()
-            .chain(&c.grows)
             .map(|s| &s.source)
-            .chain(c.numbered.iter().map(|n| &n.source))
-            .chain(c.public.iter().map(|n| &n.source))
             .chain(c.names.iter().map(|n| &n.source))
             .chain(c.custom.iter().map(|n| &n.source))
             .chain(c.lengths.iter().map(|n| &n.source))
@@ -484,9 +433,7 @@ impl Contracts {
             .chain(c.outputs.iter().chain(&c.hierarchy).map(|m| &m.source))
             .chain(c.delays.iter().map(|m| &m.source))
             .chain(c.reads.iter().map(|m| &m.source))
-            .chain(c.texts.iter().map(|m| &m.source))
-            .chain(c.creation.iter().flat_map(|m| [&m.source, &m.why]))
-            .chain(c.plain.iter().map(|m| &m.source));
+            .chain(c.texts.iter().map(|m| &m.source));
         if sources.into_iter().any(|s| s.is_empty()) {
             return bad("every row needs a source".into());
         }
@@ -502,10 +449,7 @@ impl Contracts {
         let (flags, loads, outputs) = (self.flags.clone(), self.loads.clone(), self.outputs.clone());
         let mut out = Resolved { flags, loads, outputs, ..Resolved::default() };
         (out.delays, out.hierarchy, out.texts) = (self.delays.clone(), self.hierarchy.clone(), self.texts.clone());
-        (out.reads, out.grows) = (self.reads.clone(), self.grows.clone());
-        (out.numbered, out.public) = (self.numbered.clone(), self.public.clone());
-        // What an operator may do to a computer is no matter of the build.
-        (out.several, out.creation, out.plain) = (self.several.clone(), self.creation.clone(), self.plain.clone());
+        (out.reads, out.several) = (self.reads.clone(), self.several.clone());
         self.references(c, &mut out);
         if !self.builds.contains(&c.build) {
             out.elsewhere = Some(self.builds.join(", "));

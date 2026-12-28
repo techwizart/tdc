@@ -162,7 +162,7 @@ fn answered() -> (Made, PathBuf, Answers) {
     let mut a = Answers::new(&t.catalog, false);
     let gain = json!({"type": "ParFloat", "label": "Multiply", "page": "Main", "style": "Float", "default": 1.0});
     let told = json!({"label": "Math", "family": "CHOP", "custom": false, "min_inputs": 0, "max_inputs": 9, "outputs": 1, "params": {"gain": gain}});
-    a.note(&t, &t.catalog, "mathCHOP", serde_json::from_value(told).unwrap());
+    a.note(&ok(Registry::open(&schemas).unwrap().learning()), &t.catalog, "mathCHOP", serde_json::from_value(told).unwrap());
     let resolved = ok(a.resolve(t.catalog.clone()));
     ok(tdl::files::publish(&a.files(&file, &t.catalog, &resolved), true));
     (m, file, a)

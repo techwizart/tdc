@@ -11,8 +11,9 @@ use tdl::custom::Learned;
 use tdl::diag::{Diagnostic, Res, err};
 use tdl::files::{publish, write_atomic};
 use tdl::learned::Answers;
+use tdl::learning::{Creation, Learning};
 use tdl::project::Project;
-use tdl::resolve::{Creation, Finding, Resolution};
+use tdl::resolve::{Finding, Resolution};
 use tdl::schema::{Catalog, Cause, Change, Differences, Param, Target};
 
 /// Classes in one request. The bridge stops earlier when they take it too long.
@@ -78,8 +79,8 @@ struct Sorted {
 }
 
 /// Which of the classes may be asked for. `named` are those that somebody wrote one by one.
-fn sort(t: &Target, was: &Answered, wanted: &BTreeSet<String>, named: bool, a: &LearnArgs) -> Sorted {
-    let rules = t.creations();
+fn sort(rules: &Learning, t: &Target, was: &Answered, wanted: &BTreeSet<String>, named: bool, a: &LearnArgs) -> Sorted {
+    let rules = rules.creations(t);
     let mut out = Sorted::default();
     for n in wanted {
         let yes = a.approve.contains(&Creation::approval(n));
@@ -128,7 +129,9 @@ pub(super) fn enrich(x: &Ctx, a: &LearnArgs) -> Res<Value> {
     let wanted = wanted(x, a)?;
     let mut was = Answered::open(&x.p, Answers::beside(&x.p.catalog)?)?;
     let named = !a.names.is_empty();
-    let s = sort(t, &was, &wanted, named, a);
+    let mut rules = x.p.learning()?;
+    was.accepted.iter().for_each(|a| rules.review(a));
+    let s = sort(&rules, t, &was, &wanted, named, a);
     if named && !a.list {
         refuse(&a.names, &s.risky)?;
     }
@@ -145,7 +148,7 @@ pub(super) fn enrich(x: &Ctx, a: &LearnArgs) -> Res<Value> {
         if client.info.platform.is_none() {
             return err("E401", "the host does not say on which platform it runs, so its answers belong to no catalog");
         }
-        ask(&mut client, t, &declared, &mut was, s.ask, &s.alone)?;
+        ask(&mut client, t, &rules, &declared, &mut was, s.ask, &s.alone)?;
     }
     let kept = was.kept.take().unwrap_or_else(|| Answers::new(&t.catalog, false));
     let mut new = Answers::new(&t.catalog, kept.modeled);
@@ -181,6 +184,7 @@ pub(super) fn enrich(x: &Ctx, a: &LearnArgs) -> Res<Value> {
 fn ask(
     client: &mut Client,
     t: &Target,
+    rules: &Learning,
     declared: &Catalog,
     was: &mut Answered,
     mut left: Vec<String>,
@@ -211,7 +215,7 @@ fn ask(
             let one: Learned = serde_json::from_value(one)
                 .map_err(|e| Diagnostic::error("E701", format!("the host described {n} in an unknown way: {e}")))
                 .map_err(stopped)?;
-            kept.note(t, declared, &n, one);
+            kept.note(rules, declared, &n, one);
             done.insert(n);
         }
         for (n, why) in read("failed") {
@@ -315,7 +319,7 @@ pub(super) fn outlook(p: &Project) -> Res<Value> {
     let (t, was) = (&p.target, Answered::open(p, told.ok().flatten())?);
     let gaps = t.learnable();
     let open: BTreeSet<String> = gaps.keys().map(|n| n.to_string()).collect();
-    let s = sort(t, &was, &open, false, &LearnArgs::default());
+    let s = sort(&p.learning()?, t, &was, &open, false, &LearnArgs::default());
     let kept = was.kept.as_ref();
     let mut could: BTreeMap<&str, usize> = BTreeMap::new();
     gaps.values().flatten().for_each(|(k, n)| *could.entry(k).or_default() += n);

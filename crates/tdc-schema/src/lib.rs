@@ -4,6 +4,7 @@ pub mod canon;
 pub mod controls;
 pub mod custom;
 pub mod learned;
+pub mod learning;
 pub mod registry;
 pub mod resolve;
 pub mod rules;
