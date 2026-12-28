@@ -568,7 +568,9 @@ class OP:
     def _edge(self, side):
         """Operators behind the connectors of a component."""
         own = [k for k in self._kids if re.fullmatch(side + "(CHOP|TOP|SOP|POP|DAT|MAT)", k.OPType)]
-        return sorted(own, key=lambda k: (k._pars["connectorder"].__dict__["_val"], k.id))
+        # Measured in build 2025.33230: equal places count by name, and digits in it as one number.
+        parts = lambda k: [(0, int(p)) if p.isdigit() else (1, p) for p in re.findall(r"[0-9]+|[^0-9]", k.name)]
+        return sorted(own, key=lambda k: (k._pars["connectorder"].__dict__["_val"], parts(k), k.id))
 
     def _row(self):
         """Sources of all inputs, as operator and connector number."""

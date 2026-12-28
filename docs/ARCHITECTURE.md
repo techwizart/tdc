@@ -140,7 +140,7 @@ test enforces this. Files are read at run time, so a new catalog or a renamed op
 | Strings with a leading `=` or `~` | Refused with E610 | TDXN reads them as code |
 | Trailing empty inputs | Equal to absent inputs | Hosts do not report them |
 | Numbers in comparisons | Compared as canonical JSON, so 2 equals 2.0 | A type change in transport is not an edit |
-| Variadic inputs | Lists of different length merge as a whole; operators with a known input count merge per slot | An insertion shifts positions (section 12.2) |
+| Variadic inputs | Lists of different length merge as a whole; operators merge per slot if this build and platform told their input count (`Takes::is_fixed`); what another one told does not prove it | An insertion shifts positions (section 12.2) |
 | Handles | Valid for one session. After a restart a person adopts the new session | Section 11 |
 | Parameter that leaves the program | Back to its default, while it holds what the program had set. `(keep-observed)`, flags, contents and what a person changed are released: they keep the current value, no override, no write | Section 6 released all of them, but then a network kept values that no program explains, and `verify` was content |
 | Pulses | Declared in the program, never part of a plan; `tdl pulse` presses one, with a request id that the journal of the bridge knows for good | Section 12.5 |
@@ -249,7 +249,7 @@ name. A text with a wildcard is a constant, and nothing is translated in it.
 An id says where an operator stands: `main/leg/@` is the component, `main/leg/@/knee` an operator in it. The sign cannot occur in a name of a
 program. `lower::components` runs last. It makes the components and leads every wire
 through an operator on each side of a border, with an id such as `main/leg/@/in/clock`. An In or Out operator that the program names itself is the connector, and only the missing ones are made, after those. `graph/connectors.rs` is the one place that says which operators are connectors and in
-which order (`connector`, `Graph::borders`); lowering, the checks, adoption and the import ask there. The import first tries what the compiler makes, then names the operators itself (`Learned::named`), and leaves a component closed
+which order (`connector`, `in_order`, `Graph::borders`): the lowest `connectorder` first, equal ones by name with numbers as numbers, as measured in 2025.33230. `in_order` also says when nobody knows it, and then a wire there is refused; lowering, the checks, adoption and the import ask there. The import first tries what the compiler makes, then names the operators itself (`Learned::named`), and leaves a component closed
 only if neither gives the same wires. Their connect order is written explicitly, so the number
 of a connector is known without asking the host. The optimizer, the merge and the kernel need no notion of a component; the checks of the graph
 follow a wire to the operator behind a connector. `Graph::direct` takes the borders out again for the cook model. Operator names in graphs, plans and snapshots are paths from the root;

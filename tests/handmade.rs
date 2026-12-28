@@ -236,9 +236,19 @@ fn an_in_or_out_operator_of_the_program_is_the_connector() {
         (r#"box (component :inputs [(none) t] (td/nullTOP :id "x" :inputs [t]))] (outputs :b box)"#, "E211", "no In operator"),
         (r#"box (component :inputs [t t] (td/nullTOP :id "x" :inputs [t]))] (outputs :b box)"#, "E202", "twice"),
         (r#"box (component :inputs [c] (td/inTOP :id "a"))] (outputs :b box)"#, "E320", "takes a TOP wire, found CHOP"),
-        // Which of both is the first connector is not known.
+        // Names that differ only in zeros, a place that is computed, and a new connector beside such a place: nobody knows the order.
         (
-            r#"box (component :inputs [t] (let [a (td/inTOP :id "a") b (td/inTOP :id "b")] {:a a :b b}))] (outputs :a (get box :a) :b (get box :b))"#,
+            r#"box (component :inputs [t] (let [a (td/inTOP :id "a1") b (td/inTOP :id "a01")] {:a a :b b}))] (outputs :a (get box :a) :b (get box :b))"#,
+            "E320",
+            ":connectorder",
+        ),
+        (
+            r#"box (component :inputs [t] (let [a (td/inTOP :id "a" :connectorder (opaque :expression "me.digits")) b (td/inTOP :id "b")] {:a a :b b}))] (outputs :a (get box :a) :b (get box :b))"#,
+            "E320",
+            ":connectorder",
+        ),
+        (
+            r#"box (component (let [a (td/inTOP :id "a" :connectorder (opaque :expression "me.digits")) n (td/nullCHOP :id "n" :inputs [c])] {:a a :n n}))] (outputs :n (get box :n))"#,
             "E320",
             ":connectorder",
         ),
@@ -247,7 +257,7 @@ fn an_in_or_out_operator_of_the_program_is_the_connector() {
         assert!(d.code == code_ && format!("{d:?}").contains(word), "{body}: {d:?}");
     }
     // While nothing is wired there, it does not matter.
-    ok(g(r#"box (component (let [a (td/inTOP :id "a") b (td/inTOP :id "b")] {:a a :b b}))] (outputs :a (get box :a) :b (get box :b))"#));
+    ok(g(r#"box (component (let [a (td/inTOP :id "a1") b (td/inTOP :id "a01")] {:a a :b b}))] (outputs :a (get box :a) :b (get box :b))"#));
     // Another reader in front moves none of the connectors that the program names.
     let more = ok(g(
         r#"box (component :inputs [(none) t] (let [n (td/nullCHOP :id "n" :inputs [c]) a (td/inCHOP :id "a" :connectorder 0.0) b (td/inTOP :id "b" :connectorder 1.0) x (td/nullTOP :id "x" :inputs [b])] {:x x :n n}))]
@@ -315,4 +325,116 @@ fn a_gap_that_touchdesigner_closes_is_named() {
     assert!(said("compositeTOP", "t (none) t")[0].contains("input 1 of main/x is empty"));
     // One after the last wire is no gap, and an operator with fixed inputs keeps an empty one.
     assert_eq!((said("compositeTOP", "t t (none)"), said("crossTOP", "(none) t")), (vec![], vec![]));
+}
+
+/// What stands at the inputs of an operator, as id and output.
+fn inputs(g: &Graph, id: &str) -> Vec<Option<(String, u32)>> {
+    g.node(id).unwrap_or_else(|| panic!("{id}")).inputs.iter().map(|w| w.as_ref().map(|w| (w.src.clone(), w.out))).collect()
+}
+
+fn from(id: &str, out: u32) -> Vec<Option<(String, u32)>> {
+    vec![Some((id.into(), out))]
+}
+
+/// Only a wire that leaves a component goes through its connector.
+#[test]
+fn neighbours_read_an_out_operator_itself() {
+    let g = ok(compiled(
+        r#"(module t)
+(defpatch main []
+  (let [box (component :id "box"
+          (let [s (td/constantTOP :id "s") out (td/outTOP :id "o" :inputs [s]) near (td/nullTOP :id "near" :inputs [out])
+                deep (component :id "deep" (let [x (td/nullTOP :id "x" :inputs [out]) last (td/outTOP :id "p" :inputs [x]) y (td/nullTOP :id "y" :inputs [last])] {:p last :y y}))
+                up (td/nullTOP :id "up" :inputs [(get deep :p)]) second (td/outTOP :id "q" :inputs [(get deep :p)] :connectorder 1.0)]
+            {:o out :q second :near near :up up :y (get deep :y)}))
+        a (td/nullTOP :id "a" :inputs [(get box :o)]) b (td/nullTOP :id "b" :inputs [(get box :q)]) c (td/nullTOP :id "c" :inputs [(get box :near)])]
+    (outputs :a a :b b :c c)))"#,
+    ));
+    let (bx, deep) = ("main/box/@", "main/box/@/deep/@");
+    assert_eq!(inputs(&g, "main/box/@/near"), from("main/box/@/o", 0));
+    // Into a component it goes from the same operator, not from the outside of the one around both.
+    assert_eq!(inputs(&g, deep), from("main/box/@/o", 0));
+    assert_eq!(inputs(&g, "main/box/@/deep/@/y"), from("main/box/@/deep/@/p", 0));
+    assert_eq!((inputs(&g, "main/box/@/up"), inputs(&g, "main/box/@/q")), (from(deep, 0), from(deep, 0)));
+    assert_eq!((inputs(&g, "main/a"), inputs(&g, "main/b"), inputs(&g, "main/c")), (from(bx, 0), from(bx, 1), from(bx, 2)));
+    let w = |s: &'static str| Some((s, 0));
+    let read = vec![
+        op("box", "baseCOMP", &[]),
+        op("box/s", "constantTOP", &[]),
+        op("box/out1", "outTOP", &[w("box/s")]),
+        op("box/near", "nullTOP", &[w("box/out1")]),
+        with(op("box/by", "feedbackTOP", &[w("box/near")]), "top", json!("out1")),
+        op("z", "nullTOP", &[w("box")]),
+    ];
+    let named = same("an Out operator that a neighbour reads", read.clone(), &[]);
+    assert!(named.source.contains("(td/outTOP :id \"out1\""), "{}", named.source);
+    // Only a parameter names it.
+    let by: Vec<Object> = read
+        .into_iter()
+        .filter(|o| o.name != "box/near")
+        .map(|mut o| {
+            o.inputs.iter_mut().filter(|w| w["src"] == "box/near").for_each(|w| w["src"] = json!("box/s"));
+            o
+        })
+        .collect();
+    same("an Out operator that a parameter names", by, &[]);
+}
+
+#[test]
+fn connectors_stand_in_the_order_of_touchdesigner() {
+    // Different places are different, however near. A new connector comes after all of them.
+    let g = ok(compiled(
+        r#"(module t)
+(defpatch main []
+  (let [t (td/constantTOP :id "t") c (td/constantCHOP :id "c") d (td/constantDAT :id "d")
+        box (component :id "box" :inputs [t c]
+          (let [z (td/inTOP :id "z" :connectorder 0.1) a (td/inCHOP :id "a" :connectorder 0.9) n (td/nullDAT :id "n" :inputs [d])] {:z z :a a :n n}))]
+    (outputs :z (get box :z) :a (get box :a) :n (get box :n))))"#
+            .replace("constantDAT", "textDAT")
+            .as_str(),
+    ));
+    let all: Vec<_> = ["main/t", "main/c", "main/d"].iter().flat_map(|s| from(s, 0)).collect();
+    assert_eq!(inputs(&g, "main/box/@"), all);
+    assert_eq!(g.node("main/box/@/in/d").unwrap().params["connectorder"], tdl::graph::Driver::Constant { value: json!(1.0) });
+    // As TouchDesigner 2025.33230 told it for operators that were made in another order.
+    let told = ["B", "Z", "a", "a2", "a10", "b", "in1", "in2", "in10", "x_1"];
+    let mut list: Vec<(Option<f64>, &str, ())> = told.iter().rev().map(|n| (Some(0.0), *n, ())).collect();
+    assert!(tdl::graph::in_order(&mut list));
+    assert_eq!(list.iter().map(|x| x.1).collect::<Vec<_>>(), told);
+    let known = |list: &[(Option<f64>, &str)]| tdl::graph::in_order(&mut list.iter().map(|x| (x.0, x.1, ())).collect::<Vec<_>>());
+    assert!(known(&[(None, "a")]) && known(&[(Some(0.1), "a1"), (Some(0.9), "a01")]) && known(&[(Some(-0.0), "b"), (Some(0.0), "a")]));
+    assert!(!known(&[(Some(0.0), "a1"), (Some(0.0), "a01")]) && !known(&[(None, "a"), (Some(0.0), "b")]));
+    // Twelve connectors that a person made without a word about their places, each with a source of its own.
+    let names: Vec<[String; 3]> = (1..=12).map(|k| [format!("s{k}"), format!("box/in{k}"), format!("box/n{k}")]).collect();
+    let wires: Vec<Option<(&str, u64)>> = names.iter().map(|n| Some((n[0].as_str(), 0))).collect();
+    let mut all = vec![op("box", "baseCOMP", &wires)];
+    for [s, i, n] in &names {
+        all.extend([op(s, "constantTOP", &[]), op(i, "inTOP", &[]), op(n, "nullTOP", &[Some((i, 0))])]);
+    }
+    same("in1 to in12", all, &[]);
+    // Where nobody knows the order, the component stays one operator.
+    let zeros = vec![
+        op("t", "constantTOP", &[]),
+        op("box", "baseCOMP", &[Some(("t", 0))]),
+        op("box/in1", "inTOP", &[]),
+        op("box/in01", "inTOP", &[]),
+        op("box/n", "nullTOP", &[Some(("box/in1", 0))]),
+    ];
+    let i = same("zeros before a number", zeros, &["box/in1", "box/in01", "box/n"]);
+    assert!(i.report.iter().any(|r| r.starts_with("box: ") && r.contains("order")), "{:?}", i.report);
+}
+
+#[test]
+fn an_output_that_no_operator_can_have_is_an_error() {
+    let of = |what: &str, k: &str| {
+        code(compiled(&format!(
+            "(module t)\n(defpatch main []\n  (let [x {what}] (outputs :v (td/nullTOP :id \"n\" :inputs [(port x {k})]))))"
+        )))
+    };
+    for what in ["(external \"a\" td/baseCOMP)", "(td/constantTOP :id \"x\")", "(external \"a\" TOP)"] {
+        // 4294967296 would be the first output again if it were cut to 32 bits.
+        for k in ["-1", "4294967296", "4294967297", "9223372036854775807"] {
+            assert_eq!(of(what, k), "E320", "{what} {k}");
+        }
+    }
 }

@@ -6,7 +6,8 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_backend::snapshot::{Object, Snapshot, local};
 use tdc_ir::graph::{
-    CLONE, Driver, ENTER, EXTERNAL, Graph, LEAVE, Node, Wire, border, connector, container, folder_of, is_component, is_root, leaf,
+    CLONE, Driver, ENTER, EXTERNAL, Graph, LEAVE, Node, Wire, border, connector, container, folder_of, in_order, is_component, is_root,
+    leaf,
 };
 use tdc_schema::resolve::Contents;
 use tdc_schema::schema::Target;
@@ -61,9 +62,13 @@ pub(crate) fn borders(g: &Graph, live: &Snapshot, known: &BTreeMap<String, Strin
             let ours = all.iter().filter(|((h, s, _), i)| (*h, *s) == (home.id.as_str(), side) && g.edges.contains(&g.nodes[**i].id));
             let made: Vec<(usize, &Node)> = ours.map(|((_, _, k), i)| (*k as usize, &g.nodes[*i])).collect();
             let stands = |o: &Object| connector(t, &o.class).filter(|c| c.0 == side).map(|c| c.1);
-            let seat = |o: &Object| stands(o).and_then(|k| o.params.get(k)).and_then(|v| v["value"].as_f64()).unwrap_or(0.0);
-            let mut there: Vec<&Object> = live.objects.iter().filter(|o| folder_of(&o.name) == h.name && stands(o).is_some()).collect();
-            there.sort_by(|a, b| seat(a).total_cmp(&seat(b)).then_with(|| a.name.cmp(&b.name)));
+            let seat = |o: &Object| stands(o).and_then(|k| o.params.get(k)).map_or(Some(0.0), |v| v["value"].as_f64());
+            let within = live.objects.iter().filter(|o| folder_of(&o.name) == h.name && stands(o).is_some());
+            let mut there: Vec<_> = within.map(|o| (seat(o), leaf(&o.name), o)).collect();
+            // The wire of an In operator is that of its connector, so its number has to be known.
+            if !in_order(&mut there) && side == ENTER {
+                continue;
+            }
             for (j, n) in made {
                 let wire = if side == ENTER { home.inputs.get(j) } else { n.inputs.first() }.and_then(Option::as_ref);
                 let from =
@@ -73,7 +78,11 @@ pub(crate) fn borders(g: &Graph, live: &Snapshot, known: &BTreeMap<String, Strin
                     Some((local(&w.src, &live.root).to_string(), w.out))
                 };
                 let used = |o: &Object| at.values().any(|x| *x == o.name);
-                let one = there.iter().enumerate().find(|(k, o)| from.is_some() && o.class == n.class && !used(o) && source(*k, o) == from);
+                let one = there
+                    .iter()
+                    .map(|x| x.2)
+                    .enumerate()
+                    .find(|(k, o)| from.is_some() && o.class == n.class && !used(o) && source(*k, o) == from);
                 if let Some((_, o)) = one {
                     at.insert(n.id.clone(), o.name.clone());
                     out.push((n.id.clone(), o.name.clone()));

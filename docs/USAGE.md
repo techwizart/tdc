@@ -389,7 +389,7 @@ code in the component reads it, for example an expression of a file that says `o
   (outputs :view view))
 ```
 
-What the body reads from outside without such an operator gets a connector after them. Two that have the same `:connectorder` cannot be told apart, so a wire to one of them is an error (E320). An import writes this form where
+What the body reads from outside without such an operator gets a connector after them. Without a `:connectorder`, or with the same one, they stand in the order of their names, as in TouchDesigner: `in2` before `in10`, capitals first. Where nobody knows the order, a wire to one of them is an error (E320): when a `:connectorder` is computed, or two names differ only in zeros, such as `in1` and `in01`. An import writes this form where
 a component has connectors that the compiler would make otherwise.
 
 *Names and places.* TouchDesigner cannot move an operator into another network, and a new id is a new component. So moving an operator into or out of a

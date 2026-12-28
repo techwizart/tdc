@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use tdc_backend::lower::Level;
 use tdc_backend::snapshot::{Object, local};
 use tdc_ir::graph::{
-    CLONE, CONTROLS, ENTER, EXTERNAL, FLAG, INITIAL, INSIDE, LEAVE, LogicalDriver, ROOT_NAME, connector, folder_of, valid_path,
+    CLONE, CONTROLS, ENTER, EXTERNAL, FLAG, INITIAL, INSIDE, LEAVE, LogicalDriver, ROOT_NAME, Seat, connector, folder_of, in_order,
+    valid_path,
 };
 use tdc_schema::resolve::Contents;
 
@@ -95,23 +96,28 @@ impl<'a> Importer<'a> {
 
     fn find_borders(&mut self) {
         let s = self.snapshot;
-        let mut found: BTreeMap<(&str, &'static str), Vec<(f64, &Object)>> = BTreeMap::new();
+        let mut found: BTreeMap<(&str, &'static str), Vec<Seat<&Object>>> = BTreeMap::new();
         for o in s.objects.iter().filter(|o| self.open.contains(folder_of(&o.name)) && !self.of_others(o)) {
             let Some((side, order)) = connector(self.target, &o.class) else { continue };
-            let place = o.params.get(order).map_or(Some(0.0), |v| v["value"].as_f64()).unwrap_or(-1.0);
-            found.entry((folder_of(&o.name), side)).or_default().push((place, o));
+            let place = o.params.get(order).map_or(Some(0.0), |v| v["value"].as_f64());
+            found.entry((folder_of(&o.name), side)).or_default().push((place, leaf(&o.name), o));
         }
         // A connector that only operators outside of the source read is made by nothing in it, so its operator has to be there itself.
         let read: BTreeSet<(&str, u64)> =
             s.objects.iter().filter(|o| !self.of_others(o)).flat_map(|o| &o.inputs).filter_map(|w| self.origin(w)).collect();
-        for ((home, side), mut list) in found {
-            // Equal places count by name.
-            list.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.name.cmp(&b.1.name)));
-            self.connectors.insert((home, side), list.iter().map(|x| x.1.name.as_str()).collect());
+        for ((home, side), list) in &mut found {
+            // The source has to name an Out operator that a neighbour reads. In an order that nobody knows, the compiler can make none; it says so if a wire needs one.
+            let near = *side == LEAVE && list.iter().any(|x| read.contains(&(x.2.name.as_str(), 0)));
+            if !in_order(list) || near {
+                self.learned.named.insert(home.to_string());
+            }
+        }
+        for ((home, side), list) in found {
+            self.connectors.insert((home, side), list.iter().map(|x| x.2.name.as_str()).collect());
             if self.learned.named.contains(home) {
                 continue;
             }
-            for (k, (_, o)) in list.iter().enumerate() {
+            for (k, (_, _, o)) in list.iter().enumerate() {
                 let wired = match side {
                     ENTER => self.object(home).and_then(|h| h.inputs.get(k)).is_some_and(|w| w["src"].is_string()),
                     _ => read.contains(&(home, k as u64)),

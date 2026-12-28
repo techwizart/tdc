@@ -335,8 +335,9 @@ impl<'a> Merge<'a> {
         let lists = [x.was.map(list), Some(list(x.confirmed)), Some(list(&x.have)), Some(list(&x.want))];
         let lens: BTreeSet<usize> = lists.iter().flatten().map(Vec::len).collect();
         // Slots of an operator with a known input count keep their meaning when one is empty. In a
-        // variadic list an insertion shifts the others, so lists of different length merge as a whole.
-        let fixed = self.sides.t.takes(&x.node.class).is_some_and(|k| !k.is_open());
+        // variadic list an insertion shifts the others, so lists of different length merge as a whole,
+        // and so do those of which this TouchDesigner did not say what they are.
+        let fixed = self.sides.t.takes(&x.node.class).is_some_and(|k| k.is_fixed());
         // A manual order that was kept as a whole stays a whole.
         if !fixed && lens.len() > 1 || self.previous.get(x.id, INPUTS).is_some() {
             let [old, base, live, a] = lists.map(|l| l.map(Value::Array));

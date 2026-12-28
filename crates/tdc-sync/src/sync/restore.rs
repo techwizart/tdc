@@ -137,7 +137,9 @@ impl Merge<'_> {
             return v.clone();
         }
         if key == INPUTS {
-            return without(v, &|i, w| self.carries(g, id, i, w, &stays), true);
+            // Only where any number of wires fits, the others move up. Elsewhere that could give a wire to another input.
+            let close = g.node(id).and_then(|n| self.sides.t.takes(&n.class)).is_some_and(|k| k.is_open());
+            return without(v, &|i, w| self.carries(g, id, i, w, &stays), close);
         }
         if key.starts_with("in.") {
             return Value::Null;
@@ -204,7 +206,7 @@ impl Merge<'_> {
         if self.taken(n) {
             return;
         }
-        let fixed = s.t.takes(&n.class).is_some_and(|k| !k.is_open());
+        let fixed = s.t.takes(&n.class).is_some_and(|k| k.is_fixed());
         let list = json!(n.inputs);
         let mut fields: Vec<(&str, &Value)> =
             want.iter().filter(|x| fixed || !x.0.starts_with("in.")).map(|(k, v)| (k.as_str(), v)).collect();

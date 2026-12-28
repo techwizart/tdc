@@ -196,6 +196,7 @@ pub fn restored(overlay: &serde_json::Value) -> Res<tdl::snapshot::Snapshot> {
 }
 
 pub struct World {
+    pub t: &'static Target,
     pub live: tdl::snapshot::Snapshot,
     pub base: tdl::sync::Base,
     pub handles: u64,
@@ -209,20 +210,21 @@ impl World {
     }
 
     pub fn start(g: &tdl::graph::Graph, factory: bool) -> World {
-        let live = tdl::snapshot::Snapshot::empty(ROOT, "p1", "s1", "2025.33550");
-        let base = tdl::sync::Base::confirm(
-            &tdl::graph::Graph { nodes: vec![], outputs: vec![], ..g.clone() },
-            &Default::default(),
-            &live,
-            target(),
-        );
-        let mut w = World { live, base, handles: 0, factory };
+        World::on(target(), g, factory)
+    }
+
+    /// The model of a host with the build of this catalog.
+    pub fn on(t: &'static Target, g: &tdl::graph::Graph, factory: bool) -> World {
+        let live = tdl::snapshot::Snapshot::empty(ROOT, "p1", "s1", &t.catalog.build);
+        let base =
+            tdl::sync::Base::confirm(&tdl::graph::Graph { nodes: vec![], outputs: vec![], ..g.clone() }, &Default::default(), &live, t);
+        let mut w = World { t, live, base, handles: 0, factory };
         ok(w.sync(g, &Default::default()));
         w
     }
 
     pub fn merge(&self, g: &tdl::graph::Graph, d: &tdl::sync::Decisions) -> tdl::sync::Merged {
-        ok(tdl::sync::merge(&self.base, g, &self.live, d, target()))
+        ok(tdl::sync::merge(&self.base, g, &self.live, d, self.t))
     }
 
     /// Pull, plan, modeled apply and read-back. All approvals are granted.
@@ -230,10 +232,10 @@ impl World {
         let m = self.merge(g, d);
         clean(&m)?;
         let none = Default::default();
-        let r = tdl::plan::Request { graph: &m.graph, live: &self.live, target: target(), deletes: &m.deletes, approvals: &none };
+        let r = tdl::plan::Request { graph: &m.graph, live: &self.live, target: self.t, deletes: &m.deletes, approvals: &none };
         let first = tdl::plan::build(&r)?;
         let p = tdl::plan::build(&tdl::plan::Request { approvals: &first.approvals_required, ..r })?;
-        self.live = tdl::plan::apply_model(&self.live, &p, target(), &mut self.handles)?;
+        self.live = tdl::plan::apply_model(&self.live, &p, self.t, &mut self.handles)?;
         if self.factory {
             for id in p.created() {
                 let o = self.object(&id);
@@ -242,15 +244,15 @@ impl World {
                 }
             }
         }
-        let bad = p.verify(&self.live, target());
+        let bad = p.verify(&self.live, self.t);
         assert!(bad.is_empty(), "read-back: {bad:?}");
-        self.base = tdl::sync::Base::confirm(&m.author, &m.overrides, &self.live, target()).learn(Some(&self.base), &p.created());
+        self.base = tdl::sync::Base::confirm(&m.author, &m.overrides, &self.live, self.t).learn(Some(&self.base), &p.created());
         let again = self.merge(g, &Default::default());
         assert!(again.conflicts.is_empty(), "{:?}", again.conflicts);
         let p2 = tdl::plan::build(&tdl::plan::Request {
             graph: &again.graph,
             live: &self.live,
-            target: target(),
+            target: self.t,
             deletes: &again.deletes,
             approvals: &none,
         })?;

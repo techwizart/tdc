@@ -88,7 +88,7 @@ fn four_drivers_stay_distinct_through_a_host() {
         let w = World::new(g);
         for (other, h) in all.iter().filter(|x| x.0 != *mode) {
             // Every driver evaluates to 2 here; a change of mode is still a change.
-            let mut w = World { live: w.live.clone(), base: w.base.clone(), handles: w.handles, factory: false };
+            let mut w = World { t: target(), live: w.live.clone(), base: w.base.clone(), handles: w.handles, factory: false };
             let p = ok(w.sync(h, &Decisions::new()));
             let ops = serde_json::to_value(&p.operations).unwrap();
             assert_eq!(

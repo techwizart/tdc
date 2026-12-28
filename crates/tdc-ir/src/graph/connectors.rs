@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use tdc_schema::schema::Target;
 
 /// A component and one of its sides.
-type Side<'a> = (&'a str, &'static str);
+pub type Side<'a> = (&'a str, &'static str);
 
 /// The side of a component at which operators of a class stand, and the parameter that says at which place.
 pub fn connector<'t>(t: &'t Target, class: &str) -> Option<(&'static str, &'t str)> {
@@ -14,11 +14,50 @@ pub fn connector<'t>(t: &'t Target, class: &str) -> Option<(&'static str, &'t st
     })
 }
 
+/// A name as TouchDesigner compares it: digits count as one number.
+fn parts(name: &str) -> Vec<(char, usize, &str)> {
+    let (mut rest, mut out) = (name, vec![]);
+    while let Some(c) = rest.chars().next() {
+        let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        let (head, tail) = rest.split_at(digits.max(c.len_utf8()));
+        let number = if digits > 0 { head.trim_start_matches('0') } else { "" };
+        out.push((if digits > 0 { '0' } else { c }, number.len(), number));
+        rest = tail;
+    }
+    out
+}
+
+/// An In or Out operator: its place, or nothing where that is computed, its name in the component, and what stands for it.
+pub type Seat<'a, T> = (Option<f64>, &'a str, T);
+
+/// Puts the In or Out operators of one component, given by place and name, into the order of their connectors. This is the one rule for it: the lowest place first, and equal
+/// places by name, `in2` before `in10` (measured in 2025.33230). False if nobody knows the order: a place is computed, or two names differ only in zeros before a number.
+pub fn in_order<T>(list: &mut [Seat<T>]) -> bool {
+    // Adding zero makes one zero of both.
+    let place = |x: &Seat<T>| x.0.unwrap_or(0.0) + 0.0;
+    let by = |a: &Seat<T>, b: &Seat<T>| place(a).total_cmp(&place(b)).then_with(|| parts(a.1).cmp(&parts(b.1)));
+    list.sort_by(|a, b| by(a, b).then_with(|| a.1.cmp(b.1)));
+    list.windows(2).all(|w| w[0].0.is_some() && w[1].0.is_some() && by(&w[0], &w[1]).is_lt())
+}
+
+/// The In or Out operators of one component.
+pub struct Connectors {
+    /// Their indices, in the order of the connectors.
+    pub nodes: Vec<usize>,
+    /// Whether that order is known.
+    pub known: bool,
+    /// The last place, if none is computed.
+    pub last: Option<f64>,
+}
+
 impl Node {
-    /// The place of an In or Out operator among those of its component. The first one where the program says none.
-    pub fn place(&self, t: &Target) -> f64 {
-        let value = connector(t, &self.class).and_then(|(_, order)| self.params.get(order));
-        if let Some(Driver::Constant { value }) = value { value.as_f64().unwrap_or(0.0) } else { 0.0 }
+    /// The place of an In or Out operator among those of its component. The first one where the program says none, and nothing where it is computed.
+    fn place(&self, t: &Target) -> Option<f64> {
+        match connector(t, &self.class).and_then(|(_, order)| self.params.get(order)) {
+            None | Some(Driver::ResetToDefault) => Some(0.0),
+            Some(Driver::Constant { value }) => value.as_f64(),
+            _ => None,
+        }
     }
 
     /// The name in its own network, also before the names of the graph are settled.
@@ -29,18 +68,26 @@ impl Node {
 }
 
 impl Graph {
-    /// Every In and Out operator in a component, by component, side and connector: those that the program names, and those that the compiler makes. TouchDesigner counts
-    /// them by their place, and equal places by name.
-    pub fn borders(&self, t: &Target) -> BTreeMap<(&str, &'static str, u32), usize> {
-        let mut sides: BTreeMap<Side, Vec<(f64, &str, usize)>> = BTreeMap::new();
+    /// The In and Out operators of every component: those that the program names, and those that the compiler makes.
+    pub fn connectors(&self, t: &Target) -> BTreeMap<Side<'_>, Connectors> {
+        let mut sides: BTreeMap<Side, Vec<Seat<usize>>> = BTreeMap::new();
         for (i, n) in self.nodes.iter().enumerate() {
             let (Some(home), Some((side, _))) = (container(&n.id), connector(t, &n.class)) else { continue };
             sides.entry((home, side)).or_default().push((n.place(t), n.called(), i));
         }
+        let ordered = |mut list: Vec<Seat<usize>>| {
+            let known = in_order(&mut list);
+            let last = list.iter().map(|x| x.0).reduce(|a, b| a.and(b)).flatten();
+            Connectors { nodes: list.into_iter().map(|x| x.2).collect(), known, last }
+        };
+        sides.into_iter().map(|(side, list)| (side, ordered(list))).collect()
+    }
+
+    /// The same operators by component, side and connector.
+    pub fn borders(&self, t: &Target) -> BTreeMap<(&str, &'static str, u32), usize> {
         let mut out = BTreeMap::new();
-        for ((home, side), mut list) in sides {
-            list.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(b.1)));
-            out.extend(list.into_iter().enumerate().map(|(k, x)| ((home, side, k as u32), x.2)));
+        for ((home, side), c) in self.connectors(t) {
+            out.extend(c.nodes.into_iter().enumerate().map(|(k, i)| ((home, side, k as u32), i)));
         }
         out
     }

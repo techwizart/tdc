@@ -436,7 +436,7 @@ fn a_component_renamed_by_hand_keeps_everything_in_it() {
         let p = ok(w.sync(&next, &Decisions::new()));
         assert_eq!(p.changes()["delete"], 0);
         // An edit of code that names the component is an edit, not a conflict.
-        let mut edited = World { live: w.live.clone(), base: w.base.clone(), handles: w.handles, factory: false };
+        let mut edited = World { t: target(), live: w.live.clone(), base: w.base.clone(), handles: w.handles, factory: false };
         let own = json!({"mode": "expression", "expr": "op('../deck').par.Speed * 2"});
         edited.object("main/box/@/k").params.insert("const0value".into(), own.clone());
         let m = edited.merge(&next, &Decisions::new());

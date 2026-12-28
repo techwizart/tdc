@@ -160,6 +160,11 @@ impl Takes<'_> {
         (filled < self.least).then_some(Wires::Few(self.least))
     }
 
+    /// Whether an empty input is sure to keep its number. What another build or platform told does not prove it.
+    pub fn is_fixed(&self) -> bool {
+        self.certain && !self.is_open()
+    }
+
     /// Whether the operator takes any number of wires. TouchDesigner says 9999 then.
     pub fn is_open(&self) -> bool {
         self.most >= 9999

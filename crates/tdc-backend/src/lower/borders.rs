@@ -3,7 +3,8 @@ use super::layout::{arrange, node_name};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_ir::graph::{
-    Driver, ENTER, EXTERNAL, Graph, INSIDE, LEAVE, NAMED, Node, OriginMap, Wire, container, folder_of, is_component, leaf, relative,
+    Connectors, Driver, ENTER, EXTERNAL, Graph, INSIDE, LEAVE, NAMED, Node, OriginMap, Wire, container, folder_of, is_component, leaf,
+    relative,
 };
 use tdc_schema::rules::Rule;
 use tdc_schema::schema::Target;
@@ -22,12 +23,10 @@ struct Borders<'a> {
     t: &'a Target,
     /// Every operator of the program and every external one, by id.
     known: BTreeMap<String, Known>,
-    /// In and Out operators that the program names itself, per component and side, in the order of the connectors: their ids, and the first place after them.
-    own: BTreeMap<(String, &'static str), (Vec<String>, f64)>,
+    /// The In and Out operators that the program names, per component and side.
+    own: BTreeMap<(String, &'static str), (Vec<String>, Connectors)>,
     /// What the program leads to the first connectors of a component, which belong to In operators of its own.
     given: BTreeMap<String, Vec<Option<Wire>>>,
-    /// Components and sides of which two operators have the same place.
-    tied: BTreeSet<(String, &'static str)>,
     /// Ids of the operators at the border that are made here, per component and side, in the order of the connectors after those.
     sides: BTreeMap<(String, &'static str), Vec<String>>,
     /// Family of every operator at a border, and what it gets from the other side.
@@ -71,18 +70,10 @@ impl<'a> Borders<'a> {
         let external = |(n, f): (&String, &String)| (format!("{EXTERNAL}{n}"), Known { family: f.clone(), name: n.clone(), file: None });
         let known = g.nodes.iter().map(own).chain(g.externals.iter().map(external)).collect();
         let folders = homes.keys().map(|id| (called(g, id), id.clone())).collect();
-        let (mut own, mut tied) = (BTreeMap::new(), BTreeSet::new());
-        for ((home, side, _), i) in g.borders(t) {
-            let (n, place) = (&g.nodes[i], g.nodes[i].place(t));
-            let (ids, next): &mut (Vec<String>, f64) = own.entry((home.to_string(), side)).or_default();
-            if !ids.is_empty() && place < *next {
-                tied.insert((home.to_string(), side));
-            }
-            ids.push(n.id.clone());
-            *next = place.floor() + 1.0;
-        }
+        let ids = |c: &Connectors| c.nodes.iter().map(|i| g.nodes[*i].id.clone()).collect();
+        let own = g.connectors(t).into_iter().map(|((home, side), c)| ((home.to_string(), side), (ids(&c), c))).collect();
         let (given, sides, made, readers) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
-        Borders { t, known, own, given, tied, sides, made, readers, folders }
+        Borders { t, known, own, given, sides, made, readers, folders }
     }
 
     /// The component in which an operator stands. One of others says that with its name.
@@ -100,14 +91,7 @@ impl<'a> Borders<'a> {
 
     /// Refuses a wire to a connector that nobody can tell from another one.
     fn told_apart(&self, home: &str, side: &'static str, at: &str) -> Res<()> {
-        if !self.tied.contains(&(home.to_string(), side)) {
-            return Ok(());
-        }
-        let m = format!(
-            "two {} operators in {home} have the same place, so it is not known which connector belongs to which",
-            if side == ENTER { "In" } else { "Out" }
-        );
-        Err(Diagnostic::error("E320", m).path(at).fix("give each one a `:connectorder` of its own, such as 0.0 and 1.0", None))
+        if self.own.get(&(home.to_string(), side)).is_none_or(|x| x.1.known) { Ok(()) } else { Err(unordered(home, side, at)) }
     }
 
     /// An operator at a border. The same source uses it again.
@@ -116,6 +100,8 @@ impl<'a> Borders<'a> {
         match self.made.get(&id) {
             Some(known) if known.1 == from => {}
             Some(_) => return Err(Diagnostic::error("E202", format!("identifier `{id}` is needed for two connections")).path(at)),
+            // A new one stands after those of the program.
+            None if self.own.get(&(home.to_string(), side)).is_some_and(|x| x.1.last.is_none()) => return Err(unordered(home, side, at)),
             None => {
                 self.made.insert(id.clone(), (kind.into(), from));
                 self.sides.entry((home.into(), side)).or_default().push(id.clone());
@@ -286,7 +272,8 @@ impl<'a> Borders<'a> {
         let r = rule(self.t, &format!("{} {}", if side == ENTER { "enter" } else { "leave" }, self.made[id].0), id)?;
         let mut n = new_node(self.t, id, &r.class);
         n.name = format!("{}/{}", node_name(home), border_name(id));
-        let after = self.own.get(&(home.to_string(), if side == ENTER { ENTER } else { LEAVE })).map_or(0.0, |x| x.1);
+        let after = self.own.get(&(home.to_string(), if side == ENTER { ENTER } else { LEAVE })).and_then(|x| x.1.last);
+        let after = after.map_or(0.0, |last| last.floor() + 1.0);
         n.params.insert(r.operands["order"].clone(), Driver::Constant { value: json!(after + k as f64) });
         Ok(n)
     }
@@ -295,6 +282,12 @@ impl<'a> Borders<'a> {
 /// Whether the program gives this component connectors.
 fn has_connectors(n: &Node) -> bool {
     is_component(&n.id) && !n.inputs.is_empty()
+}
+
+fn unordered(home: &str, side: &str, at: &str) -> Box<Diagnostic> {
+    let kind = if side == ENTER { "In" } else { "Out" };
+    let m = format!("the order of the {kind} operators in {home} is not known, so nobody can say which connector belongs to which");
+    Diagnostic::error("E320", m).path(at).fix("give each one a constant `:connectorder` of its own, such as 0.0 and 1.0", None)
 }
 
 fn rule<'t>(t: &'t Target, what: &str, id: &str) -> Res<&'t Rule> {
@@ -360,7 +353,8 @@ pub fn components(g: &mut Graph, m: &mut OriginMap, t: &Target) -> Res<()> {
     let mut first: Vec<Node> = homes.keys().map(|id| made.remove(id).or_else(|| g.node(id).cloned()).expect("one of both")).collect();
 
     let outlets = b.outlets();
-    let outside = |w: &Wire| outlets.get(&w.src).unwrap_or(w).clone();
+    // Only a wire that leaves the component goes through its connector. A neighbour reads the Out operator itself.
+    let outside = |w: &Wire, reader: &str| outlets.get(&w.src).filter(|_| container(&w.src) != container(reader)).unwrap_or(w).clone();
     let mut last = vec![];
     for ((home, side), list) in &b.sides {
         for (k, id) in list.iter().enumerate() {
@@ -368,7 +362,7 @@ pub fn components(g: &mut Graph, m: &mut OriginMap, t: &Target) -> Res<()> {
             let from = &b.made[id].1;
             // For notes and explanations it belongs to what is in the component: the source of an output, the reader of an input.
             let like = if *side == LEAVE {
-                n.inputs = vec![Some(outside(from))];
+                n.inputs = vec![Some(outside(from, id))];
                 from.src.as_str()
             } else {
                 b.readers.get(id).map_or("", String::as_str)
@@ -380,10 +374,12 @@ pub fn components(g: &mut Graph, m: &mut OriginMap, t: &Target) -> Res<()> {
     for c in &mut first {
         let own = b.given.remove(&c.id).unwrap_or_else(|| vec![None; b.owns(&c.id, ENTER).len()]);
         let made = b.sides.get(&(c.id.clone(), ENTER)).into_iter().flatten().map(|id| Some(b.made[id].1.clone()));
-        c.inputs = own.into_iter().chain(made).map(|w| w.map(|w| outside(&w))).collect();
+        c.inputs = own.into_iter().chain(made).map(|w| w.map(|w| outside(&w, &c.id))).collect();
         c.inputs.truncate(c.inputs.iter().rposition(Option::is_some).map_or(0, |i| i + 1));
     }
-    g.nodes.iter_mut().flat_map(|n| n.inputs.iter_mut().flatten()).for_each(|w| *w = outside(w));
+    for Node { id, inputs, .. } in &mut g.nodes {
+        inputs.iter_mut().flatten().for_each(|w| *w = outside(w, id));
+    }
 
     let borders = || last.iter().map(|n| n.id.clone());
     g.generated.extend(homes.keys().filter(|h| !b.known.contains_key(*h)).cloned().chain(borders()));

@@ -261,3 +261,20 @@ fn the_commands_count_missing_models_and_list_questions() {
     let logical = run(&["build", "m.tdl", "--emit", "logical"]);
     assert_eq!(logical.to_string().matches("\"effects\":[\"Unknown\"]").count(), 40);
 }
+
+/// Delays keep a value without a model from the outputs for some frames. That makes it no known value, whatever their number.
+#[test]
+fn a_chain_of_delays_hides_no_unknown_value() {
+    let t = target();
+    let chain = |first: &str, n: usize| {
+        let more = |k: usize| {
+            format!("f{k} (td/feedbackTOP :id \"f{k}\" :inputs [s] :top (ref {}))", if k == 1 { "m".into() } else { format!("f{}", k - 1) })
+        };
+        let all: Vec<String> = (1..=n).map(more).collect();
+        coverage(&plain(t, &format!("(let [s (external \"a\" TOP) m {first} {}] (outputs :v f{n}))", all.join(" "))).logical.program, t)
+    };
+    for n in 1..=5 {
+        assert_eq!(chain("(td/levelTOP :id \"m\" :inputs [s] :brightness1 2.0)", n), "modeled", "{n}");
+        assert_eq!(chain("(td/blurTOP :id \"m\" :inputs [s])", n), if n == 1 { "unsupported" } else { "partial" }, "{n}");
+    }
+}

@@ -202,9 +202,14 @@ pub fn coverage(p: &Program, t: &Target) -> &'static str {
     });
     let inputs = inputs.collect();
     let frame = Sim::new(p, t).and_then(|mut s| s.step(&inputs, None, 1.0 / 60.0).and_then(|_| s.step(&inputs, None, 1.0 / 60.0)));
-    let native = || p.bindings.iter().filter(|b| matches!(b.rhs, Rhs::Native(_)) && !tdc_ir::graph::is_component(&b.path));
+    // A value without a model counts also where a delay keeps it from the outputs for now, however long.
+    let known = |f: &Frame, b: &Binding| match f.values.get(&b.path) {
+        Some(v) => !matches!(v, Val::Unsupported(_)),
+        None => !matches!(b.rhs, Rhs::Native(_)),
+    };
+    let all = |f: &Frame| p.bindings.iter().filter(|b| !tdc_ir::graph::is_component(&b.path)).all(|b| known(f, b));
     match frame {
-        Ok(f) if f.unsupported.is_empty() && native().all(|b| f.values.contains_key(&b.path)) => "modeled",
+        Ok(f) if f.unsupported.is_empty() && all(&f) => "modeled",
         Ok(f) if f.unsupported.is_empty() && !f.outputs.is_empty() => "partial",
         Ok(f) if f.unsupported.len() < f.outputs.len() => "partial",
         _ => "unsupported",
