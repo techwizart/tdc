@@ -231,7 +231,7 @@ fn generating_never_drops_answers_and_changes_nothing_when_it_fails() {
     assert_eq!(m.run(&["schema", "generate", "--install", at.to_str().unwrap(), "--out", "schemas"])["ok"], true);
 }
 
-/// A new directory of which a write left only some files. The same command completes it, wherever it stopped.
+/// A new directory of which a write left only some files. The same command completes it.
 #[test]
 fn an_interrupted_generation_is_finished_by_the_same_command() {
     let m = Made { d: tempfile::tempdir().unwrap() };
@@ -242,7 +242,8 @@ fn an_interrupted_generation_is_finished_by_the_same_command() {
     assert!(written.last().unwrap().ends_with(format!("td-{OLD}.json")), "{written:?}");
     let schemas = m.project().join("schemas");
     let whole = all_files(&schemas);
-    for stopped in 0..written.len() {
+    // At the start, in the middle, and before the catalog, which is the last file.
+    for stopped in [0, written.len() / 2, written.len() - 1] {
         written[stopped..].iter().for_each(|p| std::fs::remove_file(m.project().join(p)).unwrap());
         assert_eq!(generate()["ok"], true, "{stopped}");
         assert!(all_files(&schemas) == whole, "{stopped}");

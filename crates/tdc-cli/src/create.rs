@@ -31,7 +31,8 @@ type Declaration = (Option<&'static str>, PathBuf, String);
 fn chosen(schemas: Option<&Path>, key: &str) -> Res<Vec<Declaration>> {
     let r = registry(schemas, Path::new("."))?;
     let t = r.target(Some(key), None)?;
-    let (file, rules) = (r.file(Some(key)), r.dir.join("adapters").join(format!("{key}.json")));
+    let (file, key) = (r.file(Some(key)), t.catalog.key());
+    let rules = r.dir.join("adapters").join(format!("{key}.json"));
     // The sources go along, so that more can be learned in the project.
     let beside =
         [(Texts::beside(&file), TEXTS_ENDING), (Catalog::declared_place(&file), DECLARED_ENDING), (Answers::place(&file), LEARNED_ENDING)];

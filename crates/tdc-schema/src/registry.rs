@@ -57,14 +57,20 @@ impl Registry {
         err("E801", "no schema directory found; pass --schemas DIR or set TDL_SCHEMAS")
     }
 
-    /// File of a catalog, whether it exists or not.
-    pub fn file(&self, key: Option<&str>) -> PathBuf {
-        self.dir.join(format!("td-{}.json", key.unwrap_or(&self.default.catalog)))
+    /// File of a catalog, whether it exists or not. Here and below a catalog and an adapter file are a key of this directory or a path.
+    pub fn file(&self, catalog: Option<&str>) -> PathBuf {
+        match catalog.unwrap_or(&self.default.catalog) {
+            v if is_path(v) => v.into(),
+            key => self.dir.join(format!("td-{key}.json")),
+        }
     }
 
-    pub fn catalog(&self, key: Option<&str>) -> Res<Catalog> {
-        let p = self.file(key);
-        let key = key.unwrap_or(&self.default.catalog);
+    pub fn catalog(&self, catalog: Option<&str>) -> Res<Catalog> {
+        let p = self.file(catalog);
+        let key = catalog.unwrap_or(&self.default.catalog);
+        if is_path(key) {
+            return Catalog::load(&p);
+        }
         if !plain(key) || !p.is_file() {
             let m = format!("no catalog `{key}` in {}; available: {}", self.dir.display(), self.keys()?.join(", "));
             return Err(Diagnostic::error("E401", m).fix("`tdl schema generate --install PATH` makes one from an installation", None));
@@ -78,6 +84,9 @@ impl Registry {
 
     pub fn adapters(&self, name: Option<&str>) -> Res<Adapters> {
         let name = name.unwrap_or(&self.default.adapters);
+        if is_path(name) {
+            return Adapters::load(Path::new(name));
+        }
         if !plain(name) {
             return err("E401", format!("adapter name {name:?} is not a plain word"));
         }
@@ -85,7 +94,7 @@ impl Registry {
     }
 
     /// The adapters for a catalog: the default ones if somebody reviewed them for its build, else those that were made for this catalog.
-    pub fn adapters_for(&self, c: &Catalog) -> Res<Adapters> {
+    fn adapters_for(&self, c: &Catalog) -> Res<Adapters> {
         let usual = self.adapters(None)?;
         let own = c.key();
         let made = !usual.reviewed(&c.build) && self.dir.join("adapters").join(format!("{own}.json")).is_file();
@@ -159,10 +168,18 @@ impl Registry {
         Ok(v)
     }
 
+    /// Everything that is published about a target: the finished catalog, its adapters, the texts and the reviewed contracts. All commands and projects begin here. A
+    /// project adds its own operators with `Custom::extend`.
     pub fn target(&self, catalog: Option<&str>, adapters: Option<&str>) -> Res<Target> {
         let c = self.catalog(catalog)?;
         let a = if adapters.is_some() { self.adapters(adapters)? } else { self.adapters_for(&c)? };
-        let t = Target::new(c, a)?.with_texts(vec![Texts::beside(&self.file(catalog))]);
+        // A catalog of a project may be older than the files with texts. Those of the default catalog explain nearly all of it.
+        let texts = [self.file(catalog), self.file(None)].map(|f| Texts::beside(&f));
+        self.with_contracts(Target::new(c, a)?.with_texts(texts.into()))
+    }
+
+    /// The contracts name operators, so they are applied again to a target that got more of them.
+    pub fn with_contracts(&self, t: Target) -> Res<Target> {
         Ok(match self.contracts()? {
             Some(c) => t.with_contracts(&c),
             None => t,

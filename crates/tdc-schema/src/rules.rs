@@ -237,8 +237,6 @@ pub(crate) fn fit(a: &mut Adapters, c: &Catalog) -> Vec<String> {
         k.state_safe_params.retain(known);
         k.units.retain(|p, _| known(p));
     }
-    a.slice_fields.retain(|name, _| c.classes.contains_key(name));
-    a.slice_fields.iter_mut().for_each(|(name, f)| f.retain(|p| c.classes[name].params.contains_key(p)));
     gone
 }
 

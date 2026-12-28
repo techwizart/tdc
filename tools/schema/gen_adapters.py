@@ -75,7 +75,6 @@ code = dict(evidence="naming conventions of the declared classes and parameters;
   param_suffixes=["callbacks", "callback", "script", "expr"], param_shapes=[["ext", "object"]], params_of_code_classes=["file"])
 doc = dict(format="tdl.adapters/2", lowering=lowering, inputs=inputs, code=code, name="stage-a", builds=["2025.33230", "2025.33550"],
   live_status="no rule has been checked in a running TouchDesigner",
-  slice_fields={"constantCHOP": ["const0value"], "mathCHOP": ["gain"], "nullCHOP": []},
   classes=k)
 if len(sys.argv) != 2:
     sys.exit("usage: gen_adapters.py schemas/adapters/stage-a.json")

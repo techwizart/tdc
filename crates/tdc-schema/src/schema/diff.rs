@@ -1,5 +1,5 @@
 //! Comparison of two catalogs.
-use super::{Catalog, Class, without_texts};
+use super::{Catalog, Class, Param};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,28 +19,32 @@ pub enum What {
     /// Parameters of a group.
     Members,
     Type,
+    Page,
     Style,
+    HelpStyle,
     Menu,
     Default,
     Range,
-    Unit,
     Group,
     ReadOnly,
     Dynamic,
+    Filtered,
 }
 
 impl What {
-    /// Facts of a parameter that count as a change, with the names that they have in a catalog.
-    const FACTS: [(What, &str); 9] = [
+    /// Fields of a parameter that are compared, with their names in a catalog. Those that a fingerprint covers have to be among them.
+    const FIELDS: [(What, &str); 11] = [
         (What::Type, "type"),
+        (What::Page, "page"),
         (What::Style, "style"),
+        (What::HelpStyle, "help_style"),
         (What::Menu, "menu"),
         (What::Default, "default"),
         (What::Range, "range"),
-        (What::Unit, "unit"),
         (What::Group, "group"),
         (What::ReadOnly, "read_only"),
         (What::Dynamic, "dynamic"),
+        (What::Filtered, "filtered"),
     ];
 }
 
@@ -70,9 +74,13 @@ impl Change {
         Change { before: Some(before), after: Some(after), ..self }
     }
 
-    /// Additions cannot invalidate an existing program. Everything else can.
+    /// Additions cannot invalidate an existing program, and neither can what only says how something is known. Everything else can.
     fn breaks(&self) -> bool {
-        self.what != What::Added && !(self.what == What::Members && self.before == Some(Value::Null))
+        match self.what {
+            What::Added | What::Style | What::HelpStyle | What::Dynamic | What::Filtered => false,
+            What::Members => self.before != Some(Value::Null),
+            _ => true,
+        }
     }
 }
 
@@ -100,10 +108,9 @@ pub struct Differences {
     pub changes: Vec<Change>,
     pub type_changes: Vec<TypeChange>,
     pub target_changed: bool,
+    /// Whether a project has to be locked again.
     pub catalog_changed: bool,
     pub compatibility_review_required: bool,
-    /// Earlier name of the previous field.
-    pub migration_required: bool,
 }
 
 impl Differences {
@@ -127,7 +134,6 @@ impl Differences {
             target_changed,
             catalog_changed: from.fingerprint != to.fingerprint,
             compatibility_review_required: target_changed || breaking,
-            migration_required: target_changed || breaking,
             from,
             to,
             added_classes,
@@ -143,11 +149,6 @@ impl Differences {
         self.changes.iter().for_each(|c| *out.entry(c.what).or_default() += 1);
         out
     }
-}
-
-/// Machine-readable comparison, see `Differences`.
-pub fn diff(a: &Catalog, b: &Catalog) -> Value {
-    json!(Differences::between(a, b))
 }
 
 /// What only `y` has, and what only `x` has.
@@ -175,14 +176,14 @@ fn class_changes(name: &str, x: &Class, y: &Class) -> Vec<Change> {
         }
     }
     for (p, u, v) in x.params.iter().filter_map(|(p, u)| Some((p, u, y.params.get(p)?))) {
-        let facts = |p| {
-            let mut v = serde_json::to_value(p).expect("param");
-            without_texts(&mut v);
+        let fields = |p: &Param| {
+            let mut v = json!(p);
+            v.get_mut("menu").and_then(Value::as_object_mut).map(|m| m.remove("labels"));
             v
         };
-        let (u, v) = (facts(u), facts(v));
+        let (u, v) = (fields(u), fields(v));
         let show = |x: Option<&Value>| x.cloned().unwrap_or_else(|| json!("unknown"));
-        let other = What::FACTS.into_iter().filter(|(_, f)| u.get(f) != v.get(f));
+        let other = What::FIELDS.into_iter().filter(|(_, f)| u.get(f) != v.get(f));
         changed.extend(other.map(|(what, f)| of(p, what).sides(show(u.get(f)), show(v.get(f)))));
     }
     changed

@@ -96,7 +96,6 @@ fn a_range_means_the_same_everywhere() {
         ("inside", &unit, Evidence::Declared, "0.5", QUIET, "0.0..1.0"),
         ("the end belongs to it", &unit, Evidence::Declared, "1.0", QUIET, "0.0..1.0"),
         ("declared", &unit, Evidence::Declared, "7.0", Want::Refused("E313"), "0.0..1.0"),
-        ("checked", &unit, Evidence::VerifiedContract, "7.0", Want::Refused("E313"), "0.0..1.0"),
         // TouchDesigner takes such a value and moves it.
         ("measured", &unit, Evidence::Observed, "7.0", Want::Taken { warns: Some("W324"), open: Some("outside the range") }, "0.0..1.0"),
         // Only the document lists every doubt. The compiler does not bother a person with a sentence of the help.

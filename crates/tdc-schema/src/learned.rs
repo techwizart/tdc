@@ -530,7 +530,7 @@ fn equal(a: &Value, b: &Value, single: bool) -> bool {
     }
 }
 
-/// Takes a default or a range. It replaces what only the help says; a declaration and a contract stay.
+/// Takes a default or a range. No file of an installation declares one, so all that it can replace is a sentence of the help.
 fn fact(known: &mut Option<Fact<Value>>, new: &Value, of: Property, single: bool, conflicts: &mut Vec<Discrepancy>, source: &str) {
     let what = of.word();
     if new.is_null() {
@@ -538,11 +538,6 @@ fn fact(known: &mut Option<Fact<Value>>, new: &Value, of: Property, single: bool
     }
     let value = match known.take() {
         Some(old) if equal(&old.value, new, single) => old.value,
-        Some(old) if old.evidence.certain() => {
-            conflicts.push(differs(of, format!("has the {what} {new}, declared is {}", old.value)));
-            *known = Some(old);
-            return;
-        }
         Some(old) => {
             let rest = format!("decides the {what}: {new}; the help says {}", old.value);
             conflicts.push(says(of, Outcome::Settled, rest));
@@ -580,15 +575,6 @@ fn menu(p: &mut Param, x: &Told, strict: bool, source: &str) {
     let list = |all: &[String]| all.iter().map(|v| format!("{v:?}")).collect::<Vec<_>>().join(", ");
     let missing: Vec<String> = old.iter().flat_map(|m| &m.values).filter(|v| !names.contains(v)).cloned().collect();
     let same = old.as_ref().is_some_and(|m| missing.is_empty() && names.iter().all(|n| m.values.contains(n)));
-    if let Some(m) = old.as_ref().filter(|m| m.evidence.certain()) {
-        if !same {
-            let has = if names.is_empty() { "a menu without names".into() } else { format!("the items {}", list(names)) };
-            let rest = format!("has {has}, declared are {}", list(&m.values));
-            p.conflicts.push(differs(Property::Menu, rest));
-        }
-        p.menu = old;
-        return;
-    }
     let grows = numbers.is_none() && may_grow(x, names);
     let page = old.as_ref().map_or(String::new(), |m| m.source.clone());
     if !missing.is_empty() && strict {

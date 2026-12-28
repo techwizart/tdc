@@ -83,10 +83,6 @@ struct Raw {
 }
 
 impl Catalog {
-    pub fn import(raw: &[u8]) -> Res<Catalog> {
-        Self::import_with_texts(raw, false).map(|x| x.0)
-    }
-
     /// Normalizes the output of the extractor. The texts keep their first sentences, or everything if `complete`.
     pub fn import_with_texts(raw: &[u8], complete: bool) -> Res<(Catalog, Texts)> {
         let v: Value = serde_json::from_slice(raw).map_err(|e| Diagnostic::error("E401", format!("extractor output is not JSON: {e}")))?;

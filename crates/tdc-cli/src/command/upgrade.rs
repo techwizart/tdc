@@ -8,16 +8,12 @@ use tdl::compiler::Native;
 use tdl::diag::{Diagnostic, Res};
 use tdl::graph::Driver;
 use tdl::project::{Options, Project, registry};
-use tdl::registry::is_path;
-use tdl::schema::{Catalog, Differences, Target, What};
+use tdl::schema::{Differences, Target, What};
 
 /// Compares `one` with `two`, or the declarations in use with `one`.
 pub(super) fn diff(c: &Common, one: &Path, two: Option<&Path>, brief: bool) -> Res<Value> {
     let (from, to) = two.map_or((None, one), |t| (Some(one), t));
-    let load = |p: &Path| match p.to_string_lossy() {
-        v if is_path(&v) => Catalog::load(p),
-        v => registry(c.schemas.as_deref(), &here(c))?.catalog(Some(&v)),
-    };
+    let load = |p: &Path| registry(c.schemas.as_deref(), &here(c))?.catalog(Some(&p.to_string_lossy()));
     let project = |catalog: Option<PathBuf>| {
         Project::open(&Options {
             dir: c.project.clone(),

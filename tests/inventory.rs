@@ -8,7 +8,7 @@ use std::sync::{Mutex, OnceLock};
 use tdl::graph::Graph;
 use tdl::lower::Level;
 use tdl::optimizer::{OptLevel, Options};
-use tdl::resolve::{Contents, Contracts, Fit};
+use tdl::resolve::{Contents, Fit};
 use tdl::schema::{ParKind, Params, Target};
 use tdl::snapshot::Snapshot;
 
@@ -19,10 +19,8 @@ fn targets() -> &'static [Target] {
 }
 
 fn load_targets() -> Vec<Target> {
-    let load = |p: std::path::PathBuf| {
-        let t = Target::load(&p, &root().join("schemas/adapters/stage-a.json")).expect("the catalog loads");
-        t.with_contracts(&Contracts::parse(&read("schemas/contracts.json")).unwrap())
-    };
+    let registry = ok(tdl::registry::Registry::open(&root().join("schemas")));
+    let load = |p: std::path::PathBuf| ok(registry.target(p.to_str(), None));
     let mut files: Vec<_> = std::fs::read_dir(root().join("schemas")).unwrap().map(|f| f.unwrap().path()).collect();
     let catalog = |n: &str| n.starts_with("td-") && ![".help.json", ".learned.json", ".declared.json"].iter().any(|e| n.ends_with(e));
     files.retain(|p| catalog(p.file_name().unwrap().to_str().unwrap()));

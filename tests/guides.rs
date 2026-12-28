@@ -160,14 +160,13 @@ fn every_file_among_the_examples_compiles() {
             }
             let home = p.ancestors().skip(1).find(|d| d.join("tdl.toml").is_file()).unwrap();
             let patch = text.split("(defpatch ").nth(1).unwrap().split_whitespace().next().unwrap();
-            for level in ["O0", "O1"] {
-                let args = ["--schemas", schemas.to_str().unwrap(), "--opt-level", level, "--patch", patch, "check", p.to_str().unwrap()];
-                let (code, said) = run_tdl(home, &args);
-                assert_eq!(code, 0, "{} {level}\n{said}", path.display());
-                if serde_json::from_str::<serde_json::Value>(&said).unwrap()["can_be_sent"] != true && level == "O0" {
-                    blocked.push(path.clone());
-                }
+            let args = ["--schemas", schemas.to_str().unwrap(), "--opt-level", "O0", "--patch", patch, "check", p.to_str().unwrap()];
+            let (code, said) = run_tdl(home, &args);
+            assert_eq!(code, 0, "{}\n{said}", path.display());
+            if serde_json::from_str::<serde_json::Value>(&said).unwrap()["can_be_sent"] != true {
+                blocked.push(path.clone());
             }
+            compiled(home, Some(&p), Some(patch), None, tdl::optimizer::OptLevel::O1);
         }
     }
     // It says so itself.

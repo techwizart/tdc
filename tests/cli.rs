@@ -251,17 +251,22 @@ fn the_lock_pins_every_fact_that_decides_what_is_accepted() {
     assert!(run(&["schema", "audit"]).json()["lock"].as_str().unwrap().contains("there is no tdl.lock"));
     assert_eq!(run(&["lock"]).code, 0);
     assert!(run(&["schema", "audit"]).json()["lock"].as_str().unwrap().contains("pins catalog, adapters and contracts"));
-    // Better words are no other fact.
+    // Better words, better evidence and what an audit found are no other fact, wherever they stand.
     edit("contracts.json", &|v| v["references"][0]["source"] = json!("said in another way"));
+    edit("adapters/stage-a.json", &|v| (v["live_status"], v["classes"]["mathCHOP"]["evidence"]) = (json!("tried"), json!("seen")));
+    edit("td-2025.33550-windows.json", &|v| {
+        v["provenance"]["help"] = json!("other pages");
+        let k = &mut v["classes"]["mathCHOP"];
+        (k["doc"], k["params"]["gain"]["label"]) = (json!("Other.htm"), json!("Gain"));
+        k["params"]["gain"]["conflicts"] = json!(["declared style A, parameter help says B"]);
+        k["params"]["gain"]["default"] = json!({"value": 1.0, "evidence": "Observed", "source": "x"});
+    });
     assert_eq!(run(&["check"]).code, 0);
+    ["contracts.json", "adapters/stage-a.json", "td-2025.33550-windows.json"].iter().for_each(|f| reset(f));
+    // One of each kind. `schema::rules_change_a_digest_and_their_explanations_do_not` tries the others.
     type Edit = fn(&mut Value);
-    let edits: [(&str, &str, Edit); 7] = [
+    let edits: [(&str, &str, Edit); 2] = [
         ("contracts.json", "tdl.lock: contracts.", |v| v["references"][0]["accepts"] = json!(["TOP"])),
-        ("contracts.json", "tdl.lock: contracts.", |v| v["outputs"] = json!([])),
-        ("contracts.json", "tdl.lock: contracts.", |v| v["delays"] = json!([])),
-        ("contracts.json", "tdl.lock: contracts.", |v| v["hierarchy"] = json!([])),
-        ("contracts.json", "tdl.lock: contracts.", |v| v["texts"][0]["classes"] = json!(["textDAT"])),
-        ("contracts.json", "tdl.lock: contracts.", |v| v["builds"] = json!(["2099.1"])),
         ("td-2025.33550-windows.json", "the catalog or the adapters differ", |v| {
             v["classes"]["mathCHOP"]["inputs"]["value"] = json!([3, 3])
         }),
@@ -274,8 +279,8 @@ fn the_lock_pins_every_fact_that_decides_what_is_accepted() {
         assert!(said["message"].as_str().unwrap().contains(what), "{said}");
         assert!(said["fixes"].to_string().contains("`tdl lock`"), "{said}");
         reset(file);
-        assert_eq!(run(&["check"]).code, 0);
     }
+    assert_eq!(run(&["check"]).code, 0);
     // A lock that does not pin all of it is refused, and `tdl lock` writes a whole one.
     let lock = std::fs::read_to_string(d.path().join("tdl.lock")).unwrap();
     put(d.path(), "tdl.lock", lock.split("[facts").next().unwrap());

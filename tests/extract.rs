@@ -52,7 +52,7 @@ fn the_extractor_reads_files_and_gives_the_same_bytes_twice() {
     let raw = extracted(d.path(), "one");
     assert_eq!(raw, extracted(d.path(), "two"));
     let (c, texts) = ok(Catalog::import_with_texts(&raw, false));
-    assert_eq!(c.to_json(), ok(Catalog::import(&raw)).to_json());
+    assert_eq!(c.to_json(), ok(Catalog::import_with_texts(&raw, false).map(|x| x.0)).to_json());
     let k = &c.classes["tryCHOP"];
     assert_eq!((k.doc.as_deref(), &k.input_indices_hint[..], k.max_inputs_hint), (Some("Try_CHOP.htm"), &[0][..], Some(3)));
     let m = k.params["mode"].menu.as_ref().unwrap();
@@ -73,7 +73,7 @@ fn a_type_without_a_definition_stays_what_the_files_write() {
     let (groups, pars) = (all.map(|x| field(x.0, "ParGroup")).concat(), all.map(|x| field(x.0, x.1)).concat());
     let text = format!("class tryCHOP(CHOP):\n\tclass _Groups(X):\n{groups}\tclass _Pars(X):\n{pars}\tpar : _Pars\n\tparGroup : _Groups\n");
     std::fs::write(d.path().join("tdi/ops/chops/tryCHOP.py"), text).unwrap();
-    let c = ok(Catalog::import(&extracted(d.path(), "out")));
+    let c = ok(Catalog::import_with_texts(&extracted(d.path(), "out"), false).map(|x| x.0));
     // Neither gets a type from its name, and the name stays, so that an answer can define it later.
     for (name, ty) in [("edge", "ParEdge"), ("turn", "Par")] {
         let p = &c.classes["tryCHOP"].params[name];

@@ -27,8 +27,7 @@ fn the_evidence_of_a_range_decides_what_follows() {
     assert!(matches!(at(Evidence::Hint).limit(2.0), Limit::Mentioned(_)));
     assert!(matches!(at(Evidence::Declared).limit(2.0), Limit::Refused(_)));
     assert!(matches!(at(Evidence::Observed).limit(2.0), Limit::Moved(_)));
-    assert!(matches!(at(Evidence::VerifiedContract).limit(2.0), Limit::Refused(_)));
-    assert_eq!(at(Evidence::VerifiedContract).limit(1.0), Limit::Inside);
+    assert_eq!(at(Evidence::Declared).limit(1.0), Limit::Inside);
 }
 
 #[test]

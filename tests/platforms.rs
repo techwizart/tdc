@@ -45,7 +45,7 @@ fn both_catalogs_have_the_expected_counts() {
 
 #[test]
 fn the_platform_difference_is_exactly_known() {
-    let d = tdl::schema::diff(&load(MACOS).catalog, &load(WINDOWS).catalog);
+    let d = diff(&load(MACOS).catalog, &load(WINDOWS).catalog);
     assert_eq!((&d["added_classes"], &d["removed_classes"]), (&json!(["udtinDAT", "udtoutDAT"]), &json!([])));
     let got: BTreeSet<String> = d["changes"]
         .as_array()
@@ -64,7 +64,7 @@ fn the_platform_difference_is_exactly_known() {
         "type leapmotionTOP.libfolder",
     ];
     assert_eq!(got, want.map(String::from).into());
-    assert_eq!(d["migration_required"], true);
+    assert_eq!(d["compatibility_review_required"], true);
 }
 
 #[test]

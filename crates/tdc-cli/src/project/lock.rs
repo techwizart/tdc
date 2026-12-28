@@ -1,6 +1,5 @@
 //! What `tdl.lock` pins, and whether the declarations in use are still those.
-use super::declarations::{load_target, own, with_custom, with_facts};
-use super::{Project, read_file};
+use super::{Options, Project, declarations, read_file};
 use crate::diag::{Diagnostic, Res, err};
 use crate::files::write_atomic;
 use crate::optimizer;
@@ -104,11 +103,11 @@ impl Project {
             facts: BTreeMap::new(),
             optimizer: optimizer::ruleset(self.manifest.optimization.level),
         };
+        let o = Options { schemas: self.schemas.clone(), ..Options::default() };
         for (n, i) in &self.manifest.target {
-            let (c, a) = (own(&self.dir, &i.catalog), own(&self.dir, &i.adapters));
-            let t = with_custom(&self.dir, load_target(self.schemas.as_deref(), &self.dir, c.as_deref(), a.as_deref())?, false)?;
+            let (t, _) = declarations::load(&o, &self.dir, i)?;
             l.targets.insert(n.clone(), t.fingerprint());
-            l.facts.insert(n.clone(), with_facts(self.schemas.as_deref(), &self.dir, t)?.facts());
+            l.facts.insert(n.clone(), t.facts());
         }
         write_atomic(&self.dir.join(FILE), toml::to_string(&l).expect("serializable").as_bytes())?;
         Ok(l)

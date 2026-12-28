@@ -165,6 +165,11 @@ impl Custom {
         Ok(c)
     }
 
+    /// Whether all of it was learned from this build.
+    pub fn is_of(&self, build: &str) -> bool {
+        self.build == build && self.components.values().all(|x| x.build == build)
+    }
+
     /// The target with these classes. A class of the catalog keeps its entry.
     pub fn extend(&self, t: Target) -> Res<Target> {
         let help = t.help();

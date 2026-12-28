@@ -518,7 +518,7 @@ fn r09_schema_changes_under_one_version_need_a_review() {
     let review = |edit: &dyn Fn(&mut Catalog)| {
         let mut c = base.clone();
         edit(&mut c);
-        let d = tdl::schema::diff(&base, &c);
+        let d = diff(&base, &c);
         assert_eq!(d["target_changed"], false);
         (d["catalog_changed"].as_bool().unwrap(), d["compatibility_review_required"].as_bool().unwrap())
     };
@@ -528,7 +528,7 @@ fn r09_schema_changes_under_one_version_need_a_review() {
     let fact = |v: Value| Some(tdl::schema::Fact { value: v, evidence: tdl::schema::Evidence::Hint, source: "t".into() });
     assert_eq!(review(&|_| ()), (false, false));
     type Edit<'a> = &'a dyn Fn(&mut Catalog);
-    let edits: [(&str, Edit); 11] = [
+    let edits: [(&str, Edit); 10] = [
         ("removed class", &|c| drop(c.classes.remove("mathCHOP"))),
         ("renamed class", &|c| {
             let k = c.classes.remove("mathCHOP").unwrap();
@@ -540,9 +540,6 @@ fn r09_schema_changes_under_one_version_need_a_review() {
             let m = c.classes.get_mut("mathCHOP").unwrap().params.get_mut("chopop").unwrap().menu.as_mut().unwrap();
             m.values.pop();
         }),
-        ("unit", &|c| {
-            gain(c).unit = Some(tdl::schema::Fact { value: "seconds".into(), evidence: tdl::schema::Evidence::Hint, source: "t".into() })
-        }),
         ("default", &|c| gain(c).default = fact(json!(2.0))),
         ("range", &|c| gain(c).range = fact(json!([0, 1]))),
         ("inheritance", &|c| c.classes.get_mut("mathCHOP").unwrap().parent = "nullCHOP".into()),
@@ -553,7 +550,8 @@ fn r09_schema_changes_under_one_version_need_a_review() {
         ("type mapping", &|c| drop(c.types.insert("ParFloat".into(), "Par['int']".into()))),
     ];
     for (what, e) in edits {
-        assert_eq!(review(e), (true, true), "{what}");
+        // The compiler asks for no default and for no line of the parameter window. A person looks at them, and no lock has to change.
+        assert_eq!(review(e), (!["default", "group"].contains(&what), true), "{what}");
     }
     // Additions are visible but do not invalidate a program.
     assert_eq!(

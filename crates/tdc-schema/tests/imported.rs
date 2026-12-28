@@ -34,7 +34,7 @@ fn operator(params: Value, groups: Value) -> Value {
 fn import(operators: Value) -> Catalog {
     let types = json!({"ParMenu": "Par['str']", "ParStrMenu": "Par['str']", "ParStr": "Par['str']", "ParFloat": "Par['float']"});
     let raw = json!({"format": "tdl.extract/2", "build": "2099.1 Test Bed", "types": types, "operators": operators});
-    ok(Catalog::import(raw.to_string().as_bytes()))
+    ok(Catalog::import_with_texts(raw.to_string().as_bytes(), false).map(|x| x.0))
 }
 
 fn one(p: Value) -> Param {
@@ -166,14 +166,14 @@ fn a_text_with_a_menu_keeps_its_suggestions_and_never_closes() {
     )
     .unwrap();
     c["classes"]["aCHOP"]["params"]["p"]["menu"]["closed"] = json!(true);
-    c["classes"]["aCHOP"]["params"]["p"]["menu"]["evidence"] = json!("VerifiedContract");
+    c["classes"]["aCHOP"]["params"]["p"]["menu"]["evidence"] = json!("Declared");
     assert_eq!(Catalog::parse(c.to_string().as_bytes()).unwrap_err().code, "E401");
 }
 
 #[test]
 fn output_of_an_older_extractor_is_refused() {
     let raw = json!({"build": "2099.1 Test Bed", "types": {}, "operators": {}});
-    let d = Catalog::import(raw.to_string().as_bytes()).unwrap_err();
+    let d = Catalog::import_with_texts(raw.to_string().as_bytes(), false).map(|x| x.0).unwrap_err();
     assert!(d.code == "E401" && d.message.contains("schema generate"), "{}", d.message);
 }
 
@@ -257,5 +257,5 @@ fn a_better_description_changes_no_fingerprint() {
     assert_ne!(t1, t2);
     assert_ne!(a, b, "labels stand in the catalog");
     assert_eq!(a.fingerprint(), b.fingerprint());
-    assert_eq!(tdc_schema::schema::diff(&a, &b)["changes"], json!([]));
+    assert!(tdc_schema::schema::Differences::between(&a, &b).changes.is_empty());
 }

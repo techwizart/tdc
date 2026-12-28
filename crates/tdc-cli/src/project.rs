@@ -5,7 +5,7 @@ mod host;
 mod lock;
 mod manifest;
 
-pub use declarations::{CUSTOM, SCHEMAS_ENV, load_target, registry, with_facts};
+pub use declarations::{CUSTOM, SCHEMAS_ENV, registry};
 pub use lock::{ABI, Lock};
 pub use manifest::{BudgetInfo, HostInfo, Manifest, OptimizationInfo, PolicyInfo, ProjectInfo, TargetInfo};
 

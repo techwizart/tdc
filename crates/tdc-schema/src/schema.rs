@@ -7,12 +7,12 @@ mod import;
 mod texts;
 
 pub use adapters::{ADAPTER_FORMAT, Adapters, Capability, Contract};
-pub use diff::{Change, Differences, Side, TypeChange, What, diff};
+pub use diff::{Change, Differences, Side, TypeChange, What};
 pub use discrepancy::{Cause, Discrepancy, Outcome, Property};
 pub use import::{BORROWED, NEIGHBOURS, QUOTES, REPEATED};
 pub use texts::{TEXTS_ENDING, TEXTS_FORMAT, Texts, Told, shorten};
 
-use crate::canon::{canonical, canonical_object, digest, sha256_hex};
+use crate::canon::{canonical_object, digest, sha256_hex};
 use crate::learned::Answers;
 use crate::resolve::Resolved;
 use serde::{Deserialize, Serialize};
@@ -38,7 +38,6 @@ pub enum Evidence {
     Hint,
     Declared,
     Observed,
-    VerifiedContract,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -60,7 +59,7 @@ pub struct Menu {
     /// a mask of four channels. `values` is empty then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub numbers: Option<u32>,
-    /// What the interface shows for a name, where that differs from it. Not part of a fingerprint.
+    /// What the interface shows for a name, where that differs from it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub labels: BTreeMap<String, String>,
 }
@@ -77,6 +76,10 @@ impl Menu {
     }
 }
 
+fn text(facts: &impl Serialize) -> String {
+    serde_json::to_string(facts).expect("facts serialize")
+}
+
 fn is_zero(n: &usize) -> bool {
     *n == 0
 }
@@ -88,21 +91,6 @@ pub(crate) fn by_class<T: Serialize>(file: &impl Serialize, classes: &BTreeMap<S
     let head = head.to_string();
     let rows = classes.iter().map(|(n, k)| format!("{}:{}", json!(n), serde_json::to_string(k).expect("a class serializes")));
     format!("{},\"classes\":{{\n{}\n}}}}\n", head.strip_suffix('}').unwrap_or(&head), rows.collect::<Vec<_>>().join(",\n"))
-}
-
-/// Takes what only explains out of the JSON of a parameter, so that a better text is no other fact. Of a discrepancy the words count.
-fn without_texts(param: &mut Value) {
-    if let Some(m) = param.get_mut("menu").and_then(Value::as_object_mut) {
-        m.remove("labels");
-    }
-    let Some(p) = param.as_object_mut() else { return };
-    if let Some(c) = p.get_mut("conflicts").and_then(Value::as_array_mut) {
-        c.iter_mut().filter(|c| c.is_object()).for_each(|c| *c = c["text"].take());
-        c.retain(|c| c.as_str().is_none_or(|c| Discrepancy::from(c.to_string()).cause != Cause::Items));
-        if c.is_empty() {
-            p.remove("conflicts");
-        }
-    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -127,8 +115,6 @@ pub struct Param {
     pub default: Option<Fact<Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<Fact<Value>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unit: Option<Fact<String>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub conflicts: Vec<Discrepancy>,
     /// Only scripts of a person can set it, as a running TouchDesigner told.
@@ -392,33 +378,47 @@ impl Catalog {
         by_class(self, &self.classes)
     }
 
-    /// Digest of the canonical form without the texts that only explain a menu. Written class by class, because every command that compiles
-    /// needs it.
+    /// Digest of all facts that a program can depend on: what it becomes, and what the compiler refuses or warns about. A comparison of two catalogs names every
+    /// one of them. The other fields explain something or say how it is known. A new field has to be put on one of both sides here.
     pub fn fingerprint(&self) -> String {
-        let Catalog { format, build, platform, provenance, types, unknown_metadata, classes } = self;
-        let facts = |c: &Class| {
-            let mut v = json!(c);
-            v.get_mut("observed").and_then(Value::as_object_mut).map(|o| o.remove("left_out"));
-            for p in v["params"].as_object_mut().into_iter().flat_map(|p| p.values_mut()) {
-                without_texts(p);
-                // Lists of custom operators had labels before other classes could have some, and their projects are locked.
-                if let Some(p) = p.as_object_mut().filter(|_| !c.is_custom()) {
-                    p.remove("label");
-                }
-            }
-            canonical(&v)
-        };
-        let classes = classes.iter().map(|(k, c)| (k.as_str(), facts(c)));
-        let members = [
-            ("format", canonical(&json!(format))),
-            ("build", canonical(&json!(build))),
-            ("platform", canonical(&json!(platform))),
-            ("provenance", canonical(&json!(provenance))),
-            ("types", canonical(&json!(types))),
-            ("unknown_metadata", canonical(&json!(unknown_metadata))),
-            ("classes", canonical_object(classes)),
-        ];
+        let Catalog { build, platform, types, classes, format: _, provenance: _, unknown_metadata: _ } = self;
+        let classes = classes.iter().map(|(n, k)| (n.as_str(), self.class_facts(k)));
+        let members = [("target", text(&(build, platform))), ("types", text(types)), ("classes", canonical_object(classes))];
         sha256_hex(canonical_object(members).as_bytes())
+    }
+
+    fn class_facts(&self, k: &Class) -> String {
+        let Class { family, parent, inputs, observed, params, file: _, doc: _, input_indices_hint: _, max_inputs_hint: _, groups: _ } = k;
+        let inputs = inputs.as_ref().map(|f| (f.value, f.evidence.certain()));
+        let outputs = observed.as_ref().and_then(|o| o.outputs);
+        let params = params.iter().map(|(n, p)| (n.as_str(), self.param_facts(k, p)));
+        canonical_object([("class", text(&(family, parent, inputs, outputs))), ("params", canonical_object(params))])
+    }
+
+    fn param_facts(&self, k: &Class, p: &Param) -> String {
+        // A default is what TouchDesigner does by itself. The compiler only quotes it.
+        let Param {
+            ty,
+            page,
+            group,
+            menu,
+            range,
+            read_only,
+            help_style: _,
+            default: _,
+            label: _,
+            style: _,
+            conflicts: _,
+            dynamic: _,
+            filtered: _,
+        } = p;
+        // A program can ask for the page and the items (`class-params`).
+        let menu = menu.as_ref().map(|m| (&m.values, m.closed, m.numbers));
+        let range = range.as_ref().map(|r| (&r.value, r.evidence));
+        // The style of the help counts only where no type is declared, and a group only where it has a menu for the unit.
+        let likely = self.likely(p).map(|k| format!("{k:?}"));
+        let unit = group.as_ref().map(|g| format!("{g}unit")).filter(|u| k.params.contains_key(u));
+        text(&(ty, page, menu, range, read_only, likely, unit))
     }
 
     pub fn target(&self) -> String {
@@ -708,13 +708,11 @@ impl Target {
         });
         rules.into_iter().chain(self.contracts.unreviewed(build)).collect()
     }
-    pub fn load(catalog: &Path, adapters: &Path) -> Res<Target> {
-        Self::new(Catalog::load(catalog)?, Adapters::load(adapters)?)
-    }
     pub fn into_parts(self) -> (Catalog, Adapters) {
         (self.data.catalog, self.data.adapters)
     }
+    /// What a program becomes with this catalog and these adapters. `facts` has what only decides whether it is accepted.
     pub fn fingerprint(&self) -> String {
-        self.digest.get_or_init(|| digest(&json!([self.catalog.fingerprint(), self.adapters]))).clone()
+        self.digest.get_or_init(|| digest(&json!([self.catalog.fingerprint(), self.adapters.facts(&self.catalog.build)]))).clone()
     }
 }

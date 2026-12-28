@@ -46,7 +46,7 @@ Paths leave out `crates/` and `src/`. Where a module has a directory of the same
 | Components; controls | `tdc-compiler/check/component.rs` for types, `elab/component.rs` for what is made; `controls.rs`, and `bridge/panel.py` |
 | Code: numbered lists, expressions, policy | `tdc-compiler/native/parameter.rs`, `expression.rs`; `tdc-backend/lower/operators.rs`, `lower/policy.rs` |
 | Native form of a value; borders of components | `tdc-backend/lower/values.rs`, `lower/operators.rs`; `lower/borders.rs` |
-| Facts about operators | `schemas/`, read by `tdc-schema/schema.rs`, `schema/adapters.rs`, `resolve/contracts.rs`; descriptions in `schema/texts.rs` |
+| Facts about operators | `schemas/`, loaded by `tdc-schema/registry.rs`, read by `tdc-schema/schema.rs`, `schema/adapters.rs`, `resolve/contracts.rs`; descriptions in `schema/texts.rs` |
 | What a fact means for a value or a wire: menus, ranges, kinds of constants, numbers and families of wires; operators in a reference | `tdc-schema/resolve/values.rs`; `Target::fit` in `tdc-schema/resolve.rs`. They decide; every consumer words it itself |
 | Declarations of a new build; what they change | `tools/schema/extract/`, `tdc-schema/schema/import.rs`, `tdc-cli/command/generate.rs`; `schema/diff.rs`, `tdc-cli/command/upgrade.rs`, `schema/coverage.rs` |
 | What a running TouchDesigner adds to a catalog | `tdc-schema/learned.rs`, what may be asked and kept `learning.rs` with `schemas/learning.json`; `tdc-cli/command/enrich.rs`; `detail` in `bridge/shapes.py` |
@@ -81,7 +81,7 @@ test enforces this. Files are read at run time, so a new catalog or a renamed op
   A hint never rejects a program. Port counts and defaults of the catalog are unknown and stay unknown: an absent `default` means that nobody knows it,
   `tdl schema inspect` then says `"default": "unknown"`.
 - `schemas/td-KEY.help.json` (`schema/texts.rs`) holds what the help says about operators, parameters, menu items and inputs, each text once. `Target` reads it when somebody asks
-  for the first text, which no build does unless it explains a mistake. No fingerprint covers it, nor labels, nor conflicts that quote labels.
+  for the first text, which no build does unless it explains a mistake. No fingerprint covers it.
 - `schemas/td-KEY.learned.json` (`learned.rs`) holds what a TouchDesigner of this build and platform answered, one class per line. With them the bare
   declarations move to `td-KEY.declared.json`, and `td-KEY.json` holds what follows from both. `Answers::resolve` is the one way there, for `schema generate`, the preview of `schema learn` and its `--write`; a catalog that holds conclusions is
   refused. `Answers::files` lists the catalog last, so a write that stops early leaves the old one. Everybody else reads `td-KEY.json` alone (`Catalog::load`) and decides nothing again. Whether a catalog holds answers stands in itself, as `observed` of each class that was asked for (`Catalog::is_enriched`), and never follows from which files lie beside it. `Catalog::load_declared` and `Answers::beside` read the sources, and refuse a catalog with answers whose sources are gone. `schema generate` prepares all files first, also texts and adapters, and publishes them at once. A type name that the interface files use and never define gets the value type that all answers about parameters with this name agree on (`define`);
@@ -109,6 +109,11 @@ test enforces this. Files are read at run time, so a new catalog or a renamed op
   lists this under `unresolved`, and strict mode refuses it. Capability levels: `known_schema`, `structural_rules`, `modeled_semantics`. "Modeled" refers to this
   repository's simulator, never to an observation of TouchDesigner.
 - `schemas/learning.json` holds the rules for asking and for keeping answers. Only `schema learn` and `schema audit` read it (`Registry::learning`): what decides about a program is in `contracts.json`, and what came of an answer is in the catalog.
+- **One way to a target.** `Registry::target` loads everything that is published: the finished catalog, given as a key or a file, its adapters, the texts and the contracts. A project then adds its plugins and
+  components from `.tox` files (`project/declarations.rs` `load`, `Custom::extend`). Commands, the editor, `tdl lock` and `tdl new` have no other way.
+- **Fingerprint.** `Catalog::fingerprint` lists the facts that a program can depend on: families, types, pages and items that a program can ask for, menus, ranges, numbers of connectors, what is read-only.
+  Defaults, labels, styles, groups, conflicts, sources and what is `dynamic` or `filtered` stay out, because no verdict asks for them. Adapters count without their words of evidence, contracts have a digest of
+  their own (`Target::facts`). A new field of a catalog does not compile until somebody puts it on one of both sides. `schema diff` compares more fields than that, and all that a fingerprint covers.
 - `schemas/contracts.json` corrects references whose declaration is wider or narrower than TouchDesigner, only for the builds that it names.
   Each correction has a source and is `confirmed` (the list is complete) or `inferred` (what only the declaration allows is a warning). The catalog
   keeps the declaration. For a build that the file does not name, a correction only makes a declaration doubtful: what one of both allows is a warning. `Target::reference`, `kind` and `fit` in `tdc-schema/src/resolve.rs` join both; the type checker, lowering, import, TDXN,

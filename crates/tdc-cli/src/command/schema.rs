@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use tdl::diag::{Diagnostic, Res, err};
 use tdl::files::write_atomic;
-use tdl::project::{load_target, registry, with_facts};
+use tdl::project::registry;
 use tdl::schema::{Catalog, LABEL, Texts};
 
 #[derive(Subcommand)]
@@ -97,8 +97,8 @@ pub(super) fn schema(c: &Common, cmd: SchemaCmd) -> Res<Output> {
         SchemaCmd::Diff { from, to, brief } => diff(c, &from, to.as_deref(), brief)?,
         SchemaCmd::Audit { all } => audit(c, all)?,
         SchemaCmd::Counts => {
-            let t = load_target(c.schemas.as_deref(), &here(c), c.catalog.as_deref(), c.adapters.as_deref())?;
-            let t = with_facts(c.schemas.as_deref(), &here(c), t)?;
+            let [catalog, adapters] = [&c.catalog, &c.adapters].map(|p| p.as_ref().map(|p| p.to_string_lossy()));
+            let t = registry(c.schemas.as_deref(), &here(c))?.target(catalog.as_deref(), adapters.as_deref())?;
             json!({"ok": true, "key": t.catalog.key(), "target": t.catalog.target(), "counts": t.catalog.counts(), "coverage": t.coverage(), "fingerprint": t.catalog.fingerprint()})
         }
         SchemaCmd::Import { input, out } => import(&input, out)?,

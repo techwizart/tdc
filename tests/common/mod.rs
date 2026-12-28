@@ -1,13 +1,18 @@
 pub mod rig;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
+use tdl::compiler::Native;
 use tdl::diag::{Diagnostic, Res};
 use tdl::expand::Budget;
 use tdl::ir::Program;
+use tdl::optimizer::OptLevel;
+use tdl::project::{Options, Project};
+use tdl::registry::Registry;
 use tdl::scalar::Lit;
-use tdl::schema::Target;
+use tdl::schema::{Catalog, Differences, Target};
 use tdl::syntax::Name;
 use tdl::types::Gid;
 
@@ -16,13 +21,30 @@ pub fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("workspace root").to_path_buf()
 }
 
+/// The default catalog and its adapters without the contracts, as the simulated host has them.
+pub fn bare() -> Target {
+    let r = Registry::open(&root().join("schemas")).expect("schemas");
+    Target::new(r.catalog(None).expect("catalog"), r.adapters(None).expect("adapters")).expect("target")
+}
+
 pub fn target() -> &'static Target {
     static T: OnceLock<Target> = OnceLock::new();
-    T.get_or_init(|| {
-        Target::load(&root().join("schemas/td-2025.33550-windows.json"), &root().join("schemas/adapters/stage-a.json"))
-            .map(|t| t.with_contracts(&tdl::resolve::Contracts::parse(&read("schemas/contracts.json")).expect("contracts load")))
-            .expect("target loads")
-    })
+    T.get_or_init(|| Registry::open(&root().join("schemas")).and_then(|r| r.target(None, None)).expect("target loads"))
+}
+
+/// What the program makes of a file, without a process of its own: `tdl build` in `dir`, or the main file of the project there.
+pub fn compiled(dir: &Path, file: Option<&Path>, patch: Option<&str>, catalog: Option<&str>, level: OptLevel) -> Native {
+    let schemas = Some(root().join("schemas"));
+    let mut p = ok(Project::open(&Options { dir: Some(dir.into()), schemas, catalog: catalog.map(Into::into), ..Options::default() }));
+    p.manifest.optimization.level = level;
+    let (name, text) = ok(p.source(file));
+    let patch = patch.map_or_else(|| p.manifest.project.patch.clone(), String::from);
+    ok(p.native_without_baseline(&name, &text, &patch))
+}
+
+/// All differences between two catalogs, as `schema diff` writes them.
+pub fn diff(a: &Catalog, b: &Catalog) -> Value {
+    json!(Differences::between(a, b))
 }
 
 pub fn read(p: &str) -> String {

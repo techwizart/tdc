@@ -253,7 +253,7 @@ sources, assets, overrides, catalog, adapters and contracts, the level and versi
 
 A project works without `tdl.lock`. For **every target that it names**, commands refuse declarations other than the pinned ones (E401), so the same program means the same on every computer.
 
-- `tdl lock` pins, for every target that `tdl.toml` has at that moment, the fingerprint of catalog and adapters **and** the reviewed facts: contracts, numbers of inputs, learned components. Besides that the version of the language and the
+- `tdl lock` pins, for every target that `tdl.toml` has at that moment, the fingerprint of catalog and adapters **and** the reviewed facts: contracts and learned components. What only explains does not count: descriptions, labels, defaults, evidence and what an audit found may change without a new lock. Besides that the version of the language and the
   level of the optimizer.
 - A file that lacks a part for one of its targets is refused as a whole. `tdl lock` always writes a complete one; do not edit it by hand.
 - **A target that you add later is not pinned until you run `tdl lock` again.** Commands accept it with whatever declarations are there and do not warn; only the version of the language and the level of the

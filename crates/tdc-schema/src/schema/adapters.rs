@@ -2,6 +2,7 @@
 use super::{Catalog, bad};
 use crate::rules::{CodeRules, Model, Rule};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
 use tdc_syntax::diag::{Diagnostic, Res};
@@ -62,8 +63,6 @@ pub struct Adapters {
     pub assumed: Vec<String>,
     pub live_status: String,
     pub classes: BTreeMap<String, Contract>,
-    /// Parameters permitted by the restricted first-slice profile (§1.1), per class.
-    pub slice_fields: BTreeMap<String, Vec<String>>,
     /// Operation to operator. An operation without a rule has no native lowering.
     pub lowering: BTreeMap<String, Rule>,
     /// Operator that brings a patch input into the network, per family.
@@ -105,13 +104,6 @@ impl Adapters {
                 }
             }
         }
-        for (name, fields) in &self.slice_fields {
-            for f in fields {
-                if c.classes.get(name).is_none_or(|x| !x.params.contains_key(f)) {
-                    return bad(format!("slice profile names unknown field {name}.{f}"));
-                }
-            }
-        }
         crate::rules::check(self, c).or_else(bad)
     }
 
@@ -142,6 +134,15 @@ impl Adapters {
             }
         }
         self
+    }
+
+    /// All rules without the words that explain them, and whether somebody reviewed them for this build.
+    pub(super) fn facts(&self, build: &str) -> Value {
+        let Adapters { classes, lowering, inputs, code, format: _, name: _, builds: _, assumed: _, live_status: _ } = self;
+        let mut v = json!({"classes": classes, "lowering": lowering, "inputs": inputs, "code": {"": code}});
+        let rows = v.as_object_mut().into_iter().flat_map(|m| m.values_mut()).filter_map(Value::as_object_mut).flat_map(|m| m.values_mut());
+        rows.filter_map(Value::as_object_mut).for_each(|row| drop(row.remove("evidence")));
+        json!([self.reviewed(build), v])
     }
 
     pub fn to_json(&self) -> String {

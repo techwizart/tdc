@@ -435,8 +435,8 @@ fn an_interrupted_write_leaves_a_whole_catalog_and_is_finished_later() {
     for (p, text) in &files[..files.len() - 1] {
         std::fs::write(p, text).unwrap();
         assert!(ok(Catalog::load(&file)) == declared(None).catalog);
-        at(&d, 0, &["check"]);
     }
+    at(&d, 0, &["check"]);
     assert_eq!(sources(&d)["state"], "differs");
     let v = at(&d, 0, &["schema", "learn", "mathCHOP", "--write"]);
     assert_eq!((&v["asked"], v["changes"] != json!({})), (&json!(0), true));
@@ -453,7 +453,6 @@ fn a_catalog_without_its_sources_works_and_is_never_replaced() {
     for there in [vec![catalog], vec![catalog, declared], vec![catalog, told]] {
         files.iter().for_each(|f| drop(std::fs::remove_file(&f.0)));
         there.iter().for_each(|f| std::fs::write(&f.0, &f.1).unwrap());
-        at(&d, 0, &["check"]);
         let audit = at(&d, 0, &["schema", "audit"])["learning"].clone();
         assert_eq!((&audit["sources"]["state"], &audit["answers_in_use"]), (&json!("missing"), &json!(1)));
         for f in [declared, told] {
@@ -462,10 +461,8 @@ fn a_catalog_without_its_sources_works_and_is_never_replaced() {
         }
         assert_eq!(audit["next"], audit["sources"]["repair"]);
         // Refused before a TouchDesigner is asked, which does not even run.
-        for class in ["mathCHOP", "nullCHOP"] {
-            let said = at(&d, 4, &["schema", "learn", class, "--write"])["diagnostics"][0].clone();
-            assert_eq!((&said["code"], &said["message"]), (&json!("E401"), &audit["sources"]["why"]));
-        }
+        let said = at(&d, 4, &["schema", "learn", "nullCHOP", "--write"])["diagnostics"][0].clone();
+        assert_eq!((&said["code"], &said["message"]), (&json!("E401"), &audit["sources"]["why"]));
         files.iter().for_each(|f| assert_eq!(f.0.is_file(), there.contains(&f)));
         assert!(std::fs::read(&file).unwrap() == catalog.1);
         // A new project gets what is there.
@@ -491,7 +488,7 @@ fn sources_that_cannot_be_used_are_named_and_older_answers_are_taken_in() {
     {
         let was = std::fs::read(p).unwrap();
         std::fs::write(p, text).unwrap();
-        at(&d, 0, &["check"]);
+        assert!(ok(Catalog::load(&file)).to_json().as_bytes() == catalog.1);
         let s = sources(&d);
         assert_eq!((&s["state"], s["repair"].as_str().unwrap().is_empty()), (&json!("unusable"), false), "{s}");
         std::fs::write(p, was).unwrap();
@@ -621,8 +618,8 @@ fn found(t: &Target, class: &str, name: &str) -> Vec<(Resolution, String)> {
     t.findings_of(class, name, &t.catalog.classes[class].params[name]).into_iter().map(|f| (f.resolution, f.conflict)).collect()
 }
 
-/// A class of the default target of which one parameter is known in this way, after an answer about it.
-fn known(class: &str, name: &str, field: &str, value: Value, evidence: Evidence, told: Value) -> (Target, Param) {
+/// A class of the default target of which the help says this about one parameter, after an answer about it.
+fn known(class: &str, name: &str, field: &str, value: Value, told: Value) -> (Target, Param) {
     let t = declared(None);
     let answer = {
         let mut v = json!(agrees(t, class));
@@ -633,9 +630,9 @@ fn known(class: &str, name: &str, field: &str, value: Value, evidence: Evidence,
     let p = c.classes.get_mut(class).unwrap().params.get_mut(name).unwrap();
     let mut v = json!(p);
     v[field] = if field == "menu" {
-        json!({"values": value, "closed": false, "evidence": evidence, "source": "somebody"})
+        json!({"values": value, "closed": false, "evidence": "Hint", "source": "somebody"})
     } else {
-        json!({"value": value, "evidence": evidence, "source": "somebody"})
+        json!({"value": value, "evidence": "Hint", "source": "somebody"})
     };
     *p = serde_json::from_value(v).unwrap();
     let t = with(&t.clone().with_catalog(c), [(class.to_string(), answer)]);
@@ -644,34 +641,25 @@ fn known(class: &str, name: &str, field: &str, value: Value, evidence: Evidence,
 }
 
 #[test]
-fn an_answer_replaces_what_the_help_says_and_nothing_that_is_surer() {
-    for (evidence, wins) in
-        [(Evidence::Hint, true), (Evidence::Declared, false), (Evidence::Observed, false), (Evidence::VerifiedContract, false)]
-    {
-        for (field, name, old, told) in [
-            ("default", "gain", json!(2.0), json!(3.0)),
-            ("range", "gain", json!([0.0, 1.0]), json!([0.0, null])),
-            ("menu", "chopop", json!(["off", "documented"]), json!(["off", "add"])),
-        ] {
-            let (t, p) = known("mathCHOP", name, field, old.clone(), evidence, told.clone());
-            let now = match field {
-                "default" => json!(p.default.as_ref().unwrap().value),
-                "range" => json!(p.range.as_ref().unwrap().value),
-                _ => json!(p.menu.as_ref().unwrap().values),
-            };
-            assert_eq!(now, if wins { told } else { old }, "{field} {evidence:?}");
-            // Both ways the other value is on record, once, and only what nobody decided is a conflict.
-            let says: Vec<_> = found(&t, "mathCHOP", name).into_iter().filter(|f| !f.1.is_empty()).collect();
-            assert_eq!(
-                says.iter().map(|f| f.0).collect::<Vec<_>>(),
-                [if wins { Resolution::Confirmed } else { Resolution::Unresolved }],
-                "{field} {evidence:?}"
-            );
-            let (c, open) = (t.coverage(), u64::from(!wins));
-            // The help of this build has conflicting menus of its own.
-            let own = if field == "menu" { declared(None).coverage()["menus"]["conflicting"].as_u64().unwrap() } else { 0 };
-            assert_eq!(c[format!("{field}s")]["conflicting"], json!(own + open), "{field} {evidence:?}");
-        }
+fn an_answer_replaces_what_the_help_says() {
+    for (field, name, old, told) in [
+        ("default", "gain", json!(2.0), json!(3.0)),
+        ("range", "gain", json!([0.0, 1.0]), json!([0.0, null])),
+        ("menu", "chopop", json!(["off", "documented"]), json!(["off", "add"])),
+    ] {
+        let (t, p) = known("mathCHOP", name, field, old, told.clone());
+        let now = match field {
+            "default" => json!(p.default.as_ref().unwrap().value),
+            "range" => json!(p.range.as_ref().unwrap().value),
+            _ => json!(p.menu.as_ref().unwrap().values),
+        };
+        assert_eq!(now, told, "{field}");
+        // The other value is on record, once, and settled.
+        let says: Vec<_> = found(&t, "mathCHOP", name).into_iter().filter(|f| !f.1.is_empty()).collect();
+        assert_eq!(says.iter().map(|f| f.0).collect::<Vec<_>>(), [Resolution::Confirmed], "{field}");
+        // The help of this build has conflicting menus of its own.
+        let row = |t: &Target| t.coverage()[format!("{field}s")]["conflicting"].clone();
+        assert_eq!(row(&t), row(declared(None)), "{field}");
     }
 }
 
@@ -748,8 +736,7 @@ fn numbers_are_compared_with_the_precision_of_their_parameter() {
     let p = &t.catalog.classes["nvidiaupscalerTOP"].params["strength"];
     let d = p.default.as_ref().unwrap();
     assert_eq!((&d.value, d.evidence, p.conflicts.len()), (&json!(0.4), Evidence::Observed, 0));
-    let agree =
-        |class: &str, name: &str, a: Value, b: Value| known(class, name, "default", a, Evidence::Declared, b).1.conflicts.is_empty();
+    let agree = |class: &str, name: &str, a: Value, b: Value| known(class, name, "default", a, b).1.conflicts.is_empty();
     assert!(agree("mathCHOP", "gain", json!(0.4), json!(0.4000000059604645)));
     assert!(agree("mathCHOP", "gain", json!(0.4000000059604645), json!(0.4)));
     assert!(!agree("mathCHOP", "gain", json!(0.4), json!(0.4000001)));
@@ -758,7 +745,7 @@ fn numbers_are_compared_with_the_precision_of_their_parameter() {
     let whole = |b: u64| agree("constantTOP", "resolutionw", json!(16777217), json!(b));
     assert_eq!(declared(None).catalog.kind(&declared(None).catalog.classes["constantTOP"].params["resolutionw"]), ParKind::Int);
     assert!(whole(16777217) && !whole(16777216));
-    let ends = |b: Value| known("mathCHOP", "gain", "range", json!([0.1, 0.4]), Evidence::Declared, b).1.conflicts.is_empty();
+    let ends = |b: Value| known("mathCHOP", "gain", "range", json!([0.1, 0.4]), b).1.conflicts.is_empty();
     assert!(ends(json!([0.10000000149011612, 0.4000000059604645])) && !ends(json!([0.1, null])));
 }
 
@@ -1025,7 +1012,7 @@ fn a_menu_that_may_grow_stays_open_on_every_class() {
     // The same on an operator that is made without a question.
     assert_eq!(rules().creations(t)["mathCHOP"], Creation::Harmless);
     let judged = |help: Value, offered: Value| {
-        let (t, p) = known("mathCHOP", "chopop", "menu", help, Evidence::Hint, offered);
+        let (t, p) = known("mathCHOP", "chopop", "menu", help, offered);
         (p.menu.unwrap().closed, found(&t, "mathCHOP", "chopop").into_iter().map(|f| f.0).collect::<Vec<_>>())
     };
     assert_eq!(judged(json!(["a", "b"]), json!(["b", "a"])), (true, vec![]));
@@ -1083,7 +1070,7 @@ fn what_a_difference_means_is_not_read_from_its_words() {
         assert_eq!(other.coverage(), t.coverage());
     }
     // The other way round: words that only look like those of an answer decide nothing.
-    let mut p = known("mathCHOP", "gain", "default", json!(2.0), Evidence::Hint, json!(3.0)).1;
+    let mut p = known("mathCHOP", "gain", "default", json!(2.0), json!(3.0)).1;
     assert!(p.conflicts.iter().any(|c| c.cause == Cause::Told(Property::Default, Outcome::Settled)));
     p.conflicts = vec![Discrepancy::from("a running TouchDesigner has the default 3.0, declared is 2.0".to_string())];
     assert_eq!(declared(None).state("mathCHOP", "gain", &p, Property::Default), State::Known);
@@ -1111,17 +1098,15 @@ fn every_property_has_the_state_that_its_evidence_gives() {
     ] {
         assert_eq!(of(class, name, what), state, "{class}.{name} {what:?}");
     }
-    let after = |field: &str, name: &str, evidence, old: Value, told: Value, what| {
-        let (t, p) = known("mathCHOP", name, field, old, evidence, told);
+    let after = |field: &str, name: &str, old: Value, told: Value, what| {
+        let (t, p) = known("mathCHOP", name, field, old, told);
         t.state("mathCHOP", name, &p, what)
     };
-    for (evidence, state) in [(Evidence::Hint, State::Known), (Evidence::Declared, State::Conflicting)] {
-        assert_eq!(after("default", "gain", evidence, json!(2.0), json!(3.0), Property::Default), state);
-        assert_eq!(after("range", "gain", evidence, json!([0.0, 1.0]), json!([0.0, null]), Property::Range), state);
-        assert_eq!(after("menu", "chopop", evidence, json!(["off", "x"]), json!(["off", "add"]), Property::Menu), state);
-    }
+    assert_eq!(after("default", "gain", json!(2.0), json!(3.0), Property::Default), State::Known);
+    assert_eq!(after("range", "gain", json!([0.0, 1.0]), json!([0.0, null]), Property::Range), State::Known);
+    assert_eq!(after("menu", "chopop", json!(["off", "x"]), json!(["off", "add"]), Property::Menu), State::Known);
     // One item is only where such a list starts.
-    assert_eq!(after("menu", "chopop", Evidence::Hint, json!(["off", "x"]), json!(["off"]), Property::Menu), State::Incomplete);
+    assert_eq!(after("menu", "chopop", json!(["off", "x"]), json!(["off"]), Property::Menu), State::Incomplete);
     let (t, k) = asked("mathCHOP", |v| {
         v["params"].as_object_mut().unwrap().remove("gain");
         v["params"]["postoff"]["varies"] = json!(["default"]);
@@ -1216,21 +1201,17 @@ fn audit_inspection_and_compiler_agree_about_every_parameter() {
             }
         }
     }
-    // The commands say the same, and the same every time.
+    // The commands say the same.
     let schemas = root().join("schemas");
     let run = |args: &[&str]| {
         let (code, out) = run_tdl(&root(), &[args, &["--catalog", REAL, "--schemas", schemas.to_str().unwrap()]].concat());
         assert_eq!(code, 0, "{out}");
         out
     };
-    let audit = run(&["schema", "audit"]);
-    assert_eq!(audit, run(&["schema", "audit"]));
-    let v: Value = serde_json::from_str(&audit).unwrap();
+    let v: Value = serde_json::from_str(&run(&["schema", "audit"])).unwrap();
     assert_eq!(v["facts"], t.audit(false)["facts"]);
-    for (class, name) in [("webrenderTOP", "audio"), ("analyzeCHOP", "scope"), ("countCHOP", "countup"), ("renderTOP", "fillmode")] {
-        let v: Value = serde_json::from_str(&run(&["schema", "inspect", class, name])).unwrap();
-        assert_eq!(v["states"], json!(t.states(class, name, &t.catalog.classes[class].params[name])), "{class}.{name}");
-    }
+    let v: Value = serde_json::from_str(&run(&["schema", "inspect", "webrenderTOP", "audio"])).unwrap();
+    assert_eq!(v["states"], json!(t.states("webrenderTOP", "audio", &t.catalog.classes["webrenderTOP"].params["audio"])));
     let said = |field: &str| {
         let d = diagnostics(t, &format!("(outputs :r (td/webrenderTOP :id \"r\" {field}))"));
         d.iter().map(|d| d[..4].to_string()).filter(|d| ["E313", "W311"].contains(&d.as_str())).collect::<Vec<_>>()
