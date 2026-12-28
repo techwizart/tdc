@@ -2,78 +2,49 @@
 
 ## Not released yet
 
-### Changed
+### After the update
 
-- **`tdl check` warns about operators that TouchDesigner refuses to make** (W327), such as `pitchCHOP`, and `tdl plan` stops (E702) if a new one is needed. Before, only the bridge said so, after all approvals. One that is in the network already may stay. `schema inspect` shows it as `can_be_created`. `schema learn` notes it with bridge 3.0.4; `2025.33230-windows` knows 23.
-- Numbers of inputs that `tdl schema learn` got are kept also if no operator could be asked.
-- `tdl schema audit` notices a whole number that differs only in its last digits.
-- `tdl schema audit` names facts that a catalog lost on the way from its sources without a reason (`learning.sources.unexplained`). The shipped catalogs have none.
-- Where TouchDesigner uses one name for several menu items, such as `bltaltec` of `:comb0oper`, all of their labels are shown.
-- **`tdl schema learn` reaches more operators.** `2025.33230-windows` has answers about 446 operators, 32 more, and the numbers of inputs of all 646 that have a fixed one, 190 more. So a wrong number of wires is an error (E320) there for those too. Run `tdl lock` once.
-  - Operators that TouchDesigner has and does not list, such as `pitchCHOP`, are made out of a Null. The numbers of inputs come without any operator. Both need **bridge 3.0.3**; with 3.0.2 everything goes on as before.
-  - Cache, Trail, Texture 3D, POP to CHOP, POP to DAT and DMX Fixture need no approval any more: `active` turns no device on there.
-  - The default `\t` of Convert DAT and Merge DAT is no longer left out as a path.
-- **`2025.33230-windows` keeps the 1,445 parameters that TouchDesigner has and does not show**, with their menus, defaults and ranges. `tdl schema inspect addTOP parmcolorspace` shows one; `status` tells hidden, read-only and missing parameters apart, for every parameter. Programs cannot set them, suggestions do not name them, and no project has to be locked again.
-- **The skill for coding agents is one file.** `LANGUAGE.md` and `REFERENCE.md` are gone: `tdl explain`, `tdl schema`, `tdl COMMAND --help` and docs/USAGE.md say what they said about `tdl`. `tdl new .` brings `SKILL.md` up to date and leaves the two old files in `.agents/skills/tdl` alone; delete them.
-- `tdl explain` says more about `component`, `rec`, `module`, `use`, `define-syntax`, `external` and `with`, and for codes such as E510, E712 and E721 a `repair`.
-- **`2025.33230-windows` is made from the files of that build now**, no longer from those of 2025.33550. `colormixPOP`, `delaunayPOP` and 25 parameters of other operators are gone, for example the transform of `pointfileinPOP`, because 2025.33230 does not have them; `cameraCOMP` has `quadreprojsop` instead of `quadreprojop`. Menus follow that build as well. The 354 operators were asked again, and 47 more answered, among them the camera, the light and the audio filters. A project with a `tdl.lock` for it needs `tdl lock`. One with a copy of the catalog, made by `tdl new --catalog`, keeps the old one until you replace the copy.
-- **What a running TouchDesigner told counts more than the help**, in catalogs with answers such as `2025.33230-windows`. An item of a menu that only the help names is a warning now (W311), for example `:antialias "aa8high"`, where TouchDesigner has `"aa8"`. Defaults, ranges and groups of parameters follow the answers as well. Declared types and reviewed contracts stay.
-- **Each menu is judged by itself.** Before, all menus of an operator that `tdl` does not create unasked stayed open. Now a wrong word is an error (E313) wherever TouchDesigner and the help list the same fixed items, for example `:fillmode` and `:cullface` of a Render TOP. Menus that may grow stay open.
-- Answers of `tdl schema learn` have a new format, `tdl.learned/2`. Files of your own in the old one are refused: remove them and ask again.
-- **A Feedback TOP without an input is an error** (E320) on `2025.33230` for Windows, and so is a GLSL TOP with more than 3; elsewhere they are warnings (W312). TouchDesigner refuses both. Give the feedback the image it starts with, `:inputs [start]`.
-- `tdl schema audit`, `conflicts` and `learn` tell settled differences, `incomplete` knowledge and real conflicts (`unresolved`) apart, and list `added` parameters.
-- **`tdl schema audit` counts operators that a TouchDesigner was asked about apart from the others**, under `facts`, and tells `known`, `inferred`, `incomplete`, `dynamic`, `conflicting`, `missing` and `not_applicable` apart. `schema inspect CLASS PARAM` shows the same under `states`. Pulses no longer count as missing defaults, nor components as missing numbers of inputs and outputs. In `schema counts` the types, defaults and ranges have these names too, in place of `unknown` and `from_the_help`.
-- **All parameters of `2025.33230-windows` but one have a type**: 60 margins and text paddings of panels, for example `:marginl` of a Container COMP. The files of TouchDesigner use the type `ParLRBT` for them and never define it; TouchDesigner says that it is a number. A text there is an error now (E210). The other 14 are angles of operators that TouchDesigner was asked about now, 13 more than before, among them the FBX, glTF, USD and Actor COMP. `italic` of the Font SOP stays open, because that build cannot create one. `schema audit` names the reason for each type that is still open.
-- **Masks and other menus without names are checked.** `:chanmask`, `:inputmask` and `:primtype` of a Fillet SOP keep a number as text, `"15"` for all four channels. TouchDesigner turns every word there into `"0"` without a message, so a word is an error now (E313), also the ones that the help names. A number above the last item, such as `:chanmask "16"`, is a warning (W311).
-- 49 more menus and 220 more defaults of `2025.33230-windows` are kept that `tdl schema learn` threw away, such as `"2x"`, `"1"` to `"4"`, `"pointNormals"` and the pattern `"*"`. `:booleanop "aedge"` of a Boolean SOP warns: its item is `"aedge\t"` with a tab, and without it TouchDesigner takes `union`.
-- `tdl schema learn` keeps the name of a menu item, its label or a text only if the help of that build has it or it was reviewed for such a parameter. Before, a name like `webcam1` could get into the answers, because it looks like a word of a developer.
-- `schema audit`, `schema inspect` and the editor tell `filtered` from `dynamic`: what `tdl` left out because it may be private, and what differs from one operator to the next.
-- A Constraint COMP takes no `:under`, and nothing hangs under it: TouchDesigner gives it no such connectors.
-- **A catalog with answers is one finished file.** `tdl schema learn --write` and `tdl schema generate` put everything into `td-KEY.json`, and all other commands read only that, which makes them faster. The declarations without answers lie in `td-KEY.declared.json`. Commit all three files. A `.learned.json` that your project has from before is not used until it is part of the catalog: `tdl schema learn CLASS --write` with a class in it does that without asking, unless its format is the old one (see above). `tdl schema audit` says under `learning.sources` how a catalog and its sources stand.
-- `tdl schema generate` refuses to replace a catalog that holds answers if the file of the answers is gone, writes all files or none, and counts what is in the catalog that it wrote.
-- `tdl schema learn` keeps the known items of a menu when others may be private, instead of none. The menu stays open and counts as `filtered`.
-- Rules that only matter for `tdl schema learn` moved from `contracts.json` to `learning.json`, and the format of `contracts.json` is `tdl.contracts/3`. A schema directory of your own needs both files from this version. The list of harmless words is gone: a text is kept if the help has it, or if an accepted answer has it for a parameter of the same name. That menus such as `:chanmask` hold numbers counts only for 2025.33230 on Windows, where it was seen.
-- **How many inputs an operator takes stands in the catalog**, with who told it, and everything that checks wires asks one place. Before, the numbers came from three files. `ports.json` is read only by `tdl schema generate`, `learn` and `audit`, and `tdl.lock` pins the numbers with the catalog. A catalog of your own from before with answers is refused: run `tdl schema generate` again, which keeps the answers beside it. One without answers works, but says nothing about numbers of wires until you do that.
-- **An In or Out operator that you write into a component is its connector.** Before, the compiler made a second one beside it, and your own stayed empty. So `:inputs` of a component takes `(none)` and one source twice where such operators stand in it.
-- **An import takes apart components with any connectors**: inputs that nothing is connected to, outputs that nobody reads, one source at two inputs, gaps in the connect order, names of your own, and components that only pass something on. Before, the whole network in such a component stayed out of the source.
-- **Connectors stand in the order of TouchDesigner**: equal places by name, `in2` before `in10`. Before, `in10` came first, so an import could mix up more than nine connectors, and a program had to give each its own `:connectorder`. Places such as 0.1 and 0.9 are different now.
-- An operator that reads an Out operator in the same component gets its wire from there, no longer from the component around both.
-- **Wires that you and the program change at the same time are a question (E510) more often**: `tdl` joins them input by input only if a TouchDesigner of this build and platform told how many inputs the operator has. With the catalogs of 2025.33550 nobody did; `tdl schema learn --write` asks.
-- `simulation` is no longer `modeled` if several feedbacks in a row keep a value without a model from the outputs.
-- `(port x 4294967296)` is an error (E320). Before, it was the first output.
-- An empty input before a wire is a warning (W312) where an operator takes any number of wires: TouchDesigner closes such gaps, and `send` stopped halfway.
-- `tdl plan --against` a document no longer plans to set the place of a connector that stands at the first place anyway.
-- A program can fill a glTF Out COMP, a Shared Mem In COMP and a Shared Mem Out COMP. TouchDesigner keeps what is put into them.
-- `tdl` says that a TDXN document has more inputs than it reads (E460) instead of calling the document wrong (E320).
-- **`unresolved` lists only questions about your program.** Operators whose effects and state `tdl` does not know are counted by class in `unmodeled`, in `check`, `build` and `plan`. Before, each of them gave two lines in `unresolved`. Strict mode refuses both as before. An operator that runs code stays in `unresolved`.
-- **The simulator no longer guesses.** It says `unsupported` for what stands in a component that is bypassed, locked or stopped, for a number outside of the range that TouchDesigner keeps, for a Box SOP with an input, for a Feedback TOP without `:top`, and for everything that a feedback or a lag takes over from a frame that was unsupported. Before, it went on with a number.
-- `simulation` in `readiness` runs two ticks and is `partial` if some operator is needed by no output. Before, such a program was `modeled`.
-- **Whether a parameter takes several operators follows from its type.** `:tops` of a GLSL Multi TOP takes a list now, and so does every parameter of a new operator with the type `ParTOPMulti`. Before, a list written by hand decided, and this one was missing. `:guide` of an Inverse Curve CHOP takes a list as well.
-- **A list or a pattern is refused (E210) only where a parameter is known to take one operator**, such as `:top` of a Select TOP. Elsewhere it is a warning (W312), because neither the type nor the help tells it. `tdl schema show` writes `one (ref TOP)` for the first kind, and `tdl schema inspect` has `several` (`yes`, `no` or `open`) with `several_source`.
-- `:hueoffset` of an HSV Adjust TOP no longer warns below 0: TouchDesigner takes -360 to 360.
-- `outputs` in `contracts.json` is gone. Every operator that is no component has an output.
-- **No adapter refuses a network that TouchDesigner takes.** Before, the numbers of inputs that the models of `tdl` use counted for every `td/*` operator. Now only TouchDesigner's own numbers count: in `2025.33230-windows` a Constant CHOP takes 0 to 2 wires, a Lag CHOP 1 or 2, and a Composite TOP any number, also none. What a model does not cover, the simulator calls unsupported.
-- On `2025.33550`, where nobody counted, a wrong number of wires is a warning (W312) for all operators. Before, it was an error (E320) for those with an adapter. The same holds for a second output. With `strict = true` under `[policy]` it stops the build as before.
-- For MIDI, OSC and Script operators, whose wires nobody counted, `tdl check` names every wire beyond the first as open.
-- That the output of a component is only assumed (W312) is said where somebody wires it, no longer where a function takes the component as `COMP`.
-- Adapter files have the format `tdl.adapters/3`, without `min_inputs`, `max_inputs` and `outputs`. One in the old format is refused: take the file of this version, or make it again with `tdl schema generate`.
-- **`tdl.lock` changes only with facts that a program can depend on.** Better descriptions, labels, evidence, known defaults and new findings of an audit need no `tdl lock` any more. `tdl schema diff` lists every change that needs one (`catalog_changed`), also `page` and `help_style`, and in addition `filtered`. Changes of style, `dynamic` and `filtered` alone ask for no review.
-- `migration_required` in the output of `tdl schema diff` is gone; it was an old name of `compatibility_review_required`. Two fields that nothing used are gone as well: `unit` of a parameter in a catalog, and `slice_fields` in an adapter file. Files that still have them load as before.
-- A project with a catalog and an adapter file of its own needs a schema directory all the same, for the contracts. Every package of `tdl` has one.
-- In the JSON of `tdl schema inspect`, a difference that TouchDesigner told is `{"about", "outcome", "text"}` and no longer only a text.
-- Every project with a `tdl.lock` needs `tdl lock` once, because contracts, adapters and the catalog `2025.33230-windows` changed.
-- The packages have the folder `agents` instead of `skills`.
+1. **`tdl lock`** once in each project that has a `tdl.lock`.
+2. **Bridge 3.0.4** is needed only for the new parts of `tdl schema learn`; 3.0.2 and later go on working. Save, start TouchDesigner again, then `install.install()`.
+3. **`tdl new .`** brings the skill for coding agents up to date. It is one file now: delete `LANGUAGE.md` and `REFERENCE.md` in `.agents/skills/tdl`.
+4. **Only if a project has schema files of its own:** the formats changed, and most old files are refused.
+   - Take the files of this version, or run `tdl schema generate` again. A schema directory needs both `contracts.json` and `learning.json`.
+   - Remove a `td-KEY.learned.json` in the old format and ask again with `tdl schema learn`. Commit `td-KEY.json`, `td-KEY.declared.json` and `td-KEY.learned.json` together.
+   - A copy made by `tdl new --catalog` stays as it is until you replace it.
+
+### Changed: please read
+
+- **An In or Out operator that you write into a component is its connector.** Before, the compiler made a second one beside it, and yours stayed empty.
+- **Connectors stand in the order of TouchDesigner**: equal places by name, `in2` before `in10`. Before, `in10` came first.
+- **Numbers of wires come from TouchDesigner alone.** On `2025.33230-windows` a wrong number is an error (E320), also for a Feedback TOP without an input. On `2025.33550`, where nobody counted, it is a warning (W312).
+- **Menus are checked more closely** on `2025.33230-windows`. A wrong word is an error (E313) in more menus, also in those that hold numbers, such as `:chanmask "15"`. An item that only the help names is a warning (W311), for example `:antialias "aa8high"` in place of `"aa8"`.
+- **`2025.33230-windows` is made from the files of that build.** `colormixPOP`, `delaunayPOP` and 25 parameters are gone, because that build does not have them, and `quadreprojop` of the Camera COMP is `quadreprojsop`.
+- **`tdl check` warns about operators that TouchDesigner refuses to make** (W327), such as `pitchCHOP`, and `tdl plan` stops (E702) if a new one is needed. One that is in the network already may stay.
+- Wires that you and the program change at the same time are a question (E510) more often: they are joined input by input only where a TouchDesigner of this build and platform counted the inputs.
+- A list or a pattern is an error (E210) only where a parameter is known to take one operator, and a warning (W312) elsewhere.
+- **The simulator no longer guesses.** It says `unsupported` where it has no model, for example in a bypassed component or for a Feedback TOP without `:top`.
+- For scripts that read the JSON: `unresolved` lists only questions about your program, and operators without a model are counted in `unmodeled`. `migration_required` of `schema diff` is `compatibility_review_required`. `schema audit`, `counts` and `inspect` have new names for how well something is known, see `docs/USAGE.md`.
+
+### New
+
+- **`tdl schema learn` reaches more operators.** `2025.33230-windows` has answers about 446, and the numbers of inputs of 646. Operators that TouchDesigner has and does not list are asked too.
+- `tdl schema inspect` also shows the 1,445 parameters that TouchDesigner has and hides, and whether an operator can be made (`can_be_created`).
+- **An import takes apart components with any connectors**, also with unused, doubled or named ones. Before, the whole network in such a component stayed out of the source.
+- A program can fill a glTF Out, a Shared Mem In and a Shared Mem Out COMP. `:tops` of a GLSL Multi TOP and similar parameters take a list.
+- `tdl explain` says more about words of the language and names a `repair` for codes such as E510.
+- `tdl schema audit` tells settled, open and contradicted facts apart, and names facts that got lost.
+- `tdl.lock` changes only with facts that a program can depend on, no longer with better descriptions.
 
 ### Fixed
 
-- An import of a component in a loop of wires wrote a program that did not compile. The component is one operator of the source now, and the report says why.
-- The preview of `tdl schema learn` is what `--write` makes. Before, an answer that changed a type which only answers define was shown as a conflict with the earlier answer. `type_changes` names such types now, because they hold for other operators as well.
-- **`tdl sync resolve ID source` brings back all of what you deleted by hand.** A component returns with everything in it, not as an empty box, and the wires, references, exports and parents that the deletion took from other operators return with their source. What you connected otherwise stays.
-- `plan` and `send` name what is still deleted each time. `tdl verify` lists it under `deleted_by_hand` and no longer says that the network is the program.
-- `send` no longer ends with "there is no component ... for a note" after it worked, when a component was deleted or renamed by hand.
-- 0.4 and 0.4000000059604645 are the same default of a parameter with single precision.
-- `tdl schema learn --again` compares new answers with the declarations alone. Before, an earlier answer could confirm itself.
-- A program that changes something in a deleted component asks about the component, and one that needs a deleted operator says how to get it back.
+- **`tdl sync resolve ID source` brings back all of what you deleted by hand**: a component with everything in it, and the wires, references and exports that the deletion took from others. `plan`, `send` and `verify` name what is still deleted.
+- An import of a component in a loop of wires wrote a program that did not compile.
+- An operator that reads an Out operator in the same component gets its wire from there, not from the component around both.
+- An empty input before a wire, which TouchDesigner closes, is a warning (W312). Before, `send` stopped halfway.
+- `send` no longer ends with "there is no component ... for a note" after it worked.
+- `(port x 4294967296)` is an error. Before, it was the first output.
+- `tdl schema learn` keeps 49 more menus and 220 more defaults that it threw away, compares numbers with the precision of their parameter, never takes an earlier answer as evidence, and keeps what it got when some operators fail.
+- `tdl schema learn` keeps a text only if the help or a review knows it. Before, a name such as `webcam1` could get into the answers.
 
 ## 0.2.0, early preview (2026-12-26)
 
