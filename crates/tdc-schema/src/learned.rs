@@ -141,10 +141,14 @@ impl Answers {
         catalog.with_extension(&LEARNED_ENDING[1..])
     }
 
-    /// The answers about a catalog, if somebody accepted some.
+    /// The answers about a catalog, if somebody accepted some. A catalog that holds answers of which the file is gone is an error, because to go on
+    /// without them would lose them.
     pub fn beside(catalog: &Path) -> Res<Option<Answers>> {
         let p = Self::place(catalog);
-        if p.is_file() { Self::load(&p).map(Some) } else { Ok(None) }
+        if p.is_file() {
+            return Self::load(&p).map(Some);
+        }
+        if catalog.is_file() && Catalog::load(catalog)?.is_enriched() { Err(Catalog::without_sources(catalog)) } else { Ok(None) }
     }
 
     pub fn load(path: &Path) -> Res<Answers> {
@@ -210,7 +214,7 @@ impl Answers {
     /// evidence, so a catalog that has some is refused.
     pub fn resolve(&self, declared: Catalog) -> Res<Catalog> {
         let mut c = declared;
-        if c.classes.values().any(|k| k.observed.is_some()) {
+        if c.is_enriched() {
             return bad(format!(
                 "answers belong on top of the declarations alone; those of this catalog lie in its file {DECLARED_ENDING}"
             ));

@@ -29,10 +29,10 @@ struct Answered {
 }
 
 impl Answered {
-    fn open(p: &Project) -> Res<Answered> {
+    fn open(p: &Project, accepted: Option<Answers>) -> Res<Answered> {
         let kept_file = p.dir.join(".tdl/learned").join(format!("{}.json", p.target.catalog.key()));
         let kept = if kept_file.is_file() { Some(Answers::load(&kept_file)?) } else { None };
-        Ok(Answered { file: Answers::place(&p.catalog), accepted: Answers::beside(&p.catalog)?, kept_file, kept })
+        Ok(Answered { file: Answers::place(&p.catalog), accepted, kept_file, kept })
     }
 
     /// How often a class was asked for without an answer.
@@ -126,7 +126,7 @@ pub(super) fn enrich(x: &Ctx, a: &LearnArgs) -> Res<Value> {
     let t = &x.p.target;
     know_approvals(&a.approve, t.catalog.classes.keys())?;
     let wanted = wanted(x, a)?;
-    let mut was = Answered::open(&x.p)?;
+    let mut was = Answered::open(&x.p, Answers::beside(&x.p.catalog)?)?;
     let named = !a.names.is_empty();
     let s = sort(t, &was, &wanted, named, a);
     if named && !a.list {
@@ -285,26 +285,50 @@ fn report(t: &Target, after: &Catalog, new: &Answers, brief: bool, out: &mut Val
     }
 }
 
+/// Whether the catalog `own` follows from its sources, for `tdl schema audit`. It works without them, so a problem with them is a report and no error.
+fn sources(p: &Project, own: &Catalog, told: &Res<Option<Answers>>) -> Value {
+    let made = match told {
+        Err(d) => Err(d.clone()),
+        Ok(told) => Catalog::load_declared(&p.catalog).and_then(|c| told.as_ref().map_or(Ok(c.clone()), |t| t.resolve(c))),
+    };
+    let (state, why, repair) = match made {
+        Ok(_) if !own.is_enriched() && matches!(told, Ok(None)) => return json!({"state": "not_needed", "why": "the catalog holds no answers"}),
+        Ok(c) if c == *own => return json!({"state": "consistent"}),
+        Ok(_) => (
+            "differs",
+            "the catalog is not what follows from the declarations and the answers beside it. A write stopped early, or one of the files changed".into(),
+            "`tdl schema learn CLASS --write` with a class that was answered before makes the catalog again and asks nobody".into(),
+        ),
+        Err(d) => {
+            let there = [Catalog::declared_place(&p.catalog), Answers::place(&p.catalog)].iter().all(|f| f.is_file());
+            let repair = d.fixes.first().map_or("bring back the file as it was, for example from version control".into(), |f| f.message.clone());
+            (if own.is_enriched() && !there { "missing" } else { "unusable" }, d.message, repair)
+        }
+    };
+    json!({"state": state, "why": why, "repair": repair})
+}
+
 /// What learning would add to the declarations, for `tdl schema audit`. Asks nobody.
 pub(super) fn outlook(p: &Project) -> Res<Value> {
-    let (t, was) = (&p.target, Answered::open(p)?);
+    let (own, told) = (Catalog::load(&p.catalog)?, Answers::beside(&p.catalog));
+    let sources = sources(p, &own, &told);
+    let (t, was) = (&p.target, Answered::open(p, told.ok().flatten())?);
     let gaps = t.learnable();
     let open: BTreeSet<String> = gaps.keys().map(|n| n.to_string()).collect();
     let s = sort(t, &was, &open, false, &LearnArgs::default());
-    let (used, kept) = (was.accepted.as_ref(), was.kept.as_ref());
-    let whole = used.map_or(Ok(true), |a| current(p, &a.resolve(Catalog::load_declared(&p.catalog)?)?))?;
+    let kept = was.kept.as_ref();
     let mut could: BTreeMap<&str, usize> = BTreeMap::new();
     gaps.values().flatten().for_each(|(k, n)| *could.entry(k).or_default() += n);
-    let next = match (open.is_empty(), kept.is_some_and(|k| !k.classes.is_empty())) {
+    let usual = match (open.is_empty(), kept.is_some_and(|k| !k.classes.is_empty())) {
         (true, _) => "nothing is left to ask",
         (_, true) => "`tdl schema learn --missing` shows the answers that wait, `--write` takes them",
         _ => "`tdl schema learn --missing` asks a running TouchDesigner of this build; `--list` first says for which operators",
     };
     Ok(json!({
-        "catalog_follows_from_its_sources": whole, "answers_in_use": used.map_or(0, |a| a.classes.len()), "answers_not_accepted": kept.map_or(0, |a| a.classes.len()),
+        "answers_in_use": own.classes.values().filter(|k| k.observed.is_some()).count(), "answers_not_accepted": kept.map_or(0, |a| a.classes.len()),
         "could_not_be_created": kept.map_or(vec![], |a| a.failed.keys().collect()),
         "operators_with_gaps": open.len(), "open_facts": could,
         "to_ask": {"at_once": s.ask.len(), "only_by_name": s.by_name.len(), "only_with_approval": s.risky.len()},
-        "next": next,
+        "next": sources.get("repair").cloned().unwrap_or(json!(usual)), "sources": sources,
     }))
 }

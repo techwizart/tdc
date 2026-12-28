@@ -2,7 +2,11 @@
 //! nobody knows. The program is the real one and the same for all of them.
 use crate::common::*;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use tdl::learned::Answers;
+use tdl::registry::Registry;
+use tdl::schema::Catalog;
 
 /// A parameter of a made-up operator: name, type, label, description and menu items.
 struct Par(&'static str, &'static str, &'static str, &'static str, &'static [(&'static str, &'static str, &'static str)]);
@@ -149,10 +153,8 @@ fn names(v: &Value) -> Vec<String> {
         .collect()
 }
 
-/// New files of a build that somebody has answers about: the answers stay, on top of the new declarations.
-#[test]
-fn generating_again_keeps_the_answers() {
-    use tdl::{learned::Answers, registry::Registry, schema::Catalog};
+/// The schemas of a project with one accepted answer, the file of their catalog, and the answers.
+fn answered() -> (Made, PathBuf, Answers) {
     let m = Made::new(&[old()]);
     let schemas = m.project().join("schemas");
     let file = schemas.join(format!("td-{OLD}.json"));
@@ -163,7 +165,14 @@ fn generating_again_keeps_the_answers() {
     a.note(&t, &t.catalog, "mathCHOP", serde_json::from_value(told).unwrap());
     let resolved = ok(a.resolve(t.catalog.clone()));
     ok(tdl::files::publish(&a.files(&file, &t.catalog, &resolved), true));
+    (m, file, a)
+}
 
+/// New files of a build that somebody has answers about: the answers stay, on top of the new declarations.
+#[test]
+fn generating_again_keeps_the_answers() {
+    let (m, file, a) = answered();
+    let schemas = m.project().join("schemas");
     let at = Build { math: new().math, ..old() }.install(m.d.path());
     let generate = || m.run(&["schema", "generate", "--install", at.to_str().unwrap(), "--out", "schemas"]);
     let r = generate();
@@ -173,11 +182,71 @@ fn generating_again_keeps_the_answers() {
         (&r["fingerprint"], r["written"].as_array().unwrap().len()),
         (&json!(now.fingerprint()), 4 + usize::from(schemas.join("adapters").is_dir()))
     );
+    assert!(r["counts"] == now.counts() && now.counts() != declared.counts(), "the numbers are those of the catalog in use");
     let math = |c: &Catalog| c.classes["mathCHOP"].params["gain"].default.is_some();
     assert!(math(&now) && !math(&declared) && declared.classes["mathCHOP"].params.contains_key("postoffset"));
     let before = m.bytes(&format!("td-{OLD}.json"));
     generate();
     assert!(before == m.bytes(&format!("td-{OLD}.json")), "the same files give the same bytes");
+    // The declarations are what this command makes, so it brings them back.
+    std::fs::remove_file(Catalog::declared_place(&file)).unwrap();
+    generate();
+    assert!(before == m.bytes(&format!("td-{OLD}.json")) && ok(Catalog::load_declared(&file)) == declared);
+}
+
+/// Everything in a schema directory.
+fn all_files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let entries = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path());
+    entries.flat_map(|p| if p.is_dir() { all_files(&p) } else { BTreeMap::from([(p.clone(), std::fs::read(&p).unwrap())]) }).collect()
+}
+
+#[test]
+fn generating_never_drops_answers_and_changes_nothing_when_it_fails() {
+    let (m, file, _) = answered();
+    let schemas = m.project().join("schemas");
+    let at = Build { math: new().math, ..old() }.install(m.d.path());
+    let refused = |code: &str, text: &str| {
+        let before = all_files(&schemas);
+        let d = m.run(&["schema", "generate", "--install", at.to_str().unwrap(), "--out", "schemas"])["diagnostics"][0].clone();
+        assert!(d["code"] == code && d["message"].as_str().unwrap().contains(text) && d["fixes"].to_string().contains("--out DIR"), "{d}");
+        assert!(all_files(&schemas) == before, "{text}");
+    };
+    // An adapter that cannot be written: the catalog waits for it.
+    let rules = schemas.join(format!("adapters/{OLD}.json"));
+    let text = std::fs::read(&rules).unwrap();
+    std::fs::remove_file(&rules).unwrap();
+    std::fs::create_dir(&rules).unwrap();
+    refused("E801", "cannot write");
+    std::fs::remove_dir(&rules).unwrap();
+    std::fs::write(&rules, text).unwrap();
+    // Without their file the answers would be lost, with the declarations and without.
+    std::fs::remove_file(Answers::place(&file)).unwrap();
+    refused("E401", ".learned.json");
+    std::fs::remove_file(Catalog::declared_place(&file)).unwrap();
+    refused("E401", ".learned.json");
+    // Nobody can say what an unknown format holds.
+    std::fs::write(&file, std::fs::read_to_string(&file).unwrap().replacen("tdl.catalog/1", "tdl.catalog/0", 1)).unwrap();
+    refused("E401", "tdl.catalog/0");
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(m.run(&["schema", "generate", "--install", at.to_str().unwrap(), "--out", "schemas"])["ok"], true);
+}
+
+/// A new directory of which a write left only some files. The same command completes it, wherever it stopped.
+#[test]
+fn an_interrupted_generation_is_finished_by_the_same_command() {
+    let m = Made { d: tempfile::tempdir().unwrap() };
+    std::fs::create_dir_all(m.project()).unwrap();
+    let at = old().install(m.d.path());
+    let generate = || m.run(&["schema", "generate", "--install", at.to_str().unwrap(), "--out", "schemas"]);
+    let written: Vec<PathBuf> = serde_json::from_value(generate()["written"].clone()).unwrap();
+    assert!(written.last().unwrap().ends_with(format!("td-{OLD}.json")), "{written:?}");
+    let schemas = m.project().join("schemas");
+    let whole = all_files(&schemas);
+    for stopped in 0..written.len() {
+        written[stopped..].iter().for_each(|p| std::fs::remove_file(m.project().join(p)).unwrap());
+        assert_eq!(generate()["ok"], true, "{stopped}");
+        assert!(all_files(&schemas) == whole, "{stopped}");
+    }
 }
 
 #[test]

@@ -310,14 +310,18 @@ impl Catalog {
         Ok(c)
     }
 
-    /// The catalog in a file, as `schema generate` or `schema learn --write` made it. Its sources lie beside it, and nothing here reads them.
+    /// The catalog in a file, as `schema generate` or `schema learn --write` made it. It is whole, whatever lies beside it.
     pub fn load(path: &Path) -> Res<Catalog> {
-        let (told, declared) = (Answers::place(path), Self::declared_place(path));
-        if told.is_file() && !declared.is_file() {
-            let m = format!("the answers in {} are no part of the catalog beside them: an earlier version left them", told.display());
-            return Err(Diagnostic::error("E401", m).fix("remove that file and run `tdl schema learn` again for what you need", None));
-        }
-        Self::read(path)
+        let b = std::fs::read(path).map_err(|e| Diagnostic::error("E401", format!("cannot read catalog {}: {e}", path.display())))?;
+        Self::parse(&b).map_err(|mut d| {
+            d.message = format!("{}: {}", path.display(), d.message);
+            d
+        })
+    }
+
+    /// Whether answers of a running TouchDesigner went into it. Each class that was asked for says so itself, so no other file is needed to know.
+    pub fn is_enriched(&self) -> bool {
+        self.classes.values().any(|k| k.observed.is_some())
     }
 
     /// Where the bare declarations lie, once there are answers on top of them. Without answers the catalog holds nothing else.
@@ -325,19 +329,33 @@ impl Catalog {
         path.with_extension(&DECLARED_ENDING[1..])
     }
 
-    /// Only the declarations.
+    /// Only the declarations: the source of a catalog with answers, and any other catalog itself.
     pub fn load_declared(path: &Path) -> Res<Catalog> {
-        if Answers::place(path).is_file() { Self::read(&Self::declared_place(path)) } else { Self::read(path) }
+        let declared = Self::declared_place(path);
+        if declared.is_file() && Answers::place(path).is_file() {
+            return Self::load(&declared);
+        }
+        let c = Self::load(path)?;
+        if c.is_enriched() { Err(Self::without_sources(path)) } else { Ok(c) }
     }
 
-    fn read(path: &Path) -> Res<Catalog> {
-        let b = std::fs::read(path).map_err(|e| Diagnostic::error("E401", format!("cannot read catalog {}: {e}", path.display())))?;
-        Self::parse(&b)
+    /// A catalog that holds answers, and not all files that it was made from are there. It works, but whoever makes it again would lose something.
+    pub(crate) fn without_sources(path: &Path) -> Box<Diagnostic> {
+        let (declared, told) = (Self::declared_place(path), Answers::place(path));
+        let lost: Vec<String> = [&declared, &told].into_iter().filter(|p| !p.is_file()).map(|p| p.display().to_string()).collect();
+        let m = format!("{} holds answers of TouchDesigner, and what it was made from is missing: {}", path.display(), lost.join(", "));
+        let repair = if told.is_file() {
+            "`tdl schema generate --install DIR` makes the declarations again and keeps the answers"
+        } else {
+            "copy the missing files from where this catalog comes from, such as version control. To give the answers up, delete the catalog and make it with `tdl schema generate --install DIR`"
+        };
+        Diagnostic::error("E401", m).fix(repair, None)
     }
 
     pub(crate) fn validate(&self) -> Res<()> {
         if self.format != CATALOG_FORMAT {
-            return bad(format!("unsupported catalog format `{}`", self.format));
+            let m = format!("unsupported catalog format `{}`, this version reads `{CATALOG_FORMAT}`", self.format);
+            return Err(Diagnostic::error("E401", m).fix("delete the catalog and make it with `tdl schema generate --install DIR`", None));
         }
         if self.classes.is_empty() {
             return bad("catalog has no classes");

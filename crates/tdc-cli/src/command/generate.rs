@@ -69,38 +69,38 @@ pub(super) fn generate(c: &Common, a: &GenerateArgs) -> Res<Value> {
         (rules, dropped) = rules.assumed_for(&catalog);
     }
     let own = (!reviewed).then(|| rules.to_json());
-    // Only declarations that work are written.
-    let made = Target::new(catalog, rules)?;
-    let (catalog, fingerprint) = (&made.catalog, made.catalog.fingerprint());
-    let mut out = Out { dir: a.out.clone().unwrap_or_else(|| known.dir.clone()), written: vec![] };
-    let file = out.dir.join(format!("td-{key}.json"));
+    let dir = a.out.clone().unwrap_or_else(|| known.dir.clone());
+    let file = dir.join(format!("td-{key}.json"));
+    // Answers of this build stay, on top of the new declarations.
+    let told = Answers::beside(&file).map_err(elsewhere)?;
+    let resolved = told.as_ref().map_or_else(|| Ok(catalog.clone()), |t| t.resolve(catalog.clone()))?;
+    // Only a catalog that works is written.
+    let (resolved, _) = Target::new(resolved, rules)?.into_parts();
+    let fingerprint = catalog.fingerprint();
     if let Some(was) = Catalog::load_declared(&file).ok().map(|c| c.fingerprint()).filter(|f| *f != fingerprint) {
         notes.push(format!("{} was there already and said something else (fingerprint {was}); it is replaced", file.display()));
     }
-    let fresh = !out.dir.join("default.json").is_file();
-    // Answers of this build stay, on top of the new declarations.
-    let (resolved, files) = match Answers::beside(&file)? {
-        Some(told) => {
-            let resolved = told.resolve(catalog.clone())?;
-            let files = told.files(&file, catalog, &resolved);
-            (resolved, files)
-        }
-        None => (catalog.clone(), vec![(file, catalog.to_json().into_bytes())]),
-    };
-    publish(&files, true).map_err(elsewhere)?;
-    out.written.extend(files.into_iter().map(|f| f.0));
-    out.put(&format!("td-{key}{TEXTS_ENDING}"), &texts.to_json())?;
-    if let Some(rules) = own {
-        out.put(&format!("adapters/{key}.json"), &rules)?;
-    }
+    let fresh = !dir.join("default.json").is_file();
+    let mut files = vec![(dir.join(format!("td-{key}{TEXTS_ENDING}")), texts.to_json().into_bytes())];
+    files.extend(own.map(|rules| (dir.join(format!("adapters/{key}.json")), rules.into_bytes())));
     if fresh {
-        complete(&known, &mut out, &key)?;
+        files.extend(others(&known, &dir, &key)?);
     }
+    // The catalog is the last file. Until it is there an earlier one counts, and the same command completes the rest.
+    files.extend(match &told {
+        Some(told) => told.files(&file, &catalog, &resolved),
+        None => vec![(file, catalog.to_json().into_bytes())],
+    });
+    publish(&files, true).map_err(elsewhere)?;
+    if fresh {
+        Registry::open(&dir)?.target(None, None)?;
+    }
+    let written: Vec<&PathBuf> = files.iter().map(|f| &f.0).collect();
     let (count, bytes) = texts.size();
     Ok(json!({
-        "ok": true, "key": key, "target": catalog.target(), "fingerprint": resolved.fingerprint(), "python": read.python, "written": out.written,
-        "counts": catalog.counts(), "texts": {"different": count, "bytes": bytes, "complete": texts.complete}, "rules_left_out": dropped,
-        "sentences_about_numbers": read.candidates, "notes": notes, "next": next(&out.dir, &known, &key),
+        "ok": true, "key": key, "target": catalog.target(), "fingerprint": resolved.fingerprint(), "python": read.python, "written": written,
+        "counts": resolved.counts(), "texts": {"different": count, "bytes": bytes, "complete": texts.complete}, "rules_left_out": dropped,
+        "sentences_about_numbers": read.candidates, "notes": notes, "next": next(&dir, &known, &key),
     }))
 }
 
@@ -126,35 +126,19 @@ fn elsewhere(d: Box<Diagnostic>) -> Box<Diagnostic> {
     d.fix("choose another place with `--out DIR`", None)
 }
 
-/// Files of a schema directory, and which ones were written.
-struct Out {
-    dir: PathBuf,
-    written: Vec<PathBuf>,
-}
-
-impl Out {
-    fn put(&mut self, name: &str, text: &str) -> Res<()> {
-        let p = self.dir.join(name);
-        write_atomic(&p, text.as_bytes()).map_err(elsewhere)?;
-        self.written.push(p);
-        Ok(())
-    }
-
-    fn copy(&mut self, from: &Path, name: &str) -> Res<()> {
-        let p = from.join(name);
-        if p.is_file() { self.put(name, &read_file(&p)?) } else { Ok(()) }
-    }
-}
-
-/// Adds the reviewed facts of the directory in use, so that the new one needs no other.
-fn complete(known: &Registry, out: &mut Out, key: &str) -> Res<()> {
+/// The reviewed facts of the directory in use and a choice of the catalog, so that the new directory needs no other.
+fn others(known: &Registry, dir: &Path, key: &str) -> Res<Vec<(PathBuf, Vec<u8>)>> {
     let usual = known.default_adapters();
+    let mut out = vec![];
     // Without a review for this build the rules of the catalog count, and the others are only what they came from.
     for name in [tdl::resolve::FILE, PORTS, "cook/offline.json", &format!("adapters/{usual}.json")] {
-        out.copy(&known.dir, name)?;
+        let from = known.dir.join(name);
+        if from.is_file() {
+            out.push((dir.join(name), read_file(&from)?.into_bytes()));
+        }
     }
-    out.put("default.json", &Registry::choice(key, usual))?;
-    Registry::open(&out.dir)?.target(None, None).map(|_| ())
+    out.push((dir.join("default.json"), Registry::choice(key, usual).into_bytes()));
+    Ok(out)
 }
 
 fn next(dir: &Path, known: &Registry, key: &str) -> Vec<String> {

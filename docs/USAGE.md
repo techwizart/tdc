@@ -155,8 +155,17 @@ tdl lock
 - **Files.** Answers wait in `.tdl/learned/KEY.json`. If the connection breaks, the same command goes on. It asks one by one
   for the operators that got no answer, and leaves out one that costs the connection twice, until somebody names it. `--again` asks once more; a failure never replaces an earlier answer. `--write` makes three files, and all of them
   belong into version control: `td-KEY.json`, the catalog that every other command reads, and its sources, the answers in `td-KEY.learned.json` and the declarations without them in `td-KEY.declared.json`. Only `schema learn`, `generate` and `audit` read
-  the sources. If the catalog does not follow from them, after an interrupted write or a merge in Git, `schema audit` says so (`catalog_follows_from_its_sources`), and `tdl schema learn CLASS --write` with a class that was answered before
-  makes it again without asking. To go back, put `td-KEY.declared.json` in the place of `td-KEY.json` and delete `td-KEY.learned.json`. `tdl lock` pins the catalog. Answers of another build are refused.
+  the sources. `schema audit` says under `learning.sources` how they stand, with a `repair`:
+
+  | `state` | Meaning |
+  |---|---|
+  | `not_needed` | The catalog holds no answers |
+  | `consistent` | The catalog is what follows from its sources |
+  | `differs` | It is not, after an interrupted write or a merge in Git. `tdl schema learn CLASS --write` with a class that was answered before makes it again without asking |
+  | `missing` | The catalog holds answers and a source is gone. It works, but `learn` refuses to go on. `generate` makes lost declarations again; without the file of the answers it refuses too, because they would be lost |
+  | `unusable` | A source cannot be read, or is about another build |
+
+  To go back, put `td-KEY.declared.json` in the place of `td-KEY.json` and delete `td-KEY.learned.json`. `tdl lock` pins the catalog. Answers of another build are refused.
 
 `tdl cook analyze|simulate|explain|compare|coverage` predicts offline which operators cook and why ([COOK.md](COOK.md)).
 

@@ -340,9 +340,9 @@ fn labels_decide_nothing_and_the_file_is_always_the_same() {
         // Whoever only uses the catalog reads no source.
         assert!(ok(Catalog::load(&catalog)) == got, "{text:.20}");
     }
-    // An earlier version left answers beside a catalog that does not hold them. They are not passed over in silence.
+    // Neither does it matter which sources are there.
     std::fs::remove_file(Catalog::declared_place(&catalog)).unwrap();
-    assert_eq!(code(Catalog::load(&catalog)), "E401");
+    assert!(ok(Catalog::load(&catalog)) == got);
 }
 
 #[test]
@@ -389,9 +389,8 @@ fn every_shipped_catalog_is_what_follows_from_its_sources() {
     }
 }
 
-/// A write that stops after any of its files leaves the old catalog in use. The same command finishes it, and TouchDesigner is not asked again.
-#[test]
-fn an_interrupted_write_leaves_a_whole_catalog_and_is_finished_later() {
+/// A project with schemas of its own, the file of its catalog, and the files of that catalog with one answer. No TouchDesigner listens there.
+fn with_one_answer() -> (tempfile::TempDir, std::path::PathBuf, Vec<(std::path::PathBuf, Vec<u8>)>) {
     let t = declared(None);
     let mut a = Answers::new(&t.catalog, false);
     a.note(t, &t.catalog, "mathCHOP", agrees(t, "mathCHOP"));
@@ -402,28 +401,99 @@ fn an_interrupted_write_leaves_a_whole_catalog_and_is_finished_later() {
     let file = Registry::open(&schemas).unwrap().file(None);
     std::fs::create_dir_all(d.path().join("src")).unwrap();
     std::fs::write(d.path().join("src/main.tdl"), "(module main)\n(defpatch main [] (outputs :t (td/textDAT :id \"t\")))\n").unwrap();
-    // Nobody listens there.
     let host = "[target.stage.host]\nprofile = \"touchdesigner\"\nurl = \"http://127.0.0.1:9/mcp\"\n";
     std::fs::write(d.path().join("tdl.toml"), format!("[project]\nid = \"p\"\n[target.stage]\nroot = \"/project1/p\"\n{host}")).unwrap();
-    let run = |args: &[&str]| {
-        let (code, out) = run_tdl(d.path(), &[args, &["--schemas", schemas.to_str().unwrap()]].concat());
-        assert_eq!(code, 0, "{out}");
-        serde_json::from_str::<Value>(&out).unwrap()
-    };
-    let whole = || run(&["schema", "audit"])["learning"]["catalog_follows_from_its_sources"].clone();
     let files = a.files(&file, &t.catalog, &resolved);
+    (d, file, files)
+}
+
+/// Runs a command there.
+fn at(d: &tempfile::TempDir, exit: i32, args: &[&str]) -> Value {
+    let (code, out) = run_tdl(d.path(), &[args, &["--schemas", d.path().join("schemas").to_str().unwrap()]].concat());
+    assert_eq!(code, exit, "{args:?}: {out}");
+    serde_json::from_str(&out).unwrap()
+}
+
+fn sources(d: &tempfile::TempDir) -> Value {
+    at(d, 0, &["schema", "audit"])["learning"]["sources"].clone()
+}
+
+/// A write that stops after any of its files leaves the old catalog in use. The same command finishes it, and TouchDesigner is not asked again.
+#[test]
+fn an_interrupted_write_leaves_a_whole_catalog_and_is_finished_later() {
+    let (d, file, files) = with_one_answer();
     assert_eq!(files.last().unwrap().0, file);
+    assert_eq!(sources(&d)["state"], "not_needed");
     for (p, text) in &files[..files.len() - 1] {
         std::fs::write(p, text).unwrap();
-        assert!(ok(Catalog::load(&file)) == t.catalog);
-        run(&["check"]);
+        assert!(ok(Catalog::load(&file)) == declared(None).catalog);
+        at(&d, 0, &["check"]);
     }
-    assert_eq!(whole(), json!(false));
-    let v = run(&["schema", "learn", "mathCHOP", "--write"]);
+    assert_eq!(sources(&d)["state"], "differs");
+    let v = at(&d, 0, &["schema", "learn", "mathCHOP", "--write"]);
     assert_eq!((&v["asked"], v["changes"] != json!({})), (&json!(0), true));
     assert!(std::fs::read(&file).unwrap() == files.last().unwrap().1);
-    assert_eq!(whole(), json!(true));
-    assert!(run(&["schema", "learn", "mathCHOP", "--write"]).get("written").is_none(), "now there is nothing left to do");
+    assert_eq!(sources(&d)["state"], "consistent");
+    assert!(at(&d, 0, &["schema", "learn", "mathCHOP", "--write"]).get("written").is_none(), "now there is nothing left to do");
+}
+
+/// A catalog that holds answers works alone. Nobody claims then that it follows from its sources, and nobody puts something else in its place.
+#[test]
+fn a_catalog_without_its_sources_works_and_is_never_replaced() {
+    let (d, file, files) = with_one_answer();
+    let [declared, told, catalog] = &files[..] else { panic!() };
+    for there in [vec![catalog], vec![catalog, declared], vec![catalog, told]] {
+        files.iter().for_each(|f| drop(std::fs::remove_file(&f.0)));
+        there.iter().for_each(|f| std::fs::write(&f.0, &f.1).unwrap());
+        at(&d, 0, &["check"]);
+        let audit = at(&d, 0, &["schema", "audit"])["learning"].clone();
+        assert_eq!((&audit["sources"]["state"], &audit["answers_in_use"]), (&json!("missing"), &json!(1)));
+        for f in [declared, told] {
+            let name = f.0.file_name().unwrap().to_str().unwrap();
+            assert_eq!(audit["sources"]["why"].as_str().unwrap().contains(name), !there.contains(&f), "{audit}");
+        }
+        assert_eq!(audit["next"], audit["sources"]["repair"]);
+        // Refused before a TouchDesigner is asked, which does not even run.
+        for class in ["mathCHOP", "nullCHOP"] {
+            let said = at(&d, 4, &["schema", "learn", class, "--write"])["diagnostics"][0].clone();
+            assert_eq!((&said["code"], &said["message"]), (&json!("E401"), &audit["sources"]["why"]));
+        }
+        files.iter().for_each(|f| assert_eq!(f.0.is_file(), there.contains(&f)));
+        assert!(std::fs::read(&file).unwrap() == catalog.1);
+        // A new project gets what is there.
+        let new = [
+            "new",
+            "fresh",
+            "http://127.0.0.1:9/mcp",
+            "--catalog",
+            file.file_stem().unwrap().to_str().unwrap().strip_prefix("td-").unwrap(),
+        ];
+        assert_eq!(at(&d, 0, &new)["written"].to_string().matches("catalog/catalog-").count(), there.len() + 1);
+        std::fs::remove_dir_all(d.path().join("fresh")).unwrap();
+    }
+}
+
+#[test]
+fn sources_that_cannot_be_used_are_named_and_older_answers_are_taken_in() {
+    let (d, file, files) = with_one_answer();
+    files.iter().for_each(|f| std::fs::write(&f.0, &f.1).unwrap());
+    let [declared, told, catalog] = &files[..] else { panic!() };
+    for (p, text) in
+        [(&told.0, "nonsense"), (&told.0, "{}"), (&declared.0, "nonsense"), (&declared.0, std::str::from_utf8(&catalog.1).unwrap())]
+    {
+        let was = std::fs::read(p).unwrap();
+        std::fs::write(p, text).unwrap();
+        at(&d, 0, &["check"]);
+        let s = sources(&d);
+        assert_eq!((&s["state"], s["repair"].as_str().unwrap().is_empty()), (&json!("unusable"), false), "{s}");
+        std::fs::write(p, was).unwrap();
+    }
+    assert_eq!(sources(&d)["state"], "consistent");
+    // An earlier version kept the answers beside the bare declarations and joined them at each start.
+    std::fs::rename(&declared.0, &file).unwrap();
+    assert_eq!(sources(&d)["state"], "differs");
+    assert_eq!(at(&d, 0, &["schema", "learn", "mathCHOP", "--write"])["asked"], 0);
+    files.iter().for_each(|f| assert!(std::fs::read(&f.0).unwrap() == f.1, "{}", f.0.display()));
 }
 
 #[test]

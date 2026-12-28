@@ -233,7 +233,9 @@ class Learning(Rig):
         mac = os.path.join(self.schemas, "td-2025.33550-macos-arm64")
         shutil.copy(mac + ".json", mac + ".declared.json")
         os.rename(self.beside, mac + ".learned.json")
-        self.fails(4, "the answers beside the catalog come from TouchDesigner 2025.33550 Windows", "--catalog", "2025.33550-macos-arm64", "schema", "audit")
+        sources = self.ok("--catalog", "2025.33550-macos-arm64", "schema", "audit")["learning"]["sources"]
+        self.assertEqual(sources["state"], "unusable")
+        self.assertIn("the answers beside the catalog come from TouchDesigner 2025.33550 Windows", sources["why"])
         # The catalog itself holds none of them.
         self.ok("--catalog", "2025.33550-macos-arm64", "check")
 

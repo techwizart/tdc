@@ -32,14 +32,11 @@ fn chosen(schemas: Option<&Path>, key: &str) -> Res<Vec<Declaration>> {
     let r = registry(schemas, Path::new("."))?;
     let t = r.target(Some(key), None)?;
     let (file, rules) = (r.file(Some(key)), r.dir.join("adapters").join(format!("{key}.json")));
-    let (texts, told) = (Texts::beside(&file), Answers::place(&file));
-    let mut all = vec![(Some("catalog"), file, format!("catalog-{key}.json"))];
-    all.extend(texts.is_file().then(|| (None, texts, format!("catalog-{key}{TEXTS_ENDING}"))));
     // The sources go along, so that more can be learned in the project.
-    if told.is_file() {
-        all.push((None, Catalog::declared_place(&all[0].1), format!("catalog-{key}{DECLARED_ENDING}")));
-        all.push((None, told, format!("catalog-{key}{LEARNED_ENDING}")));
-    }
+    let beside =
+        [(Texts::beside(&file), TEXTS_ENDING), (Catalog::declared_place(&file), DECLARED_ENDING), (Answers::place(&file), LEARNED_ENDING)];
+    let mut all = vec![(Some("catalog"), file, format!("catalog-{key}.json"))];
+    all.extend(beside.into_iter().filter(|x| x.0.is_file()).map(|(p, ending)| (None, p, format!("catalog-{key}{ending}"))));
     let made = !t.adapters.reviewed(&t.catalog.build) && rules.is_file();
     all.extend(made.then(|| (Some("adapters"), rules, format!("adapters-{key}.json"))));
     Ok(all)
