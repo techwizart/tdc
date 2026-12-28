@@ -27,8 +27,7 @@ fn the_evidence_of_a_range_decides_what_follows() {
     assert!(matches!(at(Evidence::Hint).limit(2.0), Limit::Mentioned(_)));
     assert!(matches!(at(Evidence::Declared).limit(2.0), Limit::Refused(_)));
     assert!(matches!(at(Evidence::Observed).limit(2.0), Limit::Moved(_)));
-    assert!(matches!(at(Evidence::VerifiedContract).limit(2.0), Limit::Refused(_)));
-    assert_eq!(at(Evidence::VerifiedContract).limit(1.0), Limit::Inside);
+    assert_eq!(at(Evidence::Declared).limit(1.0), Limit::Inside);
 }
 
 #[test]
@@ -52,7 +51,7 @@ fn a_stored_value_is_of_its_kind() {
 
 #[test]
 fn wires_are_counted_and_so_are_the_gaps_between_them() {
-    let t = Takes { least: 1, most: 2, evidence: "test", elsewhere: None };
+    let t = Takes { least: 1, most: 2, evidence: "test", certain: true };
     assert_eq!([(1, 1), (2, 2), (1, 2)].map(|(n, slots)| t.wires(n, slots)), [None; 3]);
     assert_eq!(t.wires(0, 0), Some(Wires::Few(1)));
     assert_eq!(t.wires(1, 3), Some(Wires::Many(2)));

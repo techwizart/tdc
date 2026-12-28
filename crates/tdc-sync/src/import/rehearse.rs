@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_backend::snapshot::Object;
 use tdc_ir::contracts::uses;
-use tdc_ir::graph::{CONTROLS, Driver, EXTERNAL, Graph, NAMED, Node, Wire, border, folder_of, is_custom};
+use tdc_ir::graph::{CONTROLS, Driver, ENTER, EXTERNAL, Graph, LEAVE, NAMED, Node, Wire, border, connector, folder_of, is_custom};
 use tdc_syntax::diag::Diagnostic;
 
 /// Where the network of a program differs from the observed one.
@@ -42,7 +42,7 @@ impl<'a> Importer<'a> {
         g.settle_names().expect("names of the network");
         self.call_borders(&mut g);
         let first = g.clone();
-        g.keep_connectors(&|n| {
+        g.keep_connectors(self.target, &|n| {
             let o = self.object(&n.name)?;
             o.params.get(n.params.keys().next()?).map_or(Some(0.0), |v| v["value"].as_f64())
         });
@@ -131,6 +131,11 @@ impl<'a> Importer<'a> {
         // Without the list nobody would know the custom parameters among them.
         let list = o.object.params.get(CONTROLS).map(|v| (CONTROLS.to_string(), Driver::Constant { value: v["value"].clone() }));
         let list = list.filter(|_| o.refs().any(|(k, _)| is_custom(k)));
+        // The place of an In or Out operator decides which connector it is.
+        let place = connector(self.target, &o.object.class).filter(|_| o.object.name.contains('/')).map(|(_, order)| {
+            let v = o.object.params.get(order).map_or(Value::from(0.0), |v| v["value"].clone());
+            (order.to_string(), Driver::Constant { value: v })
+        });
         let named = self.other_name(&o.object.name).map(|n| (NAMED.to_string(), Driver::Constant { value: Value::from(n) }));
         Node {
             id: self.program_id(&o.object.name),
@@ -140,7 +145,7 @@ impl<'a> Importer<'a> {
             state_id: None,
             position: [0, 0],
             inputs,
-            params: params.chain(list).chain(named).collect(),
+            params: params.chain(list).chain(named).chain(place).collect(),
             content: None,
             after: vec![],
             effects: vec![],
@@ -159,7 +164,8 @@ impl<'a> Importer<'a> {
         let at = e.logical_path.as_deref().unwrap_or_default();
         let one = self.open.iter().filter(|n| at.starts_with(&self.program_id(n))).max_by_key(|n| n.len()).copied();
         let names: Vec<&str> = one.map_or_else(|| self.open.iter().copied().collect(), |n| vec![n]);
-        self.learned.closed.extend(names.into_iter().map(|n| (n.to_string(), e.message.clone())));
+        let all = names.into_iter().map(|n| (n.to_string(), e.message.clone())).collect();
+        self.give_up(all);
     }
 
     /// `first` is `g` before its connectors were put into the order of the network.
@@ -226,13 +232,27 @@ impl<'a> Importer<'a> {
             return false;
         }
         let ok = wrong.is_empty();
+        let mut all = BTreeMap::new();
         for (n, why) in wrong {
             // At the top level only a component can be the reason.
-            let all: Vec<String> =
-                if n.is_empty() { self.open.iter().filter(|o| !o.contains('/')).map(|o| o.to_string()).collect() } else { vec![n] };
-            self.learned.closed.extend(all.into_iter().map(|n| (n, why.clone())));
+            match n.is_empty() {
+                true => all.extend(self.open.iter().filter(|o| !o.contains('/')).map(|o| (o.to_string(), why.clone()))),
+                false => drop(all.insert(n, why)),
+            }
         }
+        self.give_up(all);
         ok
+    }
+
+    /// The compiler makes other connectors for these components than they have. So the source names their In and Out operators itself, or, if it did that already, does not take
+    /// them apart.
+    fn give_up(&mut self, all: BTreeMap<String, String>) {
+        for (n, why) in all {
+            let has = [ENTER, LEAVE].iter().any(|side| self.connectors.contains_key(&(n.as_str(), *side)));
+            if !has || !self.learned.named.insert(n.clone()) {
+                self.learned.closed.insert(n, why);
+            }
+        }
     }
 
     /// Why nobody could send the source: the compiler does not take it, or its network has something that blocks every plan. A network can hold values

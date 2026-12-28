@@ -45,7 +45,7 @@ fn both_catalogs_have_the_expected_counts() {
 
 #[test]
 fn the_platform_difference_is_exactly_known() {
-    let d = tdl::schema::diff(&load(MACOS).catalog, &load(WINDOWS).catalog);
+    let d = diff(&load(MACOS).catalog, &load(WINDOWS).catalog);
     assert_eq!((&d["added_classes"], &d["removed_classes"]), (&json!(["udtinDAT", "udtoutDAT"]), &json!([])));
     let got: BTreeSet<String> = d["changes"]
         .as_array()
@@ -64,7 +64,7 @@ fn the_platform_difference_is_exactly_known() {
         "type leapmotionTOP.libfolder",
     ];
     assert_eq!(got, want.map(String::from).into());
-    assert_eq!(d["migration_required"], true);
+    assert_eq!(d["compatibility_review_required"], true);
 }
 
 #[test]
@@ -96,7 +96,7 @@ fn a_manifest_selects_the_platform_per_target() {
     let r = json_of(d.path(), &check("pc"));
     assert_eq!(r["inputs"]["catalog"], WINDOWS);
     // Declared does not mean available: nothing beyond the declaration is known.
-    assert!(r["unresolved"].to_string().contains("udtinDAT"), "{r}");
+    assert_eq!((&r["unmodeled"], &r["unresolved"]), (&serde_json::json!({"udtinDAT": 1}), &serde_json::json!([])), "{r}");
     assert_eq!(code_of(d.path(), &check("mac")), "E301");
     let lock = json_of(d.path(), &["--target", "pc", "lock"]);
     assert_ne!(lock["lock"]["targets"]["pc"], lock["lock"]["targets"]["mac"]);

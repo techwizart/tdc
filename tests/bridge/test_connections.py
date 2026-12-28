@@ -427,3 +427,30 @@ class Drivers(Rig):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OwnConnectors(Rig):
+    PROGRAM = """(let [t (td/constantTOP :id "t") c (td/constantCHOP :id "c")
+        box (component :id "box" :inputs [%s]
+              (let [in1 (td/inCHOP :id "in1" :connectorder 0.0) in2 (td/inTOP :id "in2" :connectorder 1.0) in3 (td/inTOP :id "in3" :connectorder 2.0)
+                    a (td/nullCHOP :id "a" :inputs [in1]) b (td/compositeTOP :id "b" :inputs [in2 in3])
+                    out1 (td/outCHOP :id "out1" :inputs [a] :connectorder 0.0) out2 (td/outTOP :id "out2" :inputs [b] :connectorder 1.0)] {:out1 out1 :out2 out2}))
+        z (td/nullTOP :id "z" :inputs [(get box :out2)])]
+      (outputs :z z))"""
+
+    def wires(self, name):
+        return [[(w.owner.name, w.index) for w in c.connections] for c in self.op(name).inputConnectors]
+
+    def test_the_program_names_the_connectors_of_a_component(self):
+        self.source(self.PROGRAM % "(none) t t")
+        self.sync()
+        self.settled()
+        # The first connector is empty, one source feeds two, and nobody reads the first output.
+        self.assertEqual((self.wires("box"), self.wires("z")[0]), ([[], [("t", 0)], [("t", 0)]], [("box", 1)]))
+        self.assertEqual(sorted(k.name for k in self.op("box").children), ["a", "b", "in1", "in2", "in3", "out1", "out2"])
+        ids = {k.name: k.id for k in self.op("box").children}
+        # Another source moves a wire and nothing else.
+        self.source(self.PROGRAM % "c (none) t")
+        self.assertEqual({(o["kind"], o["id"]) for o in self.sync()}, {("SetInput", "main/box/@")})
+        self.settled()
+        self.assertEqual((self.wires("box"), {k.name: k.id for k in self.op("box").children}), ([[("c", 0)], [], [("t", 0)]], ids))

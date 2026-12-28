@@ -195,7 +195,7 @@ fn contracts(x: &Ctx, name: &Path) -> Res<Contracts> {
 fn graph(x: &Ctx, a: &CookArgs) -> Res<Graph> {
     let Some(p) = a.file.as_ref().filter(|_| a.is_graph()) else {
         // The operators at the borders of components pass on what they get, so the model reads the real sources.
-        return Ok(x.native(a.file.as_deref())?.graph.direct());
+        return Ok(x.native(a.file.as_deref())?.graph.direct(&x.p.target));
     };
     let g: Graph = serde_json::from_str(&read_file(p)?).map_err(|e| Diagnostic::error("E801", format!("{}: {e}", p.display())))?;
     if g.format != tdl::graph::FORMAT {

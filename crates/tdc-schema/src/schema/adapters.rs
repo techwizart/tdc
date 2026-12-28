@@ -2,11 +2,12 @@
 use super::{Catalog, bad};
 use crate::rules::{CodeRules, Model, Rule};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
 use tdc_syntax::diag::{Diagnostic, Res};
 
-pub const ADAPTER_FORMAT: &str = "tdl.adapters/2";
+pub const ADAPTER_FORMAT: &str = "tdl.adapters/3";
 
 /// What is known about a class beyond its declared fields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -17,17 +18,15 @@ pub enum Capability {
     ModeledSemantics,
 }
 
-/// Structural and semantic contract for one class.
+/// What `tdl` assumes about one class: its effects, its memory, and a model for the simulator and the optimizer. How many wires an operator takes and gives stands in the
+/// catalog, because only TouchDesigner decides that. A contract never refuses a network that TouchDesigner takes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Contract {
     pub capability: Capability,
     pub evidence: String,
-    pub min_inputs: u8,
-    /// `null` = variadic.
-    pub max_inputs: Option<u8>,
+    /// Family of the wires that it takes. TouchDesigner joins no others.
     pub input_family: Option<String>,
-    pub outputs: u8,
     #[serde(default)]
     pub effects: Vec<String>,
     #[serde(default)]
@@ -46,11 +45,6 @@ pub struct Contract {
     pub model: Option<Model>,
 }
 
-impl Contract {
-    /// Nobody knows how many outputs there are. The checks of a graph read the same number that way.
-    pub const ANY_OUTPUTS: u8 = u8::MAX;
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Adapters {
     pub format: String,
@@ -62,8 +56,6 @@ pub struct Adapters {
     pub assumed: Vec<String>,
     pub live_status: String,
     pub classes: BTreeMap<String, Contract>,
-    /// Parameters permitted by the restricted first-slice profile (§1.1), per class.
-    pub slice_fields: BTreeMap<String, Vec<String>>,
     /// Operation to operator. An operation without a rule has no native lowering.
     pub lowering: BTreeMap<String, Rule>,
     /// Operator that brings a patch input into the network, per family.
@@ -73,11 +65,14 @@ pub struct Adapters {
 
 impl Adapters {
     pub fn parse(bytes: &[u8]) -> Res<Adapters> {
-        let a: Adapters = serde_json::from_slice(bytes).map_err(|e| Diagnostic::error("E401", format!("invalid adapter file: {e}")))?;
-        if a.format != ADAPTER_FORMAT {
-            return bad(format!("unsupported adapter format `{}`", a.format));
+        let invalid = |e: serde_json::Error| Diagnostic::error("E401", format!("invalid adapter file: {e}"));
+        let v: Value = serde_json::from_slice(bytes).map_err(invalid)?;
+        if v["format"] != ADAPTER_FORMAT {
+            let m = format!("unsupported adapter format {}, this version reads \"{ADAPTER_FORMAT}\"", v["format"]);
+            let fix = "take the file from the schemas of this version, or make it again with `tdl schema generate --install DIR`";
+            return Err(Diagnostic::error("E401", m).fix(fix, None));
         }
-        Ok(a)
+        serde_json::from_value(v).map_err(|e| *invalid(e)).map_err(Box::new)
     }
 
     pub fn load(path: &Path) -> Res<Adapters> {
@@ -105,13 +100,6 @@ impl Adapters {
                 }
             }
         }
-        for (name, fields) in &self.slice_fields {
-            for f in fields {
-                if c.classes.get(name).is_none_or(|x| !x.params.contains_key(f)) {
-                    return bad(format!("slice profile names unknown field {name}.{f}"));
-                }
-            }
-        }
         crate::rules::check(self, c).or_else(bad)
     }
 
@@ -126,7 +114,7 @@ impl Adapters {
         (self, gone)
     }
 
-    /// What is left of the rules for a build that nobody compared with them: which operator does what, but no limit and no semantics.
+    /// What is left of the rules for a build that nobody compared with them: which operator does what, but no semantics.
     pub(super) fn loosened(mut self, build: &str) -> Adapters {
         if self.reviewed(build) {
             return self;
@@ -134,14 +122,22 @@ impl Adapters {
         let note = format!("; reviewed for {}, assumed for {build}", self.builds.join(", "));
         for c in self.classes.values_mut() {
             c.capability = c.capability.min(Capability::StructuralRules);
-            (c.min_inputs, c.max_inputs, c.input_family, c.outputs) = (0, None, None, Contract::ANY_OUTPUTS);
-            c.model = None;
+            (c.input_family, c.model) = (None, None);
             c.state_safe_params.clear();
             if !c.evidence.ends_with(&note) {
                 c.evidence += &note;
             }
         }
         self
+    }
+
+    /// All rules without the words that explain them, and whether somebody reviewed them for this build.
+    pub(super) fn facts(&self, build: &str) -> Value {
+        let Adapters { classes, lowering, inputs, code, format: _, name: _, builds: _, assumed: _, live_status: _ } = self;
+        let mut v = json!({"classes": classes, "lowering": lowering, "inputs": inputs, "code": {"": code}});
+        let rows = v.as_object_mut().into_iter().flat_map(|m| m.values_mut()).filter_map(Value::as_object_mut).flat_map(|m| m.values_mut());
+        rows.filter_map(Value::as_object_mut).for_each(|row| drop(row.remove("evidence")));
+        json!([self.reviewed(build), v])
     }
 
     pub fn to_json(&self) -> String {

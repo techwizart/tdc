@@ -5,7 +5,10 @@ use crate::plan::default_value;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_backend::snapshot::{Object, Snapshot, local};
-use tdc_ir::graph::{CLONE, Driver, ENTER, EXTERNAL, Graph, LEAVE, Node, Wire, border, container, folder_of, is_component, is_root, leaf};
+use tdc_ir::graph::{
+    CLONE, Driver, ENTER, EXTERNAL, Graph, LEAVE, Node, Wire, border, connector, container, folder_of, in_order, is_component, is_root,
+    leaf,
+};
 use tdc_schema::resolve::Contents;
 use tdc_schema::schema::Target;
 use tdc_syntax::diag::{Diagnostic, Res};
@@ -50,25 +53,23 @@ pub(crate) fn openable(o: &Object, live: &Snapshot, t: &Target) -> bool {
 /// source. `known` are the names of the other operators by id.
 pub(crate) fn borders(g: &Graph, live: &Snapshot, known: &BTreeMap<String, String>, t: &Target) -> Vec<(String, String)> {
     let (mut at, mut out) = (known.clone(), vec![]);
-    let order = |class: &str| t.adapters.lowering.values().find(|r| r.class == class).and_then(|r| r.operands.get("order"));
-    let place = |v: Option<f64>| v.unwrap_or(0.0);
+    let all = g.borders(t);
     let mut homes: Vec<&Node> = g.nodes.iter().filter(|n| is_component(&n.id) && !is_root(&n.id)).collect();
     homes.sort_by_key(|n| n.id.matches("/@").count());
     for home in homes {
         let Some(h) = at.get(&home.id).and_then(|n| live.object(n)) else { continue };
         for side in [ENTER, LEAVE] {
-            let number = |n: &Node| match order(&n.class).and_then(|k| n.params.get(k)) {
-                Some(Driver::Constant { value }) => place(value.as_f64()),
-                _ => 0.0,
-            };
-            let mut made: Vec<&Node> = g.nodes.iter().filter(|n| border(&n.id) == Some((home.id.as_str(), side))).collect();
-            made.sort_by(|a, b| number(a).total_cmp(&number(b)));
-            let classes: BTreeSet<&str> = sides(t, side);
-            let seat = |o: &Object| place(order(&o.class).and_then(|k| o.params.get(k)).and_then(|v| v["value"].as_f64()));
-            let mut there: Vec<&Object> =
-                live.objects.iter().filter(|o| folder_of(&o.name) == h.name && classes.contains(o.class.as_str())).collect();
-            there.sort_by(|a, b| seat(a).total_cmp(&seat(b)).then_with(|| a.name.cmp(&b.name)));
-            for (j, n) in made.into_iter().enumerate() {
+            let ours = all.iter().filter(|((h, s, _), i)| (*h, *s) == (home.id.as_str(), side) && g.edges.contains(&g.nodes[**i].id));
+            let made: Vec<(usize, &Node)> = ours.map(|((_, _, k), i)| (*k as usize, &g.nodes[*i])).collect();
+            let stands = |o: &Object| connector(t, &o.class).filter(|c| c.0 == side).map(|c| c.1);
+            let seat = |o: &Object| stands(o).and_then(|k| o.params.get(k)).map_or(Some(0.0), |v| v["value"].as_f64());
+            let within = live.objects.iter().filter(|o| folder_of(&o.name) == h.name && stands(o).is_some());
+            let mut there: Vec<_> = within.map(|o| (seat(o), leaf(&o.name), o)).collect();
+            // The wire of an In operator is that of its connector, so its number has to be known.
+            if !in_order(&mut there) && side == ENTER {
+                continue;
+            }
+            for (j, n) in made {
                 let wire = if side == ENTER { home.inputs.get(j) } else { n.inputs.first() }.and_then(Option::as_ref);
                 let from =
                     wire.and_then(|w| Some((w.src.strip_prefix(EXTERNAL).map(String::from).or_else(|| at.get(&w.src).cloned())?, w.out)));
@@ -77,7 +78,11 @@ pub(crate) fn borders(g: &Graph, live: &Snapshot, known: &BTreeMap<String, Strin
                     Some((local(&w.src, &live.root).to_string(), w.out))
                 };
                 let used = |o: &Object| at.values().any(|x| *x == o.name);
-                let one = there.iter().enumerate().find(|(k, o)| from.is_some() && o.class == n.class && !used(o) && source(*k, o) == from);
+                let one = there
+                    .iter()
+                    .map(|x| x.2)
+                    .enumerate()
+                    .find(|(k, o)| from.is_some() && o.class == n.class && !used(o) && source(*k, o) == from);
                 if let Some((_, o)) = one {
                     at.insert(n.id.clone(), o.name.clone());
                     out.push((n.id.clone(), o.name.clone()));
@@ -86,12 +91,6 @@ pub(crate) fn borders(g: &Graph, live: &Snapshot, known: &BTreeMap<String, Strin
         }
     }
     out
-}
-
-/// Classes of the operators at one side of a component.
-fn sides<'t>(t: &'t Target, side: &str) -> BTreeSet<&'t str> {
-    let word = if side == ENTER { "enter " } else { "leave " };
-    t.adapters.lowering.iter().filter(|x| x.0.starts_with(word)).map(|x| x.1.class.as_str()).collect()
 }
 
 /// Finds the operators in `live.adopting` that the program describes, by identity or by name.

@@ -1,13 +1,19 @@
+pub mod answers;
 pub mod rig;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
+use tdl::compiler::Native;
 use tdl::diag::{Diagnostic, Res};
 use tdl::expand::Budget;
 use tdl::ir::Program;
+use tdl::optimizer::OptLevel;
+use tdl::project::{Options, Project};
+use tdl::registry::Registry;
 use tdl::scalar::Lit;
-use tdl::schema::Target;
+use tdl::schema::{Catalog, Differences, Target};
 use tdl::syntax::Name;
 use tdl::types::Gid;
 
@@ -16,13 +22,38 @@ pub fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("workspace root").to_path_buf()
 }
 
+/// The default catalog and its adapters without the contracts, as the simulated host has them.
+pub fn bare() -> Target {
+    let r = Registry::open(&root().join("schemas")).expect("schemas");
+    Target::new(r.catalog(None).expect("catalog"), r.adapters(None).expect("adapters")).expect("target")
+}
+
 pub fn target() -> &'static Target {
     static T: OnceLock<Target> = OnceLock::new();
+    T.get_or_init(|| Registry::open(&root().join("schemas")).and_then(|r| r.target(None, None)).expect("target loads"))
+}
+
+/// The target of which a running TouchDesigner told how many wires its operators take and give.
+pub fn measured() -> &'static Target {
+    static T: OnceLock<Target> = OnceLock::new();
     T.get_or_init(|| {
-        Target::load(&root().join("schemas/td-2025.33550-windows.json"), &root().join("schemas/adapters/stage-a.json"))
-            .map(|t| t.with_contracts(&tdl::resolve::Contracts::parse(&read("schemas/contracts.json")).expect("contracts load")))
-            .expect("target loads")
+        Registry::open(&root().join("schemas")).and_then(|r| r.target(Some("2025.33230-windows"), None)).expect("target loads")
     })
+}
+
+/// What the program makes of a file, without a process of its own: `tdl build` in `dir`, or the main file of the project there.
+pub fn compiled(dir: &Path, file: Option<&Path>, patch: Option<&str>, catalog: Option<&str>, level: OptLevel) -> Native {
+    let schemas = Some(root().join("schemas"));
+    let mut p = ok(Project::open(&Options { dir: Some(dir.into()), schemas, catalog: catalog.map(Into::into), ..Options::default() }));
+    p.manifest.optimization.level = level;
+    let (name, text) = ok(p.source(file));
+    let patch = patch.map_or_else(|| p.manifest.project.patch.clone(), String::from);
+    ok(p.native_without_baseline(&name, &text, &patch))
+}
+
+/// All differences between two catalogs, as `schema diff` writes them.
+pub fn diff(a: &Catalog, b: &Catalog) -> Value {
+    json!(Differences::between(a, b))
 }
 
 pub fn read(p: &str) -> String {
@@ -166,6 +197,7 @@ pub fn restored(overlay: &serde_json::Value) -> Res<tdl::snapshot::Snapshot> {
 }
 
 pub struct World {
+    pub t: &'static Target,
     pub live: tdl::snapshot::Snapshot,
     pub base: tdl::sync::Base,
     pub handles: u64,
@@ -179,20 +211,21 @@ impl World {
     }
 
     pub fn start(g: &tdl::graph::Graph, factory: bool) -> World {
-        let live = tdl::snapshot::Snapshot::empty(ROOT, "p1", "s1", "2025.33550");
-        let base = tdl::sync::Base::confirm(
-            &tdl::graph::Graph { nodes: vec![], outputs: vec![], ..g.clone() },
-            &Default::default(),
-            &live,
-            target(),
-        );
-        let mut w = World { live, base, handles: 0, factory };
+        World::on(target(), g, factory)
+    }
+
+    /// The model of a host with the build of this catalog.
+    pub fn on(t: &'static Target, g: &tdl::graph::Graph, factory: bool) -> World {
+        let live = tdl::snapshot::Snapshot::empty(ROOT, "p1", "s1", &t.catalog.build);
+        let base =
+            tdl::sync::Base::confirm(&tdl::graph::Graph { nodes: vec![], outputs: vec![], ..g.clone() }, &Default::default(), &live, t);
+        let mut w = World { t, live, base, handles: 0, factory };
         ok(w.sync(g, &Default::default()));
         w
     }
 
     pub fn merge(&self, g: &tdl::graph::Graph, d: &tdl::sync::Decisions) -> tdl::sync::Merged {
-        ok(tdl::sync::merge(&self.base, g, &self.live, d, target()))
+        ok(tdl::sync::merge(&self.base, g, &self.live, d, self.t))
     }
 
     /// Pull, plan, modeled apply and read-back. All approvals are granted.
@@ -200,10 +233,10 @@ impl World {
         let m = self.merge(g, d);
         clean(&m)?;
         let none = Default::default();
-        let r = tdl::plan::Request { graph: &m.graph, live: &self.live, target: target(), deletes: &m.deletes, approvals: &none };
+        let r = tdl::plan::Request { graph: &m.graph, live: &self.live, target: self.t, deletes: &m.deletes, approvals: &none };
         let first = tdl::plan::build(&r)?;
         let p = tdl::plan::build(&tdl::plan::Request { approvals: &first.approvals_required, ..r })?;
-        self.live = tdl::plan::apply_model(&self.live, &p, target(), &mut self.handles)?;
+        self.live = tdl::plan::apply_model(&self.live, &p, self.t, &mut self.handles)?;
         if self.factory {
             for id in p.created() {
                 let o = self.object(&id);
@@ -212,15 +245,15 @@ impl World {
                 }
             }
         }
-        let bad = p.verify(&self.live, target());
+        let bad = p.verify(&self.live, self.t);
         assert!(bad.is_empty(), "read-back: {bad:?}");
-        self.base = tdl::sync::Base::confirm(&m.author, &m.overrides, &self.live, target()).learn(Some(&self.base), &p.created());
+        self.base = tdl::sync::Base::confirm(&m.author, &m.overrides, &self.live, self.t).learn(Some(&self.base), &p.created());
         let again = self.merge(g, &Default::default());
         assert!(again.conflicts.is_empty(), "{:?}", again.conflicts);
         let p2 = tdl::plan::build(&tdl::plan::Request {
             graph: &again.graph,
             live: &self.live,
-            target: target(),
+            target: self.t,
             deletes: &again.deletes,
             approvals: &none,
         })?;

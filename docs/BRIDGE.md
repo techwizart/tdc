@@ -156,6 +156,7 @@ Edits made by hand in TouchDesigner:
 | Remove an operator that the program no longer has | `tdl send` names the approval, then `tdl send --approve delete:main/NAME` |
 | A control has the name of a parameter made by hand | `tdl send --approve adopt:ID#Name` takes it over with its value |
 | No answer after `send` or `apply` (exit 5, E720) | `tdl recover`. Never send again first |
+| `send` stopped partway (exit 5, E721) | Correct what the message names, look at `tdl plan`, then `tdl send`. It goes on with what was made |
 | All operators are gone: deleted by hand, or the project was not saved | `tdl send`; everything is created again |
 | TouchDesigner or the project was reopened | `tdl doctor` shows the new session. Look at the network, then `tdl sync adopt --confirm-session SESSION` |
 | "cannot go with what is in it" after reopening | Delete the contents in TouchDesigner, for example the first torus of a Geometry COMP, then send again |
@@ -213,7 +214,7 @@ The log is `%LOCALAPPDATA%\tdl-bridge\bridge.log`, the request record is `journa
 - **Internal state.** An object that keeps its identity can still lose internal state, for example the memory of a feedback or lag operator.
 - **Scope.** The direct children of the component, and the contents of components that the program made with `(component ...)`. What is
   inside other components is counted and otherwise left alone.
-- **Questions about operators.** `tdl schema learn` makes throw-away operators in `/tdl_bridge/probe`, a component of the bridge that never cooks, and nowhere else. Each is removed before
+- **Questions about operators.** `tdl schema learn` asks how many wires each built-in class takes, which makes no operator, and makes throw-away operators in `/tdl_bridge/probe`, a component of the bridge that never cooks, and nowhere else. Each is removed before
   the next one is made, also after an error or when the client is gone; what an interrupted TouchDesigner left there goes with the next question. If one cannot be removed, the component goes with it.
   One request works for about 50 ms (`detail_ms`) and at least on one class, then the next frame gets its turn. For every class the request has to hold the approval
   `create:CLASS`, or nothing is made; the log names each one. `tdl` sends it for what is harmless by its rules, and otherwise only if a person named or approved the class, see

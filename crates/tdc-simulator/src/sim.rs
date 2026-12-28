@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tdc_ir::ir::*;
 use tdc_ir::validate::{dependencies, validate};
+use tdc_schema::resolve::Limit;
 use tdc_schema::rules::{Choice, Model};
 use tdc_schema::schema::Target;
 use tdc_syntax::diag::{Diagnostic, Res, err};
@@ -36,16 +37,62 @@ impl Val {
     }
 }
 
-/// Scalar model of one native operator. The adapter file supplies the model and its parameter names.
-/// `prev` is the previous value of a delayed reference.
+/// The slots of an operator up to its last wire. Models count wires from the first input on, so an empty slot between them is not modeled.
+pub(crate) fn slots<W>(inputs: &[Option<W>]) -> impl Iterator<Item = Result<&W, Val>> {
+    let filled = inputs.iter().rposition(Option::is_some).map_or(0, |i| i + 1);
+    inputs[..filled].iter().map(|w| w.as_ref().ok_or_else(|| Val::Unsupported("an empty input before a wire is not modeled".into())))
+}
+
+/// What the switches of components hold back, as beginnings of paths: nothing in a component that is bypassed, locked or stopped cooks as the models say. A switch without a
+/// known value may be any of that.
+pub(crate) fn held<'x>(switches: impl Iterator<Item = (&'x str, &'x str, Option<bool>)>) -> Vec<String> {
+    let usual = |k: &str| match k.strip_prefix(tdc_ir::graph::FLAG) {
+        Some("bypass" | "lock") => Some(false),
+        Some("allowCooking") => Some(true),
+        _ => None,
+    };
+    let holds = |x: &(&str, &str, Option<bool>)| tdc_ir::graph::is_component(x.0) && usual(x.1).is_some_and(|u| x.2 != Some(u));
+    switches.filter(holds).map(|x| format!("{}/", x.0)).collect()
+}
+
+pub(crate) fn is_held(held: &[String], path: &str) -> Option<Val> {
+    let c = held.iter().find(|h| path.starts_with(h.as_str()))?;
+    Some(Val::Unsupported(format!("{} is bypassed, locked or stopped, and what stands in it is not modeled then", c.trim_end_matches('/'))))
+}
+
+/// A number that TouchDesigner moves into the range of the parameter. The models calculate with the number as it was written.
+pub(crate) fn moved(t: &Target, class: &str, param: &str, x: &Lit) -> Option<Val> {
+    let p = t.catalog.classes.get(class)?.params.get(param)?;
+    let outside = p.limit(x.f64()?) != Limit::Inside;
+    outside.then(|| Val::Unsupported(format!("{class}.{param} is outside of its range, which is not modeled")))
+}
+
+/// Scalar model of one native operator. The adapter file supplies the model and its parameter names. `prev` is what a delayed reference had one frame before. What follows from
+/// an earlier frame is as unsupported as that frame.
 pub fn class_model(
     class: &str,
     model: Option<&Model>,
     inputs: &[Val],
     par: &BTreeMap<String, Lit>,
-    prev: f32,
+    prev: &Val,
     dt: f64,
-    memory: &mut f32,
+    memory: &mut Val,
+) -> Val {
+    let v = one_frame(class, model, inputs, par, prev, dt, memory);
+    if matches!((model, &v), (Some(Model::Lag { .. }), Val::Unsupported(_))) {
+        *memory = v.clone();
+    }
+    v
+}
+
+fn one_frame(
+    class: &str,
+    model: Option<&Model>,
+    inputs: &[Val],
+    par: &BTreeMap<String, Lit>,
+    prev: &Val,
+    dt: f64,
+    memory: &mut Val,
 ) -> Val {
     let no = |m: String| Val::Unsupported(m);
     let mut xs = vec![];
@@ -79,8 +126,8 @@ pub fn class_model(
     let f = |x: f32| Val::Lit(Lit::F32(x));
     let mut result = || -> Result<Val, Val> {
         Ok(match (model, xs.as_slice()) {
-            (Model::Record, _) => Val::Shape(par.clone()),
-            (Model::Delay { .. }, _) => f(prev),
+            (Model::Record, []) => Val::Shape(par.clone()),
+            (Model::Delay { .. }, _) => prev.clone(),
             (Model::Constant { value }, []) => f(num(value)?),
             (Model::Identity, [x]) => f(*x),
             (Model::Blend { amount }, [a, b]) => {
@@ -91,8 +138,9 @@ pub fn class_model(
                 apply("clamp", &[Lit::F32(*x), Lit::F32(num(low)?), Lit::F32(num(high)?)]).map_or_else(no, Val::Lit)
             }
             (Model::Lag { attack, release }, [x]) => {
-                *memory = lag_step(*x, *memory, num(attack)?, num(release)?, dt);
-                f(*memory)
+                let Some(y) = memory.f32() else { return Err(memory.clone()) };
+                *memory = f(lag_step(*x, y, num(attack)?, num(release)?, dt));
+                memory.clone()
             }
             (Model::Combine { pre, fold, gain, offset, .. }, [_, ..]) => {
                 let chosen = |c: &Option<Choice>| -> Result<Option<String>, Val> {
@@ -137,7 +185,8 @@ pub fn class_model(
     result().unwrap_or_else(|e| e)
 }
 
-/// How much of a program the model can evaluate, measured by running one tick with neutral inputs.
+/// How much of a program the model can evaluate, measured by running two ticks with neutral inputs: what a value had one frame before shows only in the second. An operator that
+/// no output needs is not evaluated, so with one of them it is not all.
 pub fn coverage(p: &Program, t: &Target) -> &'static str {
     let neutral = |ty: &Ty| match ty {
         Ty::Bool => Lit::Bool(false),
@@ -151,13 +200,24 @@ pub fn coverage(p: &Program, t: &Target) -> &'static str {
         (Rhs::Input(n) | Rhs::External(n), ty) => Some((n.clone(), neutral(ty))),
         _ => None,
     });
-    let frame = Sim::new(p, t).and_then(|mut s| s.step(&inputs.collect(), None, 1.0 / 60.0));
+    let inputs = inputs.collect();
+    let frame = Sim::new(p, t).and_then(|mut s| s.step(&inputs, None, 1.0 / 60.0).and_then(|_| s.step(&inputs, None, 1.0 / 60.0)));
+    // A value without a model counts also where a delay keeps it from the outputs for now, however long.
+    let known = |f: &Frame, b: &Binding| match f.values.get(&b.path) {
+        Some(v) => !matches!(v, Val::Unsupported(_)),
+        None => !matches!(b.rhs, Rhs::Native(_)),
+    };
+    let all = |f: &Frame| p.bindings.iter().filter(|b| !tdc_ir::graph::is_component(&b.path)).all(|b| known(f, b));
     match frame {
-        Ok(f) if f.unsupported.is_empty() => "modeled",
+        Ok(f) if f.unsupported.is_empty() && all(&f) => "modeled",
+        Ok(f) if f.unsupported.is_empty() && !f.outputs.is_empty() => "partial",
         Ok(f) if f.unsupported.len() < f.outputs.len() => "partial",
         _ => "unsupported",
     }
 }
+
+/// What a state has before the first frame.
+pub(crate) const START: Val = Val::Lit(Lit::F32(0.0));
 
 fn delay_source(m: Option<&Model>) -> Option<&str> {
     if let Some(Model::Delay { source }) = m { Some(source) } else { None }
@@ -176,8 +236,9 @@ pub struct Sim<'a> {
     order: Vec<usize>,
     pub state: Vec<Option<Val>>,
     /// Memory of modeled native operators, by binding.
-    memory: HashMap<usize, f32>,
-    last: HashMap<usize, f32>,
+    memory: HashMap<usize, Val>,
+    last: HashMap<usize, Val>,
+    held: Vec<String>,
     pub tick: u64,
 }
 
@@ -208,7 +269,14 @@ impl<'a> Sim<'a> {
         let ranks = validate(p, t, false)?.ranks;
         let mut order: Vec<usize> = (0..p.bindings.len()).collect();
         order.sort_by_key(|i| (ranks[*i], *i));
-        Ok(Sim { p, t, order, state: vec![None; p.states.len()], memory: HashMap::new(), last: HashMap::new(), tick: 0 })
+        let native = p.bindings.iter().filter_map(|b| if let Rhs::Native(n) = &b.rhs { Some((b.path.as_str(), n)) } else { None });
+        let held = held(native.flat_map(|(at, n)| {
+            n.params.iter().map(move |(k, v, _)| {
+                let on = if let PVal::Set(Atom::Lit(Lit::Bool(x), _)) = v { Some(*x) } else { None };
+                (at, k.as_str(), on)
+            })
+        }));
+        Ok(Sim { p, t, order, state: vec![None; p.states.len()], memory: HashMap::new(), last: HashMap::new(), held, tick: 0 })
     }
 
     /// Uses another evaluation order. It must respect the rank certificate.
@@ -246,7 +314,7 @@ impl<'a> Sim<'a> {
         self.t.adapters.classes.get(class)?.model.as_ref()
     }
 
-    fn native_memory(&mut self, i: usize) -> &mut HashMap<usize, f32> {
+    fn native_memory(&mut self, i: usize) -> &mut HashMap<usize, Val> {
         let delay = matches!(&self.p.bindings[i].rhs, Rhs::Native(n) if delay_source(self.model(&n.class)).is_some());
         if delay { &mut self.last } else { &mut self.memory }
     }
@@ -257,7 +325,7 @@ impl<'a> Sim<'a> {
         for (id, kind, at) in self.cells() {
             let value = match at {
                 Ok(i) => self.state[i].clone(),
-                Err(i) => self.native_memory(i).get(&i).map(|x| Val::Lit(Lit::F32(*x))),
+                Err(i) => self.native_memory(i).get(&i).cloned(),
             };
             value.map(|value| out.insert(id, Saved { kind, value }));
         }
@@ -282,10 +350,7 @@ impl<'a> Sim<'a> {
             let Some(s) = saved.get(&id) else { continue };
             match at {
                 Ok(i) => self.state[i] = Some(s.value.clone()),
-                Err(i) => {
-                    let x = s.value.f32().unwrap_or(0.0);
-                    self.native_memory(i).insert(i, x);
-                }
+                Err(i) => drop(self.native_memory(i).insert(i, s.value.clone())),
             }
         }
         Ok(())
@@ -347,23 +412,30 @@ impl<'a> Sim<'a> {
                 Rhs::Prim(op, a) => self.prim(op, a, &env),
                 Rhs::Lag { state, input, attack, release } => match atom(input, &env) {
                     Val::Lit(Lit::F32(x)) => {
-                        let y = self.state[*state].as_ref().and_then(Val::f32).unwrap_or(0.0);
-                        let r = Val::Lit(Lit::F32(lag_step(x, y, *attack, *release, dt)));
+                        let r = match self.state[*state].clone().unwrap_or(START) {
+                            Val::Lit(Lit::F32(y)) => Val::Lit(Lit::F32(lag_step(x, y, *attack, *release, dt))),
+                            v => unsupported(v),
+                        };
                         next.push((*state, r.clone()));
                         r
                     }
-                    v => unsupported(v),
+                    v => {
+                        let r = unsupported(v);
+                        next.push((*state, r.clone()));
+                        r
+                    }
                 },
                 Rhs::ReadPrev(s) => match &self.state[*s] {
                     Some(v) => v.clone(),
                     None => atom(&self.p.states[*s].init, &env),
                 },
                 Rhs::Native(n) => {
-                    let ins: Vec<Val> = n
-                        .inputs
-                        .iter()
-                        .flatten()
+                    let ins: Vec<Val> = slots(&n.inputs)
                         .map(|p| {
+                            let p = match p {
+                                Ok(p) => p,
+                                Err(gap) => return gap,
+                            };
                             match env.get(&p.node) {
                                 _ if p.out > 0 => Val::Unsupported("secondary outputs are not modeled".into()),
                                 Some(v) => v.clone(),
@@ -378,6 +450,7 @@ impl<'a> Sim<'a> {
                         match v {
                             PVal::Set(a) => match atom(a, &env) {
                                 Val::Lit(l) => {
+                                    bad = bad.or_else(|| moved(self.t, &n.class, k, &l));
                                     par.insert(k.clone(), l);
                                 }
                                 v => bad = Some(unsupported(v)),
@@ -386,9 +459,14 @@ impl<'a> Sim<'a> {
                             _ => bad = Some(Val::Unsupported(format!("{}.{k} is not a modeled value", n.class))),
                         }
                     }
-                    let prev = self.last.get(&i).copied().unwrap_or(0.0);
-                    let mut m = self.memory.get(&i).copied().unwrap_or(0.0);
-                    let v = bad.unwrap_or_else(|| class_model(&n.class, self.model(&n.class), &ins, &par, prev, dt, &mut m));
+                    if let Some(k) = delay_source(self.model(&n.class))
+                        && !n.params.iter().any(|x| x.0 == k && matches!(x.1, PVal::Ref(_)))
+                    {
+                        bad = Some(Val::Unsupported(format!("{}.{k} names no operator", n.class)));
+                    }
+                    let prev = self.last.get(&i).cloned().unwrap_or(START);
+                    let mut m = self.memory.get(&i).cloned().unwrap_or(START);
+                    let v = bad.unwrap_or_else(|| class_model(&n.class, self.model(&n.class), &ins, &par, &prev, dt, &mut m));
                     self.memory.insert(i, m);
                     v
                 }
@@ -399,6 +477,7 @@ impl<'a> Sim<'a> {
                 },
                 Rhs::Argument | Rhs::Forward => Val::Unsupported("internal placeholder".into()),
             };
+            let v = is_held(&self.held, &b.path).unwrap_or(v);
             env.insert(i, v);
         }
         for i in &live {
@@ -415,9 +494,8 @@ impl<'a> Sim<'a> {
         for i in &live {
             if let Rhs::Native(n) = &self.p.bindings[*i].rhs
                 && let Some((_, PVal::Ref(t), _)) = n.params.iter().find(|x| delay_source(self.model(&n.class)) == Some(&x.0))
-                && let Some(x) = env.get(t).and_then(Val::f32)
             {
-                self.last.insert(*i, x);
+                self.last.insert(*i, env.get(t).cloned().unwrap_or_else(|| Val::Unsupported("value was not demanded".into())));
             }
         }
         self.tick += 1;

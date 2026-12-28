@@ -165,6 +165,9 @@ impl<'a> Draft<'a> {
                 Diagnostic::error("E731", format!("name {} is taken by an operator that this project does not manage", n.name)).path(&n.id)
             );
         }
+        if let Some((m, fix)) = self.r.target.refused(&n.class) {
+            return Err(Diagnostic::error("E702", m).path(&n.id).fix(fix, None));
+        }
         if !live.complete {
             return Err(Diagnostic::error(
                 "E702",
@@ -218,7 +221,7 @@ impl<'a> Draft<'a> {
         for (key, before, after) in changes {
             self.change(n, o, &key, before, after)?;
         }
-        if let Some(i) = impact(n, &touched, g, t)
+        if let Some(i) = impact(n, &touched, t)
             && self.plan.state.get(&n.id).is_none_or(|s| s != "reset")
         {
             self.plan.state.insert(n.id.clone(), i.into());

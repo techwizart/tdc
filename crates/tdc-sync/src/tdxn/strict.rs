@@ -1,10 +1,10 @@
 //! Strict validation of a TDXN document against the catalog. Independent of the lowering code.
-use super::{MAX_SLOTS, check_schema, whole};
+use super::{MAX_SLOTS, check_schema, too_far, whole};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use tdc_ir::graph::valid_name;
 use tdc_schema::resolve::{Fit, Item, Limit, Wires};
-use tdc_schema::schema::{ParKind, Param, Target, nearest};
+use tdc_schema::schema::{Menu, ParKind, Param, Target, nearest};
 use tdc_syntax::diag::{Diagnostic, Res};
 
 /// Strict validation: the document must agree with everything that is known about the target.
@@ -169,6 +169,9 @@ impl Strict<'_> {
         if let Some(x) = v.as_str() {
             match self.t.catalog.item(p, x) {
                 Item::Free | Item::Listed => {}
+                Item::Refused(Menu { numbers: Some(_), .. }) => {
+                    return fail(format!("{x:?} is no number, and the items of this menu have no names"));
+                }
                 Item::Refused(m) => return fail(format!("{x:?} is not in the closed menu {:?}", m.values)),
                 Item::Unlisted(m) => self.leave_open(at, k, format!("{x:?} is not among the menu names known from {}", m.source)),
                 Item::NoList => self.leave_open(at, k, "the menu names are not known".into()),
@@ -209,21 +212,22 @@ impl Strict<'_> {
         let inputs = if op["inputs"].is_array() { &op["inputs"] } else { &self.defaults[class]["inputs"] };
         let used = self.connections(at, "inputs", inputs)?;
         let slots = used.last().map_or(0, |last| *last as usize + 1);
-        // What was measured, and what the adapter says. A component with a network has the connectors that this one gives it.
-        let told = [self.t.takes(class).filter(|_| !at.filled.contains(at.name)), self.t.adapters.classes.get(class).map(|k| k.takes())];
-        for takes in told.iter().flatten() {
-            let m = match takes.wires(used.len(), slots) {
-                None => continue,
-                Some(Wires::Many(most)) => format!("{class} has {most} input(s), slot {} does not exist", slots - 1),
-                Some(Wires::Few(least)) => format!("{class} needs at least {least} input(s), found {}", used.len()),
-            };
-            match takes.elsewhere {
-                None => return at.fail("E320", m),
-                Some(other) => drop(self.open.insert(format!("{}/{}: {m}; that is known for {other}", at.path, at.name))),
+        // A component with a network has the connectors that this one gives it.
+        let Some(takes) = self.t.takes(class).filter(|_| !at.filled.contains(at.name)) else {
+            if at.filled.contains(at.name) || self.t.unsure(class, slots) {
+                self.open.insert(format!("{}/{}: the inputs of {class} are not described", at.path, at.name));
             }
-        }
-        if told.iter().all(Option::is_none) {
-            self.open.insert(format!("{}/{}: the inputs of {class} are not described", at.path, at.name));
+            return self.connections(at, "comp_inputs", &op["comp_inputs"]).map(|_| ());
+        };
+        let m = match takes.wires(used.len(), slots) {
+            None => None,
+            Some(Wires::Many(most)) => Some(format!("{class} has {most} input(s), slot {} does not exist", slots - 1)),
+            Some(Wires::Few(least)) => Some(format!("{class} needs at least {least} input(s), found {}", used.len())),
+        };
+        match m {
+            Some(m) if takes.certain => return at.fail("E320", m),
+            Some(m) => drop(self.open.insert(format!("{}/{}: {m}; that is known for {}", at.path, at.name, takes.evidence))),
+            None => {}
         }
         self.connections(at, "comp_inputs", &op["comp_inputs"]).map(|_| ())
     }
@@ -232,8 +236,11 @@ impl Strict<'_> {
     fn connections(&mut self, at: &Place, key: &str, list: &Value) -> Res<BTreeSet<u64>> {
         let mut used = BTreeSet::new();
         for (slot, src, out) in wires(list) {
-            if slot >= MAX_SLOTS || !used.insert(slot) {
-                return at.fail("E320", format!("{key} repeats slot {slot} or uses an unreasonable index"));
+            if slot >= MAX_SLOTS {
+                return Err(too_far(at.name, slot));
+            }
+            if !used.insert(slot) {
+                return at.fail("E320", format!("{key} repeats slot {slot}"));
             }
             let path = at.path;
             let near = src.strip_prefix(path).and_then(|x| x.strip_prefix('/')).unwrap_or(src);
@@ -248,7 +255,7 @@ impl Strict<'_> {
                 Some(n) if out >= u64::from(n) => {
                     return at.fail("E320", format!("{source} {near:?} has {n} output(s), output {out} does not exist"));
                 }
-                None if out > 0 || self.t.gives(source).is_none() => {
+                None if out > 0 || !self.t.gives(source) => {
                     self.open.insert(format!("{path}/{near}: the outputs of {source} are not described"));
                 }
                 _ => {}

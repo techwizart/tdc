@@ -1,6 +1,5 @@
 //! What `tdl.lock` pins, and whether the declarations in use are still those.
-use super::declarations::{load_target, own, with_custom, with_facts};
-use super::{Project, read_file};
+use super::{Options, Project, declarations, read_file};
 use crate::diag::{Diagnostic, Res, err};
 use crate::files::write_atomic;
 use crate::optimizer;
@@ -17,7 +16,7 @@ pub struct Lock {
     pub abi: String,
     /// Fingerprint of catalog and adapters per target.
     pub targets: BTreeMap<String, String>,
-    /// Digests of what decides beside them which programs are accepted: contracts of parameters, numbers of inputs, components from files.
+    /// Digests of what decides beside them which programs are accepted: contracts of parameters, components from files.
     pub facts: BTreeMap<String, BTreeMap<String, String>>,
     /// Level and version of the optimizer rules, if the optimizer is on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -64,7 +63,7 @@ impl Project {
         }
     }
 
-    /// Compares what a lock file says about contracts, inputs and components.
+    /// Compares what a lock file says about contracts and components.
     fn check_facts(&self, locked: &BTreeMap<String, String>) -> Res<()> {
         let now = self.target.facts();
         let other: Vec<&str> = locked
@@ -91,7 +90,7 @@ impl Project {
             return if d.code == "E401" { Ok("tdl.lock pins other declarations; `tdl lock` pins these") } else { Err(d) };
         }
         Ok(if l.targets.contains_key(&self.name) {
-            "tdl.lock pins catalog, adapters, contracts and ports"
+            "tdl.lock pins catalog, adapters and contracts"
         } else {
             "tdl.lock does not name this target; `tdl lock` adds it"
         })
@@ -104,11 +103,11 @@ impl Project {
             facts: BTreeMap::new(),
             optimizer: optimizer::ruleset(self.manifest.optimization.level),
         };
+        let o = Options { schemas: self.schemas.clone(), ..Options::default() };
         for (n, i) in &self.manifest.target {
-            let (c, a) = (own(&self.dir, &i.catalog), own(&self.dir, &i.adapters));
-            let t = with_custom(&self.dir, load_target(self.schemas.as_deref(), &self.dir, c.as_deref(), a.as_deref())?, false)?;
+            let (t, _) = declarations::load(&o, &self.dir, i)?;
             l.targets.insert(n.clone(), t.fingerprint());
-            l.facts.insert(n.clone(), with_facts(self.schemas.as_deref(), &self.dir, t)?.facts());
+            l.facts.insert(n.clone(), t.facts());
         }
         write_atomic(&self.dir.join(FILE), toml::to_string(&l).expect("serializable").as_bytes())?;
         Ok(l)

@@ -18,6 +18,11 @@ const SCHEMA: &str = include_str!("../../../schemas/tdxn/tdxn.schema.yaml");
 pub const SYNTHETIC: &str = "document";
 const MAX_SLOTS: u64 = 4096;
 
+/// A number of an input above what the reader takes. That is a limit of `tdl` and no fault of the document.
+fn too_far(name: &str, slot: u64) -> Box<Diagnostic> {
+    Diagnostic::error("E460", format!("{name} fills input {slot}; `tdl` reads at most {MAX_SLOTS} inputs of an operator from a document"))
+}
+
 fn schema() -> &'static jsonschema::Validator {
     static V: OnceLock<jsonschema::Validator> = OnceLock::new();
     V.get_or_init(|| {
@@ -232,6 +237,10 @@ pub fn assume_identity(s: &mut Snapshot, g: &Graph) {
     for o in s.objects.iter_mut().filter(|_| s.synthetic_identity) {
         if let Some(n) = g.nodes.iter().find(|n| n.name == o.name) {
             o.logical_id = Some(n.id.clone());
+            // A connector without a place is the first one, as in a real adoption. The compiler writes that down as a value.
+            for k in n.params.keys().filter(|_| g.edges.contains(&n.id)) {
+                o.params.entry(k.clone()).or_insert_with(|| serde_json::json!({"mode": "constant", "value": 0.0}));
+            }
         }
     }
 }

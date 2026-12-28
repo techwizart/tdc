@@ -160,10 +160,10 @@ fn check(id: &str, e: &Value) -> Evidence {
             Modeled
         }
         "F13" => {
-            let src = "(rec [[a TOP] (td/crossTOP :id \"a\" :inputs [b f]) [b TOP] (td/levelTOP :id \"b\" :inputs [a]) [f TOP] (td/feedbackTOP :id \"f\" :top (ref b))] (outputs :v a))";
+            let src = "(rec [[a TOP] (td/crossTOP :id \"a\" :inputs [b f]) [b TOP] (td/levelTOP :id \"b\" :inputs [a]) [f TOP] (td/feedbackTOP :id \"f\" :inputs [(td/constantTOP :id \"start\")] :top (ref b))] (outputs :v a))";
             assert_eq!(code(patch("", src)), text);
             // Without the instantaneous edge the delayed one is enough.
-            let good = "(rec [[a TOP] (td/crossTOP :id \"a\" :inputs [f f]) [b TOP] (td/levelTOP :id \"b\" :inputs [a]) [f TOP] (td/feedbackTOP :id \"f\" :top (ref b))] (outputs :v b))";
+            let good = "(rec [[a TOP] (td/crossTOP :id \"a\" :inputs [f f]) [b TOP] (td/levelTOP :id \"b\" :inputs [a]) [f TOP] (td/feedbackTOP :id \"f\" :inputs [(td/constantTOP :id \"start\")] :top (ref b))] (outputs :v b))";
             ok(patch("", good));
             Offline
         }

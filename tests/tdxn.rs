@@ -350,9 +350,10 @@ fn malformed_input_is_an_error_and_never_a_panic() {
             assert_eq!(code(tdxn::check(&v, target())), "E330", "{text:?}");
         }
     }
+    // What the reader does not hold is a limit of its own, and no fault of the document.
     for w in [json!({"source": "a", "index": u64::MAX}), json!({"source": "a", "index": 1e30}), json!({"source": "a", "index": 4096})] {
         let d = doc(json!([{"name": "a", "type": "constantCHOP"}, {"name": "b", "type": "mathCHOP", "inputs": [w]}]));
-        assert_eq!(code(tdxn::read(&d, "main", target())), "E320");
+        assert_eq!(code(tdxn::read(&d, "main", target())), "E460");
     }
     let twice = json!([{"source": "a", "index": 1}, "a"]);
     assert_eq!(code(tdxn::read(&doc(json!([{"name": "b", "type": "mathCHOP", "inputs": twice}])), "main", target())), "E320");
@@ -415,6 +416,12 @@ fn host(objects: Vec<Object>) -> Snapshot {
     s
 }
 
+/// The import on the build that told how many wires its operators take. Only there a wrong number keeps an operator out of the program.
+#[track_caller]
+fn counted(s: &Snapshot) -> Imported {
+    ok(import(&Snapshot { build: "2025.33230".into(), ..s.clone() }, "imported", "main", measured()))
+}
+
 /// Imports, compiles, restores and plans. Returns the import and the compiled graph.
 #[track_caller]
 fn accept(s: &Snapshot) -> (Imported, Graph) {
@@ -433,7 +440,7 @@ fn accept(s: &Snapshot) -> (Imported, Graph) {
     // Adoption is a separate decision. The preview assumes that it has already happened.
     live.synthetic_identity = true;
     tdxn::assume_identity(&mut live, &g);
-    let g = tdl::sync::steady(&g, None, &live);
+    let g = tdl::sync::steady(&g, None, &live, target());
     let none = BTreeSet::new();
     let p = ok(build(&Request { graph: &g, live: &live, target: target(), deletes: &none, approvals: &none }));
     assert!(p.operations.is_empty(), "{:?}\n{}", p.operations, i.source);
@@ -630,7 +637,7 @@ fn references_name_siblings_or_external_operators() {
     reported(&i, "r.geometry: ", "declared type");
     reported(&i, "sel.chops: ", "relative path");
     reported(&i, "r.lights: ", "declared type");
-    reported(&i, "n: ", "requires 1 wire");
+    reported(&counted(&s), "n: ", "needs at least 1 wire");
 }
 
 #[test]
@@ -649,15 +656,18 @@ fn one_external_operator_has_one_type() {
 fn other_outputs_use_port() {
     let (i, _) = accept(&host(vec![object("n", "noiseCHOP"), wired(object("m", "mathCHOP"), &[Some(("n", 2)), Some(("n", 0))])]));
     assert!(i.source.contains(":inputs [(port n 2) n]"), "{}", i.source);
-    let (i, g) = accept(&host(vec![object("c", "constantCHOP"), wired(object("m", "mathCHOP"), &[Some(("c", 1))])]));
-    assert_eq!(g.nodes.len(), 1);
+    let s = host(vec![object("c", "constantCHOP"), wired(object("m", "mathCHOP"), &[Some(("c", 1))])]);
+    let i = counted(&s);
+    assert!(!i.source.contains("mathCHOP"), "{}", i.source);
     reported(&i, "m: ", "output 1");
+    // Where nobody counted the outputs, the wire of the network stays.
+    assert!(accept(&s).0.source.contains(":inputs [(port c 1)]"));
 }
 
 fn feedback(extra: Vec<Object>) -> Vec<Object> {
     let mut v = vec![
         object("frame", "constantTOP"),
-        set(object("fb", "feedbackTOP"), "top", json!("mix")),
+        set(wired(object("fb", "feedbackTOP"), &[Some(("frame", 0))]), "top", json!("mix")),
         wired(object("mix", "crossTOP"), &[Some(("frame", 0)), Some(("fb", 0))]),
         wired(object("out", "nullTOP"), &[Some(("mix", 0))]),
     ];
@@ -668,13 +678,19 @@ fn feedback(extra: Vec<Object>) -> Vec<Object> {
 #[test]
 fn delayed_cycles_go_through_rec() {
     let (i, _) = accept(&host(feedback(vec![])));
-    assert!(i.source.contains("cycle-1 (rec [[fb TOP] (td/feedbackTOP :id \"fb\" :top (ref mix))\n"), "{}", i.source);
+    assert!(i.source.contains("cycle-1 (rec [[fb TOP] (td/feedbackTOP :id \"fb\" :inputs [frame] :top (ref mix))\n"), "{}", i.source);
     assert!(i.source.contains("mix (get cycle-1 :mix)") && i.source.contains("(outputs :out out)"), "{}", i.source);
-    let alone = host(vec![set(object("fb", "feedbackTOP"), "top", json!("fb"))]);
+    let start = || object("start", "constantTOP");
+    let looped = |n: &str| set(wired(object(n, "feedbackTOP"), &[Some(("start", 0))]), "top", json!(n));
+    let alone = host(vec![start(), looped("fb")]);
     assert!(accept(&alone).0.source.contains("(outputs :fb fb)"));
     // Many loops stay flat, so the reader depth does not limit the network size.
-    let many = (0..300).map(|n| set(object(&format!("f{n}"), "feedbackTOP"), "top", json!(format!("f{n}")))).collect();
-    assert_eq!(accept(&host(many)).1.nodes.len(), 300);
+    let many = (0..300).map(|n| looped(&format!("f{n}"))).chain([start()]).collect();
+    assert_eq!(accept(&host(many)).1.nodes.len(), 301);
+    // Without the wire that gives the size TouchDesigner has an error there, and no program can say it.
+    let i = counted(&host(vec![set(object("fb", "feedbackTOP"), "top", json!("fb"))]));
+    assert!(!i.source.contains("feedbackTOP"), "{}", i.source);
+    reported(&i, "fb: ", "needs at least 1 wire");
 }
 
 #[test]
@@ -709,12 +725,13 @@ fn cycles_without_a_delay_are_opened_or_left_out() {
 #[test]
 fn a_loop_keeps_the_second_output_of_an_operator_in_it() {
     let s = host(vec![
-        set(object("fb", "feedbackTOP"), "top", json!("mix")),
+        object("start", "constantTOP"),
+        set(wired(object("fb", "feedbackTOP"), &[Some(("start", 0))]), "top", json!("mix")),
         wired(object("sw", "switchTOP"), &[Some(("fb", 0))]),
         wired(object("mix", "compositeTOP"), &[Some(("sw", 1))]),
     ]);
     let (i, g) = accept(&s);
-    assert_eq!(g.nodes.len(), 3);
+    assert_eq!(g.nodes.len(), 4);
     assert!(i.source.contains(":top (ref mix)") && i.source.contains("(port sw 1)"), "{}", i.source);
 }
 
@@ -748,25 +765,26 @@ fn every_input_that_leads_to_nothing_is_reported() {
 fn unknown_and_opaque_data_stays_in_the_overlay() {
     let mut s = parsed(&rich());
     s.complete = false;
-    let (i, g) = accept(&s);
+    let (_, g) = accept(&s);
     assert!(g.node("main/odd").is_none() && g.node("main/src").is_some() && g.node("main/ctl/@").is_some());
+    let told = counted(&s);
     for (prefix, text) in [
         ("the snapshot is partial", ""),
         ("network data `annotations`", ""),
         ("odd: ", "not in the catalog"),
         // No Out operator stands behind this connector.
         ("math1: ", "reads a connector of ctl that has nothing behind it"),
-        ("math2: ", "requires 1 wire"),
+        ("math2: ", "needs at least 1 wire"),
         ("null1: ", "reads math2, which stays in the overlay"),
         // The component itself is in the program, although nothing in it is.
-        ("ctl/deep: ", "requires 1 wire"),
+        ("ctl/deep: ", "needs at least 1 wire"),
         ("ctl: `storage`", ""),
         ("ctl: `custom_pars`", ""),
         ("null1: `flags`", ""),
         ("table1: text content", ""),
         ("text1: text content", ""),
     ] {
-        reported(&i, prefix, text);
+        reported(&told, prefix, text);
     }
     s.build = "2024.1".into();
     reported(&ok(import(&s, "m", "main", target())), "the snapshot comes from build 2024.1", "");
@@ -806,7 +824,7 @@ fn invalid_requests_are_errors() {
     assert!(accept(&s).0.report.iter().any(|l| l.contains("the program is empty")));
 }
 
-const CLASSES: [&str; 17] = [
+const CLASSES: [&str; 18] = [
     "baseCOMP",
     "geometryCOMP",
     "inCHOP",
@@ -824,6 +842,7 @@ const CLASSES: [&str; 17] = [
     "cameraCOMP",
     "eventCHOP",
     "opexecuteDAT",
+    "outTOP",
 ];
 const NAMES: [&str; 9] = ["a", "b", "ref", "let", "n1", "true", "c_2", "port", "Z"];
 
@@ -914,6 +933,20 @@ fn a_network() -> impl Strategy<Value = Vec<Object>> {
     let boxes = (an_object("", "box"), inside("box"), an_object("box", "in"), inside("box/in"))
         .prop_map(|(a, b, c, d)| [vec![a], b, vec![c], d].concat());
     (flat, prop_oneof![Just(vec![]), boxes]).prop_map(|(a, b)| [a, b].concat())
+}
+
+/// A host lists no place where a connector has the default one, and the compiler writes 0.
+#[test]
+fn a_connector_at_the_default_place_is_not_planned_again() {
+    for wires in [vec![], vec![Some(("a", 0))]] {
+        for reader in [false, true] {
+            let mut all = vec![object("a", "constantTOP"), wired(object("box", "baseCOMP"), &wires), object("box/in_a", "inTOP")];
+            if reader {
+                all.push(wired(object("box/b", "nullTOP"), &[Some(("box/in_a", 0))]));
+            }
+            accept(&host(all));
+        }
+    }
 }
 
 proptest! {

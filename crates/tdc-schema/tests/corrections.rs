@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use tdc_schema::learning::Learning;
 use tdc_schema::registry::Registry;
 use tdc_schema::resolve::{Contracts, Fit, Proof};
 use tdc_schema::schema::{Catalog, Class, ParKind, Target};
@@ -52,8 +53,14 @@ fn kinds(c: &Catalog) -> BTreeSet<&str> {
 
 #[test]
 fn every_correction_names_real_things() {
-    let c = contracts();
+    let (c, l) = (contracts(), Learning::parse(&read("schemas/learning.json")).unwrap());
+    for t in l.numbered.iter().flat_map(|r| &r.targets) {
+        assert!(catalogs().iter().any(|(_, c)| c.target() == *t), "{t}");
+    }
     for (key, cat) in catalogs() {
+        for n in l.creation.iter().flat_map(|r| &r.classes).chain(l.plain.iter().flat_map(|r| &r.classes)) {
+            assert!(cat.classes.contains_key(n), "{key}: {n}");
+        }
         assert!(c.builds.contains(&cat.build), "nobody reviewed the corrections for {key}");
         let kinds = kinds(cat);
         let mut seen = BTreeSet::new();
@@ -72,9 +79,26 @@ fn every_correction_names_real_things() {
                 }
             }
         }
+        for p in l.grows.iter().flat_map(|g| &g.params) {
+            let (class, name) = p.split_once('.').unwrap();
+            assert_eq!(cat.kind(&cat.classes[class].params[name]), ParKind::Menu, "{key}: {p}");
+        }
+        for p in l.numbered.iter().flat_map(|g| &g.params) {
+            let (class, name) = p.split_once('.').unwrap();
+            let mut hits =
+                cat.classes.iter().filter(|(n, _)| class == "*" || class == *n).filter_map(|(_, k)| k.params.get(name)).peekable();
+            assert!(hits.peek().is_some() && hits.all(|x| cat.kind(x) == ParKind::Menu), "{key}: {p}");
+        }
         let styles: BTreeSet<_> = cat.classes.values().flat_map(|k| k.params.values()).filter_map(|p| p.style.as_deref()).collect();
         assert!(c.styles.iter().all(|s| styles.contains(s.declared.as_str())), "{key}");
     }
+}
+
+#[test]
+fn contracts_of_an_older_form_are_refused_with_what_to_do() {
+    let old = read("schemas/contracts.json").replacen("tdl.contracts/3", "tdl.contracts/1", 1).replacen('{', "{\"grows\": [],", 1);
+    let d = Contracts::parse(&old).unwrap_err();
+    assert!(d.code == "E401" && d.message.contains("tdl.contracts/1") && d.fixes[0].message.contains("learning.json"), "{d:?}");
 }
 
 #[test]
@@ -172,12 +196,14 @@ fn the_report_accounts_for_every_discrepancy() {
     let t = target();
     let v = t.conflicts(false);
     let n = |k: &str| v["resolutions"][k].as_u64().unwrap();
-    assert_eq!(v["discrepancies"].as_u64().unwrap(), n("normalized") + n("confirmed") + n("inferred") + n("unresolved"));
-    let listed: usize = v["unresolved"].as_array().unwrap().iter().map(|g| g["parameters"].as_array().unwrap().len()).sum();
-    assert_eq!(listed as u64, n("unresolved"));
+    assert_eq!(v["discrepancies"].as_u64().unwrap(), n("normalized") + n("confirmed") + n("inferred") + n("incomplete") + n("unresolved"));
+    for how in ["unresolved", "incomplete"] {
+        let listed: usize = v[how].as_array().unwrap().iter().map(|g| g["parameters"].as_array().unwrap().len()).sum();
+        assert_eq!(listed as u64, n(how));
+    }
     let all = t.conflicts(true);
     let rows = all["parameters"].as_array().unwrap();
-    assert_eq!(rows.len() as u64, v["discrepancies"].as_u64().unwrap() + n("corrected"));
+    assert_eq!(rows.len() as u64, v["discrepancies"].as_u64().unwrap() + n("corrected") + n("added"));
     let of = |c: &str, p: &str| rows.iter().find(|r| r["class"] == c && r["param"] == p).unwrap().clone();
     let r = of("geometryCOMP", "instanceop");
     assert_eq!((&r["resolution"], &r["conflict"]), (&json!("inferred"), &json!("declared style SOP, parameter help says OP")));
@@ -191,7 +217,8 @@ fn the_report_accounts_for_every_discrepancy() {
     // Without the corrections every discrepancy is open and nothing is hidden. Only lists that were read completely need no correction.
     let bare = plain().conflicts(false);
     let read = plain().findings().iter().filter(|f| f.why == "every item is known").count() as u64;
-    assert_eq!(bare["resolutions"]["unresolved"].as_u64().unwrap() + read, bare["discrepancies"].as_u64().unwrap());
+    let open = ["unresolved", "incomplete"].iter().map(|k| bare["resolutions"][k].as_u64().unwrap()).sum::<u64>();
+    assert_eq!(open + read, bare["discrepancies"].as_u64().unwrap());
     assert_eq!(bare["resolutions"]["normalized"], json!(read));
 }
 

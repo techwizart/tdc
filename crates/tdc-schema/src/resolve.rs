@@ -3,16 +3,16 @@
 //! The catalog keeps every declaration as it was found. `schemas/contracts.json` holds reviewed corrections, each with its evidence and only
 //! for the builds that it names. `Target::reference` joins both, and everything that looks at a reference asks there.
 mod contracts;
-mod creation;
 mod findings;
+mod states;
 mod values;
 
 pub use contracts::{
     Black, Contents, Contracts, Correction, Custom, Delays, FILE, FORMAT, Flag, Gives, Keeps, Length, LengthRule, Loads, Memory, NameRule,
-    Names, Proof, Reads, Risk, Setting, Several, Stateless, Style, Texts, When,
+    Names, Proof, Reads, Setting, Several, Stateless, Style, Texts, When,
 };
-pub use creation::Creation;
-pub use findings::Finding;
+pub use findings::{Finding, Resolution};
+pub use states::{State, Tally};
 pub use values::{Ends, Item, Limit, Wires, switch};
 
 use crate::schema::{ParKind, Target};
@@ -37,13 +37,10 @@ pub struct Resolved {
     memory: Vec<Memory>,
     loads: Vec<Loads>,
     black: Option<Black>,
-    outputs: Vec<Gives>,
     delays: Vec<Delays>,
     reads: Vec<Reads>,
     hierarchy: Vec<Gives>,
     texts: Vec<Texts>,
-    creation: Vec<Risk>,
-    plain: Vec<Stateless>,
     /// The builds that somebody compared with the corrections, where this one is not among them. Then a correction only makes a declaration
     /// doubtful.
     elsewhere: Option<String>,
@@ -61,13 +58,15 @@ pub struct Reference {
     pub refuses: Vec<String>,
     pub evidence: Proof,
     pub source: String,
-    /// Takes several operators or a pattern of names, and who says so.
+    /// Whether it takes several operators or a pattern of names, and who says so.
+    pub several: Fit,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub several: Option<String>,
+    pub several_source: Option<String>,
 }
 
-/// Whether an operator may stand in a reference parameter.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Whether an operator may stand in a reference parameter, or several of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Fit {
     Yes,
     /// Nobody knows for certain. Worth a warning, never an error.
@@ -93,20 +92,16 @@ impl Resolved {
             memory,
             loads,
             black,
-            outputs,
             delays,
             reads,
             hierarchy,
             texts,
-            // These decide what is asked, not what is accepted.
-            creation: _,
-            plain: _,
             elsewhere,
             reviewed,
         } = self;
         let references: BTreeMap<String, &Correction> = references.iter().map(|((c, p), r)| (format!("{c}.{p}"), r)).collect();
         let mut v = json!({"references": references, "components": components, "flags": flags, "several": several, "settings": settings, "names": names,
-            "lengths": lengths, "stateless": stateless, "custom": custom, "memory": memory, "loads": loads, "black": black, "outputs": outputs,
+            "lengths": lengths, "stateless": stateless, "custom": custom, "memory": memory, "loads": loads, "black": black,
             "delays": delays, "reads": reads, "hierarchy": hierarchy, "texts": texts, "doubtful": elsewhere.is_some(), "reviewed": reviewed});
         for rows in v.as_object_mut().into_iter().flat_map(|m| m.values_mut()) {
             // Only of a row itself: deeper down such a name may be a parameter.
@@ -137,11 +132,7 @@ impl Target {
     /// becomes. `tdl lock` pins them.
     pub fn facts(&self) -> BTreeMap<String, String> {
         let digest = |v: Value| crate::canon::digest(&v);
-        let ports = self.ports();
-        let mut out = BTreeMap::from([
-            ("contracts".to_string(), digest(self.contracts().facts())),
-            ("ports".to_string(), digest(json!([ports.build, ports.platform, ports.classes]))),
-        ]);
+        let mut out = BTreeMap::from([("contracts".to_string(), digest(self.contracts().facts()))]);
         let tox: BTreeMap<&String, Value> =
             self.sources().iter().map(|(n, x)| (n, json!([x.tox.path, x.tox.sha256, x.tox.class, x.tox.inputs, x.tox.outputs]))).collect();
         if !tox.is_empty() {
@@ -183,8 +174,8 @@ impl Target {
     }
 
     /// Whether a reference takes several operators or a pattern of names.
-    pub fn several(&self, class: &str, name: &str) -> bool {
-        self.reference(class, name).is_some_and(|r| r.several.is_some())
+    pub fn several(&self, class: &str, name: &str) -> Fit {
+        self.reference(class, name).map_or(Fit::No, |r| r.several)
     }
 
     /// What the value of a parameter has to agree with. A class that lacks the other parameter of a row is another kind of operator, whose
@@ -203,11 +194,10 @@ impl Target {
         self.contracts().settings.iter().filter(move |s| s.params.iter().any(|p| names(p, &class, &first))).filter(whole)
     }
 
-    /// Why operators of a class are known to have an output, if they are.
-    pub fn gives(&self, class: &str) -> Option<&str> {
-        let own = self.adapters.classes.get(class).filter(|c| c.outputs > 0).map(|c| &c.evidence);
-        let rule = || self.contracts().outputs.iter().find(|g| g.classes.iter().any(|w| self.catalog.is_a(class, w))).map(|g| &g.source);
-        own.or_else(rule).map(String::as_str)
+    /// Whether operators of a class are known to have an output. Only a component has none until something stands in it.
+    pub fn gives(&self, class: &str) -> bool {
+        let family = self.catalog.classes.get(class).is_some_and(|k| k.family != "COMP");
+        self.outputs(class).map_or(family, |n| n > 0)
     }
 
     /// Whether a reference reads what the other operator had one frame before.
@@ -235,10 +225,14 @@ impl Target {
         self.contracts().delays.iter().any(|d| d.wires && d.classes.iter().any(|c| c == class))
     }
 
+    fn is_one_of(&self, class: &str, g: &Gives) -> bool {
+        g.classes.iter().any(|w| self.catalog.is_a(class, w)) && !g.except.iter().any(|c| c == class)
+    }
+
     /// Whether a component of `class` can stand under one of `above`, a class or a family, by a wire from the bottom of that one to its top.
     /// Without `above`: whether it can stand under any.
     pub fn stands_under(&self, class: &str, above: Option<&str>) -> Fit {
-        let is = |c: &str, g: &&Gives| g.classes.iter().any(|w| self.catalog.is_a(c, w));
+        let is = |c: &str, g: &&Gives| self.is_one_of(c, g);
         let Some(kind) = self.contracts().hierarchy.iter().find(|g| is(class, g)) else { return Fit::No };
         match above {
             Some(a) if is(a, &kind) => Fit::Yes,
@@ -298,11 +292,14 @@ impl Target {
     /// The contract of a reference parameter. `None` for every other parameter.
     pub fn reference(&self, class: &str, name: &str) -> Option<Reference> {
         let k = self.catalog.classes.get(class)?;
-        let declared = self.catalog.reference(k.params.get(name)?)?.to_string();
+        let p = k.params.get(name)?;
+        let declared = self.catalog.reference(p)?.to_string();
         let first = k.params.block(name).map_or(name.to_string(), |b| b.first);
         let class = self.host_class(class);
         let c = self.contracts();
-        let several = c.several.iter().find(|s| s.params.iter().any(|p| names(p, class, &first))).map(|s| s.source.clone());
+        let row = c.several.iter().find(|s| s.params.iter().any(|p| names(p, class, &first)));
+        let several = if row.is_some() { Fit::Yes } else { self.catalog.several(p) };
+        let several_source = row.map(|s| s.source.clone()).or_else(|| (several != Fit::Open).then(|| format!("declared type {}", p.ty)));
         Some(match c.references.get(&(class.to_string(), first)).filter(|_| c.elsewhere.is_none()) {
             Some(r) => Reference {
                 declared,
@@ -311,6 +308,7 @@ impl Target {
                 evidence: r.evidence,
                 source: r.source.clone(),
                 several,
+                several_source,
             },
             None => Reference {
                 accepts: vec![declared.clone()],
@@ -319,6 +317,7 @@ impl Target {
                 refuses: vec![],
                 evidence: Proof::Unresolved,
                 several,
+                several_source,
             },
         })
     }
@@ -364,7 +363,7 @@ impl Target {
 }
 
 /// Whether `CLASS.NAME` of a row, with its wildcards, means this parameter.
-fn names(row: &str, class: &str, name: &str) -> bool {
+pub(crate) fn names(row: &str, class: &str, name: &str) -> bool {
     // Asked for every row and parameter of a program, so a row of another class has to be dismissed at once.
     let of = |c: &str| row.strip_prefix(c)?.strip_prefix('.');
     let Some(n) = of(class).or_else(|| of("*")) else { return false };

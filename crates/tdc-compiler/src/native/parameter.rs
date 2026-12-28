@@ -5,7 +5,7 @@ use crate::elab::{Elab, V};
 use std::rc::Rc;
 use tdc_ir::ir::*;
 use tdc_schema::resolve::{Fit, Item, Proof, any_of};
-use tdc_schema::schema::{Class, ParKind, Param, Params, nearest};
+use tdc_schema::schema::{Class, Menu, ParKind, Param, Params, nearest};
 use tdc_syntax::diag::{Diagnostic, Res};
 use tdc_syntax::syntax::{Node, Origin, Syn};
 use tdc_types::scalar::Lit;
@@ -48,6 +48,11 @@ impl Checker<'_> {
                     d = d.fix(format!("`{k}` is a group; write its parameters one by one: {}", all.join(" ")), None);
                 } else if matches!(k, "class" | "as" | "initial") && c.family == "COMP" {
                     d = d.fix(format!("`:{k}` belongs to a component with a network: `(component :class {class} :{k} ... body)`"), None);
+                } else if c.hidden.contains_key(k) {
+                    d.message = format!(
+                        "{class}.{k} is hidden in TouchDesigner, so nobody knows whether it still does anything, and a program cannot set it"
+                    );
+                    d = d.fix(format!("`tdl schema inspect {class} {k}` shows what is known about it"), None);
                 } else if let Some(n) = self.target.meant(class, k) {
                     d = d.fix(self.target.proposal(class, &n), Some(format!(":{n}")));
                 }
@@ -147,9 +152,7 @@ impl Checker<'_> {
 
     /// `[(ref a) (ref b)]` for a parameter that takes several operators. Each is checked on its own.
     fn references(&mut self, class: &str, name: &str, p: &Param, v: &Syn, items: &[Syn]) -> Res<Expr> {
-        if !self.target.several(class, name) {
-            return Err(self.single(class, name, v));
-        }
+        self.takes_several(class, name, p, v, items.len() > 1)?;
         if items.is_empty() {
             return Err(v.error("E210", format!("{class}.{name} is an empty list; leave the parameter out instead")));
         }
@@ -166,9 +169,26 @@ impl Checker<'_> {
         Ok(self.expr(v, Kind::List(out), Ty::List(Box::new(Ty::Ref("OP".into())))))
     }
 
-    fn single(&self, class: &str, name: &str, v: &Syn) -> Box<Diagnostic> {
-        let d = Diagnostic::error("E210", format!("{class}.{name} takes one operator, not a list")).types("(Ref OP)", "(List (Ref OP))");
-        v.locate(d).fix("write `(ref x)` without brackets", None)
+    /// An error where a parameter takes one operator, a warning where nobody knows whether it takes `more`.
+    fn takes_several(&mut self, class: &str, name: &str, p: &Param, v: &Syn, more: bool) -> Res<()> {
+        match self.several(class, name, p) {
+            Fit::No => {
+                let d = Diagnostic::error("E210", format!("{class}.{name} takes one operator, not a list"))
+                    .types("(Ref OP)", "(List (Ref OP))");
+                return Err(v.locate(d).fix("write `(ref x)` without brackets", None));
+            }
+            Fit::Open if more => {
+                let m = format!("whether {class}.{name} takes several operators or a pattern is not known");
+                self.warnings.push(*v.locate(Diagnostic::warning("W312", m)));
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn several(&self, class: &str, name: &str, p: &Param) -> Fit {
+        let known = self.target.catalog.classes.get(class).is_some_and(|c| c.params.contains_key(name));
+        if known { self.target.several(class, name) } else { self.target.catalog.several(p) }
     }
 
     /// What a parameter takes. One that only the program knows is in no class, so its own row says it.
@@ -213,7 +233,7 @@ impl Checker<'_> {
         if let (ParKind::Ref(_), Ty::List(item)) = (&kind, &e.ty) {
             let one = self.choose(self.expr(v, e.kind.clone(), (**item).clone()), v, &fit)?;
             if matches!(&one.ty, Ty::Ref(c) if fit(c) != Fit::No) {
-                return self.made_list(class, name, e, one, v);
+                return self.made_list((class, name, p), e, one, v);
             }
         }
         let e = self.choose(e, v, &fit)?;
@@ -222,10 +242,8 @@ impl Checker<'_> {
     }
 
     /// A list of references that was made elsewhere, for example by `for`. `item` is what an item of it means here.
-    fn made_list(&self, class: &str, name: &str, e: Expr, item: Expr, v: &Syn) -> Res<Expr> {
-        if !self.target.several(class, name) {
-            return Err(self.single(class, name, v));
-        }
+    fn made_list(&mut self, (class, name, p): (&str, &str, &Param), e: Expr, item: Expr, v: &Syn) -> Res<Expr> {
+        self.takes_several(class, name, p, v, true)?;
         let whole = matches!(&item.kind, Kind::Builtin("component", ..)) && !matches!(&e.kind, Kind::Builtin("component", ..));
         let ty = Ty::List(Box::new(item.ty));
         Ok(if whole { self.expr(v, Kind::Builtin("component", vec![e], vec![]), ty) } else { Expr { ty, ..e } })
@@ -264,7 +282,8 @@ impl Checker<'_> {
             ParKind::Ref(_) => match t {
                 Ty::Ref(source) => self.accepts_operator(x, source, live),
                 // A pattern of names. Elaboration looks at the text.
-                Ty::Str => self.target.several(class, name),
+                Ty::Str if self.several(class, name, p) == Fit::No => false,
+                Ty::Str => self.takes_several(class, name, p, v, true).map(|()| true)?,
                 _ => false,
             },
             ParKind::Unknown => {
@@ -405,10 +424,23 @@ impl Elab<'_> {
         }
         let d = match cat.item(p, key) {
             Item::Free | Item::Listed => return Ok(()),
+            Item::Refused(Menu { numbers: Some(most), source, .. }) => {
+                let such = p.default.as_ref().and_then(|d| d.value.as_str()).unwrap_or("0");
+                let what = format!("the items of {class}.{param} have numbers and no names, and TouchDesigner takes {key:?} for \"0\"");
+                return self.fail("E313", what, &x.origin).map_err(|d: Box<Diagnostic>| {
+                    d.contract(source).fix(format!("write a number from 0 to {most} as text; the default is {such:?}"), None)
+                });
+            }
             Item::Refused(m) => {
                 return self
                     .fail("E313", format!("{class}.{param} has no menu item {key:?}"), &x.origin)
                     .map_err(|d: Box<Diagnostic>| d.contract(&m.source));
+            }
+            Item::Unlisted(Menu { numbers: Some(most), source, .. }) => {
+                let what = format!(
+                    "the items of {class}.{param} have the numbers 0 to {most}; TouchDesigner keeps {key:?}, but nobody knows an item with that number"
+                );
+                Diagnostic::warning("W311", what).contract(source)
             }
             Item::Unlisted(m) => {
                 let d = Diagnostic::warning("W311", format!("{key:?} is not among the known items of {class}.{param}")).contract(&m.source);

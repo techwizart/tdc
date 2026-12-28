@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use tdc_backend::snapshot::Snapshot;
 use tdc_ir::graph::{Driver, Graph};
 use tdc_optimizer::{OptLevel, Options};
+use tdc_schema::schema::Target;
 use tdc_syntax::diag::Diagnostic;
 
 mod adopt;
@@ -27,9 +28,9 @@ pub use overrides::{Override, Overrides};
 
 /// The program with the connectors of its components where they are already: as in the program that was sent last, else as in the network.
 /// Every plan starts from it, so that a new reader changes no wire that others use.
-pub fn steady(author: &Graph, before: Option<&Graph>, live: &Snapshot) -> Graph {
+pub fn steady(author: &Graph, before: Option<&Graph>, live: &Snapshot, t: &Target) -> Graph {
     let mut g = author.clone();
-    g.keep_connectors(&|n| {
+    g.keep_connectors(t, &|n| {
         let key = n.params.keys().next()?;
         if let Some(b) = before.and_then(|b| b.node(&n.id)) {
             return match b.params.get(key)? {

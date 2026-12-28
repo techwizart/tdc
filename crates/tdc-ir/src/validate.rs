@@ -7,12 +7,12 @@ pub use settings::settings;
 
 use crate::contracts::uses;
 use crate::flow::{Flow, Need, Place, Uses, entangled, reached, readers};
-use crate::graph::is_component;
+use crate::graph::{ENTER, connector, container, is_component};
 use crate::ir::*;
 use crate::kernel::rank::Dep;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use tdc_schema::resolve::{Fit, Wires};
-use tdc_schema::schema::{Contract, Target};
+use tdc_schema::schema::Target;
 use tdc_syntax::diag::{Diagnostic, Res};
 use tdc_types::scalar::Lit;
 use tdc_types::types::{PyAst, Ty};
@@ -22,14 +22,18 @@ use tdc_types::types::{PyAst, Ty};
 pub struct Certificate {
     /// Rank of every binding; an evaluation order for one tick.
     pub ranks: Vec<u64>,
-    /// Properties that could not be proven from the catalog and adapters.
+    /// Questions about this program that the catalog and the adapters leave open, such as what a value reads.
     pub unresolved: Vec<String>,
+    /// Operators whose effects and state no adapter describes, by class. That limits only the analysis: the simulator has no value for them and the optimizer leaves them
+    /// alone, but TouchDesigner runs them like all others.
+    pub unmodeled: BTreeMap<String, Vec<String>>,
 }
 
 impl Certificate {
     /// Strict mode refuses a program with unknown facts and names the first one.
     pub fn require_resolved(&self) -> Res<()> {
-        match self.unresolved.first() {
+        let unmodeled = || self.unmodeled.iter().next().map(|(class, at)| format!("{}: effects and state of {class} are unknown", at[0]));
+        match self.unresolved.first().cloned().or_else(unmodeled) {
             Some(first) => Err(Diagnostic::error("W312", format!("strict mode: {first}"))),
             None => Ok(()),
         }
@@ -207,20 +211,20 @@ pub fn validate(p: &Program, t: &Target, strict: bool) -> Res<Certificate> {
     effects(p, &deps)?;
     let mut unresolved = BTreeSet::from_iter(t.gaps());
     unresolved.extend(entangled(p.bindings.len(), &deps).iter().map(|g| loop_text(p, g)));
+    let mut unmodeled: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for b in &p.bindings {
         unknown_facts(p, t, b, &mut unresolved);
-        if let Some(d) = host_ports(t, b).filter(Diagnostic::is_error) {
+        if let Rhs::Native(x) = &b.rhs
+            && !t.adapters.classes.contains_key(&x.class)
+        {
+            unmodeled.entry(x.class.clone()).or_default().push(b.path.clone());
+        }
+        if let Some(d) = ports(t, b).filter(Diagnostic::is_error) {
             return Err(Box::new(d));
         }
-        // A component of the program gets its connectors from what stands in it.
-        if let Rhs::Native(x) = &b.rhs
-            && let Some(c) = t.adapters.classes.get(&x.class).filter(|_| !is_component(&b.path))
-        {
-            contract_ports(b, x, c)?;
-            wire_families(p, t, b, x, c)?;
-        }
+        wire_families(p, t, b)?;
     }
-    let c = Certificate { ranks, unresolved: unresolved.into_iter().collect() };
+    let c = Certificate { ranks, unresolved: unresolved.into_iter().collect(), unmodeled };
     if strict {
         c.require_resolved()?;
     }
@@ -256,57 +260,96 @@ fn unknown_facts(p: &Program, t: &Target, b: &Binding, out: &mut BTreeSet<String
             for (k, ..) in x.params.iter().filter(|q| matches!(&q.1, PVal::Opaque { reads, .. } if reads.is_empty())) {
                 out.insert(format!("{}: the opaque value of `{k}` is not interpreted, so nobody knows what it reads", b.path));
             }
-            if b.effects.iter().any(|e| e == "HostCode") {
+            let known = t.adapters.classes.contains_key(&x.class);
+            if b.effects.iter().any(|e| e == "HostCode") || !known && t.adapters.code.runs_code(&x.class) {
                 out.insert(format!("{}: {} runs code, so nobody knows its state and what it reads", b.path, x.class));
             }
-            if !t.adapters.classes.contains_key(&x.class) {
-                // Where a running TouchDesigner of this build was asked for the number of inputs, only the rest is open.
-                let ports = if t.takes(&x.class).is_some_and(|k| k.elsewhere.is_none()) { "" } else { "ports, " };
-                out.insert(format!("{}: {ports}effects and state of {} are unknown", b.path, x.class));
+            if wired(b).is_some_and(|x| t.unsure(&x.class, x.inputs.len())) {
+                out.insert(format!("{}: the ports of {} are unknown", b.path, x.class));
             }
         }
         _ => {}
     }
 }
 
-/// Numbers of wires that another build or platform would not take. Nobody asked the one of the program, so they are only warnings.
-pub fn doubtful_ports(p: &Program, t: &Target) -> Vec<Diagnostic> {
-    p.bindings.iter().filter_map(|b| host_ports(t, b)).filter(|d| !d.is_error()).collect()
+/// Operators that nobody can make. A network may have one from an older project, so the program is no error, and only the plan knows whether a new one is needed.
+pub fn refused(p: &Program, t: &Target) -> Vec<Diagnostic> {
+    let one = |b: &Binding| {
+        let Rhs::Native(x) = &b.rhs else { return None };
+        let (m, fix) = t.refused(&x.class)?;
+        Some(*Diagnostic::warning("W327", m).at(&b.origin.span).path(&b.path).fix(fix, None))
+    };
+    p.bindings.iter().filter_map(one).collect()
 }
 
-/// The number of wires that the host itself takes: an error where this build and platform said so, a warning where others did.
-fn host_ports(t: &Target, b: &Binding) -> Option<Diagnostic> {
-    let wires = match &b.rhs {
-        Rhs::Native(x) => Some((x.class.as_str(), x.inputs.len(), x.inputs.iter().flatten().count())),
-        _ => None,
-    };
-    // A component has the connectors that the program gives it.
-    let (class, slots, filled) = wires.filter(|_| !is_component(&b.path))?;
+/// Numbers of wires that another build or platform would not take. Nobody asked the one of the program, so they are only warnings.
+pub fn doubtful_ports(p: &Program, t: &Target) -> Vec<Diagnostic> {
+    let one = |b: &Binding| ports(t, b).filter(|d| !d.is_error()).or_else(|| gap(t, b));
+    p.bindings.iter().filter_map(one).collect()
+}
+
+/// Whether every connector that a component asks for has something to stand on: an In operator in it, or a source for the one that the compiler makes. One connector serves every
+/// reader, so only In operators of the program can get the same source twice. Asked before any optimization, which may make two sources one.
+pub fn connectors(p: &Program, t: &Target) -> Res<()> {
+    let enters = |b: &Binding| matches!(&b.rhs, Rhs::Native(x) if connector(t, &x.class).is_some_and(|c| c.0 == ENTER));
+    for b in p.bindings.iter().filter(|b| is_component(&b.path)) {
+        let Rhs::Native(x) = &b.rhs else { continue };
+        let own = p.bindings.iter().filter(|i| enters(i) && container(&i.path) == Some(&b.path)).count();
+        for (i, w) in x.inputs.iter().enumerate().skip(own) {
+            let (code, m) = match w {
+                None => {
+                    ("E211", "`(none)` leaves a connector of a component empty, but no In operator in it says what that connector takes")
+                }
+                Some(_) if x.inputs[..i].contains(w) => {
+                    ("E202", "`:inputs` of a component names an operator twice; one connector serves every reader in it")
+                }
+                Some(_) => continue,
+            };
+            let fix = "write the In operators of the component yourself, each with a `:connectorder`; they are its first connectors";
+            return Err(Diagnostic::error(code, m).at(&b.origin.span).path(&b.path).fix(fix, None));
+        }
+    }
+    Ok(())
+}
+
+/// An empty input that TouchDesigner may not keep. A running 2025.33230 closed the gaps of operators that take any number of wires, and then the network is another one.
+fn gap(t: &Target, b: &Binding) -> Option<Diagnostic> {
+    let x = wired(b).filter(|x| t.takes(&x.class).is_some_and(|k| k.is_open()))?;
+    let last = x.inputs.iter().rposition(Option::is_some)?;
+    let i = x.inputs[..last].iter().position(Option::is_none)?;
+    let m = format!(
+        "input {i} of {} is empty, but TouchDesigner closes such gaps where an operator takes any number of wires: the next one may move there",
+        b.path
+    );
+    let d = Diagnostic::warning("W312", m).at(&b.origin.span).path(&b.path);
+    Some(*d.fix("leave `(none)` out, or put an operator there that gives nothing, such as a black image", None))
+}
+
+/// An operator with connectors of its own. A component of the program gets them from what stands in it.
+fn wired(b: &Binding) -> Option<&Native> {
+    if let Rhs::Native(x) = &b.rhs { Some(x).filter(|_| !is_component(&b.path)) } else { None }
+}
+
+/// A wrong number of wires: an error where it is certain, a warning where only another build or platform told it.
+fn ports(t: &Target, b: &Binding) -> Option<Diagnostic> {
+    let x = wired(b)?;
+    let (class, slots, filled) = (&x.class, x.inputs.len(), x.inputs.iter().flatten().count());
     let takes = t.takes(class)?;
     let (m, want, found) = match takes.wires(filled, slots)? {
         Wires::Few(least) => (format!("{class} needs at least {least} wire(s), found {filled}"), least, filled),
         Wires::Many(most) => (format!("{class} accepts at most {most} wires, found {slots}"), most, slots),
     };
-    let d = match takes.elsewhere {
-        None => Diagnostic::error("E320", m),
-        Some(other) => Diagnostic::warning("W312", format!("{m}; that is known for {other}, not for {}", t.catalog.target())),
+    let d = if takes.certain {
+        Diagnostic::error("E320", m)
+    } else {
+        Diagnostic::warning("W312", format!("{m}; that is known for {}, not for {}", takes.evidence, t.catalog.target()))
     };
     Some(*d.at(&b.origin.span).path(&b.path).types(want, found).contract(takes.evidence))
 }
 
-/// The number of wires in the contract of the class.
-fn contract_ports(b: &Binding, x: &Native, c: &Contract) -> Res<()> {
-    let wires = x.inputs.len();
-    let (m, want) = match c.takes().wires(x.inputs.iter().flatten().count(), wires) {
-        None => return Ok(()),
-        Some(Wires::Many(most)) => (format!("{} accepts at most {most} wires, found {wires}", x.class), most),
-        Some(Wires::Few(least)) => (format!("{} needs at least {least} wire(s)", x.class), least),
-    };
-    Err(Diagnostic::error("E320", m).at(&b.origin.span).path(&b.path).types(want, wires).contract(&c.evidence))
-}
-
 /// Whether every wire carries the family that its input takes.
-fn wire_families(p: &Program, t: &Target, b: &Binding, x: &Native, c: &Contract) -> Res<()> {
+fn wire_families(p: &Program, t: &Target, b: &Binding) -> Res<()> {
+    let Some(x) = wired(b) else { return Ok(()) };
     for (i, w) in x.inputs.iter().enumerate().filter_map(|(i, w)| Some((i, w.as_ref()?))) {
         let src = &p.bindings[w.node];
         let family = match (&src.ty, &src.rhs) {
@@ -322,7 +365,7 @@ fn wire_families(p: &Program, t: &Target, b: &Binding, x: &Native, c: &Contract)
                 .at(&b.origin.span)
                 .path(&b.path)
                 .types(want, got)
-                .contract(&c.evidence));
+                .contract(t.adapters.classes.get(&x.class).map_or("", |k| &k.evidence)));
         }
     }
     Ok(())

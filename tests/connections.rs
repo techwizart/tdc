@@ -32,13 +32,11 @@ fn round(body: &str) -> (Graph, Snapshot, String) {
 }
 
 #[test]
-fn an_output_above_the_first_needs_no_contract() {
+fn an_output_above_the_first_needs_no_proof() {
     let body = r#"(let [many (td/audiodeviceinCHOP :id "many")
         last (td/mergeCHOP :id "last" :inputs [(port many 3) many (port many 1)])] (outputs :v last :w (port many 2)))"#;
     let (g, ..) = round(body);
     assert_eq!(named(&g, "last").inputs.iter().flatten().map(|w| w.out).collect::<Vec<_>>(), [3, 0, 1]);
-    // Where a contract tells the number, it holds.
-    assert_eq!(code(at(r#"(outputs :v (port (td/nullCHOP :id "n" :inputs [(td/constantCHOP :id "c")]) 1))"#, OptLevel::O0)), "E320");
     assert_eq!(code(at(r#"(outputs :v (port (td/waveCHOP :id "n") -1))"#, OptLevel::O0)), "E320");
 }
 
@@ -79,9 +77,7 @@ fn long_and_sparse_lists_of_inputs() {
     let (g, _, source) = round(sparse);
     assert_eq!(named(&g, "m").inputs.iter().map(Option::is_some).collect::<Vec<_>>(), [false, true, false, false, true]);
     assert!(source.contains(":inputs [(none) a (none) (none) a]"), "{source}");
-    // An operator with a known number of inputs still takes no more, and a missing source is found in every place.
-    let many = r#"(let [xs (for [i (range 300) :key i] (td/constantCHOP :id (str "c" i)))] (outputs :v (td/lagCHOP :id "m" :inputs xs)))"#;
-    assert_eq!(code(at(many, OptLevel::O0)), "E320");
+    // A missing source is found in every place.
     let mut g = ok(at(long, OptLevel::O0));
     let m = g.nodes.iter_mut().find(|n| n.name == "m").unwrap();
     m.inputs[500].as_mut().unwrap().src = "main/nothing".into();
@@ -188,7 +184,7 @@ fn the_cook_model_claims_nothing_about_an_unconfirmed_loop() {
             inputs: &Default::default(),
             cooking: true,
         };
-        let g = ok(at(body, OptLevel::O0)).direct();
+        let g = ok(at(body, OptLevel::O0)).direct(target());
         let n = tdl::cook::network::Network::build(&g, &r);
         n.cycles.iter().map(Vec::len).collect::<Vec<_>>()
     };
@@ -333,7 +329,7 @@ fn components_stand_under_each_other() {
         inputs: &Default::default(),
         cooking: true,
     };
-    let n = tdl::cook::network::Network::build(&g.direct(), &r);
+    let n = tdl::cook::network::Network::build(&g.direct(target()), &r);
     let d = n.deps.iter().find(|d| d.to == n.index["main/hand"]).expect("a dependency");
     assert_eq!((d.from, d.asks, d.tells), (n.index["main/arm/@"], tdl::cook::Tri::Maybe, tdl::cook::Tri::Maybe));
     let with = |body: &str| {

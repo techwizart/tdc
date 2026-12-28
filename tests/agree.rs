@@ -55,13 +55,10 @@ fn values_outside_a_range_are_refused_or_reported() {
         }
     }
     // The help only describes this one, so it is no error.
-    let hue = |v: &str| ok(build(&format!("s (td/noiseTOP :id \"s\") r (td/hsvadjustTOP :id \"r\" :inputs [s] :hueoffset {v})"), false));
-    assert_eq!((says(&hue("360.0")), says(&hue("400.0"))), (vec![], vec!["W324".to_string()]));
+    let border = |v: &str| ok(build(&format!("r (td/circleTOP :id \"r\" :borderoffset {v})"), false));
+    assert_eq!((says(&border("1.0")), says(&border("1.5"))), (vec![], vec!["W324".to_string()]));
     // A value that moves is known only while it runs.
-    let n = ok(build(
-        "s (td/noiseTOP :id \"s\") k (td/constantCHOP :id \"k\" :const0value 1.0) r (td/hsvadjustTOP :id \"r\" :inputs [s] :hueoffset (channel k 0))",
-        false,
-    ));
+    let n = ok(build("k (td/constantCHOP :id \"k\" :const0value 1.0) r (td/circleTOP :id \"r\" :borderoffset (channel k 0))", false));
     assert_eq!(says(&n), Vec::<String>::new());
 }
 

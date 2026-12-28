@@ -162,6 +162,7 @@ pub const CODES: &[(&str, &str)] = &[
     ("W324", "a value outside the range that the help or TouchDesigner names"),
     ("W325", "a value that needs another parameter, which the program does not set"),
     ("W326", "a parameter that TouchDesigner lets nobody set"),
+    ("W327", "an operator that TouchDesigner has and lets nobody make"),
     ("N330", "something that only TouchDesigner can tell"),
     ("E313", "value outside a closed contract"),
     ("E320", "invalid port, slot or wire"),
@@ -189,6 +190,29 @@ pub const CODES: &[(&str, &str)] = &[
     ("E730", "state reset or migration requires approval"),
     ("E731", "deletion or replacement is not authorized"),
     ("E801", "file or configuration error"),
+];
+
+/// What to do about a code, where its messages alone do not always say it.
+pub const REPAIRS: &[(&str, &str)] = &[
+    ("E410", "a loop needs an operator that waits for the next frame, see `tdl explain rec`"),
+    (
+        "E510",
+        "the program and a person changed the same thing: `tdl sync resolve ADDRESS source` takes the program, `live` the network. Ask whose work it is first",
+    ),
+    (
+        "E712",
+        "common after TouchDesigner started again: look at the network and at `tdl doctor`. If it is the same project, `tdl sync adopt --confirm-session SESSION`",
+    ),
+    ("E720", "`tdl recover` asks what happened and writes nothing. Do not send again before"),
+    (
+        "E721",
+        "the message names the step that failed. Correct its cause and review a new `tdl plan`, which goes on from what is there. Do not delete the confirmed state",
+    ),
+    ("E730", "`--approve` with the token that the message names, once whoever may lose work agrees"),
+    (
+        "E731",
+        "`--approve` with the token that the message names, once whoever may lose work agrees. If it names no token, no approval helps: the message says what stands in the way",
+    ),
 ];
 
 /// `file:line:column: text` for one span.

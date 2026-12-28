@@ -103,14 +103,40 @@ def clean(home):
         home.destroy()
 
 
-def sample(host, kind, look, name="probe1", initialize=True):
-    """What `look` says about a throw-away operator inside the bridge, never inside the project."""
+def _type_of(host, kind):
+    """The class of built-in operators with this name, if TouchDesigner has it. It says what holds for every one of them, and none has to be made for that."""
+    t = getattr(host.td, kind, None)
+    return t if isinstance(t, type) and getattr(t, "OPType", None) == kind else None
+
+
+def _turned(host, home, t, name):
+    """An operator of a class that TouchDesigner has and does not list, and the names of the parameters that keep the values of what it was before.
+    Observed in build 2025.33230: `create` refuses such a class, and an operator of the same family can become one."""
+    o = home.create("null" + t.family, name, initialize=False)
+    before = {p.name for p in o.pars("*")}
+    return o.changeType(t), before
+
+
+def sample(host, kind, look, name="probe1", initialize=True, unlisted=False):
+    """What `look` says about a throw-away operator inside the bridge, never inside the project. With `unlisted` also of a class that nobody can create directly, and
+    then `look` gets the names of the parameters whose values say nothing about the class."""
+    t = _type_of(host, kind)
+    if t is not None and not getattr(t, "supported", True):
+        raise HostError("this TouchDesigner says that it does not support a %s here" % kind)
+    listed = t is None or any(x.__name__ == kind for x in host.td.families.get(t.family, ()))
     home = pen(host)
     try:
-        o = home.create(kind, name, initialize=initialize)
+        seen = look
+        try:
+            o = home.create(kind, name, initialize=initialize)
+        except Exception:  # noqa: BLE001 - only then it is known that nobody can make one
+            if listed or not unlisted:
+                raise
+            o, before = _turned(host, home, t, name)
+            seen = lambda o: look(o, before)  # noqa: E731
         if o is None or o.OPType != kind or not o.supported:
             raise HostError("this TouchDesigner cannot create a %s" % kind)
-        return look(o)
+        return seen(o)
     except HostError:
         raise
     except Exception as e:
@@ -128,7 +154,8 @@ def probe(host, kind):
 
 
 def classes(host, limit):
-    """Names of all operator classes by family, and the custom ones that the project uses."""
+    """Names of all operator classes by family, the custom ones that the project uses, and how many wires each built-in class takes. What stands in a component decides
+    about its connectors. Makes no operator."""
     host.main()
     families = {f: sorted(getattr(t, "__name__", str(t)) for t in types) for f, types in host.td.families.items()}
     stack, seen, used = list(host.td.op("/").children), 0, set()
@@ -141,7 +168,8 @@ def classes(host, limit):
             stack.extend(o.children)
         elif o.isCustom:
             used.add(o.OPType)
-    return {"families": families, "custom_in_use": sorted(used)}
+    own = [t for t in map(lambda n: _type_of(host, n), dir(host.td)) if t is not None and t.family != "COMP" and not t.isCustom]
+    return {"families": families, "custom_in_use": sorted(used), "inputs": {t.OPType: [t.minInputs, t.maxInputs] for t in own}}
 
 
 def _type(p):
@@ -187,7 +215,7 @@ def describe(host, kind):
 def detail(host, kind):
     """Everything that a catalog can hold about a class, from two throw-away operators, one after the other. `varies` names what they do not agree
     about, and what each of them says is no fact about the class. Their start scripts do not run."""
-    first, second = [sample(host, kind, lambda o: _whole(host, o), n, initialize=False) for n in ("probe1", "probe2")]
+    first, second = [sample(host, kind, lambda o, before=None: _whole(host, o, before), n, initialize=False, unlisted=True) for n in ("probe1", "probe2")]
     first["varies"] = _differ(first, second, ("params",))
     for n, v in first["params"].items():
         w = second["params"].get(n)
@@ -207,7 +235,7 @@ def _differ(a, b, apart):
     return sorted(k for k in {*a, *b} if k not in apart and a.get(k) != b.get(k))
 
 
-def _whole(host, o):
+def _whole(host, o, before):
     groups = {}
     for p in o.pars("*"):
         g = _ask(p, "parGroup", None)
@@ -216,14 +244,14 @@ def _whole(host, o):
     return {
         "label": str(o.label), "family": o.family, "custom": bool(o.isCustom), "min_inputs": o.minInputs, "max_inputs": o.maxInputs,
         "outputs": len(o.outputConnectors), "groups": groups,
-        "text": None if not written(o) else "table" if o.isTable else "text",
+        "text": None if not written(o) else "table" if o.isTable else "text", "refused": before is not None,
         "hangs": bool(o.isCOMP and o.inputCOMPConnectors and o.outputCOMPConnectors),
-        "params": {p.name: _closely(host, p) for p in o.pars("*") if p.style != "Header" and not p.isCustom},
+        "params": {p.name: _closely(host, p, p.name in (before or ())) for p in o.pars("*") if p.style != "Header" and not p.isCustom},
     }  # fmt: skip
 
 
-def _closely(host, p):
-    """A parameter as `declare` describes it, with everything else that belongs to its class."""
+def _closely(host, p, kept):
+    """A parameter as `declare` describes it, with everything else that belongs to its class. `kept`: its value comes from another operator."""
     v, varies = declare(p), set()
     series = _ask(p, "sequence", None)
     v.update(read_only=bool(p.readOnly), hidden=bool(_ask(p, "hidden", False)), sequence=None if series is None else str(series.name))
@@ -235,7 +263,7 @@ def _closely(host, p):
         v.update(type="ParSequence", range=[None, _ask(series, "maxBlocks", None)])
     elif p.isOP and re.fullmatch("[A-Za-z]+", v["style"]):
         v["type"] = "Par" + v["style"]
-    if not _constant(host, p) or _elsewhere(host, v["default"]):
+    if kept or not _constant(host, p) or _elsewhere(host, v["default"]):
         varies.add("default")
     v["varies"] = sorted(varies)
     return v

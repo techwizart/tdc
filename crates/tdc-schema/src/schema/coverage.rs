@@ -1,69 +1,82 @@
 //! How much of a target is known, for people who decide whether a catalog is good enough.
-use super::{LABEL, NEIGHBOURS, ParKind, Param, REPEATED, Target};
-use crate::learned::disputes;
-use crate::resolve::{Contents, Fit, Proof};
+use super::{GENERIC, LABEL, ParKind, Param, Property, Target};
+use crate::resolve::{Contents, Fit, Proof, State};
 use crate::rules::OPERATIONS;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 impl Target {
-    /// Numbers of facts by how well they are known. A conflicting menu is open too, and some of its items may be missing.
+    /// Numbers of facts by how well they are known, for all operators and under `facts` for those that a running TouchDesigner told about and the
+    /// others. `menus` counts what the compiler does with a list: only a closed one refuses a word.
     pub fn coverage(&self) -> Value {
+        let total = self.tallies(&|_| true);
         let classes = &self.catalog.classes;
+        let group = |asked: bool| {
+            let these = || classes.values().filter(|k| k.was_asked() == asked);
+            let mut v = json!(self.tallies(&|k| k.was_asked() == asked));
+            v["operators"] = json!(these().count());
+            v["parameters"] = json!(these().map(|k| k.params.len()).sum::<usize>());
+            // Parameters that TouchDesigner has and does not show, and those that the catalog leaves out.
+            v["hidden"] = json!(these().map(|k| k.hidden.len()).sum::<usize>());
+            v["left_out"] = json!(these().filter_map(|k| k.observed.as_ref()).map(|o| o.left_out).sum::<usize>());
+            v
+        };
+        let lists = |state| total["menus"][&state];
         let all: Vec<(&str, &str, &Param)> =
             classes.iter().flat_map(|(n, k)| k.params.iter().map(move |(p, x)| (n.as_str(), p.as_str(), x))).collect();
         let count = |f: &dyn Fn(&Param) -> bool| all.iter().filter(|(.., x)| f(x)).count();
         let kind = |x: &Param| self.catalog.kind(x);
         let menu = |x: &Param| kind(x) == ParKind::Menu;
         let text = |x: &Param| kind(x) == ParKind::OpenMenu;
-        let doubtful = |x: &Param| {
-            // What a running TouchDesigner listed settles what the help left open.
-            if x.menu_is_observed() {
-                return disputes(x, "menu");
-            }
-            x.conflicts.iter().any(|c| !c.starts_with("declared style") && c != NEIGHBOURS && c != REPEATED) && x.menu.is_some()
-        };
         let closed = |x: &Param| x.menu.as_ref().is_some_and(|m| m.closed);
         let references = |known: bool| {
             let known = |r: crate::resolve::Reference| (r.evidence != Proof::Unresolved) == known;
             all.iter().filter(|(n, p, _)| self.reference(n, p).is_some_and(known)).count()
         };
         let ports = |f: &dyn Fn(&str) -> bool| classes.keys().filter(|n| f(n)).count();
-        let own = |n: &str| self.adapters.classes.contains_key(n);
-        let told = |n: &str| !own(n) && self.outputs(n).is_some();
-        let asked = |n: &str| self.takes(n).map(|k| k.elsewhere.is_none());
+        let asked = |n: &str| self.takes(n).map(|k| k.certain);
         json!({
             "parameters": all.len(),
-            "types": {
-                "known": count(&|x| kind(x) != ParKind::Unknown),
-                "from_the_help": count(&|x| self.catalog.likely(x).is_some()),
-                "unknown": count(&|x| kind(x) == ParKind::Unknown && self.catalog.likely(x).is_none()),
-            },
+            "types": total["types"],
             "menus": {
                 "closed": count(&|x| menu(x) && closed(x)),
-                "open": count(&|x| menu(x) && x.menu.is_some() && !closed(x) && !doubtful(x)),
-                "conflicting": count(&|x| menu(x) && doubtful(x)),
+                "open": count(&|x| menu(x) && x.menu.is_some() && !closed(x)) - lists(State::Incomplete) - lists(State::Conflicting),
+                "incomplete": lists(State::Incomplete),
+                "conflicting": lists(State::Conflicting),
                 "unknown": count(&|x| menu(x) && x.menu.is_none()),
             },
             "texts_with_a_menu": {"listed": count(&|x| text(x) && x.menu.is_some()), "without_suggestions": count(&|x| text(x) && x.menu.is_none())},
-            "defaults": {"known": count(&|x| x.default.is_some()), "unknown": count(&|x| x.default.is_none()), "conflicting": count(&|x| disputes(x, "default"))},
-            "ranges": {"known": count(&|x| x.range.is_some()), "conflicting": count(&|x| disputes(x, "range"))},
+            "defaults": total["defaults"],
+            "ranges": total["ranges"],
+            "facts": {"observed": group(true), "not_observed": group(false)},
             "dynamic": count(&|x| !x.dynamic.is_empty()),
+            "filtered": count(&|x| !x.filtered.is_empty()),
             "references": {"reviewed": references(true), "only_declared": references(false)},
             "inputs": {
                 "asked_from_this_build": ports(&|n| asked(n) == Some(true)),
                 "asked_from_another": ports(&|n| asked(n) == Some(false)),
-                "only_in_the_adapter": ports(&|n| asked(n).is_none() && own(n)),
-                "unknown": ports(&|n| asked(n).is_none() && !own(n)),
+                "unknown": ports(&|n| asked(n).is_none()),
             },
             "outputs": {
-                "in_the_adapter": ports(&own),
-                "asked_from_this_build": ports(&told),
-                "first_one_by_family": ports(&|n| !own(n) && !told(n) && self.gives(n).is_some()),
-                "unknown": ports(&|n| self.gives(n).is_none() && !own(n) && !told(n)),
+                "asked_from_this_build": ports(&|n| self.outputs(n).is_some()),
+                "first_one_by_family": ports(&|n| self.outputs(n).is_none() && self.gives(n)),
+                "unknown": ports(&|n| self.outputs(n).is_none() && !self.gives(n)),
             },
             "gaps": self.gaps(),
         })
+    }
+
+    /// Why parameters have no type, with the number of each reason.
+    fn untyped(&self) -> String {
+        let mut by: BTreeMap<&str, usize> = BTreeMap::new();
+        let all = self.catalog.classes.values().flat_map(|k| k.params.values());
+        all.filter(|p| self.catalog.kind(p) == ParKind::Unknown).for_each(|p| *by.entry(&p.ty).or_default() += 1);
+        let why = |(ty, n): (&str, usize)| match self.catalog.types.get(ty) {
+            _ if ty == GENERIC => format!("; {n} are declared as `{ty}` alone, which names no type"),
+            None => format!("; {n} are `{ty}`, which no file defines"),
+            Some(value) => format!("; {n} are `{ty}`, which is {value}"),
+        };
+        by.into_iter().map(why).collect()
     }
 
     /// Classes of which a running TouchDesigner could tell something that is only partly known or in conflict, with the number of such facts by
@@ -73,15 +86,15 @@ impl Target {
         for (n, k) in self.catalog.classes.iter().filter(|(_, k)| !k.is_custom() && k.observed.is_none()) {
             let mut open: BTreeMap<&str, usize> = BTreeMap::new();
             let mut note = |what, is: bool| *open.entry(what).or_default() += usize::from(is);
-            for p in k.params.values() {
+            for (name, p) in &k.params {
                 let kind = self.catalog.kind(p);
                 note("types", kind == ParKind::Unknown);
                 note("menus", kind == ParKind::Menu && p.menu.as_ref().is_none_or(|m| !m.closed));
-                note("defaults", kind != ParKind::Pulse && p.default.is_none());
-                note("ranges", matches!(kind, ParKind::Float | ParKind::Int) && p.range.is_none());
+                note("defaults", self.state(n, name, p, Property::Default) == State::Missing);
+                note("ranges", self.state(n, name, p, Property::Range) == State::Missing);
             }
             let wires = k.family != "COMP";
-            note("inputs", wires && self.takes(n).is_none_or(|t| t.elsewhere.is_some()));
+            note("inputs", wires && k.inputs.as_ref().is_none_or(|f| !f.evidence.certain()));
             note("outputs", wires && self.outputs(n).is_none());
             open.retain(|_, n| *n > 0);
             if !open.is_empty() {
@@ -91,38 +104,41 @@ impl Target {
         out
     }
 
-    /// The conflicts that nobody settled, each with a few of its parameters.
+    /// The conflicts that nobody settled and what is only partly known, each with a few of its parameters.
     fn open_conflicts(&self) -> Value {
         let full = self.conflicts(false);
-        let open = full["unresolved"].as_array().into_iter().flatten().map(|r| {
+        let row = |r: &Value| {
             let params = r["parameters"].as_array().map_or(&[][..], Vec::as_slice);
             json!({"conflict": r["conflict"], "why": r["why"], "parameters": params.len(), "such_as": params.iter().take(3).collect::<Vec<_>>()})
-        });
-        json!({"total": full["discrepancies"], "resolutions": full["resolutions"], "unresolved": open.collect::<Vec<_>>()})
+        };
+        let short = |how: &str| full[how].as_array().into_iter().flatten().map(row).collect::<Vec<_>>();
+        json!({"total": full["discrepancies"], "resolutions": full["resolutions"], "unresolved": short("unresolved"), "incomplete": short("incomplete"),
+            "added": full["added"]})
     }
 
     /// The same numbers by what a program can do with a feature, and every place where the sources disagree. `supported`: known well enough to
     /// check. `partly`: usable, but a mistake may stay unnoticed. `conflicting`: usable, and the sources contradict each other. `unsupported`:
-    /// the compiler refuses it.
+    /// the compiler refuses it. `facts` says the same by operators that a running TouchDesigner told about and others. Both are about what is in use;
+    /// `discrepancies` is the record of how the sources differ, and most of those are settled.
     pub fn audit(&self, all: bool) -> Value {
+        let reviewed = self.contradictions();
         let c = self.coverage();
         let n = |path: &str| c.pointer(path).and_then(Value::as_u64).unwrap_or(0);
         let classes = &self.catalog.classes;
         let row = |[supported, partly, conflicting, unsupported]: [u64; 4], note: String| json!({"supported": supported, "partly": partly, "conflicting": conflicting, "unsupported": unsupported, "note": note});
         let len = |x: usize| x as u64;
-        let styles = self.findings().iter().filter(|f| f.resolution == "unresolved" && f.conflict.starts_with("declared style")).count()
-            as u64
-            + classes.values().flat_map(|k| k.params.values()).filter(|p| disputes(p, "type")).count() as u64;
-        let ports = n("/inputs/asked_from_this_build") + n("/inputs/only_in_the_adapter");
-        let reviewed = self.contradictions();
-        let against = |what: &str| {
-            reviewed.iter().filter(|r| r["what"] == what).filter_map(|r| r["class"].as_str()).collect::<BTreeSet<_>>().len() as u64
+        let total = self.tallies(&|_| true);
+        let sum = |what: &str, all: &[State]| all.iter().map(|s| len(total[what][s])).sum::<u64>();
+        let of = |what: &str, state| total[what][&state];
+        // What does not apply is no gap, so it is in no column.
+        let by_state = |what: &str, note: String| {
+            let partly = sum(what, &[State::Incomplete, State::Dynamic, State::Filtered, State::Missing]);
+            row([sum(what, &[State::Known, State::Inferred]), partly, sum(what, &[State::Conflicting]), 0], note)
         };
-        let numbers = classes
-            .values()
-            .flat_map(|k| k.params.values())
-            .filter(|p| matches!(self.catalog.kind(p), ParKind::Float | ParKind::Int))
-            .count();
+        // What only the help or another build names is not refused, so it is not known well enough to check.
+        let sure = |what: &str, note: String| {
+            row([sum(what, &[State::Known]), sum(what, &[State::Inferred, State::Missing]), sum(what, &[State::Conflicting]), 0], note)
+        };
         let comps = || classes.keys().filter(|k| self.catalog.is_a(k, "COMP"));
         let filled = |f: &dyn Fn(Option<(Contents, Proof)>) -> bool| {
             len(comps().filter(|k| f(self.contents(k).map(|x| (x.contents, x.evidence)))).count())
@@ -135,19 +151,18 @@ impl Target {
             .filter(|(k, p)| !self.told(k, p).about.is_empty())
             .count();
         let list = |what: &str, v: &[&str]| if v.is_empty() { String::new() } else { format!("{what}: {}", v.join(", ")) };
-        let known = n("/types/known") - styles;
         let mut out = json!({
             "target": self.catalog.target(), "key": self.catalog.key(), "fingerprint": self.fingerprint(),
             "features": {
                 "operators": row([len(classes.len()), 0, 0, 0], "every class of the catalog has a constructor".into()),
-                "parameters: type": row([known, n("/types/from_the_help") + n("/types/unknown"), styles, 0], "partly: any value is accepted, with a warning unless the help agrees".into()),
-                "parameters: menu": row([n("/menus/closed") + n("/menus/open"), n("/menus/unknown"), n("/menus/conflicting"), 0], format!("{} lists are complete; an unknown word is only a warning elsewhere", n("/menus/closed"))),
-                "parameters: default": row([n("/defaults/known") - n("/defaults/conflicting"), n("/defaults/unknown"), n("/defaults/conflicting"), 0], "partly: a program that relies on a default cannot be checked".into()),
-                "parameters: range": row([n("/ranges/known") - n("/ranges/conflicting"), len(numbers).saturating_sub(n("/ranges/known")), n("/ranges/conflicting"), 0], "of numbers; partly: a value outside is not noticed".into()),
+                "parameters: type": sure("types", format!("partly: any value is accepted, with a warning unless the help agrees{}", self.untyped())),
+                "parameters: menu": row([n("/menus/closed") + n("/menus/open"), n("/menus/unknown") + n("/menus/incomplete"), n("/menus/conflicting"), 0], format!("{} lists are complete; an unknown word is only a warning elsewhere. partly: of {} the help names more items than a new operator has, {} are not known", n("/menus/closed"), n("/menus/incomplete"), n("/menus/unknown"))),
+                "parameters: default": by_state("defaults", format!("partly: a program that relies on a default cannot be checked; {} differ between operators, {} were left out because they may name something on a computer. Not counted: {} pulses, which have none", of("defaults", State::Dynamic), of("defaults", State::Filtered), of("defaults", State::NotApplicable))),
+                "parameters: range": by_state("ranges", "of numbers; partly: a value outside is not noticed".into()),
                 "parameters: description": row([len(told), n("/parameters") - len(told), 0, 0], self.texts().problem.clone().unwrap_or_default()),
                 "references: what fits": row([n("/references/reviewed"), n("/references/only_declared"), 0, 0], "partly: only the declaration is known".into()),
-                "inputs: number": row([ports - against("inputs"), n("/inputs/asked_from_another") + n("/inputs/unknown"), against("inputs"), 0], format!("partly: {} asked from another build, {} not known", n("/inputs/asked_from_another"), n("/inputs/unknown"))),
-                "outputs: number": row([n("/outputs/in_the_adapter") + n("/outputs/asked_from_this_build") - against("outputs"), n("/outputs/first_one_by_family") + n("/outputs/unknown"), against("outputs"), 0], format!("partly: for {} only the first one is known", n("/outputs/first_one_by_family"))),
+                "inputs: number": sure("inputs", format!("partly: {} asked from another build, {} not known. Not counted: {} components, whose contents decide", of("inputs", State::Inferred), of("inputs", State::Missing), of("inputs", State::NotApplicable))),
+                "outputs: number": by_state("outputs", format!("partly: for {} only the first one is known. Not counted: {} components, whose contents decide", of("outputs", State::Incomplete), of("outputs", State::NotApplicable))),
                 "components: own network": row([
                     filled(&|k| k == Some((Contents::Program, Proof::Confirmed))),
                     filled(&|k| k.is_none_or(|k| k.0 == Contents::Program && k.1 != Proof::Confirmed)),
@@ -160,6 +175,7 @@ impl Target {
                 "operations of the language": row([len(OPERATIONS.len() - missing.len()), 0, 0, len(missing.len())], list("no operator implements", &missing)),
                 "simulation": row([len(models), 0, 0, len(classes.len() - models)], "unsupported: `tdl sim` says so; the network is built all the same".into()),
             },
+            "facts": c["facts"],
             "discrepancies": if all { self.conflicts(true) } else { self.open_conflicts() },
             "contradicts_reviewed": reviewed,
             "gaps": c["gaps"],

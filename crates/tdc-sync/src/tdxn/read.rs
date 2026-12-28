@@ -1,5 +1,5 @@
 //! Tolerant reading of a TDXN document into a snapshot. What it cannot interpret stays as opaque data.
-use super::{MAX_SLOTS, SYNTHETIC, check_schema, whole};
+use super::{MAX_SLOTS, SYNTHETIC, check_schema, too_far, whole};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use tdc_backend::snapshot::{HostDriver, Object, Snapshot};
@@ -141,8 +141,11 @@ fn inputs(name: &str, list: Option<&Value>, full: &dyn Fn(&str) -> String) -> Re
                 json!({"src": full(w["source"].as_str().unwrap_or_default()), "out": whole(&w["out"]).unwrap_or(0)}),
             ),
         };
-        if slot >= MAX_SLOTS || slots.insert(slot, wire).is_some() {
-            return Err(Diagnostic::error("E320", format!("{name} repeats input {slot} or uses an unreasonable index")));
+        if slot >= MAX_SLOTS {
+            return Err(too_far(name, slot));
+        }
+        if slots.insert(slot, wire).is_some() {
+            return Err(Diagnostic::error("E320", format!("{name} repeats input {slot}")));
         }
     }
     let width = slots.keys().last().map_or(0, |k| k + 1);

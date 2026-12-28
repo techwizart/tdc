@@ -1,60 +1,54 @@
 //! Comparison of two catalogs.
-use super::{Catalog, Class, without_texts};
-use serde::{Serialize, Serializer};
+use super::{Catalog, Class, Param};
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What differs about a class or a parameter that both catalogs have, or which side has it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum What {
     Added,
     Removed,
     /// Family or parent of a class.
     Lineage,
-    /// What a running TouchDesigner told about a class.
+    /// How many inputs a class has.
+    Inputs,
+    /// What else a running TouchDesigner told about a class.
     Observed,
     /// Parameters of a group.
     Members,
     Type,
+    Page,
     Style,
+    HelpStyle,
     Menu,
     Default,
     Range,
-    Unit,
     Group,
     ReadOnly,
+    /// Whether TouchDesigner shows a parameter, and everything about one that it does not show and no program can set.
+    Hidden,
     Dynamic,
+    Filtered,
 }
 
 impl What {
-    /// Facts of a parameter that count as a change, by the names that they have in a catalog.
-    const FACTS: [What; 9] =
-        [What::Type, What::Style, What::Menu, What::Default, What::Range, What::Unit, What::Group, What::ReadOnly, What::Dynamic];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            What::Added => "added",
-            What::Removed => "removed",
-            What::Lineage => "lineage",
-            What::Observed => "observed",
-            What::Members => "members",
-            What::Type => "type",
-            What::Style => "style",
-            What::Menu => "menu",
-            What::Default => "default",
-            What::Range => "range",
-            What::Unit => "unit",
-            What::Group => "group",
-            What::ReadOnly => "read_only",
-            What::Dynamic => "dynamic",
-        }
-    }
-}
-
-impl Serialize for What {
-    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(self.name())
-    }
+    /// Fields of a parameter that are compared, with their names in a catalog. Those that a fingerprint covers have to be among them.
+    const FIELDS: [(What, &str); 12] = [
+        (What::Type, "type"),
+        (What::Page, "page"),
+        (What::Style, "style"),
+        (What::HelpStyle, "help_style"),
+        (What::Menu, "menu"),
+        (What::Default, "default"),
+        (What::Range, "range"),
+        (What::Group, "group"),
+        (What::ReadOnly, "read_only"),
+        (What::Hidden, "hidden"),
+        (What::Dynamic, "dynamic"),
+        (What::Filtered, "filtered"),
+    ];
 }
 
 /// One change of a class, or of the parameter or group of it that is named.
@@ -83,9 +77,20 @@ impl Change {
         Change { before: Some(before), after: Some(after), ..self }
     }
 
-    /// Additions cannot invalidate an existing program. Everything else can.
+    /// Additions cannot invalidate an existing program, and neither can what only says how something is known. Everything else can.
     fn breaks(&self) -> bool {
-        self.what != What::Added && !(self.what == What::Members && self.before == Some(Value::Null))
+        match self.what {
+            What::Added | What::Style | What::HelpStyle | What::Hidden | What::Dynamic | What::Filtered => false,
+            What::Members => self.before != Some(Value::Null),
+            // How many parameters were counted or added says nothing by itself. Those that count are changes of their own.
+            What::Observed => {
+                let of = |v: &Option<Value>| {
+                    ["outputs", "content", "hangs", "refused"].map(|f| v.as_ref().map_or(Value::Null, |v| v[f].clone()))
+                };
+                of(&self.before) != of(&self.after)
+            }
+            _ => true,
+        }
     }
 }
 
@@ -113,10 +118,9 @@ pub struct Differences {
     pub changes: Vec<Change>,
     pub type_changes: Vec<TypeChange>,
     pub target_changed: bool,
+    /// Whether a project has to be locked again.
     pub catalog_changed: bool,
     pub compatibility_review_required: bool,
-    /// Earlier name of the previous field.
-    pub migration_required: bool,
 }
 
 impl Differences {
@@ -140,7 +144,6 @@ impl Differences {
             target_changed,
             catalog_changed: from.fingerprint != to.fingerprint,
             compatibility_review_required: target_changed || breaking,
-            migration_required: target_changed || breaking,
             from,
             to,
             added_classes,
@@ -151,16 +154,11 @@ impl Differences {
     }
 
     /// How many changes there are of each kind.
-    pub fn counts(&self) -> BTreeMap<&'static str, usize> {
+    pub fn counts(&self) -> BTreeMap<What, usize> {
         let mut out = BTreeMap::new();
-        self.changes.iter().for_each(|c| *out.entry(c.what.name()).or_default() += 1);
+        self.changes.iter().for_each(|c| *out.entry(c.what).or_default() += 1);
         out
     }
-}
-
-/// Machine-readable comparison, see `Differences`.
-pub fn diff(a: &Catalog, b: &Catalog) -> Value {
-    json!(Differences::between(a, b))
 }
 
 /// What only `y` has, and what only `x` has.
@@ -175,6 +173,9 @@ fn class_changes(name: &str, x: &Class, y: &Class) -> Vec<Change> {
     if (&x.family, &x.parent) != (&y.family, &y.parent) {
         changed.push(Change::of(name, What::Lineage).sides(json!([x.family, x.parent]), json!([y.family, y.parent])));
     }
+    if x.inputs != y.inputs {
+        changed.push(Change::of(name, What::Inputs).sides(json!(x.inputs), json!(y.inputs)));
+    }
     if x.observed != y.observed {
         changed.push(Change::of(name, What::Observed).sides(json!(x.observed), json!(y.observed)));
     }
@@ -184,16 +185,22 @@ fn class_changes(name: &str, x: &Class, y: &Class) -> Vec<Change> {
             changed.push(Change { group: Some(g.clone()), ..Change::of(name, What::Members) }.sides(json!(u), json!(v)));
         }
     }
+    for p in x.hidden.keys().chain(y.hidden.keys().filter(|p| !BTreeMap::contains_key(&x.hidden, *p))) {
+        let (u, v) = (x.hidden.get(p), y.hidden.get(p));
+        if u != v {
+            changed.push(of(p, What::Hidden).sides(json!(u), json!(v)));
+        }
+    }
     for (p, u, v) in x.params.iter().filter_map(|(p, u)| Some((p, u, y.params.get(p)?))) {
-        let facts = |p| {
-            let mut v = serde_json::to_value(p).expect("param");
-            without_texts(&mut v);
+        let fields = |p: &Param| {
+            let mut v = json!(p);
+            v.get_mut("menu").and_then(Value::as_object_mut).map(|m| m.remove("labels"));
             v
         };
-        let (u, v) = (facts(u), facts(v));
+        let (u, v) = (fields(u), fields(v));
         let show = |x: Option<&Value>| x.cloned().unwrap_or_else(|| json!("unknown"));
-        let other = What::FACTS.into_iter().filter(|f| u.get(f.name()) != v.get(f.name()));
-        changed.extend(other.map(|f| of(p, f).sides(show(u.get(f.name())), show(v.get(f.name())))));
+        let other = What::FIELDS.into_iter().filter(|(_, f)| u.get(f) != v.get(f));
+        changed.extend(other.map(|(what, f)| of(p, what).sides(show(u.get(f)), show(v.get(f)))));
     }
     changed
 }

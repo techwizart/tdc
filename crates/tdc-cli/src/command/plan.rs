@@ -104,6 +104,7 @@ pub(super) fn plan_in(x: &Ctx, a: PlanArgs) -> Res<Planned> {
     let r = Readiness::of(&n, &x.p.target).for_plan(&ch.plan, &live, host.as_ref(), x.p.info().mutations, start.unfinished);
     v["readiness"] = json!(r);
     v["unresolved"] = json!(r.unresolved);
+    v["unmodeled"] = json!(r.unmodeled);
     Ok(Planned::Ready { program: Box::new(n), change: Box::new(ch), report: v })
 }
 

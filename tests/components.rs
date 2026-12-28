@@ -46,7 +46,7 @@ fn a_component_holds_its_operators_and_wires_stay_inside() {
     let Driver::Expression { expr, reads, .. } = &named(&g, "b/own").params["const0value"] else { panic!("no expression") };
     assert!(expr.contains("op('in_a_sum')") && reads == &["main/b/@/in/a/sum"], "{expr} {reads:?}");
     // Without the borders every reader has its real source again.
-    let d = g.direct();
+    let d = g.direct(target());
     assert!(d.nodes.iter().all(|n| !n.name.contains("in_") && !n.name.contains("out_")));
     let out = d.nodes.iter().find(|n| n.name == "out").unwrap();
     assert_eq!(out.inputs.iter().flatten().map(|w| w.src.as_str()).collect::<Vec<_>>(), ["main/a/@/sum", "main/b/@/sum", "main/clock"]);
@@ -60,14 +60,14 @@ fn wires_pass_every_border_on_their_way() {
   (let [s (td/constantCHOP :id "s")
         a (component (let [b (component (let [x (td/nullCHOP :id "x" :inputs [s])] x)) y (td/nullCHOP :id "y" :inputs [b])] {:x b :y y}))
         c (component (let [d (component (td/mathCHOP :id "z" :inputs [(get a :x) (get a :y) s]))] d))
-        r (td/feedbackTOP :id "r" :top (ref (external "img" TOP)))]
+        r (td/feedbackTOP :id "r" :inputs [(external "img" TOP)] :top (ref (external "img" TOP)))]
     (outputs :v c :r r)))"#,
     );
     let from = |n: &str| named(&g, n).inputs.iter().flatten().map(|w| format!("{}:{}", w.src, w.out)).collect::<Vec<_>>();
     assert_eq!(from("a/b"), ["main/a/@/in/s:0"]);
     assert_eq!(from("c"), ["main/a/@:0", "main/a/@:1", "main/s:0"]);
     assert_eq!(named(&g, "c/d").inputs.len(), 3);
-    assert_eq!(g.direct().nodes.iter().find(|n| n.name == "c/d/z").unwrap().inputs[0].as_ref().unwrap().src, "main/a/@/b/@/x");
+    assert_eq!(g.direct(target()).nodes.iter().find(|n| n.name == "c/d/z").unwrap().inputs[0].as_ref().unwrap().src, "main/a/@/b/@/x");
     let mut w = World::new(&g);
     assert!(ok(w.sync(&g, &Decisions::new())).operations.is_empty());
 }

@@ -7,7 +7,7 @@ use tdl::diag::{Diagnostic, Res};
 use tdl::graph::{Driver, Graph, Node};
 use tdl::lower::Level;
 use tdl::optimizer::{OptLevel, Options};
-use tdl::resolve::{Contracts, expand_names, is_pattern};
+use tdl::resolve::{Contracts, Fit, expand_names, is_pattern};
 use tdl::snapshot::{Object, Snapshot};
 use tdl::sync::Decisions;
 
@@ -121,13 +121,11 @@ fn every_operator_of_a_list_is_checked() {
         (":camera [\"cam*\"]", "one by one"),
         (":camera \"a b\"", "no pattern"),
         (":camera [[(ref a)]]", "one by one"),
-        (":overridemat [(ref a)]", "takes one operator"),
         (":camera (for [k [] :key k] (ref a))", ""),
     ] {
         let d = render(params).map(|_| ()).unwrap_err();
         assert!(d.code.starts_with("E2") && format!("{d:?}").contains(text), "{params}: {d:?}");
     }
-    assert_eq!(code(scene("a (td/constantCHOP :id \"a\") r (td/geometryCOMP :id \"r\" :instanceop [(ref a) (ref a)])")), "E210");
 }
 
 #[test]
@@ -457,4 +455,177 @@ fn names_with_ranges_are_written_out() {
     }
     let distinct: BTreeSet<String> = expand_names("c[1-20]").unwrap().into_iter().collect();
     assert_eq!(distinct.len(), 20);
+}
+
+/// The value of a parameter, and what is said about lists. Code is allowed here, because some of the operators run it.
+fn drivers(body: &str, id: &str, param: &str) -> Res<(Value, Vec<String>)> {
+    let g = with_code(body)?;
+    let said = g.logical.warnings.iter().filter(|w| w.message.contains("several operators"));
+    Ok((driver(&g.graph, id, param), said.map(|w| w.code.clone()).collect()))
+}
+
+fn with_code(body: &str) -> Res<tdl::compiler::Native> {
+    let text = format!("(module t)\n(defpatch main []\n  (let [{body}] (outputs :r r)))");
+    let (libs, assets) = (std::collections::BTreeMap::new(), std::collections::BTreeMap::new());
+    let policy = tdl::lower::Policy { level: tdl::lower::Level::Open, rules: vec![], assets: &assets };
+    let job = tdl::compiler::Job {
+        file: "t.tdl",
+        text: &text,
+        sources: &libs,
+        patch: "main",
+        target: target(),
+        budget: Default::default(),
+        strict: false,
+    };
+    job.native_with(&policy, ROOT, &Options { level: OptLevel::O0, ..Options::default() })
+}
+
+/// The type alone decides: no row names these parameters, and a new operator needs none.
+#[test]
+fn a_type_for_several_operators_says_so_itself() {
+    let c = ok(Contracts::parse(&read("schemas/contracts.json")));
+    let multi = |t: &tdl::schema::Target| {
+        let all = t.catalog.classes.iter().flat_map(|(n, k)| k.params.iter().map(move |(p, x)| (n.clone(), p.clone(), x.ty.clone())));
+        all.filter(|x| x.2.ends_with("Multi")).collect::<Vec<_>>()
+    };
+    for t in [target(), measured()] {
+        let all = multi(t);
+        assert!(all.iter().any(|(n, p, _)| (n.as_str(), p.as_str()) == ("glslmultiTOP", "tops")) && all.len() == 8, "{all:?}");
+        for (class, param, ty) in all {
+            let r = t.reference(&class, &param).unwrap();
+            assert_eq!((r.several, r.several_source), (Fit::Yes, Some(format!("declared type {ty}"))), "{class}.{param}");
+        }
+    }
+    // A row that the type makes needless would hide the next one that is forgotten.
+    for p in c.several.iter().flat_map(|s| &s.params) {
+        let (class, name) = p.split_once('.').unwrap();
+        let of = target().catalog.classes.iter().filter(|(n, _)| class == "*" || class == *n).filter_map(|(_, k)| k.params.get(name));
+        assert!(of.into_iter().all(|x| target().catalog.several(x) == Fit::Open), "{p} says what its type says, or the opposite");
+    }
+    let two = "a (td/constantTOP :id \"a\") b (td/constantTOP :id \"b\")";
+    for class in ["glslmultiTOP", "glslTOP", "compositeTOP", "layoutTOP"] {
+        let of = |v: &str| drivers(&format!("{two} r (td/{class} :id \"r\" :tops {v})"), "r", "tops");
+        assert_eq!(ok(of("[(ref a) (ref b)]")), (json!(["main/a", "main/b"]), vec![]), "{class}");
+        assert_eq!(ok(of("\"a* ^ab\"")), (json!("a* ^ab"), vec![]), "{class}");
+        // Every one of them is still checked.
+        assert_eq!(
+            code(drivers(&format!("{two} c (td/constantCHOP :id \"c\") r (td/{class} :id \"r\" :tops [(ref a) (ref c)])"), "r", "tops")),
+            "E210"
+        );
+    }
+    // What was sent is read back as the same.
+    let g = ok(with_code(&format!("{two} r (td/glslmultiTOP :id \"r\" :tops [(ref b) (ref a)])"))).graph;
+    assert!(ok(World::new(&g).sync(&g, &Decisions::new())).operations.is_empty());
+}
+
+#[test]
+fn a_parameter_of_a_plain_type_takes_one_operator_only_where_that_is_known() {
+    let two = "a (td/constantTOP :id \"a\") b (td/constantTOP :id \"b\") c (td/constantCHOP :id \"c\") d (td/constantCHOP :id \"d\")";
+    let of = |class: &str, param: &str, v: &str| drivers(&format!("{two} r (td/{class} :id \"r\" :{param} {v})"), "r", param);
+    // Beside the type for several TOPs the plain one holds one. A running TouchDesigner said that of 64 such parameters.
+    for class in ["selectTOP", "toptoCHOP"] {
+        assert_eq!(ok(of(class, "top", "(ref a)")), (json!("main/a"), vec![]));
+        for v in ["[(ref a) (ref b)]", "(for [k [\"x\" \"y\"] :key k] (ref a))"] {
+            let d = of(class, "top", v).unwrap_err();
+            assert!(d.code == "E210" && d.message.contains("takes one operator, not a list"), "{class} {v}: {d:?}");
+        }
+        assert_eq!(code(of(class, "top", "\"a*\"")), "E210");
+    }
+    // No type tells it of CHOPs, so nothing is refused.
+    assert_eq!(ok(of("choptoTOP", "chop", "[(ref c) (ref d)]")), (json!(["main/c", "main/d"]), vec!["W312".to_string()]));
+    assert_eq!(ok(of("choptoTOP", "chop", "\"c*\"")), (json!("c*"), vec!["W312".to_string()]));
+    for one in ["(ref c)", "[(ref c)]"] {
+        assert_eq!(ok(of("choptoTOP", "chop", one)).1, Vec::<String>::new(), "{one}");
+    }
+    assert_eq!(code(of("choptoTOP", "chop", "[(ref c) (ref a)]")), "E210");
+    // A plain name is no pattern, and the message says what to write.
+    let d = of("choptoTOP", "chop", "\"c\"").unwrap_err();
+    assert!(d.code == "E210" && format!("{d:?}").contains("(ref x)"), "{d:?}");
+    // Somebody looked, so nothing is open.
+    assert_eq!(ok(of("selectCHOP", "chops", "[(ref c) (ref d)]")), (json!(["main/c", "main/d"]), vec![]));
+}
+
+/// Operators and types that no contract and no line of this program knows.
+#[test]
+fn a_new_operator_needs_no_contract() {
+    use tdl::schema::{Class, Param};
+    let (mut c, a) = target().clone().into_parts();
+    c.types.insert("ParCHOPMulti".into(), "Par['None | CHOP']".into());
+    let par = |ty: &str| Param { ty: ty.into(), page: "Main".into(), ..Param::default() };
+    let params = [
+        ("images", "ParTOPMulti"),
+        ("image", "ParTOP"),
+        ("signals", "ParCHOPMulti"),
+        ("signal", "ParCHOP"),
+        ("table", "ParDAT"),
+        ("size", "ParInt"),
+    ];
+    let params = params.map(|(n, ty)| (n.to_string(), par(ty)));
+    c.classes.insert(
+        "futureTOP".into(),
+        Class { family: "TOP".into(), parent: "TOP".into(), params: params.into_iter().collect(), ..Class::default() },
+    );
+    let t = ok(tdl::schema::Target::new(c, a)).with_contracts(&ok(Contracts::parse(&read("schemas/contracts.json"))));
+    assert!(t.gives("futureTOP"));
+    for (param, several, shown) in [
+        ("images", Fit::Yes, "(ref TOP), several as [...], or a pattern"),
+        ("image", Fit::No, "one (ref TOP)"),
+        ("signals", Fit::Yes, "(ref CHOP), several as [...], or a pattern"),
+        ("signal", Fit::No, "one (ref CHOP)"),
+        ("table", Fit::Open, "(ref DAT)"),
+    ] {
+        assert_eq!(t.several("futureTOP", param), several, "{param}");
+        let text = tdl::show::show(&t, &["futureTOP".into()], true).0;
+        assert!(
+            text.lines().any(|l| l.split_whitespace().next() == Some(param) && l.trim_end().ends_with(shown)),
+            "{param} {shown}\n{text}"
+        );
+        // The compiler says the same as the text.
+        let source = if shown.contains("TOP") {
+            "constantTOP"
+        } else if shown.contains("CHOP") {
+            "constantCHOP"
+        } else {
+            "tableDAT"
+        };
+        let program = format!(
+            "(module t)\n(defpatch main []\n  (let [a (td/{source} :id \"a\") b (td/{source} :id \"b\")] (outputs :r (td/futureTOP :id \"r\" :{param} [(ref a) (ref b)]))))"
+        );
+        let libs = std::collections::BTreeMap::new();
+        let job = tdl::compiler::Job {
+            file: "t.tdl",
+            text: &program,
+            sources: &libs,
+            patch: "main",
+            target: &t,
+            budget: Default::default(),
+            strict: false,
+        };
+        let said = job.logical().map(|l| l.warnings.iter().any(|w| w.message.contains("several operators")));
+        match several {
+            Fit::Yes => assert!(!ok(said), "{param}"),
+            Fit::Open => assert!(ok(said), "{param}"),
+            Fit::No => assert_eq!(code(said), "E210", "{param}"),
+        }
+    }
+}
+
+/// Nobody reviewed a limit that is narrower than the one that a TouchDesigner told.
+#[test]
+fn no_reviewed_limit_refuses_what_touchdesigner_takes() {
+    let c = ok(Contracts::parse(&read("schemas/contracts.json")));
+    // What the license limits is only a note.
+    for s in c.settings.iter().filter(|s| !s.runtime) {
+        for (n, k) in &measured().catalog.classes {
+            for (p, x) in k.params.iter().filter(|(p, _)| t_has(s, n, p)) {
+                let Some(told) = x.range.as_ref().filter(|r| r.evidence == tdl::schema::Evidence::Observed) else { continue };
+                let (low, high) = (told.value[0].as_f64(), told.value[1].as_f64());
+                assert!(
+                    s.min.is_none_or(|m| low.is_some_and(|l| m <= l)) && s.max.is_none_or(|m| high.is_some_and(|h| m >= h)),
+                    "{n}.{p}: {}",
+                    told.value
+                );
+            }
+        }
+    }
 }

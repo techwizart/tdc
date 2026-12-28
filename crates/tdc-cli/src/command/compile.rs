@@ -5,7 +5,7 @@ use super::output::{Output, did_you_mean, pretty, write_or};
 use clap::{Args, ValueEnum};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-use tdl::diag::{CODES, Diagnostic, Res, Span, err};
+use tdl::diag::{CODES, Diagnostic, REPAIRS, Res, Span, err};
 use tdl::files::write_atomic;
 use tdl::graph::{Graph, Origin, OriginMap};
 use tdl::optimizer::{Report, is_report};
@@ -23,7 +23,7 @@ pub(super) fn check(c: &Common, file: Option<&Path>) -> Res<Output> {
     let not_sendable = unsendable(&n.graph, &x.p.target);
     Ok(Output::Json(
         json!({"ok": true, "can_be_sent": not_sendable.is_empty(), "not_sendable": not_sendable, "pulses": n.graph.pulses, "module": l.program.module, "patch": l.program.patch, "bindings": l.program.bindings.len(), "states": l.program.states.len(),
-            "readiness": r, "unresolved": r.unresolved, "diagnostics": diags, "runtime_facts": l.notes, "inputs": x.p.inputs(&x.patch, &n)?}),
+            "readiness": r, "unresolved": r.unresolved, "unmodeled": r.unmodeled, "diagnostics": diags, "runtime_facts": l.notes, "inputs": x.p.inputs(&x.patch, &n)?}),
     ))
 }
 
@@ -158,7 +158,7 @@ fn build_all(x: &Ctx, name: &str, text: &str, out: Option<PathBuf>) -> Res<Outpu
     let (readiness, inputs) = (Readiness::of(&n, &x.p.target), x.p.inputs(&x.patch, &n)?);
     let mut diags = n.graph.blockers.clone();
     diags.extend(n.logical.warnings);
-    let mut v = json!({"ok": true, "fingerprint": n.graph.fingerprint(), "operators": n.graph.nodes.len(), "readiness": readiness, "unresolved": readiness.unresolved,
+    let mut v = json!({"ok": true, "fingerprint": n.graph.fingerprint(), "operators": n.graph.nodes.len(), "readiness": readiness, "unresolved": readiness.unresolved, "unmodeled": readiness.unmodeled,
         "written": files.iter().map(|f| f.0).collect::<Vec<_>>(), "directory": dir, "diagnostics": diags, "runtime_facts": n.logical.notes, "inputs": inputs});
     if let Some(r) = report {
         v["optimization"] = json!({"level": r.level, "before": r.before, "after": r.after, "applied": r.applied.len(), "statistics": r.statistics, "skipped": r.skipped.len(), "converged": r.converged});
@@ -169,7 +169,7 @@ fn build_all(x: &Ctx, name: &str, text: &str, out: Option<PathBuf>) -> Res<Outpu
 
 #[derive(Args)]
 pub(super) struct ExplainArgs {
-    /// Logical id such as main/scale1, or a code such as E410
+    /// Logical id such as main/scale1, a code such as E410, or a word such as `component`, `slider` or `:under`
     subject: Option<String>,
     #[arg(long)]
     field: Option<String>,
@@ -182,7 +182,11 @@ pub(super) struct ExplainArgs {
 
 pub(super) fn explain(c: &Common, a: ExplainArgs) -> Res<Output> {
     if let Some(m) = a.subject.as_deref().and_then(|s| CODES.iter().find(|c| c.0 == s)) {
-        return Ok(Output::Json(json!({"ok": true, "code": m.0, "meaning": m.1})));
+        let mut v = json!({"ok": true, "code": m.0, "meaning": m.1});
+        if let Some(r) = REPAIRS.iter().find(|r| r.0 == m.0) {
+            v["repair"] = json!(r.1);
+        }
+        return Ok(Output::Json(v));
     }
     if let Some(mut v) = a.subject.as_deref().and_then(tdl::lsp::words::describe) {
         v["ok"] = json!(true);

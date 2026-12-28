@@ -1,6 +1,6 @@
 //! Operator classes that a running TouchDesigner described: plugins, and components from `.tox` files. They extend the catalog of one project.
 use crate::resolve::{Contents, Keeps, Proof};
-use crate::schema::{Capability, Catalog, Class, Contract, Evidence, Fact, Menu, Param, Target};
+use crate::schema::{Capability, Catalog, Class, Contract, Evidence, Fact, Menu, Observed, Param, Target};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -91,9 +91,9 @@ pub struct Learned {
     pub text: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hangs: bool,
-    /// Its lists may grow with a device, a file or something else outside, so none of them is complete.
+    /// TouchDesigner refused to make one, and another operator had to become it. What such a one starts with is not known, so no program gets one that way.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub lists_open: bool,
+    pub refused: bool,
     /// What two new operators do not agree about.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub varies: Vec<String>,
@@ -117,6 +117,9 @@ pub struct Told {
     // As in `Learned`, the rest belongs to built-in operators.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub menu_labels: Option<Vec<String>>,
+    /// Somebody reviewed that the items of the menu follow a mode, a file or a device, so another operator may offer more.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub grows: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read_only: bool,
     /// Kept for old projects and not shown.
@@ -125,9 +128,16 @@ pub struct Told {
     /// Numbered list that it belongs to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sequence: Option<String>,
-    /// Facts that belong to one operator or one computer.
+    /// The highest number of a menu whose items have no names, where somebody reviewed that and this answer fits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub numbers: Option<u32>,
+    /// Facts that belong to one operator.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub varies: Vec<String>,
+    /// Facts that TouchDesigner told and that are left out here, because nothing shows that they name no computer, device, file or person. Of a menu the
+    /// known items stay.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filtered: Vec<String>,
 }
 
 /// Whether a project with this catalog can open what was learned from the same build. The rest waits to be learned again. `t` may hold an
@@ -156,6 +166,11 @@ impl Custom {
             return Err(Diagnostic::error("E401", m).fix("delete the list and run `tdl schema learn` again", None));
         }
         Ok(c)
+    }
+
+    /// Whether all of it was learned from this build.
+    pub fn is_of(&self, build: &str) -> bool {
+        self.build == build && self.components.values().all(|x| x.build == build)
     }
 
     /// The target with these classes. A class of the catalog keeps its entry.
@@ -187,7 +202,7 @@ impl Custom {
                 return bad(format!("it has a parameter of unknown type {}", p.ty));
             }
             let source = format!("{} in TouchDesigner {}", x.path, x.build);
-            let mut class = x.interface.class(&source);
+            let mut class = x.interface.class(&catalog, &source);
             // Everything that the class has, and what the file adds.
             let mut params = base.params.clone();
             params.extend(class.params.iter().map(|(k, v)| (k.clone(), v.clone())));
@@ -215,7 +230,8 @@ impl Custom {
             if let Some(p) = k.params.values().find(|p| !known(&catalog, &p.ty)) {
                 return Err(Diagnostic::error("E401", format!("custom operator {name} has a parameter of unknown type {}", p.ty)));
             }
-            catalog.classes.insert(name.clone(), k.class(&source));
+            let class = k.class(&catalog, &source);
+            catalog.classes.insert(name.clone(), class);
             adapters.classes.entry(name.clone()).or_insert_with(|| k.contract(&source));
         }
         // The learned contracts come from this very build.
@@ -229,14 +245,10 @@ fn known(c: &Catalog, ty: &str) -> bool {
 
 impl Learned {
     fn contract(&self, source: &str) -> Contract {
-        let small = |n: u32| u8::try_from(n).ok();
         Contract {
             capability: Capability::StructuralRules,
             evidence: source.into(),
-            min_inputs: small(self.min_inputs).unwrap_or(0),
-            max_inputs: small(self.max_inputs),
             input_family: None,
-            outputs: small(self.outputs).unwrap_or(1),
             effects: vec![],
             // Nothing tells whether a plugin remembers something, so a change of it needs an approval like that of any unknown operator.
             stateful: true,
@@ -247,42 +259,40 @@ impl Learned {
         }
     }
 
-    fn class(&self, source: &str) -> Class {
+    fn class(&self, c: &Catalog, source: &str) -> Class {
+        // Where the answer only says that it is a reference, the style names its type.
+        let ty = |p: &Told| Some(format!("Par{}", p.style)).filter(|t| p.ty == "ParOP" && known(c, t)).unwrap_or_else(|| p.ty.clone());
         let fact =
             |v: &Value| Some(Fact { value: v.clone(), evidence: Evidence::Observed, source: source.into() }).filter(|f| !f.value.is_null());
-        let menu = |values: &Vec<String>| Menu {
-            values: values.clone(),
-            closed: false,
-            evidence: Evidence::Observed,
-            source: source.into(),
-            labels: BTreeMap::new(),
-        };
+        let menu =
+            |values: &Vec<String>| Menu { values: values.clone(), evidence: Evidence::Observed, source: source.into(), ..Menu::default() };
         let param = |p: &Told| Param {
-            ty: p.ty.clone(),
+            ty: ty(p),
             page: p.page.clone(),
             label: Some(p.label.clone()),
             style: Some(p.style.clone()),
-            help_style: None,
-            group: None,
             // A plugin may change its menus while it runs, so an unknown word is only a warning.
             menu: p.menu.as_ref().map(menu),
             default: fact(&p.default),
             range: p.range.as_ref().filter(|r| r.iter().any(|x| !x.is_null())).and_then(|r| fact(&serde_json::json!(r))),
-            unit: None,
-            conflicts: vec![],
-            read_only: false,
-            dynamic: vec![],
+            ..Param::default()
         };
         Class {
             family: self.family.clone(),
             parent: self.family.clone(),
             file: "custom".into(),
-            doc: None,
-            input_indices_hint: vec![],
-            max_inputs_hint: Some(self.max_inputs),
+            inputs: Some(Fact { value: [self.min_inputs, self.max_inputs], evidence: Evidence::Observed, source: source.into() }),
+            observed: Some(Observed {
+                outputs: Some(self.outputs),
+                content: None,
+                hangs: false,
+                refused: false,
+                added: vec![],
+                left_out: 0,
+                source: source.into(),
+            }),
             params: self.params.iter().map(|(k, p)| (k.clone(), param(p))).collect(),
-            groups: BTreeMap::new(),
-            observed: None,
+            ..Class::default()
         }
     }
 }

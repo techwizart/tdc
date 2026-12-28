@@ -95,11 +95,6 @@ struct Op<'a> {
 }
 
 impl<'a> Op<'a> {
-    /// The contract about inputs. A component of the program gets its connectors from what stands in it.
-    fn ports(&self) -> Option<&'a Contract> {
-        self.contract.filter(|_| !self.open)
-    }
-
     /// Parameters that name operators, with the logical ids.
     fn refs(&self) -> impl Iterator<Item = (&String, &[String])> {
         self.params.iter().filter_map(|(k, p)| match p {
@@ -126,6 +121,8 @@ struct Learned {
     closed: BTreeMap<String, String>,
     /// Components whose connectors the source has to list.
     listed: BTreeSet<String>,
+    /// Components whose In and Out operators the source names itself, because the compiler would make others.
+    named: BTreeSet<String>,
     /// Operator, parameter and reason, for references that would come out different.
     kept: BTreeMap<(String, String), &'static str>,
     /// Operator and parameter of expressions and binds that the compiler does not take in a typed form.
@@ -145,6 +142,8 @@ struct Importer<'a> {
     /// In and Out operators that the compiler makes, by component, side and connector, and the other way round.
     borders: BTreeMap<(&'a str, &'static str, usize), &'a str>,
     border_at: BTreeMap<&'a str, (&'a str, &'static str, usize)>,
+    /// All In and Out operators of the components that the source takes apart, in the order of the connectors.
+    connectors: BTreeMap<(&'a str, &'static str), Vec<&'a str>>,
     /// The operators of the snapshot by name, and their logical ids.
     objects: BTreeMap<&'a str, &'a Object>,
     ids: Ids,
@@ -187,6 +186,7 @@ pub fn import_for(s: &Snapshot, module: &str, patch: &str, t: &Target, level: Le
             open: BTreeSet::new(),
             borders: BTreeMap::new(),
             border_at: BTreeMap::new(),
+            connectors: BTreeMap::new(),
             objects: s.objects.iter().map(|o| (o.name.as_str(), o)).collect(),
             ids: s.ids(),
             names: BTreeMap::new(),
@@ -220,8 +220,7 @@ impl<'a> Importer<'a> {
             return None;
         }
         self.type_externals();
-        self.settle_references();
-        if !self.rehearse() {
+        if !self.settle_references() || !self.rehearse() {
             return None;
         }
         let source = self.source(module);
@@ -293,6 +292,6 @@ impl<'a> Importer<'a> {
     /// Whether the source says what the inputs of an operator read. The connectors of a component follow from what its body reads, unless an
     /// attempt has shown that they come out different.
     fn lists_inputs(&self, o: &Op) -> bool {
-        !o.open || self.learned.listed.contains(&o.object.name)
+        !o.open || self.learned.listed.contains(&o.object.name) || self.learned.named.contains(&o.object.name)
     }
 }

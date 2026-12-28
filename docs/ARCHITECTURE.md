@@ -46,10 +46,10 @@ Paths leave out `crates/` and `src/`. Where a module has a directory of the same
 | Components; controls | `tdc-compiler/check/component.rs` for types, `elab/component.rs` for what is made; `controls.rs`, and `bridge/panel.py` |
 | Code: numbered lists, expressions, policy | `tdc-compiler/native/parameter.rs`, `expression.rs`; `tdc-backend/lower/operators.rs`, `lower/policy.rs` |
 | Native form of a value; borders of components | `tdc-backend/lower/values.rs`, `lower/operators.rs`; `lower/borders.rs` |
-| Facts about operators | `schemas/`, read by `tdc-schema/schema.rs`, `schema/adapters.rs`, `resolve/contracts.rs`; descriptions in `schema/texts.rs` |
+| Facts about operators | `schemas/`, loaded by `tdc-schema/registry.rs`, read by `tdc-schema/schema.rs`, `schema/adapters.rs`, `resolve/contracts.rs`; descriptions in `schema/texts.rs` |
 | What a fact means for a value or a wire: menus, ranges, kinds of constants, numbers and families of wires; operators in a reference | `tdc-schema/resolve/values.rs`; `Target::fit` in `tdc-schema/resolve.rs`. They decide; every consumer words it itself |
 | Declarations of a new build; what they change | `tools/schema/extract/`, `tdc-schema/schema/import.rs`, `tdc-cli/command/generate.rs`; `schema/diff.rs`, `tdc-cli/command/upgrade.rs`, `schema/coverage.rs` |
-| What a running TouchDesigner adds to a catalog | `tdc-schema/learned.rs`, which operators may be made for it `resolve/creation.rs`; `tdc-cli/command/enrich.rs`; `detail` in `bridge/shapes.py` |
+| What a running TouchDesigner adds to a catalog | `tdc-schema/learned.rs`, what may be asked and kept `learning.rs` with `schemas/learning.json`; `tdc-cli/command/enrich.rs`; `detail` in `bridge/shapes.py` |
 | Checks of a program; of a graph | `tdc-ir/validate.rs`, `validate/`; `graph/check.rs` |
 | What the value of a driver means, with ids; in the form of the host, with names; an input slot | `LogicalDriver` in `tdc-ir/graph/logical.rs`; `HostDriver` in `tdc-backend/snapshot.rs`; `Wire::read`. Fields and snapshots keep the JSON, because it is hashed and may hold more than this version knows |
 | TDXN: writing; reading; strict checks | `tdc-sync/tdxn.rs`; `tdxn/read.rs`; `tdxn/strict.rs` |
@@ -76,40 +76,55 @@ test enforces this. Files are read at run time, so a new catalog or a renamed op
   repository and checks the result. The extractor, `tools/schema/extract/`, is part of the program. It needs only the standard library
   of Python and writes down what the files say. `tdc-cli/extract.rs` hands it to an interpreter over standard input. Beside the transport this is the only place that starts
   a program (`clippy.toml`, `tests/foreign.rs`): without a shell, without the environment of Python, with no code of the installation; `schema/import.rs` and `import/menus.rs` decide what that means. The key is build and platform. Windows is the
-  primary target; the macOS catalog is kept as a regression fixture. `2025.33230-windows` was made from the files of 2025.33550 for Windows with `--build 2025.33230`; its answers come from a real 2025.33230.
+  primary target; the macOS catalog is kept as a regression fixture. `2025.33230-windows` was made from the installer of that build; its answers come from a real 2025.33230.
   Where a label contradicts the files, `provenance` has an entry `label` (`LABEL` in `schema.rs`), which the extractor finds and the commands repeat. Its entries are declarations and hints.
   A hint never rejects a program. Port counts and defaults of the catalog are unknown and stay unknown: an absent `default` means that nobody knows it,
   `tdl schema inspect` then says `"default": "unknown"`.
 - `schemas/td-KEY.help.json` (`schema/texts.rs`) holds what the help says about operators, parameters, menu items and inputs, each text once. `Target` reads it when somebody asks
-  for the first text, which no build does unless it explains a mistake. No fingerprint covers it, nor labels, nor conflicts that quote labels.
-- `schemas/td-KEY.learned.json` (`learned.rs`) holds what a TouchDesigner of this build and platform answered, one class per line. `Catalog::load` adds it to the declarations, so everything downstream
-  sees one catalog; `Catalog::load_declared` leaves it out. It fills gaps with evidence `Observed` and never replaces a declaration: a contradiction becomes a conflict of the parameter that begins with
-  "a running TouchDesigner". The bridge says what two new operators do not agree about, `portable` drops what belongs to a computer and the state of the parameter window before anything is stored, and `menu` closes
-  a list only if the help has exactly the same and the operator is harmless. The facts are part of the fingerprint, labels are not. `creation` in `contracts.json` names the parameters by which `Target::creations` sees that
-  an operator is not harmless, or the operators whose declarations hide it; `ports.json` shows of which others somebody made one before. The rest is unknown and has to be named, also a class that declares nothing of
+  for the first text, which no build does unless it explains a mistake. No fingerprint covers it.
+- `schemas/td-KEY.learned.json` (`learned.rs`) holds what a TouchDesigner of this build and platform answered, one class per line. With them the bare
+  declarations move to `td-KEY.declared.json`, and `td-KEY.json` holds what follows from both. `Answers::resolve` is the one way there, for `schema generate`, the preview of `schema learn` and its `--write`; a catalog that holds conclusions is
+  refused. `Answers::files` lists the catalog last, so a write that stops early leaves the old one. Everybody else reads `td-KEY.json` alone (`Catalog::load`) and decides nothing again. Whether a catalog holds answers stands in itself, as `observed` of each class that was asked for (`Catalog::is_enriched`), and never follows from which files lie beside it. `Catalog::load_declared` and `Answers::beside` read the sources, and refuse a catalog with answers whose sources are gone. `schema generate` prepares all files first, also texts and adapters, and publishes them at once. A type name that the interface files use and never define gets the value type that all answers about parameters with this name agree on (`define`);
+  `Par` alone is no name but the base class, so each such parameter has to be asked itself. The answers fill gaps with evidence `Observed` and replace what is only a hint of the help; what is
+  `certain` stays. Lines of the parameter window replace declared groups. Every difference becomes a `Discrepancy` of the parameter (`schema/discrepancy.rs`): a `Cause` that decides and a text for people. `Resolution` (`resolve/findings.rs`) says whether it is settled
+  (`confirmed`), `incomplete` or `unresolved`; `State` (`resolve/states.rs`) says how well a property is known now, and the audit and `schema inspect` both ask there. A catalog file holds the cause of an answer beside its text. Of what the help disagrees about it has only the text, and `discrepancy.rs` is the one place that reads a cause from that. A parameter that nobody declared stands in `Observed::added`, or in `Class::hidden` if TouchDesigner does not show it. That is a list of its own, so nothing that lists, suggests or accepts parameters has to leave it out; `schema inspect` alone looks there. No fingerprint covers it, because no program can use it; `schema diff` names it (`hidden`). Merging the same answers again changes nothing: an earlier answer is no second source. Numbers of a parameter with
+  single precision are compared with that precision. `Answers::unexplained` (`learned/losses.rs`) compares declarations and answers with the catalog made from them and names every fact that is gone without a reason in the catalog: no `Discrepancy`, not `dynamic`, not `filtered`, not in `left_out`. It shares no code with the merge, and must not: `schema audit` and the tests ask it whether the merge lost something. So the tests hold rules and no counts or checksums of a shipped catalog, except where a person has to look: the texts that were reviewed as public, and the networks of the examples. `Answers::counted` holds the numbers of inputs that the classes themselves name (`shapes.classes`), for every class of the catalog and no plugin; an answer about an operator counts more. The bridge says what two new operators do not agree about, `portable` leaves out every text of which nothing shows that it is public:
+  the help of this build has it, or an accepted answer has it for a parameter of the same name (`Learning::review`), of any build, because what a word means for privacy does not depend on the build. How a name looks proves nothing. There is no list of words: the accepted answers are the review, and `shipped_answers_hold_facts_about_operators_and_nothing_about_a_computer` pins those that only the review covers. Of a menu with private items the ones known for this very menu stay; it is open and `filtered` then. The file keeps `varies` for what differed and `filtered` for what was left out, and no value of either.
+  `menu` takes one without names for one with numbers only where `numbered` in `learning.json` says so for this build and platform (`targets`) and nothing says that it grows or differs, and closes
+  a list only if the help has exactly the same for this parameter and `may_grow` finds nothing against it: neither a reviewed `grows` in `learning.json`, nor an item that was left out, nor the list itself. `Creation` only decides what may be made to ask. The facts are part of the fingerprint, labels are not. `creation` in `learning.json` names the parameters by which `Learning::creations` sees that
+  an operator is not harmless, or the operators whose declarations hide it; `ports.json` shows of which others somebody made one before (`Learning::made`). The rest is unknown and has to be named, also a class that declares nothing of
   its own, unless `plain` names it with a source. Plugins go through the same rule once their parameters are known. A question that makes an operator is sent once and never repeated (`Client::describe`).
 - `adapters/KEY.json` belongs to one catalog. It is used if the default adapters were not reviewed for the build (`Registry::adapters_for`). `Adapters::assumed_for` makes it: the
   same checks that refuse a wrong rule (`rules.rs`) decide which rules are left out.
 - A menu holds the names that a program writes (`values`) and what a person sees (`labels`). A `ParMenu` with a closed list rejects other names, with an open one it warns (W311), without one it asks (W312). A `ParStrMenu` is a text whose items
-  are suggestions: it takes every text and gives neither. Where the help repeats a list, goes on with the parameters of the same line, or gives one name to
+  are suggestions: it takes every text and gives neither. Once a running TouchDesigner told the items of a `ParMenu`, only those are `values`; items that only the help
+  names are recorded beside it. Where the help repeats a list, goes on with the parameters of the same line, or gives one name to
   several items, the useful part is kept and the parameter lists the conflict (`tdl schema conflicts`). A menu that the help leaves out is taken over when
   at least two other classes of the family have the same list for the same parameter (name and page, or a long text of the help); its `source` names them.
-- `schemas/adapters/stage-a.json` holds what the compiler assumes beyond the catalog: ports, effects, delays, the operator and
+- `schemas/adapters/stage-a.json` holds what the compiler assumes beyond the catalog: families of inputs, effects, delays, the operator and
   parameters behind each generic operation, simulator models, and the rules that recognize user code. A file
   without code rules is refused. Each entry
   names its evidence. `builds` lists the builds whose declarations somebody compared with the rules, `assumed` those that use them without that. For an assumed build
   the limits, models and harmless changes are dropped (`Adapters::loosened`), so the rules still say which operator does what, but refuse and simplify nothing. `tdl check`
   lists this under `unresolved`, and strict mode refuses it. Capability levels: `known_schema`, `structural_rules`, `modeled_semantics`. "Modeled" refers to this
   repository's simulator, never to an observation of TouchDesigner.
+- `schemas/learning.json` holds the rules for asking and for keeping answers. Only `schema learn` and `schema audit` read it (`Registry::learning`): what decides about a program is in `contracts.json`, and what came of an answer is in the catalog.
+- **One way to a target.** `Registry::target` loads everything that is published: the finished catalog, given as a key or a file, its adapters, the texts and the contracts. A project then adds its plugins and
+  components from `.tox` files (`project/declarations.rs` `load`, `Custom::extend`). Commands, the editor, `tdl lock` and `tdl new` have no other way.
+- **Fingerprint.** `Catalog::fingerprint` lists the facts that a program can depend on: families, types, pages and items that a program can ask for, menus, ranges, numbers of connectors, what is read-only.
+  Defaults, labels, styles, groups, conflicts, sources and what is `dynamic` or `filtered` stay out, because no verdict asks for them. Adapters count without their words of evidence, contracts have a digest of
+  their own (`Target::facts`). A new field of a catalog does not compile until somebody puts it on one of both sides. `schema diff` compares more fields than that, and all that a fingerprint covers.
 - `schemas/contracts.json` corrects references whose declaration is wider or narrower than TouchDesigner, only for the builds that it names.
   Each correction has a source and is `confirmed` (the list is complete) or `inferred` (what only the declaration allows is a warning). The catalog
   keeps the declaration. For a build that the file does not name, a correction only makes a declaration doubtful: what one of both allows is a warning. `Target::reference`, `kind` and `fit` in `tdc-schema/src/resolve.rs` join both; the type checker, lowering, import, TDXN,
   the editor and the reports ask there. The file is not part of the target fingerprint: it decides which programs are accepted, never what an accepted
-  program becomes, so confirmed networks stay valid. `tdl.lock` pins it apart from that, with the numbers of inputs and the components from files (`Target::facts`), and leaves out
+  program becomes, so confirmed networks stay valid. `tdl.lock` pins it apart from that, with the components from files (`Target::facts`), and leaves out
   the words that only explain. `lock.rs` refuses a file that has only one of both for a target.
-  The same file says which references take several operators (`several`), what a value has to agree with (`settings`: a range, an order of two
-  values, a mode or a companion in another parameter, or the names of the channels in another operator), how channels get their names (`names`) and which operators keep nothing between two cooks (`stateless`). `outputs` names the families whose operators always have an output, so a wire may start there,
-  `delays` what operators without an adapter read one frame late, `reads` which references do not read all of the operator that they name, `hierarchy` the kinds of components with a connector at the top and at the bottom, and `texts` the operators whose content somebody writes.
+  Whether a reference takes several operators follows from its type (`Catalog::several`): a type whose name ends with `Multi` does, and the plain type beside such a one does not. All other
+  types leave it open, which is a warning; `several` in this file lists only those of which somebody knows more than the type tells. A row that repeats its type fails a test.
+  The same file says what a value has to agree with (`settings`: a range, an order of two
+  values, a mode or a companion in another parameter, or the names of the channels in another operator), how channels get their names (`names`) and which operators keep nothing between two cooks (`stateless`). Every operator that is no component has an output, so a wire may start there (`Target::gives`).
+  `delays` says what operators without an adapter read one frame late, `reads` which references do not read all of the operator that they name, `hierarchy` the kinds of components with a connector at the top and at the bottom, and `texts` the operators whose content somebody writes.
   `validate::settings` applies them to the whole program. It says something only about values that the program fixes; a `confirmed` row gives errors, an
   `inferred` one warnings, and a missing companion is always a warning, because a person may have set it. What only TouchDesigner can tell is a note
   (`Logical::notes`, `runtime_facts` in the output), apart from `unresolved`, which lists gaps in the contracts. These are contracts for single parameters, not a language of rules.
@@ -125,7 +140,7 @@ test enforces this. Files are read at run time, so a new catalog or a renamed op
 | Strings with a leading `=` or `~` | Refused with E610 | TDXN reads them as code |
 | Trailing empty inputs | Equal to absent inputs | Hosts do not report them |
 | Numbers in comparisons | Compared as canonical JSON, so 2 equals 2.0 | A type change in transport is not an edit |
-| Variadic inputs | Lists of different length merge as a whole; operators with a known input count merge per slot | An insertion shifts positions (section 12.2) |
+| Variadic inputs | Lists of different length merge as a whole; operators merge per slot if this build and platform told their input count (`Takes::is_fixed`); what another one told does not prove it | An insertion shifts positions (section 12.2) |
 | Handles | Valid for one session. After a restart a person adopts the new session | Section 11 |
 | Parameter that leaves the program | Back to its default, while it holds what the program had set. `(keep-observed)`, flags, contents and what a person changed are released: they keep the current value, no override, no write | Section 6 released all of them, but then a network kept values that no program explains, and `verify` was content |
 | Pulses | Declared in the program, never part of a plan; `tdl pulse` presses one, with a request id that the journal of the bridge knows for good | Section 12.5 |
@@ -181,6 +196,10 @@ These give a diagnostic or an `unresolved` entry. None is replaced by generated 
 - No native lowering: `iterate` (E451), scalar `state` cells. They type-check and simulate.
 - Nothing looks into shaders or Python: a uniform without a value, a wrong callback or a missing include shows in TouchDesigner.
 - An included file without an operator that holds it (`includes` in the manifest) is an `unresolved` entry.
+- **What the analysis does not know never refuses a network.** The certificate of the validator keeps questions about the program (`unresolved`) apart from operators without an adapter
+  (`unmodeled`); only strict mode refuses either. A model answers for the configurations that it covers and says `unsupported` for all others: another parameter, a value outside of the range, more
+  wires, an empty input before a wire, a second output, a locked operator, or a component around it that is bypassed, locked or stopped. What follows from an unsupported frame, through a feedback or a lag,
+  is unsupported as well. The optimizer combines and shares only operators that lowering made and a model describes.
 - The simulator does not model multi-sample signals, resampling by mean or secondary outputs. It evaluates the demanded part anew every
   tick and has no dirty tracking.
 - Operator state is kept, or its reset needs an approval. There is no migration mechanism.
@@ -229,7 +248,9 @@ name. A text with a wildcard is a constant, and nothing is translated in it.
 
 An id says where an operator stands: `main/leg/@` is the component, `main/leg/@/knee` an operator in it. The sign cannot occur in a name of a
 program. `lower::components` runs last. It makes the components and leads every wire
-through an operator on each side of a border, with an id such as `main/leg/@/in/clock`. Their connect order is written explicitly, so the number
+through an operator on each side of a border, with an id such as `main/leg/@/in/clock`. An In or Out operator that the program names itself is the connector, and only the missing ones are made, after those. `graph/connectors.rs` is the one place that says which operators are connectors and in
+which order (`connector`, `in_order`, `Graph::borders`): the lowest `connectorder` first, equal ones by name with numbers as numbers, as measured in 2025.33230. `in_order` also says when nobody knows it, and then a wire there is refused; lowering, the checks, adoption and the import ask there. The import first tries what the compiler makes, then names the operators itself (`Learned::named`), and leaves a component closed
+only if neither gives the same wires. Their connect order is written explicitly, so the number
 of a connector is known without asking the host. The optimizer, the merge and the kernel need no notion of a component; the checks of the graph
 follow a wire to the operator behind a connector. `Graph::direct` takes the borders out again for the cook model. Operator names in graphs, plans and snapshots are paths from the root;
 code (`op('../clock')`) and what TouchDesigner stores in an operator parameter are relative to the operator. `graph::relative`,
@@ -314,9 +335,12 @@ queue; the main thread takes it from there, once per frame and from a wall-clock
   are Annotate components with the utility flag, so snapshots and plans do not see them.
 - **Numbered parameters.** The catalog lists the first block of a sequence; `Params::block` in `tdc-schema/src/schema.rs` derives the others. TouchDesigner
   changes the number of blocks only through `numBlocks`, so the bridge adds blocks when a plan sets one and takes away those that it added itself.
-- **Inputs of an operator.** `schemas/ports.json` holds the smallest and largest number, measured in a running TouchDesigner by a script that `tdl schema learn` replaced,
-  and the build and platform that were asked. With a catalog of another build or platform a wrong number of wires is a warning (W312) that names both. It
-  finds mistakes before sending; the bridge checks again. `tdl schema learn` gets the same numbers for the build of the catalog, and then they are certain.
+- **Inputs and outputs of an operator.** Only TouchDesigner decides how many wires an operator takes and gives. The catalog has the numbers (`Class::inputs`, `Observed::outputs`), `Target::takes` and `Target::outputs`
+  are the one answer, and the compiler, the checks of a graph, TDXN, the import and `schema show` all ask there. What this build and platform told is `Observed`, and a wrong number is an error (E320). What
+  another one told is a `Hint`, and gives only a warning (W312) that names both. An adapter has no numbers: a model that uses one input of a Lag CHOP says so in the simulator (`unsupported`), and never refuses
+  the network. An adapter does name the family of the inputs, because TouchDesigner joins no others. Where nobody counted, the first input of that family is taken as known, and every further wire
+  is reported as open (`Target::unsure`). `schema generate` takes the numbers from `schemas/ports.json`, which were counted in one running TouchDesigner, and an answer of `schema learn` replaces them. No other
+  command reads that file for wires. A component of the program has the connectors that its contents give it, so no number counts there. The bridge checks again.
 - **Docked operators.** What TouchDesigner docks at an operator, such as the help texts of a shader, is deleted with it and does not count as a user of it.
 - **Inputs at once.** A plan names one input slot at a time. The host writes the last state of an operator in one step, because operators with
   any number of inputs cannot hold the gaps in between.

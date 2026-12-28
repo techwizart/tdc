@@ -20,6 +20,7 @@ fn check(program: &str, files: &[(&str, &str)]) -> (bool, String) {
 
 /// Blocks that show only a part of a program: how they begin, and a program around them. `@` is the block.
 const PARTS: &[(&str, &str)] = &[
+    ("(let [film (td/constantTOP", "(defpatch main [] @)"),
     ("(let [clock (td/lfoCHOP", "(defpatch main [] @)"),
     ("(let [skin (td/phongMAT", "(defpatch main [] @)"),
     // Without a frame: `around` takes these apart.
@@ -101,7 +102,7 @@ fn every_example_of_the_guides_compiles() {
         ("data/desk.json", r#"{"const0value": 0.5}"#),
     ];
     let mut n = 0;
-    for file in ["README.md", "docs/USAGE.md", "skills/tdl/SKILL.md", "skills/tdl/LANGUAGE.md", "skills/tdl/REFERENCE.md"] {
+    for file in ["README.md", "docs/USAGE.md", "agents/AGENTS.md", "agents/skills/tdl/SKILL.md"] {
         for b in blocks(file) {
             let program = around(&b);
             let (good, said) = check(&program, &files);
@@ -160,14 +161,13 @@ fn every_file_among_the_examples_compiles() {
             }
             let home = p.ancestors().skip(1).find(|d| d.join("tdl.toml").is_file()).unwrap();
             let patch = text.split("(defpatch ").nth(1).unwrap().split_whitespace().next().unwrap();
-            for level in ["O0", "O1"] {
-                let args = ["--schemas", schemas.to_str().unwrap(), "--opt-level", level, "--patch", patch, "check", p.to_str().unwrap()];
-                let (code, said) = run_tdl(home, &args);
-                assert_eq!(code, 0, "{} {level}\n{said}", path.display());
-                if serde_json::from_str::<serde_json::Value>(&said).unwrap()["can_be_sent"] != true && level == "O0" {
-                    blocked.push(path.clone());
-                }
+            let args = ["--schemas", schemas.to_str().unwrap(), "--opt-level", "O0", "--patch", patch, "check", p.to_str().unwrap()];
+            let (code, said) = run_tdl(home, &args);
+            assert_eq!(code, 0, "{}\n{said}", path.display());
+            if serde_json::from_str::<serde_json::Value>(&said).unwrap()["can_be_sent"] != true {
+                blocked.push(path.clone());
             }
+            compiled(home, Some(&p), Some(patch), None, tdl::optimizer::OptLevel::O1);
         }
     }
     // It says so itself.
@@ -342,9 +342,8 @@ fn every_command_in_the_guides_exists() {
         "docs/BRIDGE.md",
         "docs/COOK.md",
         "docs/OPTIMIZER.md",
-        "skills/tdl/SKILL.md",
-        "skills/tdl/LANGUAGE.md",
-        "skills/tdl/REFERENCE.md",
+        "agents/AGENTS.md",
+        "agents/skills/tdl/SKILL.md",
         "examples/tox/README.md",
     ];
     let texts = files.map(|f| (f, read(f)));
@@ -381,10 +380,18 @@ fn every_command_in_the_guides_exists() {
 #[test]
 fn the_command_line_explains_words_and_keywords() {
     let said = |w: &str| run_tdl(root().as_path(), &["explain", "--", w]);
-    for (w, part) in [("component", ":initial"), (":under", "bottom"), ("slider", ":enable"), ("->", "first argument"), ("E410", "meaning")]
-    {
+    for (w, part) in [
+        ("component", ":initial"),
+        (":under", "bottom"),
+        ("slider", ":enable"),
+        ("->", "first argument"),
+        ("E410", "meaning"),
+        ("E721", "tdl plan"),
+    ] {
         let (code, text) = said(w);
         assert!(code == 0 && text.contains(part), "{w}: {text}");
     }
     assert!(WORDS.iter().all(|w| describe(w.name).is_some()));
+    use tdl::diag::{CODES, REPAIRS};
+    assert!(REPAIRS.iter().all(|r| CODES.iter().any(|c| c.0 == r.0)));
 }

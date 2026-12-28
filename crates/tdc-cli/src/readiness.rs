@@ -1,12 +1,12 @@
 //! What a successful compilation does and does not show. Each status answers one question.
 use crate::client::Info;
 use crate::compiler::Native;
-use crate::graph::{Driver, EXPORTS, Graph};
+use crate::graph::{Driver, EXPORTS, Graph, is_component};
 use crate::plan::Plan;
 use crate::schema::{Params, Target};
 use crate::snapshot::Snapshot;
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Readiness {
@@ -17,7 +17,7 @@ pub struct Readiness {
     /// `passed`: ports, families and cycles agree with a contract for every operator. `partial`: some operators
     /// have no contract, or lowering is blocked. `failed`: a known contract is violated.
     pub structural_validation: &'static str,
-    /// Result of one tick of the CPU model: `modeled`, `partial` or `unsupported`. Never evidence about TouchDesigner.
+    /// Result of two ticks of the CPU model: `modeled`, `partial` or `unsupported`. Never evidence about TouchDesigner.
     pub simulation: &'static str,
     /// `unknown`, or `modeled` for a plan against the simulated host. No live conformance exists in this stage.
     pub live_conformance: &'static str,
@@ -29,6 +29,9 @@ pub struct Readiness {
     pub reasons: Vec<String>,
     #[serde(skip)]
     pub unresolved: Vec<String>,
+    /// How many operators of a class the analysis does not know.
+    #[serde(skip)]
+    pub unmodeled: BTreeMap<String, usize>,
 }
 
 /// Most inputs, outputs and operators in one parameter that the bridge takes. The same as `MOST` in `rules.py`.
@@ -66,7 +69,9 @@ impl Readiness {
     pub fn of(n: &Native, t: &Target) -> Readiness {
         let g = &n.graph;
         let blocked = !g.blockers.is_empty();
-        let described = g.nodes.iter().all(|x| t.adapters.classes.contains_key(&x.class));
+        // A component has the connectors that its contents give it.
+        let ports = |x: &crate::graph::Node| is_component(&x.id) || !t.unsure(&x.class, x.inputs.len());
+        let described = g.nodes.iter().all(|x| t.adapters.classes.contains_key(&x.class) && ports(x));
         let structural = if !blocked && g.check(t).is_err() {
             "failed"
         } else if blocked || !described || !n.logical.certificate.unresolved.is_empty() {
@@ -85,6 +90,7 @@ impl Readiness {
             safe_to_apply: false,
             reasons: vec![],
             unresolved: unresolved.into_iter().cloned().collect(),
+            unmodeled: n.logical.certificate.unmodeled.iter().map(|(class, at)| (class.clone(), at.len())).collect(),
         };
         r.reasons = r.open();
         r.reasons.push("nothing was compared with a host; only a plan can be safe to apply".into());

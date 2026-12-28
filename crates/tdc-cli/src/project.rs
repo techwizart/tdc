@@ -5,7 +5,7 @@ mod host;
 mod lock;
 mod manifest;
 
-pub use declarations::{CUSTOM, PORTS, SCHEMAS_ENV, load_target, registry, with_facts};
+pub use declarations::{CUSTOM, SCHEMAS_ENV, registry};
 pub use lock::{ABI, Lock};
 pub use manifest::{BudgetInfo, HostInfo, Manifest, OptimizationInfo, PolicyInfo, ProjectInfo, TargetInfo};
 
@@ -15,6 +15,7 @@ use crate::compiler::{Job, Logical, Native};
 use crate::diag::{Diagnostic, Res, Span, err};
 use crate::expand::{Budget, Sources};
 use crate::files::write_atomic;
+use crate::learning::Learning;
 use crate::lower::{Assets, Dir, Policy};
 use crate::optimizer::{self, OptLevel};
 use crate::registry::Registry;
@@ -101,6 +102,11 @@ impl Project {
     /// Schema directory of the project.
     pub fn registry(&self) -> Res<Registry> {
         registry(self.schemas.as_deref(), &self.dir)
+    }
+
+    /// What `tdl schema learn` may ask and keep. Without a schema directory nothing is reviewed.
+    pub fn learning(&self) -> Res<Learning> {
+        self.registry().map_or_else(|_| Ok(Learning::default()), |r| r.learning())
     }
 
     pub fn open(o: &Options) -> Res<Project> {

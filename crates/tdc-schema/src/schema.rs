@@ -2,15 +2,17 @@
 mod adapters;
 mod coverage;
 mod diff;
+mod discrepancy;
 mod import;
 mod texts;
 
 pub use adapters::{ADAPTER_FORMAT, Adapters, Capability, Contract};
-pub use diff::{Change, Differences, Side, TypeChange, What, diff};
+pub use diff::{Change, Differences, Side, TypeChange, What};
+pub use discrepancy::{Cause, Discrepancy, Outcome, Property};
 pub use import::{BORROWED, NEIGHBOURS, QUOTES, REPEATED};
 pub use texts::{TEXTS_ENDING, TEXTS_FORMAT, Texts, Told, shorten};
 
-use crate::canon::{canonical, canonical_object, digest, sha256_hex};
+use crate::canon::{canonical_object, digest, sha256_hex};
 use crate::learned::Answers;
 use crate::resolve::Resolved;
 use serde::{Deserialize, Serialize};
@@ -21,6 +23,10 @@ use std::sync::OnceLock;
 use tdc_syntax::diag::{Diagnostic, Res, err};
 
 pub const CATALOG_FORMAT: &str = "tdl.catalog/1";
+/// Ending of the file with the bare declarations, in place of `.json`.
+pub const DECLARED_ENDING: &str = ".declared.json";
+/// What the interface files write where they name no type: the base class of all others. Two parameters with it have nothing in common.
+pub const GENERIC: &str = "Par";
 /// Entry of the provenance of a catalog whose files are of another build or platform than its name says.
 pub const LABEL: &str = "label";
 
@@ -32,7 +38,6 @@ pub enum Evidence {
     Hint,
     Declared,
     Observed,
-    VerifiedContract,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -42,7 +47,7 @@ pub struct Fact<T> {
     pub source: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Menu {
     /// Names that a program writes. For a text with a menu they are only suggestions.
     pub values: Vec<String>,
@@ -50,7 +55,11 @@ pub struct Menu {
     pub closed: bool,
     pub evidence: Evidence,
     pub source: String,
-    /// What the interface shows for a name, where that differs from it. Not part of a fingerprint.
+    /// The highest number of an item, where the items have no names and somebody reviewed that. A program writes the number as text, such as `"15"` for
+    /// a mask of four channels. `values` is empty then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub numbers: Option<u32>,
+    /// What the interface shows for a name, where that differs from it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub labels: BTreeMap<String, String>,
 }
@@ -67,6 +76,14 @@ impl Menu {
     }
 }
 
+fn text(facts: &impl Serialize) -> String {
+    serde_json::to_string(facts).expect("facts serialize")
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
 /// JSON of a file with one line for each class, so that a comparison of two versions shows the classes that changed.
 pub(crate) fn by_class<T: Serialize>(file: &impl Serialize, classes: &BTreeMap<String, T>) -> String {
     let mut head = json!(file);
@@ -76,21 +93,7 @@ pub(crate) fn by_class<T: Serialize>(file: &impl Serialize, classes: &BTreeMap<S
     format!("{},\"classes\":{{\n{}\n}}}}\n", head.strip_suffix('}').unwrap_or(&head), rows.collect::<Vec<_>>().join(",\n"))
 }
 
-/// Takes what only explains out of the JSON of a parameter, so that a better text is no other fact.
-fn without_texts(param: &mut Value) {
-    if let Some(m) = param.get_mut("menu").and_then(Value::as_object_mut) {
-        m.remove("labels");
-    }
-    let Some(p) = param.as_object_mut() else { return };
-    if let Some(c) = p.get_mut("conflicts").and_then(Value::as_array_mut) {
-        c.retain(|c| c.as_str().is_none_or(|c| !c.starts_with(QUOTES)));
-        if c.is_empty() {
-            p.remove("conflicts");
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Param {
     #[serde(rename = "type")]
     pub ty: String,
@@ -112,24 +115,27 @@ pub struct Param {
     pub default: Option<Fact<Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<Fact<Value>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unit: Option<Fact<String>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub conflicts: Vec<String>,
+    pub conflicts: Vec<Discrepancy>,
     /// Only scripts of a person can set it, as a running TouchDesigner told.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read_only: bool,
-    /// Facts, by name, that a running TouchDesigner told only for one operator or one computer. They are unknown for the class.
+    /// A running TouchDesigner has it and does not show it. Whether it still does anything is not known.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+    /// Facts, by name, that a running TouchDesigner told only for one operator. They are unknown for the class.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dynamic: Vec<String>,
+    /// Facts, by name, that a running TouchDesigner told and that were left out, because they may name something on one computer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filtered: Vec<String>,
 }
 
 /// What a running TouchDesigner of this build and platform told about the class itself.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Observed {
-    /// Smallest and largest number of inputs, and the number of outputs. Absent for components, whose contents decide.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub inputs: Option<[u32; 2]>,
+    /// Number of outputs. Absent for components, whose contents decide.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outputs: Option<u32>,
     /// `text` or `table` where a person writes the content.
@@ -138,6 +144,15 @@ pub struct Observed {
     /// Has a connector at the top and one at the bottom.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hangs: bool,
+    /// TouchDesigner has such operators and refuses to make a new one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refused: bool,
+    /// Parameters that no declaration names. Everything about them comes from the answer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub added: Vec<String>,
+    /// Number of parameters that the answer has and the catalog leaves out: those of a type that nobody knows, and those that only one of two operators had.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub left_out: usize,
     pub source: String,
 }
 
@@ -179,6 +194,10 @@ impl Params {
     }
 }
 
+fn none(p: &Params) -> bool {
+    p.is_empty()
+}
+
 impl std::ops::Deref for Params {
     type Target = BTreeMap<String, Param>;
     fn deref(&self) -> &Self::Target {
@@ -206,7 +225,7 @@ impl FromIterator<(String, Param)> for Params {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Class {
     pub family: String,
     pub parent: String,
@@ -218,7 +237,14 @@ pub struct Class {
     pub input_indices_hint: Vec<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_inputs_hint: Option<u32>,
+    /// Smallest and largest number of inputs, as a TouchDesigner told it. Of another build or platform it is only a hint. Absent for components, whose
+    /// contents decide. `Target::takes` says what follows from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inputs: Option<Fact<[u32; 2]>>,
     pub params: Params,
+    /// Parameters that no declaration names and that TouchDesigner does not show. No program can set them, so they stand apart: only an inspection looks here.
+    #[serde(default, skip_serializing_if = "none")]
+    pub hidden: Params,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub groups: BTreeMap<String, Vec<String>>,
     /// Absent where nobody asked.
@@ -264,6 +290,11 @@ impl Param {
 }
 
 impl Class {
+    /// Whether a running TouchDesigner of this build told what it knows about the class. A custom operator is described in no other way.
+    pub fn was_asked(&self) -> bool {
+        self.observed.is_some() || self.is_custom()
+    }
+
     /// From a plugin or a file of the project, and not from TouchDesigner itself.
     pub fn is_custom(&self) -> bool {
         self.file == "custom" || self.file == "tox"
@@ -271,31 +302,62 @@ impl Class {
 }
 
 impl Catalog {
+    /// What to do with a file that this version cannot read.
+    const AGAIN: &str = "take the catalog of this version of `tdl`, or delete the file and make it with `tdl schema generate --install DIR`; answers beside it are kept";
+
     pub fn parse(bytes: &[u8]) -> Res<Catalog> {
-        let c: Catalog = serde_json::from_slice(bytes).map_err(|e| Diagnostic::error("E401", format!("invalid catalog: {e}")))?;
+        let c: Catalog =
+            serde_json::from_slice(bytes).map_err(|e| Diagnostic::error("E401", format!("invalid catalog: {e}")).fix(Self::AGAIN, None))?;
         c.validate()?;
         Ok(c)
     }
 
-    /// The catalog in a file, with what a running TouchDesigner told about it, if that lies beside it.
+    /// The catalog in a file, as `schema generate` or `schema learn --write` made it. It is whole, whatever lies beside it.
     pub fn load(path: &Path) -> Res<Catalog> {
-        let mut c = Self::load_declared(path)?;
-        if let Some(told) = Answers::beside(path)? {
-            told.extend(&mut c)?;
-            c.validate()?;
-        }
-        Ok(c)
-    }
-
-    /// Only the declarations.
-    pub fn load_declared(path: &Path) -> Res<Catalog> {
         let b = std::fs::read(path).map_err(|e| Diagnostic::error("E401", format!("cannot read catalog {}: {e}", path.display())))?;
-        Self::parse(&b)
+        Self::parse(&b).map_err(|mut d| {
+            d.message = format!("{}: {}", path.display(), d.message);
+            d
+        })
     }
 
-    fn validate(&self) -> Res<()> {
+    /// Whether answers of a running TouchDesigner went into it. Each class that was asked for says so itself, so no other file is needed to know.
+    pub fn is_enriched(&self) -> bool {
+        self.classes.values().any(|k| k.observed.is_some())
+    }
+
+    /// Where the bare declarations lie, once there are answers on top of them. Without answers the catalog holds nothing else.
+    pub fn declared_place(path: &Path) -> PathBuf {
+        path.with_extension(&DECLARED_ENDING[1..])
+    }
+
+    /// Only the declarations: the source of a catalog with answers, and any other catalog itself.
+    pub fn load_declared(path: &Path) -> Res<Catalog> {
+        let declared = Self::declared_place(path);
+        if declared.is_file() && Answers::place(path).is_file() {
+            return Self::load(&declared);
+        }
+        let c = Self::load(path)?;
+        if c.is_enriched() { Err(Self::without_sources(path)) } else { Ok(c) }
+    }
+
+    /// A catalog that holds answers, and not all files that it was made from are there. It works, but whoever makes it again would lose something.
+    pub(crate) fn without_sources(path: &Path) -> Box<Diagnostic> {
+        let (declared, told) = (Self::declared_place(path), Answers::place(path));
+        let lost: Vec<String> = [&declared, &told].into_iter().filter(|p| !p.is_file()).map(|p| p.display().to_string()).collect();
+        let m = format!("{} holds answers of TouchDesigner, and what it was made from is missing: {}", path.display(), lost.join(", "));
+        let repair = if told.is_file() {
+            "`tdl schema generate --install DIR` makes the declarations again and keeps the answers"
+        } else {
+            "copy the missing files from where this catalog comes from, such as version control. To give the answers up, delete the catalog and make it with `tdl schema generate --install DIR`"
+        };
+        Diagnostic::error("E401", m).fix(repair, None)
+    }
+
+    pub(crate) fn validate(&self) -> Res<()> {
         if self.format != CATALOG_FORMAT {
-            return bad(format!("unsupported catalog format `{}`", self.format));
+            let m = format!("unsupported catalog format `{}`, this version reads `{CATALOG_FORMAT}`", self.format);
+            return Err(Diagnostic::error("E401", m).fix(Self::AGAIN, None));
         }
         if self.classes.is_empty() {
             return bad("catalog has no classes");
@@ -305,6 +367,9 @@ impl Catalog {
                 return bad(format!("class {name} does not belong to family `{}`", c.family));
             }
             for (p, x) in &c.params {
+                if x.menu.as_ref().is_some_and(|m| m.numbers.is_some() && !(m.closed && m.values.is_empty())) {
+                    return bad(format!("{name}.{p}: a menu whose items have numbers has no names and is closed"));
+                }
                 let Some(m) = x.menu.as_ref().filter(|m| m.closed) else { continue };
                 if !m.evidence.certain() {
                     return bad(format!("{name}.{p}: a hint cannot close a menu"));
@@ -326,32 +391,64 @@ impl Catalog {
         by_class(self, &self.classes)
     }
 
-    /// Digest of the canonical form without the texts that only explain a menu. Written class by class, because every command that compiles
-    /// needs it.
+    /// Digest of all facts that a program can depend on: what it becomes, and what the compiler refuses or warns about. A comparison of two catalogs names every
+    /// one of them. The other fields explain something or say how it is known. A new field has to be put on one of both sides here.
     pub fn fingerprint(&self) -> String {
-        let Catalog { format, build, platform, provenance, types, unknown_metadata, classes } = self;
-        let facts = |c: &Class| {
-            let mut v = json!(c);
-            for p in v["params"].as_object_mut().into_iter().flat_map(|p| p.values_mut()) {
-                without_texts(p);
-                // Lists of custom operators had labels before other classes could have some, and their projects are locked.
-                if let Some(p) = p.as_object_mut().filter(|_| !c.is_custom()) {
-                    p.remove("label");
-                }
-            }
-            canonical(&v)
-        };
-        let classes = classes.iter().map(|(k, c)| (k.as_str(), facts(c)));
-        let members = [
-            ("format", canonical(&json!(format))),
-            ("build", canonical(&json!(build))),
-            ("platform", canonical(&json!(platform))),
-            ("provenance", canonical(&json!(provenance))),
-            ("types", canonical(&json!(types))),
-            ("unknown_metadata", canonical(&json!(unknown_metadata))),
-            ("classes", canonical_object(classes)),
-        ];
+        let Catalog { build, platform, types, classes, format: _, provenance: _, unknown_metadata: _ } = self;
+        let classes = classes.iter().map(|(n, k)| (n.as_str(), self.class_facts(k)));
+        let members = [("target", text(&(build, platform))), ("types", text(types)), ("classes", canonical_object(classes))];
         sha256_hex(canonical_object(members).as_bytes())
+    }
+
+    fn class_facts(&self, k: &Class) -> String {
+        let Class {
+            family,
+            parent,
+            inputs,
+            observed,
+            params,
+            hidden: _,
+            file: _,
+            doc: _,
+            input_indices_hint: _,
+            max_inputs_hint: _,
+            groups: _,
+        } = k;
+        let inputs = inputs.as_ref().map(|f| (f.value, f.evidence.certain()));
+        let outputs = observed.as_ref().and_then(|o| o.outputs);
+        let params = params.iter().map(|(n, p)| (n.as_str(), self.param_facts(k, p)));
+        // Only where it is so, so that it changes no other fingerprint.
+        let refused = observed.as_ref().filter(|o| o.refused).map(|_| ("refused", text(&true)));
+        canonical_object(
+            [("class", text(&(family, parent, inputs, outputs))), ("params", canonical_object(params))].into_iter().chain(refused),
+        )
+    }
+
+    fn param_facts(&self, k: &Class, p: &Param) -> String {
+        // A default is what TouchDesigner does by itself. The compiler only quotes it.
+        let Param {
+            ty,
+            page,
+            group,
+            menu,
+            range,
+            read_only,
+            help_style: _,
+            default: _,
+            label: _,
+            style: _,
+            hidden: _,
+            conflicts: _,
+            dynamic: _,
+            filtered: _,
+        } = p;
+        // A program can ask for the page and the items (`class-params`).
+        let menu = menu.as_ref().map(|m| (&m.values, m.closed, m.numbers));
+        let range = range.as_ref().map(|r| (&r.value, r.evidence));
+        // The style of the help counts only where no type is declared, and a group only where it has a menu for the unit.
+        let likely = self.likely(p).map(|k| format!("{k:?}"));
+        let unit = group.as_ref().map(|g| format!("{g}unit")).filter(|u| k.params.contains_key(u));
+        text(&(ty, page, menu, range, read_only, likely, unit))
     }
 
     pub fn target(&self) -> String {
@@ -365,27 +462,30 @@ impl Catalog {
 
     /// Value shape as declared. For a reference `Target::kind` also knows the reviewed corrections.
     pub fn kind(&self, p: &Param) -> ParKind {
-        match p.ty.as_str() {
+        self.kind_of(&p.ty)
+    }
+
+    pub(crate) fn kind_of(&self, ty: &str) -> ParKind {
+        match ty {
             "ParMenu" => return ParKind::Menu,
             "ParStrMenu" => return ParKind::OpenMenu,
             "ParPulse" | "ParMomentary" => return ParKind::Pulse,
             _ => {}
         }
-        let base = self.types.get(&p.ty).and_then(|t| t.strip_prefix("Par['")).and_then(|t| t.strip_suffix("']"));
-        match base {
+        match self.types.get(ty).and_then(|t| t.strip_prefix("Par['")?.strip_suffix("']")) {
             Some("float") => ParKind::Float,
             Some("int") => ParKind::Int,
             Some("bool") => ParKind::Bool,
             Some("str") => ParKind::Str,
-            _ => self.reference(p).map_or(ParKind::Unknown, |r| ParKind::Ref(vec![r.into()])),
+            Some(r) => r.strip_prefix("None | ").map_or(ParKind::Unknown, |r| ParKind::Ref(vec![r.into()])),
+            None => ParKind::Unknown,
         }
     }
 
     /// Value shape that the help names where the declaration tells none. Enough to stay silent about a value that fits, never to refuse one.
     pub fn likely(&self, p: &Param) -> Option<ParKind> {
-        let ty = format!("Par{}", p.help_style.as_ref()?);
-        let told = Param { ty, ..p.clone() };
-        Some(self.kind(&told)).filter(|k| self.kind(p) == ParKind::Unknown && *k != ParKind::Unknown)
+        let told = self.kind_of(&format!("Par{}", p.help_style.as_ref()?));
+        (self.kind(p) == ParKind::Unknown && told != ParKind::Unknown).then_some(told)
     }
 
     /// Declared restriction of a reference parameter, `None` for other parameters.
@@ -481,9 +581,6 @@ pub struct TargetData {
 pub struct Target {
     data: TargetData,
     digest: OnceLock<String>,
-    ports: Ports,
-    /// Who told the ports, if that was another build or platform.
-    asked: Option<String>,
     contracts: Resolved,
     tox: BTreeMap<String, crate::custom::Sourced>,
     /// Files with the texts, the one of this catalog first, and what was found. They are read when somebody asks for the first text.
@@ -491,39 +588,15 @@ pub struct Target {
     texts: OnceLock<Texts>,
 }
 
-/// Smallest and largest number of inputs per class, as a running host states them. Not part of the fingerprint: it only finds mistakes earlier
-/// that the host would refuse anyway.
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Ports {
-    pub format: String,
-    pub build: String,
-    /// Platform that was asked. Without it the numbers count as those of another platform.
-    #[serde(default)]
-    pub platform: Option<String>,
-    pub evidence: String,
-    pub classes: BTreeMap<String, [u32; 2]>,
-}
-
 /// How many wires an operator takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Takes<'a> {
     pub least: usize,
     pub most: usize,
+    /// Who says so.
     pub evidence: &'a str,
-    /// Build and platform that were asked, where they are not those of the catalog. Then the numbers refuse nothing.
-    pub elsewhere: Option<&'a str>,
-}
-
-impl Ports {
-    pub const FORMAT: &str = "tdl.ports/1";
-    pub fn parse(text: &str) -> Res<Ports> {
-        let p: Ports = serde_json::from_str(text).map_err(|e| Diagnostic::error("E401", format!("invalid list of inputs: {e}")))?;
-        if p.format != Self::FORMAT {
-            return Err(Diagnostic::error("E401", format!("unsupported format `{}` of the list of inputs", p.format)));
-        }
-        Ok(p)
-    }
+    /// Without it the numbers come from another build or platform, and refuse nothing.
+    pub certain: bool,
 }
 
 impl std::ops::Deref for Target {
@@ -544,8 +617,6 @@ impl Target {
         Ok(Target {
             data: TargetData { catalog, adapters },
             digest: Default::default(),
-            ports: Ports::default(),
-            asked: None,
             contracts: Resolved::default(),
             tox: BTreeMap::new(),
             help: vec![],
@@ -606,9 +677,6 @@ impl Target {
     pub(crate) fn sources(&self) -> &BTreeMap<String, crate::custom::Sourced> {
         &self.tox
     }
-    pub(crate) fn ports(&self) -> &Ports {
-        &self.ports
-    }
     pub(crate) fn sourced(&self, class: &str) -> Option<&crate::custom::Sourced> {
         self.tox.get(class)
     }
@@ -632,33 +700,26 @@ impl Target {
     pub fn inlet(&self, class: &str, slot: usize) -> Option<&str> {
         self.tox(class)?.inputs.get(slot).map(String::as_str).filter(|f| !f.is_empty())
     }
-    pub fn with_ports(self, ports: Ports) -> Target {
-        let c = &self.catalog;
-        let asked = (ports.build != c.build || ports.platform.as_ref() != Some(&c.platform))
-            .then(|| format!("{} {}", ports.build, ports.platform.as_deref().unwrap_or("on an unknown platform")));
-        Target { ports, asked, ..self }
-    }
     pub(crate) fn resolved(self, contracts: Resolved) -> Target {
         Target { contracts, ..self }
     }
     pub(crate) fn contracts(&self) -> &Resolved {
         &self.contracts
     }
-    /// Smallest and largest number of wires that the host takes, and who says so.
+    /// How many wires an operator takes, as a TouchDesigner told it. This is the one place that decides it, for every check of a native operator.
     pub fn takes(&self, class: &str) -> Option<Takes<'_>> {
-        let told = self.catalog.classes.get(class).and_then(|k| k.observed.as_ref());
-        // The reviewed list counts first where it is for this build.
-        let listed = self.asked.is_none() && self.ports.classes.contains_key(class);
-        if let Some((o, [least, most])) = told.filter(|_| !listed).and_then(|o| Some((o, o.inputs?.map(|n| n as usize)))) {
-            return Some(Takes { least, most, evidence: &o.source, elsewhere: None });
-        }
-        let [least, most] = self.ports.classes.get(class)?.map(|n| n as usize);
-        Some(Takes { least, most, evidence: &self.ports.evidence, elsewhere: self.asked.as_deref() })
+        let f = self.catalog.classes.get(class)?.inputs.as_ref()?;
+        let [least, most] = f.value.map(|n| n as usize);
+        Some(Takes { least, most, evidence: &f.source, certain: f.evidence.certain() })
     }
-    /// How many outputs an operator has: as reviewed, or else as a running TouchDesigner of this build told.
+    /// Whether nobody knows if an operator has that many inputs: no TouchDesigner was asked, and they go beyond the one whose family the adapter names.
+    pub fn unsure(&self, class: &str, slots: usize) -> bool {
+        let first = |k: &Contract| usize::from(k.input_family.is_some());
+        self.takes(class).is_none() && slots > self.adapters.classes.get(class).map_or(0, first)
+    }
+    /// How many outputs an operator has, as a TouchDesigner of this build told it.
     pub fn outputs(&self, class: &str) -> Option<u32> {
-        let own = self.adapters.classes.get(class).map(|k| k.outputs).filter(|n| *n != Contract::ANY_OUTPUTS);
-        own.map(u32::from).or_else(|| self.catalog.classes.get(class)?.observed.as_ref()?.outputs)
+        self.catalog.classes.get(class)?.observed.as_ref()?.outputs
     }
     /// The same target with another state of its catalog.
     pub fn with_catalog(self, catalog: Catalog) -> Target {
@@ -676,13 +737,11 @@ impl Target {
         });
         rules.into_iter().chain(self.contracts.unreviewed(build)).collect()
     }
-    pub fn load(catalog: &Path, adapters: &Path) -> Res<Target> {
-        Self::new(Catalog::load(catalog)?, Adapters::load(adapters)?)
-    }
     pub fn into_parts(self) -> (Catalog, Adapters) {
         (self.data.catalog, self.data.adapters)
     }
+    /// What a program becomes with this catalog and these adapters. `facts` has what only decides whether it is accepted.
     pub fn fingerprint(&self) -> String {
-        self.digest.get_or_init(|| digest(&json!([self.catalog.fingerprint(), self.adapters]))).clone()
+        self.digest.get_or_init(|| digest(&json!([self.catalog.fingerprint(), self.adapters.facts(&self.catalog.build)]))).clone()
     }
 }

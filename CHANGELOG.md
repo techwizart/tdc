@@ -2,12 +2,49 @@
 
 ## Not released yet
 
+### After the update
+
+1. **`tdl lock`** once in each project that has a `tdl.lock`.
+2. **Bridge 3.0.4** is needed only for the new parts of `tdl schema learn`; 3.0.2 and later go on working. Save, start TouchDesigner again, then `install.install()`.
+3. **`tdl new .`** brings the skill for coding agents up to date. It is one file now: delete `LANGUAGE.md` and `REFERENCE.md` in `.agents/skills/tdl`.
+4. **Only if a project has schema files of its own:** the formats changed, and most old files are refused.
+   - Take the files of this version, or run `tdl schema generate` again. A schema directory needs both `contracts.json` and `learning.json`.
+   - Remove a `td-KEY.learned.json` in the old format and ask again with `tdl schema learn`. Commit `td-KEY.json`, `td-KEY.declared.json` and `td-KEY.learned.json` together.
+   - A copy made by `tdl new --catalog` stays as it is until you replace it.
+
+### Changed: please read
+
+- **An In or Out operator that you write into a component is its connector.** Before, the compiler made a second one beside it, and yours stayed empty.
+- **Connectors stand in the order of TouchDesigner**: equal places by name, `in2` before `in10`. Before, `in10` came first.
+- **Numbers of wires come from TouchDesigner alone.** On `2025.33230-windows` a wrong number is an error (E320), also for a Feedback TOP without an input. On `2025.33550`, where nobody counted, it is a warning (W312).
+- **Menus are checked more closely** on `2025.33230-windows`. A wrong word is an error (E313) in more menus, also in those that hold numbers, such as `:chanmask "15"`. An item that only the help names is a warning (W311), for example `:antialias "aa8high"` in place of `"aa8"`.
+- **`2025.33230-windows` is made from the files of that build.** `colormixPOP`, `delaunayPOP` and 25 parameters are gone, because that build does not have them, and `quadreprojop` of the Camera COMP is `quadreprojsop`.
+- **`tdl check` warns about operators that TouchDesigner refuses to make** (W327), such as `pitchCHOP`, and `tdl plan` stops (E702) if a new one is needed. One that is in the network already may stay.
+- Wires that you and the program change at the same time are a question (E510) more often: they are joined input by input only where a TouchDesigner of this build and platform counted the inputs.
+- A list or a pattern is an error (E210) only where a parameter is known to take one operator, and a warning (W312) elsewhere.
+- **The simulator no longer guesses.** It says `unsupported` where it has no model, for example in a bypassed component or for a Feedback TOP without `:top`.
+- For scripts that read the JSON: `unresolved` lists only questions about your program, and operators without a model are counted in `unmodeled`. `migration_required` of `schema diff` is `compatibility_review_required`. `schema audit`, `counts` and `inspect` have new names for how well something is known, see `docs/USAGE.md`.
+
+### New
+
+- **`tdl schema learn` reaches more operators.** `2025.33230-windows` has answers about 446, and the numbers of inputs of 646. Operators that TouchDesigner has and does not list are asked too.
+- `tdl schema inspect` also shows the 1,445 parameters that TouchDesigner has and hides, and whether an operator can be made (`can_be_created`).
+- **An import takes apart components with any connectors**, also with unused, doubled or named ones. Before, the whole network in such a component stayed out of the source.
+- A program can fill a glTF Out, a Shared Mem In and a Shared Mem Out COMP. `:tops` of a GLSL Multi TOP and similar parameters take a list.
+- `tdl explain` says more about words of the language and names a `repair` for codes such as E510.
+- `tdl schema audit` tells settled, open and contradicted facts apart, and names facts that got lost.
+- `tdl.lock` changes only with facts that a program can depend on, no longer with better descriptions.
+
 ### Fixed
 
-- **`tdl sync resolve ID source` brings back all of what you deleted by hand.** A component returns with everything in it, not as an empty box, and the wires, references, exports and parents that the deletion took from other operators return with their source. What you connected otherwise stays.
-- `plan` and `send` name what is still deleted each time. `tdl verify` lists it under `deleted_by_hand` and no longer says that the network is the program.
-- `send` no longer ends with "there is no component ... for a note" after it worked, when a component was deleted or renamed by hand.
-- A program that changes something in a deleted component asks about the component, and one that needs a deleted operator says how to get it back.
+- **`tdl sync resolve ID source` brings back all of what you deleted by hand**: a component with everything in it, and the wires, references and exports that the deletion took from others. `plan`, `send` and `verify` name what is still deleted.
+- An import of a component in a loop of wires wrote a program that did not compile.
+- An operator that reads an Out operator in the same component gets its wire from there, not from the component around both.
+- An empty input before a wire, which TouchDesigner closes, is a warning (W312). Before, `send` stopped halfway.
+- `send` no longer ends with "there is no component ... for a note" after it worked.
+- `(port x 4294967296)` is an error. Before, it was the first output.
+- `tdl schema learn` keeps 49 more menus and 220 more defaults that it threw away, compares numbers with the precision of their parameter, never takes an earlier answer as evidence, and keeps what it got when some operators fail.
+- `tdl schema learn` keeps a text only if the help or a review knows it. Before, a name such as `webcam1` could get into the answers.
 
 ## 0.2.0, early preview (2026-12-26)
 

@@ -1,7 +1,7 @@
 //! The extractor over the files of an installation. What becomes of its output stands in `crates/tdc-schema/tests/imported.rs`.
 use crate::common::*;
 use serde_json::json;
-use tdl::schema::Catalog;
+use tdl::schema::{Catalog, ParKind};
 
 const PAGE: &str = r#"<html><body><a href="x"><img src="PythonIcon.png"></a> <a>TryCHOP_Class</a>
 <h2>Parameters</h2>
@@ -34,23 +34,25 @@ fn installation(dir: &std::path::Path) {
     put("https.docs.derivative.ca/Try_CHOP.htm", PAGE);
 }
 
+/// What the extractor makes of an installation.
+fn extracted(d: &std::path::Path, out: &str) -> Vec<u8> {
+    let (out, raw) = (d.join(out), d.join(out).join("raw.json"));
+    let paths = [d, &out, &raw].map(|p| p.to_str().unwrap().to_string());
+    let schemas = root().join("schemas");
+    let args = ["--schemas", schemas.to_str().unwrap(), "schema", "generate", "--build", "2099.1", "--platform", "Test Bed"];
+    let (code, said) = run_tdl(d, &[&args[..], &["--install", &paths[0], "--out", &paths[1], "--raw", &paths[2]]].concat());
+    assert_eq!(code, 0, "{said}");
+    std::fs::read(raw).unwrap()
+}
+
 #[test]
 fn the_extractor_reads_files_and_gives_the_same_bytes_twice() {
     let d = tempfile::tempdir().unwrap();
     installation(d.path());
-    let run = |out: &str| {
-        let (out, raw) = (d.path().join(out), d.path().join(out).join("raw.json"));
-        let paths = [d.path(), &out, &raw].map(|p| p.to_str().unwrap().to_string());
-        let schemas = root().join("schemas");
-        let args = ["--schemas", schemas.to_str().unwrap(), "schema", "generate", "--build", "2099.1", "--platform", "Test Bed"];
-        let (code, said) = run_tdl(d.path(), &[&args[..], &["--install", &paths[0], "--out", &paths[1], "--raw", &paths[2]]].concat());
-        assert_eq!(code, 0, "{said}");
-        std::fs::read(raw).unwrap()
-    };
-    let raw = run("one");
-    assert_eq!(raw, run("two"));
+    let raw = extracted(d.path(), "one");
+    assert_eq!(raw, extracted(d.path(), "two"));
     let (c, texts) = ok(Catalog::import_with_texts(&raw, false));
-    assert_eq!(c.to_json(), ok(Catalog::import(&raw)).to_json());
+    assert_eq!(c.to_json(), ok(Catalog::import_with_texts(&raw, false).map(|x| x.0)).to_json());
     let k = &c.classes["tryCHOP"];
     assert_eq!((k.doc.as_deref(), &k.input_indices_hint[..], k.max_inputs_hint), (Some("Try_CHOP.htm"), &[0][..], Some(3)));
     let m = k.params["mode"].menu.as_ref().unwrap();
@@ -60,4 +62,22 @@ fn the_extractor_reads_files_and_gives_the_same_bytes_twice() {
         assert!(texts.to_json().contains(&format!("\"{text}\"")), "{text}: {}", texts.to_json());
     }
     assert!(k.params["scope"].menu.is_none() && k.params["scope"].page == "Main");
+}
+
+#[test]
+fn a_type_without_a_definition_stays_what_the_files_write() {
+    let d = tempfile::tempdir().unwrap();
+    installation(d.path());
+    let field = |name: &str, ty: &str| format!("\t\t{name} : {ty}\n\t\t\"\"\"Parameter Page: Main\n\t\t\"\"\"\n");
+    let all = [("mode", "ParMenu"), ("edge", "ParEdge"), ("turn", "Par")];
+    let (groups, pars) = (all.map(|x| field(x.0, "ParGroup")).concat(), all.map(|x| field(x.0, x.1)).concat());
+    let text = format!("class tryCHOP(CHOP):\n\tclass _Groups(X):\n{groups}\tclass _Pars(X):\n{pars}\tpar : _Pars\n\tparGroup : _Groups\n");
+    std::fs::write(d.path().join("tdi/ops/chops/tryCHOP.py"), text).unwrap();
+    let c = ok(Catalog::import_with_texts(&extracted(d.path(), "out"), false).map(|x| x.0));
+    // Neither gets a type from its name, and the name stays, so that an answer can define it later.
+    for (name, ty) in [("edge", "ParEdge"), ("turn", "Par")] {
+        let p = &c.classes["tryCHOP"].params[name];
+        assert_eq!((p.ty.as_str(), &p.style, c.kind(p)), (ty, &None, ParKind::Unknown));
+        assert!(!c.types.contains_key(ty));
+    }
 }

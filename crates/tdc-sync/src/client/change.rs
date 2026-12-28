@@ -148,7 +148,7 @@ pub fn plan_change(
     // What is taken over counts as confirmed, in the state in which it is now.
     let (seen, adoption) = (live, if live.adopting.is_empty() { None } else { Some(crate::sync::adopt(author, base, live, initial, t)?) });
     let (base, live) = adoption.as_ref().map_or((base, live), |a| (Some(&a.base), &a.live));
-    let author = &crate::sync::steady(author, base.map(|b| &b.author), live);
+    let author = &crate::sync::steady(author, base.map(|b| &b.author), live, t);
     let merged = base.map(|b| merge(b, author, live, decisions, t)).transpose()?;
     let mut lost = vec![];
     let (graph, overrides, deletes) = match &merged {

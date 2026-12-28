@@ -15,7 +15,11 @@ const fn w(name: &'static str, calls: &'static [&'static str], about: &'static s
 }
 
 pub const WORDS: &[Word] = &[
-    w("let", &["[name value ...] body"], "Names values for the body. Every name can use the ones before it."),
+    w(
+        "let",
+        &["[name value ...] body"],
+        "Names values for the body. Every name can use the ones before it, and hides a macro of the same name.",
+    ),
     w("->", &["x (f a) ..."], "Puts x in as the first argument of the first form, the result into the next one."),
     w("if", &["condition then else"], "Chooses while compiling. The condition is static; use `select` for a signal."),
     w("for", &["[x list :key value] body"], "One value per item of a static list. The key keeps operators apart when the list changes."),
@@ -28,14 +32,14 @@ pub const WORDS: &[Word] = &[
     w(
         "rec",
         &["[[a T] value ...] body"],
-        "Operators that refer to each other. T is a family, or a class written td/CLASS. No value may depend on itself without a delay.",
+        "Operators that refer to each other. T is a family, or a class written td/CLASS. No value may depend on itself without a delay: an operator made for that takes the start as a wire and the end of the loop as a parameter, `(ref end)`.",
     ),
     w("iterate", &["[x start ...] :max n :while condition body"], "A bounded loop within one frame. Simulated only."),
     w("clone", &["\"key\" value"], "Copies a value with state on purpose."),
     w(
         "component",
         &["value", "[name (slider start min max) ...] value", ":class CLASS :initial :empty :flags {} :PARAMETER 1.0 [controls] value"],
-        "Puts all operators of the value into a component of its own, named by its `let` name. Controls in brackets become custom parameters. `:class` chooses another class of component, whose parameters are written like those of an operator. A wire takes what the value gives; `(ref name)` means the component where a component fits.",
+        "Puts all operators of the value into a component of its own, named by its `let` name. Controls in brackets become custom parameters. `:class` chooses another class of component, whose parameters are written like those of an operator. A wire takes what the value gives; `(ref name)` means the component where a component fits. Several results are a record, `{:a a :b b}`, read with `(get name :a)`. A macro does not see the controls, so pass them as arguments.",
     ),
     w(
         "slider",
@@ -66,18 +70,30 @@ pub const WORDS: &[Word] = &[
     w("uv", &["u v :min low :max high :clamp false"], "Control of a component: a place on a picture."),
     w("uvw", &["u v w :min low :max high :clamp false"], "Control of a component: a place on a surface."),
     w("wh", &["w h :min low :max high :clamp false"], "Control of a component: width and height."),
-    w("module", &["name"], "First form of a file."),
-    w("use", &["module :as name"], "Makes the definitions of another file available as name/definition."),
+    w(
+        "module",
+        &["name"],
+        "First form of a file. The name is the path below a directory in `modules` of tdl.toml: `src/lib/shapes.tdl` begins with `(module lib.shapes)`.",
+    ),
+    w(
+        "use",
+        &["module :as name"],
+        "Makes the definitions of another file available as name/definition: `(use lib.shapes :as s)`, then `(s/ring 5)`.",
+    ),
     w("def", &["name value", "name T value"], "A constant."),
     w("defn", &["name [[x T] ...] T body"], "A function. The result type `component` gives a component with its controls."),
     w("defpatch", &["name [[input T] ...] body"], "A network. It ends with `outputs`."),
     w("deftype", &["name T"], "Another name for a type."),
-    w("define-syntax", &["name (syntax-rules () ((_ x ...) template) ...)"], "A macro."),
+    w(
+        "define-syntax",
+        &["name (syntax-rules () ((_ x ...) template) ...)"],
+        "A macro. Every use makes operators of its own, named after the `let` name of the use: with `:id \"filter\"` in a `let` of the template, `low` gives `low` and `low_filter`. The last operator of the template gets no `:id`, and a name with `_` at the use gives longer names.",
+    ),
     w("begin", &["definition ..."], "Several definitions from one macro."),
     w(
         "td-expr",
         &["T :reads {:x (ref op)} :body expression"],
-        "A live expression on a parameter. The body takes numbers, (channel :x 0), (param :x :Name), (property :x :width), names of controls, + - * /, abs, min and max.",
+        "A live expression on a parameter. The body takes numbers, (channel :x 0), (param :x :Name), (property :x :width), names of controls, + - * /, abs, min and max. A parameter with a unit menu needs that menu set as well.",
     ),
     w(
         "py-expr",
@@ -151,7 +167,7 @@ pub const WORDS: &[Word] = &[
     w(
         "with",
         &["component :CONTROL value ... :flags {} :under (ref other) :named \"name\" :pars {}"],
-        "Gives one instance of a component its own values and drivers: `[b (with (voice source) :gain 0.5)]`.",
+        "Gives one instance of a component its own values and drivers: `[b (with (voice source) :gain 0.5)]`. A control that is not named stays free for the person.",
     ),
     w("param", &["(ref operator) :NAME"], "A parameter of another operator."),
     w(
@@ -162,7 +178,11 @@ pub const WORDS: &[Word] = &[
     w("reduce", &["stream :policy :mean"], "One value per frame from a stream. Policy: :mean, :last, :max or :rms."),
     w("cross", &["a b :amount k"], "Blends two images."),
     w("black-like", &["image"], "A black image of the same kind, to start a state."),
-    w("external", &["\"name\" T :reads :none"], "An operator that already exists in TouchDesigner. It is only read."),
+    w(
+        "external",
+        &["\"name\" T :reads :none"],
+        "An operator that already exists in TouchDesigner. It is only read, never changed or removed. As a wire it has to stand in the same component; one elsewhere is named by its path in a parameter, `(ref (external \"/project1/other\" T))`.",
+    ),
     w("none", &[""], "An empty input."),
     w("keep-observed", &[""], "Leaves a parameter as it is in TouchDesigner."),
     w("reset-to-default", &[""], "Sets a parameter back."),
@@ -191,7 +211,7 @@ pub type Keywords = &'static [(&'static str, &'static str)];
 pub const RESERVED: Keywords = &[
     (
         ":id",
-        "Identity of the operator, which stays when the program around it changes. Its name in TouchDesigner follows from it. A path begins with a slash: \"/high/filter\".",
+        "Identity of the operator, which stays when the program around it changes. Its name in TouchDesigner follows from it. A path begins with a slash: \"/high/filter\". An operator never changes its class: another class needs another `:id`.",
     ),
     (
         ":named",

@@ -39,11 +39,16 @@ pub(super) fn eval_port(e: &mut Elab, x: Use, _: &mut Vec<V>) -> Res<V> {
     let i = x.int(e, 1)?;
     let class = if let Ty::Op(c) = &x.args[0].ty { c.as_str() } else { "" };
     let known = e.target.outputs(class).map(i64::from);
-    if i < 0 || known.is_some_and(|k| i >= k) {
-        let m = format!("{class} has {} output(s); index {i} is invalid", known.unwrap_or(0));
+    let Some(out) = u32::try_from(i).ok().filter(|_| known.is_none_or(|k| i < k)) else {
+        let m =
+            known.map_or_else(|| format!("no operator has an output {i}"), |k| format!("{class} has {k} output(s); index {i} is invalid"));
         return e.fail("E320", m, &x.form.origin);
+    };
+    if i > 0 && known.is_none() && !class.is_empty() {
+        let m = format!("whether {class} has an output {i} is not known");
+        e.warnings.push(*Diagnostic::warning("W312", m).at(&x.form.origin.span));
     }
-    Ok(V::Port(n, i as u32))
+    Ok(V::Port(n, out))
 }
 
 pub(super) fn reference(c: &mut Checker, x: &Call) -> Res<Expr> {

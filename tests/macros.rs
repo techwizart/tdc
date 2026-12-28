@@ -75,7 +75,7 @@ fn introduced_binders_do_not_capture_caller_names() {
 
 #[test]
 fn introduced_operator_and_loop_binders_are_hygienic() {
-    let m = "(define-syntax echo (syntax-rules () ((_ x k) (rec [[back TOP] (td/feedbackTOP :top (ref out)) [out TOP] (cross x back :amount k)] out))))";
+    let m = "(define-syntax echo (syntax-rules () ((_ x k) (rec [[back TOP] (td/feedbackTOP :inputs [x] :top (ref out)) [out TOP] (cross x back :amount k)] out))))";
     let f = format!("{m} (defn trail [[back TOP] [out (Signal F32)]] TOP (echo back out))");
     let p = ok(with(&Libs::new(), &f, "[image TOP] [amount (Signal F32)]", "(trail image amount)"));
     let cross = p.canonical()["bindings"].as_array().unwrap().iter().find(|b| b["rhs"]["prim"] == "cross").unwrap()["rhs"]["args"].clone();

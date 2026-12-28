@@ -1,6 +1,7 @@
 //! Native graph: concrete operators, ordered slots, one driver per parameter, and provenance.
 mod check;
 mod connectors;
+pub use connectors::{Connectors, Seat, connector, in_order};
 mod logical;
 mod names;
 mod rename;

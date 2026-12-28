@@ -10,7 +10,6 @@ use tdl::client::{Approval, Change, Client, Profile, Store, apply, plan_change, 
 use tdl::kernel::journal::Phase;
 use tdl::mcp::{Http, Lost, Mcp, Transport};
 use tdl::mock::{Fault, Host};
-use tdl::schema::Target;
 use tdl::snapshot::Snapshot;
 
 #[test]
@@ -480,9 +479,7 @@ fn http_transport_reads_json_and_event_streams() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/mcp", listener.local_addr().unwrap());
         let t = std::thread::spawn(move || {
-            let target = Rc::new(
-                Target::load(&root().join("schemas/td-2025.33550-windows.json"), &root().join("schemas/adapters/stage-a.json")).unwrap(),
-            );
+            let target = Rc::new(bare());
             let mut h = Host::new(ROOT, PROJECT, "2025.33550", target);
             h.serve_http(&listener, sse, Some(6)).unwrap();
         });

@@ -51,15 +51,18 @@ impl<'a> Slice<'a> {
         // The kernel compares interned identifiers, so duplicates keep their first number.
         let next = self.index.len() as u32;
         let id = *self.index.entry(n.id.as_str()).or_insert(next);
-        let k = t.adapters.classes.get(&n.class);
         // A component of the program gets its connectors from what stands in it, not from its class.
-        let inputs = k.filter(|_| !is_component(&n.id));
+        let own = !is_component(&n.id);
+        let most = t.takes(&n.class).filter(|k| own && k.certain).map(|k| k.most);
+        let wants = t.adapters.classes.get(&n.class).filter(|_| own).and_then(|k| k.input_family.as_deref());
+        // The kernel counts in bytes. What does not fit is no limit there.
+        let small = |n: usize| u8::try_from(n).unwrap_or(UNKNOWN);
         self.rows.push(NodeRow {
             id,
             family: family(&n.family),
-            input_family: inputs.and_then(|k| k.input_family.as_deref()).map_or(UNKNOWN, family),
-            max_inputs: inputs.and_then(|k| k.max_inputs).unwrap_or(UNKNOWN),
-            outputs: k.map_or(UNKNOWN, |k| k.outputs),
+            input_family: wants.map_or(UNKNOWN, family),
+            max_inputs: most.map_or(UNKNOWN, small),
+            outputs: t.outputs(&n.class).map_or(UNKNOWN, |n| small(n as usize)),
         });
     }
 
@@ -112,7 +115,7 @@ impl<'a> Slice<'a> {
         // A component gives at each connector what stands behind it. A file lists that, for others nobody knows it here.
         let known = from.is_some_and(|s| match t.tox(&s.class) {
             Some(x) => (w.out as usize) < x.outputs.len(),
-            None => t.adapters.classes.get(&s.class).is_none_or(|k| w.out < u32::from(k.outputs)),
+            None => t.outputs(&s.class).is_none_or(|n| w.out < n),
         });
         let (src, src_out) = if known {
             let id = self.fresh();
@@ -161,13 +164,22 @@ impl Graph {
             s.index.insert(name, id);
             s.source(id, if fam == "COMP" { UNKNOWN } else { family(fam) });
         }
-        let borders = self.borders();
+        let borders = self.borders(t);
         for n in &self.nodes {
             for (slot, w) in n.inputs.iter().enumerate().filter_map(|(slot, w)| Some((slot, w.as_ref()?))) {
                 // A component gives what the operator behind its output gives.
                 let inner = borders.get(&(w.src.as_str(), LEAVE, w.out)).map(|i| Wire { src: self.nodes[*i].id.clone(), out: 0 });
                 let w = inner.unwrap_or_else(|| w.clone());
                 let from = self.node(&w.src).filter(|s| s.family == "COMP");
+                // An In operator says what its connector takes.
+                if let Some(i) = borders.get(&(n.id.as_str(), ENTER, slot as u32))
+                    && let Some(got) =
+                        from.map_or_else(|| s.find(&w.src).and_then(|x| s.family_of(x)), |s| t.outlet(&s.class, w.out as usize))
+                    && got != self.nodes[*i].family
+                {
+                    let want = &self.nodes[*i].family;
+                    return fail("E320", n, format!("connector {slot} of {} takes a {want} wire, found {got}", n.name));
+                }
                 s.wire(t, n, slot, w, from)?;
             }
         }
@@ -264,7 +276,7 @@ impl Graph {
     /// The shortest instantaneous cycle that leads through one of the operators with such an id: ids, and the parameter where it is only that.
     pub fn circle(&self, t: &Target, which: &dyn Fn(&str) -> bool) -> Option<Vec<(&str, Option<&str>)>> {
         let index: BTreeMap<&str, usize> = self.nodes.iter().enumerate().map(|(i, n)| (n.id.as_str(), i)).collect();
-        let borders = self.borders();
+        let borders = self.borders(t);
         let mut all: Vec<Uses> = self.nodes.iter().map(|n| Uses { class: &n.class, ..Uses::default() }).collect();
         let at = |id: &str| index.get(id).copied();
         for (to, n) in self.nodes.iter().enumerate() {

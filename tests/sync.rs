@@ -110,6 +110,49 @@ fn independent_slots_merge_and_equal_slots_conflict() {
     assert_eq!(w.object("main/m").inputs.len(), 3);
 }
 
+/// Another build told how many wires a Count CHOP takes. That does not prove what an empty input means here, so nobody merges by the numbers of its inputs.
+#[test]
+fn wires_merge_by_slot_only_where_this_build_told_the_slots() {
+    let counted = |wires: &str| {
+        graph(&format!(
+            "(module t)\n(defpatch main []\n (let [a (td/constantCHOP :id \"a\") b (td/constantCHOP :id \"b\") c (td/constantCHOP :id \"c\")\n  m (td/countCHOP :id \"m\" :inputs [{wires}])]\n (outputs :a a :b b :c c :m m)))"
+        ))
+    };
+    // The program takes the first wire away while a person adds one at the end.
+    let mut w = World::new(&counted("a b"));
+    w.object("main/m").inputs.push(json!({"src": "c", "out": 0}));
+    let by = |t| ok(tdl::sync::merge(&w.base, &counted("b"), &w.live, &Decisions::new(), t));
+    assert_eq!(by(target()).conflicts.iter().map(|c| c.address()).collect::<Vec<_>>(), ["main/m#inputs"]);
+    assert!(by(measured()).conflicts.is_empty());
+    let there = |w: &mut World| w.object("main/m").inputs.iter().map(|i| i["src"].clone()).collect::<Vec<_>>();
+    assert_eq!(code(w.sync(&counted("b"), &Decisions::new())), "E510");
+    assert_eq!(there(&mut w), [json!("a"), json!("b"), json!("c")]);
+    // Without a change in the program, the wire of the person stays.
+    ok(w.sync(&counted("a b"), &Decisions::new()));
+    assert_eq!(there(&mut w), [json!("a"), json!("b"), json!("c")]);
+    // Edits of different inputs of a list with the same length still go together.
+    let mut w = World::new(&counted("a b"));
+    w.object("main/m").inputs[1] = json!({"src": "c", "out": 0});
+    ok(w.sync(&counted("b b"), &Decisions::new()));
+    assert_eq!(there(&mut w), [json!("b"), json!("c")]);
+}
+
+/// What comes back without one of its sources gives no wire to another input, unless any number of them fits.
+#[test]
+fn an_operator_that_comes_back_keeps_the_places_of_its_wires() {
+    for (class, want) in [("countCHOP", vec![Value::Null, json!("b")]), ("mathCHOP", vec![json!("b")])] {
+        let g = graph(&format!(
+            "(module t)\n(defpatch main []\n (let [a (td/constantCHOP :id \"a\") b (td/constantCHOP :id \"b\")\n  m (td/{class} :id \"m\" :inputs [a b])]\n (outputs :a a :b b :m m)))"
+        ));
+        let mut w = World::new(&g);
+        w.live.objects.retain(|o| o.name != "a" && o.name != "m");
+        ok(w.sync(&g, &decide("main/m", Choice::Source)));
+        assert!(w.live.object("a").is_none());
+        let there: Vec<Value> = w.object("main/m").inputs.iter().map(|i| i["src"].clone()).collect();
+        assert_eq!(there, want, "{class}");
+    }
+}
+
 #[test]
 fn a_released_field_belongs_to_the_user() {
     let mut w = World::new(&math(2.0, ""));

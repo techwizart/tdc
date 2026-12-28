@@ -29,6 +29,16 @@ SINGLE = set()  # parameters that a test stores in single precision
 ids = iter(range(100, 10**9))
 
 
+# Classes that TouchDesigner has and does not list. Observed in build 2025.33230: `create` refuses them, and another operator can become one.
+UNLISTED = {"pitchCHOP", "svgTOP", "webDAT"}
+
+
+def wires(kind):
+    """Smallest and largest number of inputs."""
+    least = {"feedbackTOP": 1, "blurTOP": 1, "crossTOP": 2}.get(kind, 0)
+    return least, 9999 if kind.startswith(("merge", "composite")) else INPUTS.get(kind, 0 if CLASSES[kind]["family"] == "COMP" else 2)
+
+
 def touch():
     if threading.get_ident() != MAIN:
         VIOLATIONS.append(threading.current_thread().name)
@@ -409,7 +419,7 @@ class OP:
         self._names, self._counted = {}, 0
         self.nodeX, self.nodeY, self.comment, self.color = 0, 0, "", (0.5, 0.5, 0.5)
         self._outer = None
-        self.isCustom, self.label, self.minInputs = bool(c.get("custom")), kind, {"feedbackTOP": 1, "crossTOP": 2}.get(kind, 0)
+        self.isCustom, self.label, (self.minInputs, self.maxInputs) = bool(c.get("custom")), kind, wires(kind)
         self.nodeWidth, self.nodeHeight, self.utility = 130, 90, False
         # As the help describes them: which operators have which flag, and that only components can stop cooking.
         self._flags = dict.fromkeys(("render", "display", "viewer", "bypass", "lock", "activeViewer", "cloneImmune"), False)
@@ -430,7 +440,6 @@ class OP:
         self.par = Pars(self)
         self.seq = types.SimpleNamespace(**{n: Sequence(self, n) for n, i in c["params"].items() if i.get("style") == "Sequence"})
         self.dock = None
-        self.maxInputs = 9999 if kind.startswith(("merge", "composite")) else INPUTS.get(kind, 0 if self.isCOMP else 2)
 
     def _flag(name):  # noqa: N805
         def write(self, v):
@@ -568,7 +577,9 @@ class OP:
     def _edge(self, side):
         """Operators behind the connectors of a component."""
         own = [k for k in self._kids if re.fullmatch(side + "(CHOP|TOP|SOP|POP|DAT|MAT)", k.OPType)]
-        return sorted(own, key=lambda k: (k._pars["connectorder"].__dict__["_val"], k.id))
+        # Measured in build 2025.33230: equal places count by name, and digits in it as one number.
+        parts = lambda k: [(0, int(p)) if p.isdigit() else (1, p) for p in re.findall(r"[0-9]+|[^0-9]", k.name)]
+        return sorted(own, key=lambda k: (k._pars["connectorder"].__dict__["_val"], parts(k), k.id))
 
     def _row(self):
         """Sources of all inputs, as operator and connector number."""
@@ -653,6 +664,8 @@ class OP:
         hook = td.hooks.get("create")
         if hook:
             hook(self, kind, name)
+        if kind in UNLISTED:
+            raise td.tdError("Invalid number or type of arguments.")
         o = OP(kind, name, self)
         self._kids.append(o)
         # Observed in build 2025.33230.
@@ -677,6 +690,17 @@ class OP:
         if kind == "nullCOMP":
             o._kids.append(OP("nullSOP", "null1", o))
         return o
+
+    def changeType(self, t):
+        """The operator stays where it is with its name, and what both classes have keeps its value."""
+        if td.hooks.get("change"):
+            td.hooks["change"](self, t)
+        n = OP(t.OPType, self._name, self._parent)
+        for k in set(n._pars) & set(self._pars):
+            n._pars[k].__dict__["_val"] = self._pars[k].__dict__["_val"]
+        self._parent._kids[self._parent._kids.index(self)], self._valid = n, False
+        self._parent._names, self._parent._counted = {}, 0
+        return n
 
     def destroy(self):
         if td.hooks.get("forget"):
@@ -863,12 +887,17 @@ class TD(types.ModuleType):
         self._runs, self.paused = [], False
         # Every component file that was loaded: (where, name). Its code would have run then.
         self.loaded = []
+        for n, c in CLASSES.items():
+            (least, most), here = wires(n), n != "svgTOP"
+            more = {"OPType": n, "family": c["family"], "minInputs": least, "maxInputs": most, "supported": here, "isCustom": bool(c.get("custom"))}
+            setattr(self, n, type(n, (), more))
 
     @property
     def families(self):
         out = {}
         for n, c in CLASSES.items():
-            out.setdefault(c["family"], []).append(type(n, (), {}))
+            if n not in UNLISTED:
+                out.setdefault(c["family"], []).append(getattr(self, n, None) or type(n, (), {}))
         return out
 
     def isMainThread(self):

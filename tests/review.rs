@@ -352,17 +352,21 @@ fn r05_strict_validation_uses_every_known_contract() {
         ),
         ("missing input", json!([{"name": "n", "type": "nullCHOP"}]), "E320"),
         ("output", json!([c(), {"name": "n", "type": "nullCHOP", "inputs": [{"source": "c", "out": 1}]}]), "E320"),
-        ("reference", json!([{"name": "f", "type": "feedbackTOP", "parameters": {"top": "ghost"}}]), "E320"),
-        ("reference family", json!([c(), {"name": "f", "type": "feedbackTOP", "parameters": {"top": "c"}}]), "E210"),
+        ("reference", json!([top(), {"name": "f", "type": "feedbackTOP", "inputs": ["t"], "parameters": {"top": "ghost"}}]), "E320"),
+        (
+            "reference family",
+            json!([c(), top(), {"name": "f", "type": "feedbackTOP", "inputs": ["t"], "parameters": {"top": "c"}}]),
+            "E210",
+        ),
         ("expression reference", json!([c(), math(json!({"gain": "=op('ghost')[0]"}))]), "E320"),
         ("bind reference", json!([c(), math(json!({"gain": "~op('ghost').par.gain"}))]), "E320"),
         ("empty expression", json!([c(), math(json!({"gain": "="}))]), "E210"),
-        ("pulse driver", json!([{"name": "f", "type": "feedbackTOP", "parameters": {"resetpulse": "=1"}}]), "E210"),
-        ("stored pulse", json!([{"name": "f", "type": "feedbackTOP", "parameters": {"resetpulse": true}}]), "E210"),
+        ("pulse driver", json!([top(), {"name": "f", "type": "feedbackTOP", "inputs": ["t"], "parameters": {"resetpulse": "=1"}}]), "E210"),
+        ("stored pulse", json!([top(), {"name": "f", "type": "feedbackTOP", "inputs": ["t"], "parameters": {"resetpulse": true}}]), "E210"),
     ];
     for (what, ops, want) in cases {
         let d = doc(ops);
-        assert_eq!(code(tdxn::check(&d, target())), want, "{what}");
+        assert_eq!(code(tdxn::check(&d, measured())), want, "{what}");
         // The tolerant reader keeps the same document, unless it cannot be represented at all.
         if what != "same slot twice" {
             ok(tdxn::read(&d, "main", target()));
@@ -371,8 +375,8 @@ fn r05_strict_validation_uses_every_known_contract() {
     for good in [
         json!([c(), math(json!({"gain": 2})), {"name": "n", "type": "nullCHOP", "inputs": ["m"]}]),
         json!([c(), math(json!({"gain": "=op('c')[0] * me.time.frame"}))]),
-        json!([top(), {"name": "f", "type": "feedbackTOP", "parameters": {"top": "t"}}]),
-        json!([{"name": "f", "type": "feedbackTOP", "parameters": {"top": "../elsewhere/x*"}}]),
+        json!([top(), {"name": "f", "type": "feedbackTOP", "inputs": ["t"], "parameters": {"top": "t"}}]),
+        json!([top(), {"name": "f", "type": "feedbackTOP", "inputs": ["t"], "parameters": {"top": "../elsewhere/x*"}}]),
     ] {
         ok(tdxn::check(&doc(good), target()));
     }
@@ -383,10 +387,10 @@ fn r05_hints_and_gaps_stay_unknown() {
     let d = doc(json!([
         {"name": "c", "type": "constantCHOP"},
         {"name": "m", "type": "mathCHOP", "inputs": ["c"], "parameters": {"chopop": "brandnew"}},
-        {"name": "w", "type": "waveCHOP", "inputs": ["c"]},
+        {"name": "w", "type": "audiofileinCHOP", "inputs": ["c"]},
     ]));
     let open = ok(tdxn::validate(&d, target())).join("\n");
-    assert!(open.contains("brandnew") && open.contains("inputs of waveCHOP are not described"), "{open}");
+    assert!(open.contains("brandnew") && open.contains("inputs of audiofileinCHOP are not described"), "{open}");
     // The same facts reject once the evidence is strong enough.
     let (mut c, a) = target().clone().into_parts();
     let menu = c.classes.get_mut("mathCHOP").unwrap().params.get_mut("chopop").unwrap().menu.as_mut().unwrap();
@@ -469,7 +473,6 @@ fn r07_compiling_is_not_readiness() {
         (&unknown["lowering"], &unknown["structural_validation"], &unknown["simulation"]),
         (&json!("complete"), &json!("partial"), &json!("unsupported"))
     );
-    assert!(unknown["unresolved_count"].as_u64().unwrap() > 0);
     let blocked = check("(iterate [y x] :max 3 (* y 0.5))");
     assert_eq!((&blocked["lowering"], &blocked["simulation"]), (&json!("blocked"), &json!("modeled")));
     // A gap that only the validator sees is counted as well.
@@ -514,7 +517,7 @@ fn r09_schema_changes_under_one_version_need_a_review() {
     let review = |edit: &dyn Fn(&mut Catalog)| {
         let mut c = base.clone();
         edit(&mut c);
-        let d = tdl::schema::diff(&base, &c);
+        let d = diff(&base, &c);
         assert_eq!(d["target_changed"], false);
         (d["catalog_changed"].as_bool().unwrap(), d["compatibility_review_required"].as_bool().unwrap())
     };
@@ -524,7 +527,7 @@ fn r09_schema_changes_under_one_version_need_a_review() {
     let fact = |v: Value| Some(tdl::schema::Fact { value: v, evidence: tdl::schema::Evidence::Hint, source: "t".into() });
     assert_eq!(review(&|_| ()), (false, false));
     type Edit<'a> = &'a dyn Fn(&mut Catalog);
-    let edits: [(&str, Edit); 11] = [
+    let edits: [(&str, Edit); 10] = [
         ("removed class", &|c| drop(c.classes.remove("mathCHOP"))),
         ("renamed class", &|c| {
             let k = c.classes.remove("mathCHOP").unwrap();
@@ -536,9 +539,6 @@ fn r09_schema_changes_under_one_version_need_a_review() {
             let m = c.classes.get_mut("mathCHOP").unwrap().params.get_mut("chopop").unwrap().menu.as_mut().unwrap();
             m.values.pop();
         }),
-        ("unit", &|c| {
-            gain(c).unit = Some(tdl::schema::Fact { value: "seconds".into(), evidence: tdl::schema::Evidence::Hint, source: "t".into() })
-        }),
         ("default", &|c| gain(c).default = fact(json!(2.0))),
         ("range", &|c| gain(c).range = fact(json!([0, 1]))),
         ("inheritance", &|c| c.classes.get_mut("mathCHOP").unwrap().parent = "nullCHOP".into()),
@@ -549,7 +549,8 @@ fn r09_schema_changes_under_one_version_need_a_review() {
         ("type mapping", &|c| drop(c.types.insert("ParFloat".into(), "Par['int']".into()))),
     ];
     for (what, e) in edits {
-        assert_eq!(review(e), (true, true), "{what}");
+        // The compiler asks for no default and for no line of the parameter window. A person looks at them, and no lock has to change.
+        assert_eq!(review(e), (!["default", "group"].contains(&what), true), "{what}");
     }
     // Additions are visible but do not invalidate a program.
     assert_eq!(

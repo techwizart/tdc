@@ -124,7 +124,7 @@ impl<'a> World<'a> {
         let (f, before) = self.holder(s, p).filter(|_| p.shape == Shape::Vector)?;
         let (class, c, _) = self.owner(f)?;
         let (n, x) = c.params.get_key_value(before.strip_prefix(':')?)?;
-        self.target.several(class, n).then_some((class, n, x))
+        (self.target.several(class, n) != Fit::No).then_some((class, n, x))
     }
 
     /// The operator or component that holds the record `p` behind this word.
@@ -351,8 +351,12 @@ impl<'a> World<'a> {
 
     fn menu(&self, class: &str, name: &str, p: &Param, quoted: bool) -> Vec<Offer> {
         let own = |(m, v): (&Menu, &String)| {
-            let o =
-                offer(if quoted { format!("\"{v}\"") } else { v.clone() }, Sort::Choice, m.labels.get(v).map_or("menu", String::as_str), 0);
+            let o = offer(
+                if quoted { crate::syntax::quote(v) } else { v.clone() },
+                Sort::Choice,
+                m.labels.get(v).map_or("menu", String::as_str),
+                0,
+            );
             Offer { doc: plain(self.target.told_item(class, name, v)), ..o }
         };
         p.menu.iter().flat_map(|m| m.values.iter().map(move |v| (m, v))).map(own).collect()

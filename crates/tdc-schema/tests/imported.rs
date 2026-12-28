@@ -34,12 +34,19 @@ fn operator(params: Value, groups: Value) -> Value {
 fn import(operators: Value) -> Catalog {
     let types = json!({"ParMenu": "Par['str']", "ParStrMenu": "Par['str']", "ParStr": "Par['str']", "ParFloat": "Par['float']"});
     let raw = json!({"format": "tdl.extract/2", "build": "2099.1 Test Bed", "types": types, "operators": operators});
-    ok(Catalog::import(raw.to_string().as_bytes()))
+    ok(Catalog::import_with_texts(raw.to_string().as_bytes(), false).map(|x| x.0))
 }
 
 fn one(p: Value) -> Param {
     import(json!({"aCHOP": operator(json!({"p": p, "q": {"type": "ParStr", "style": "Str"}}), json!({}))})).classes["aCHOP"].params["p"]
         .clone()
+}
+
+/// The words of the conflicts. That the file gives back the same causes is part of every comparison.
+fn said(p: &Param) -> Vec<String> {
+    let again: Param = serde_json::from_value(json!(p)).unwrap();
+    assert_eq!(again.conflicts, p.conflicts);
+    p.conflicts.iter().map(|c| c.text.clone()).collect()
 }
 
 fn values(p: &Param) -> Vec<&str> {
@@ -52,7 +59,7 @@ fn a_list_that_stands_there_twice_is_one_list() {
     let twice = [rows(&["none", "cos", "sin"]), rows(&["none", "cos", "sin"])];
     for lists in [vec![twice.concat()], twice.to_vec()] {
         let p = one(menu("ParMenu", lists));
-        assert_eq!((values(&p), p.conflicts.clone()), (vec!["none", "cos", "sin"], vec![REPEATED.to_string()]));
+        assert_eq!((values(&p), said(&p)), (vec!["none", "cos", "sin"], vec![REPEATED.to_string()]));
         let m = p.menu.unwrap();
         assert!(!m.closed && m.evidence == Evidence::Hint && m.source == "Page.htm");
     }
@@ -62,7 +69,7 @@ fn a_list_that_stands_there_twice_is_one_list() {
 fn lists_that_differ_are_joined() {
     let p = one(menu("ParMenu", vec![rows(&["off", "system"]), vec![row("off", "OFF", ""), row("system on", "SYSTEM", "")]]));
     assert_eq!(values(&p), ["off", "system", "system on"]);
-    assert_eq!(p.conflicts, [REPEATED, "the help gives several names for the item \"SYSTEM\": \"system\", \"system on\""]);
+    assert_eq!(said(&p), [REPEATED, "the help gives several names for the item \"SYSTEM\": \"system\", \"system on\""]);
 }
 
 #[test]
@@ -70,7 +77,7 @@ fn one_name_for_several_items_is_kept_and_reported() {
     let p = one(menu("ParMenu", vec![vec![row("lt", "A < B", "less"), row("lt", "A <= B", "more"), row("gt", "A > B", "")]]));
     assert_eq!(values(&p), ["lt", "gt"]);
     assert_eq!(p.conflicts.len(), 1);
-    assert!(p.conflicts[0].contains("\"A < B\", \"A <= B\"") && p.conflicts[0].contains("missing"), "{:?}", p.conflicts);
+    assert!(p.conflicts[0].text.contains("\"A < B\", \"A <= B\"") && p.conflicts[0].text.contains("missing"), "{:?}", p.conflicts);
     assert_eq!(p.menu.unwrap().labels["lt"], "A < B");
 }
 
@@ -90,10 +97,10 @@ fn names_labels_and_descriptions_are_apart() {
 #[test]
 fn neighbours_of_the_same_line_are_no_items() {
     let p = one(menu("ParMenu", vec![rows(&["on", "off", "p", "q"])]));
-    assert_eq!((values(&p), p.conflicts.clone()), (vec!["on", "off"], vec![NEIGHBOURS.to_string()]));
+    assert_eq!((values(&p), said(&p)), (vec!["on", "off"], vec![NEIGHBOURS.to_string()]));
     // Without an item before them nothing is known, and that is no empty menu.
     let p = one(menu("ParMenu", vec![rows(&["p", "q"])]));
-    assert!(p.menu.is_none() && p.conflicts == [NEIGHBOURS]);
+    assert!(p.menu.is_none() && said(&p) == [NEIGHBOURS]);
     // An item may be called like the parameter, or like another one.
     for names in [&["on", "p", "off"][..], &["on", "p"], &["on", "q"]] {
         let p = one(menu("ParMenu", vec![rows(names)]));
@@ -104,7 +111,7 @@ fn neighbours_of_the_same_line_are_no_items() {
 #[test]
 fn an_item_without_a_name_is_reported_and_left_out() {
     let p = one(menu("ParMenu", vec![vec![row("a", "A", ""), row("", "Nameless", "")]]));
-    assert_eq!((values(&p), p.conflicts.clone()), (vec!["a"], vec!["the help gives no name for the item \"Nameless\"".to_string()]));
+    assert_eq!((values(&p), said(&p)), (vec!["a"], vec!["the help gives no name for the item \"Nameless\"".to_string()]));
 }
 
 #[test]
@@ -159,14 +166,14 @@ fn a_text_with_a_menu_keeps_its_suggestions_and_never_closes() {
     )
     .unwrap();
     c["classes"]["aCHOP"]["params"]["p"]["menu"]["closed"] = json!(true);
-    c["classes"]["aCHOP"]["params"]["p"]["menu"]["evidence"] = json!("VerifiedContract");
+    c["classes"]["aCHOP"]["params"]["p"]["menu"]["evidence"] = json!("Declared");
     assert_eq!(Catalog::parse(c.to_string().as_bytes()).unwrap_err().code, "E401");
 }
 
 #[test]
 fn output_of_an_older_extractor_is_refused() {
     let raw = json!({"build": "2099.1 Test Bed", "types": {}, "operators": {}});
-    let d = Catalog::import(raw.to_string().as_bytes()).unwrap_err();
+    let d = Catalog::import_with_texts(raw.to_string().as_bytes(), false).map(|x| x.0).unwrap_err();
     assert!(d.code == "E401" && d.message.contains("schema generate"), "{}", d.message);
 }
 
@@ -250,5 +257,5 @@ fn a_better_description_changes_no_fingerprint() {
     assert_ne!(t1, t2);
     assert_ne!(a, b, "labels stand in the catalog");
     assert_eq!(a.fingerprint(), b.fingerprint());
-    assert_eq!(tdc_schema::schema::diff(&a, &b)["changes"], json!([]));
+    assert!(tdc_schema::schema::Differences::between(&a, &b).changes.is_empty());
 }

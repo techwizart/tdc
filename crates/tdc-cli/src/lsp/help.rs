@@ -1,7 +1,7 @@
 //! Help texts of the editor as Markdown: for classes, parameters, flags, words of the language and definitions.
 use super::words::{RESERVED, Word};
-use crate::resolve::{Flag, any_of};
-use crate::schema::{Class, Menu, ParKind, Param, Target};
+use crate::resolve::{Fit, Flag, Resolution, State, any_of};
+use crate::schema::{Class, Menu, ParKind, Param, Property, Target};
 
 fn kind_name(k: &ParKind) -> String {
     match k {
@@ -52,7 +52,9 @@ pub(super) fn param_help(class: &str, name: &str, p: &Param, t: &Target) -> Stri
         s += &format!("{}\n\n", plain(told.about));
     }
     s += &format!("Page {}", p.page);
-    if let Some(m) = &p.menu {
+    if let Some(most) = p.menu.as_ref().and_then(|m| m.numbers) {
+        s += &format!("\n\nMenu: the items have numbers and no names. Write a number from 0 to {most} as text");
+    } else if let Some(m) = &p.menu {
         let items: Vec<String> = m.values.iter().map(|v| item_help(class, name, m, v, t)).collect();
         // Names alone stand in one line.
         let gap = if items.iter().any(|i| i.contains(' ')) { "\n- " } else { " " };
@@ -64,8 +66,20 @@ pub(super) fn param_help(class: &str, name: &str, p: &Param, t: &Target) -> Stri
             s += &format!("\n\n{what}: `{}` ({how})", f.value);
         }
     }
-    if t.several(class, name) {
-        s += "\n\nTakes several operators, `[(ref a) (ref b)]`, or a pattern of names, `\"geo* ^geo7\"`";
+    for (what, of) in [("Menu", Property::Menu), ("Default", Property::Default)] {
+        let why = match t.state(class, name, p, of) {
+            State::Dynamic => "differs from one operator to the next",
+            State::Filtered => "TouchDesigner told it, and it was left out because it may name something on one computer",
+            _ => continue,
+        };
+        s += &format!("\n\n{what}: {why}");
+    }
+    if let Some(r) = t.reference(class, name) {
+        s += match r.several {
+            Fit::Yes => "\n\nTakes several operators, `[(ref a) (ref b)]`, or a pattern of names, `\"geo* ^geo7\"`",
+            Fit::Open => "\n\nWhether it takes several operators or a pattern is not known",
+            Fit::No => "\n\nTakes one operator",
+        };
     }
     for r in t.settings(class, name) {
         let mode = r.when.as_ref().map(|w| (&w.param, w.is.iter().map(|v| format!("`{v}`")).collect::<Vec<_>>().join(" or ")));
@@ -85,7 +99,7 @@ pub(super) fn param_help(class: &str, name: &str, p: &Param, t: &Target) -> Stri
         }
     }
     // Differences that are settled are no news for the reader.
-    for f in t.findings_of(class, name, p).iter().filter(|f| f.resolution == "unresolved") {
+    for f in t.findings_of(class, name, p).iter().filter(|f| f.resolution == Resolution::Unresolved) {
         s += &format!("\n\nNote: {}; {}", f.conflict, f.why);
     }
     if RESERVED.iter().any(|r| r.0.strip_prefix(':') == Some(name)) {

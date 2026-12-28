@@ -285,3 +285,20 @@ fn an_import_leaves_such_a_file_alone() {
     let p = planned(&g, &w, &t);
     assert!(p.operations.is_empty() && p.approvals_required.is_empty(), "{:?}", p.operations);
 }
+
+/// A learned operator calls every such parameter a reference, and its style says which kind.
+#[test]
+fn a_learned_reference_has_the_type_that_its_style_names() {
+    let of = |style: &str| {
+        let mut p = told("ParOP", json!(""));
+        p["style"] = json!(style);
+        p
+    };
+    let t = learned(&list("x", "baseCOMP", &["CHOP"], json!({"Images": of("TOPMulti"), "Any": of("OP"), "Odd": of("Newstyle")})));
+    let r = |p: &str| t.reference("pulseCOMP", p).map(|r| (r.declared, r.several));
+    use tdl::resolve::Fit;
+    assert_eq!(
+        (r("Images"), r("Any"), r("Odd")),
+        (Some(("TOP".into(), Fit::Yes)), Some(("OP".into(), Fit::Open)), Some(("OP".into(), Fit::Open)))
+    );
+}

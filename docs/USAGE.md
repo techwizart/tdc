@@ -12,19 +12,26 @@ diagnostics for people on standard error. Artifacts requested with `--emit` are 
 | 4 | Incompatible target or missing host capability |
 | 5 | Partial application or unknown outcome |
 
-`tdl explain E410` prints the meaning of a code.
+`tdl explain E410` prints the meaning of a code, and for some a `repair`.
 
 ### Readiness
 
 Exit code 0 of `check` and `build` means that the program compiles. It says nothing about TouchDesigner. `check`, `build` and `plan`
-print a `readiness` object with separate answers, and `unresolved` with every open fact.
+print a `readiness` object with separate answers, and two lists of what is not known:
+
+- `unresolved` has the questions about this program, such as an expression that does not say what it reads, a loop that nobody can exclude, or code. Look at them.
+- `unmodeled` counts, by class, the operators whose effects and state `tdl` does not know. That limits only the analysis here: they compile, can be sent and run in TouchDesigner like all others.
+  The simulator says that they have no value, and the optimizer leaves them alone. `tdl build --emit logical` marks each one with the effect `Unknown`.
+
+Strict mode refuses both.
+
 
 | Field | Values |
 |---|---|
 | `typecheck` | `passed`; a type error ends the command instead |
 | `lowering` | `complete`: every operation has a native form. `blocked`: see `diagnostics` |
 | `structural_validation` | `passed`: a contract covers every operator. `partial`: some ports, families or dependencies are not described. `failed`: a known contract is violated |
-| `simulation` | One tick of the CPU model: `modeled`, `partial`, `unsupported` |
+| `simulation` | Two ticks of the CPU model: `modeled`, `partial` (some output has no value, or some operator is needed by no output and was not evaluated), `unsupported`. Says nothing about whether the program can be sent |
 | `live_conformance` | `unknown`; `modeled` for a plan on the simulated host. Nothing in this stage reports real conformance |
 | `unresolved_count` | Length of `unresolved` |
 | `safe_to_apply` | True only for a plan on a connected host, with everything above complete, no open fact, approvals given and writes enabled. With `modeled` conformance it refers to the simulation. `reasons` lists what is missing |
@@ -45,12 +52,12 @@ TouchDesigner on another computer: [BRIDGE.md](BRIDGE.md) explains the setup, `t
 |---|---|
 | `tdl schema show mathCHOP nullTOP ... [--all]` | Parameters, labels, menus and inputs of several classes, short and as text. `--all` also says what every parameter and menu item does |
 | `tdl schema inspect mathCHOP [gain]` | Class or parameter with evidence and description |
-| `tdl new DIR [URL] [--catalog KEY]` | A project directory with a first program, instructions for agents and their skill. With a key it gets its own copy of that catalog. In an existing project it brings the skill up to date |
-| `tdl schema conflicts [--all]` | Where the sources of the catalog disagree about a parameter, how that is resolved, and what stays open |
+| `tdl new DIR [URL] [--catalog KEY]` | A project directory with a first program, `AGENTS.md` and a skill for coding agents. With a key it gets its own copy of that catalog. In an existing project it brings the skill up to date |
+| `tdl schema conflicts [--all]` | Where the sources of the catalog disagree about a parameter and how that is resolved. Open are `unresolved`, a real contradiction, and `incomplete`, where only something is not known |
 | `tdl schema find WORD [FAMILY] [--all]` | Classes by a part of their name, by a parameter, or by what the help says. Several words in quotes have to stand together |
 | `tdl schema generate --install DIR` | Declarations of an installation, from its files alone, see [A new TouchDesigner build](#a-new-touchdesigner-build) |
 | `tdl schema diff [OLD] NEW [--brief]` | Two catalogs, or the one in use and another. In a project also what that means for its program |
-| `tdl schema audit [--all]` | By feature: supported, partly known, conflicting, unsupported; the open conflicts; what the lock file pins |
+| `tdl schema audit [--all]` | By feature: supported, partly known, conflicting, unsupported; `facts`: how well each property is known, apart for operators that a TouchDesigner was asked about and the others; the open conflicts; what the lock file pins |
 | `tdl schema learn CLASS...`, `--missing`, `--project-used`, `--all` | Ask the running TouchDesigner what the catalog leaves open about built-in operators. Shows it; `--write` takes it, see [Ask TouchDesigner](#ask-touchdesigner) |
 | `tdl schema learn [PLUGIN...] [--list]` | Ask the running TouchDesigner for custom operators (plugins) and save them in `custom-operators.json`. Without names: those that its project uses. `--list` only reads the names of its classes |
 | `tdl schema learn FILE.tox [--as NAME]` | The same for the component in a `.tox` file of the project. Asks first, because TouchDesigner has to load it |
@@ -89,12 +96,10 @@ TouchDesigner on another computer: [BRIDGE.md](BRIDGE.md) explains the setup, `t
 |---|---|---|
 | `2025.33550-windows`, the default | the files of 2025.33550 for Windows | none |
 | `2025.33550-macos-arm64` | the files of 2025.33550 for macOS | none |
-| `2025.33230-windows` | **the files of 2025.33550 for Windows**, only labelled 2025.33230: the files of 2025.33230 were not at hand | 354 operators, asked from a real 2025.33230 on Windows |
+| `2025.33230-windows` | the files of 2025.33230 for Windows | of a real 2025.33230 on Windows |
 
-So the declarations of `2025.33230-windows` may name something that build does not have yet, or miss something that it had. Its answers are right for that build: they fill defaults,
-limits and numbers of inputs, and where they contradict a declaration, `tdl schema conflicts` lists both. For the other 338 operators only the declarations are known. The file itself
-says this under `provenance`, and `tdl schema list` and `audit` repeat it as `label`. Descriptions are borrowed from the default catalog if that has its file `.help.json`. If you have the files of 2025.33230, `tdl schema generate`
-makes the real one. Select it with `catalog = "2025.33230-windows"` in `tdl.toml`, or `tdl new DIR URL --catalog 2025.33230-windows`.
+The answers fill defaults, limits, menus and numbers of inputs and count more than the help; `tdl schema conflicts --all` lists every difference. `tdl schema audit` says how many operators were asked (`learning.answers_in_use`), how well each kind of fact is known (`facts`), and which operators still have gaps; of those only the declarations are known. Descriptions are
+borrowed from the default catalog if that has its file `.help.json`; `tdl schema generate` makes those of the build itself. Select it with `catalog = "2025.33230-windows"` in `tdl.toml`, or `tdl new DIR URL --catalog 2025.33230-windows`.
 
 ### A new TouchDesigner build
 
@@ -117,7 +122,7 @@ in TouchDesigner, and sends nothing. The way back is the old line and `tdl lock`
   is taken, but `notes` and the `provenance` of the catalog say so. A copy without the program file cannot tell its platform; `notes` then only warns if a catalog of another platform has the very same declarations.
 - **Result.** `td-KEY.json` with the facts and `td-KEY.help.json` with descriptions, by default first sentences, with `--texts full` everything. For a build that
   nobody reviewed also `adapters/KEY.json`: the rules for lowering, without those that name something the build lacks (`rules_left_out`). They count as assumed, so
-  they refuse and simplify nothing. The same files always give the same bytes.
+  they refuse and simplify nothing. The same files always give the same bytes. Answers that lie beside an earlier catalog of this build stay and go on top of the new declarations.
 - **Place.** The schema directory in use, or `--out DIR`. A new directory becomes complete, with contracts and numbers of inputs. As a folder `schemas` beside
   `tdl.toml` it is used by itself, without `catalog` and `adapters` in `tdl.toml`, and the project carries everything it needs. Such a folder keeps its reviewed facts;
   delete it and generate again to take those of a newer `tdl`.
@@ -141,21 +146,70 @@ tdl lock
 
 - **What is asked.** Types, names and labels of parameters, items of menus, defaults, limits, groups, numbered lists, what is read-only, the number of inputs and outputs, and whether somebody
   writes the content. The bridge makes two throw-away operators of each class, one after the other, in its own component, where nothing cooks, and removes them.
+  How many wires a class takes TouchDesigner says without an operator, so this comes for every built-in operator with the first question (`counted_inputs`), also for those that need an approval. This needs bridge 3.0.3.
+- **Operators that TouchDesigner has and does not list**, mostly old ones such as `pitchCHOP`: `create` refuses them, so the bridge turns a Null into one (`changeType`). What both have in common keeps the value of the Null, so its default is `dynamic`. No program gets a new one
+  that way, because nobody can check that it starts like a normal one. The answer notes that `create` was refused: `check` warns (W327), and a plan that needs a new one stops (E702) before it asks for anything. One that stands in the network already may stay. `tdl schema inspect CLASS` says it as `can_be_created`,
+  with `null` where nobody tried; there only the bridge can refuse it. A class that TouchDesigner itself calls unsupported is reported under `failed` and is no fact, because that may depend on the computer.
 - **What becomes a fact.** What both operators and the interface agree about. A default that is an expression, a path or the name of a device, a menu that follows another one, and
   everything that differs between the two is listed as `dynamic` and stays unknown. A limit counts only where TouchDesigner clamps the value; `[null, null]` means that there is none.
-- **Menus.** A menu is closed, so that another word is an error, only if TouchDesigner lists exactly the items that the help of this build lists, and only for operators that are made
-  without a question. Of a camera or a file importer both may list the one item of a new operator, and a camera or a file adds more. Any doubt leaves a menu open.
-- **Conflicts.** Where TouchDesigner contradicts a declaration, the declaration stays and `conflicts` names both. `contradicts_reviewed` does the same for adapters and contracts.
+- **Menus.** A menu is closed, so that another word is an error, only if TouchDesigner lists exactly the items that the help of this build lists for this parameter. Each menu is judged by itself; whether the
+  operator is made without a question plays no part. A menu that may grow stays open: one with a single item, which is only a start value, one with names of things such as fonts or channels, and one of which the help says that
+  its items follow a mode, a file or a device (`grows` in `learning.json`). Any doubt leaves a menu open.
+- **What stays out.** Answers go into files that you share, so a text stays only if the help of this build has it, or if an accepted answer in the schema directory has it for a parameter of the same name. Anything
+  else, and every path, may name a computer, a device, a file or a person: it is left out and listed as `filtered`, without its value. Of a menu the other known items stay, and the menu is open then.
+  To take in a text that you read and know to be harmless, write it to its parameter in `td-KEY.learned.json` and ask with `--again`.
+  The items are those that TouchDesigner offers. One that only the help names, such as `"aa8high"` of the anti-aliasing of a Render TOP, is a warning (W311).
+- **Differences.** An answer counts more than the help. `settled` lists where it took the place of a default, a range, a menu or a group of parameters, with what stood there before. `incomplete` lists menus of
+  which the help names more items than a new operator has, where the menu may grow. `added` lists parameters that no declaration names.
+- **Conflicts.** Where TouchDesigner contradicts what is declared, such as a type, the declaration stays and `conflicts` names both. `contradicts_reviewed` does the same for contracts.
   Correct the source that is wrong; no option overwrites it.
-- **Operators that are not made.** What may open a device, use the network, read files or run code is left out, with the parameter that shows it (`creation` in `contracts.json`). So
+- **Operators that are not made.** What may open a device, use the network, read files or run code is left out, with the parameter that shows it (`creation` in `learning.json`). So
   is an operator that nobody ever made this way, or whose declaration shows no parameter of its own. An approved or named one shares no request with others. Name such an operator to ask for it: `tdl schema learn renderTOP`. Where something speaks against it, the message has the approval,
   `--approve create:CLASS`.
 - **Files.** Answers wait in `.tdl/learned/KEY.json`. If the connection breaks, the same command goes on. It asks one by one
-  for the operators that got no answer, and leaves out one that costs the connection twice, until somebody names it. `--again` asks once more; a failure never replaces an earlier answer. `--write` puts them beside
-  the catalog, `td-KEY.learned.json`. Commit that file with the catalog; delete it to go back. It belongs to the fingerprint, so `tdl lock` pins it, and
-  `schema diff`, `show`, `inspect` and the editor use it. A file with answers of another build is refused.
+  for the operators that got no answer, and leaves out one that costs the connection twice, until somebody names it. `--again` asks once more; a failure never replaces an earlier answer. `--write` makes three files, and all of them
+  belong into version control: `td-KEY.json`, the catalog that every other command reads, and its sources, the answers in `td-KEY.learned.json` and the declarations without them in `td-KEY.declared.json`. Only `schema learn`, `generate` and `audit` read
+  the sources. `schema audit` says under `learning.sources` how they stand, with a `repair`:
+
+  | `state` | Meaning |
+  |---|---|
+  | `not_needed` | The catalog holds no answers |
+  | `consistent` | The catalog is what follows from its sources. If `unexplained` stands beside it, it lists facts of the sources that the catalog lacks without a reason; that is a mistake of `tdl`, please report it |
+  | `differs` | It is not, after an interrupted write or a merge in Git. `tdl schema learn CLASS --write` with a class that was answered before makes it again without asking |
+  | `missing` | The catalog holds answers and a source is gone. It works, but `learn` refuses to go on. `generate` makes lost declarations again; without the file of the answers it refuses too, because they would be lost |
+  | `unusable` | A source cannot be read, or is about another build |
+
+  To go back, put `td-KEY.declared.json` in the place of `td-KEY.json` and delete `td-KEY.learned.json`. `tdl lock` pins the catalog. Answers of another build are refused.
 
 `tdl cook analyze|simulate|explain|compare|coverage` predicts offline which operators cook and why ([COOK.md](COOK.md)).
+
+Under `facts` the audit counts each property (type, menu, default, range, inputs, outputs) for the operators that were asked, `observed`, and for the others, `not_observed`. `tdl schema inspect CLASS PARAM` shows the same
+words under `states`:
+
+| State | Meaning |
+|---|---|
+| `known` | Declared, reviewed, or told by a TouchDesigner of this build |
+| `inferred` | Only the help says so, or a TouchDesigner of another build |
+| `incomplete` | Right as far as it goes, and there may be more |
+| `dynamic` | It differs from one operator to the next, so it is no fact about the class. Asking again does not help |
+| `filtered` | TouchDesigner told it, and `tdl` left it out, because it may name a computer, a device, a file or a person: neither the help nor a review knows the word. The values are stored nowhere |
+| `conflicting` | Sources contradict each other and nobody decided |
+| `missing` | Nobody knows it. For an operator under `observed` TouchDesigner gave no answer |
+| `not_applicable` | There is no such thing: the default of a pulse, the range of a text, the number of inputs of a component |
+
+**Hidden parameters.** TouchDesigner has some that it does not show, mostly kept for old projects: `hidden` counts them. Whether they still do anything is not known, so a program cannot set them (E302), and no suggestion or list names them. `tdl schema inspect CLASS`
+and `schema show CLASS --all` list their names, and `tdl schema inspect CLASS PARAM` shows one with its type, menu, default and range. For every parameter its `status` says what a new operator has:
+
+| `status` | Meaning; `null` where nobody knows |
+|---|---|
+| `present` | A new operator has it. `false`: it is declared, and this TouchDesigner does not have it |
+| `hidden` | TouchDesigner does not show it |
+| `read_only` | TouchDesigner refuses a value (W326) |
+| `disabled` | Always `null`: whether it is greyed out depends on the values of other parameters |
+| `programs_can_set_it` | `tdl` takes it in a program |
+
+`left_out` counts parameters that TouchDesigner has and the catalog does not know at all: those of an unknown type, and those that only one of two new operators had. `discrepancies` is something else, the record of how the sources differed. Most
+of it is settled and says nothing against what is in use.
 
 ### Loops
 
@@ -208,6 +262,8 @@ nodes = 100000
 steps = 1000000
 ```
 
+Everything in the component `root` belongs to this project, everything else in TouchDesigner to other people. One project has one root: to try something out beside it, make another project with an `id` and a `root` of its own.
+
 Commit `tdl.toml`, `tdl.lock`, sources, assets and `overrides/`. Do not commit `.tdl/`: it holds builds,
 snapshots, the request journal and the confirmed base.
 
@@ -219,7 +275,7 @@ sources, assets, overrides, catalog, adapters and contracts, the level and versi
 
 A project works without `tdl.lock`. For **every target that it names**, commands refuse declarations other than the pinned ones (E401), so the same program means the same on every computer.
 
-- `tdl lock` pins, for every target that `tdl.toml` has at that moment, the fingerprint of catalog and adapters **and** the reviewed facts: contracts, numbers of inputs, learned components. Besides that the version of the language and the
+- `tdl lock` pins, for every target that `tdl.toml` has at that moment, the fingerprint of catalog and adapters **and** the reviewed facts: contracts and learned components. What only explains does not count: descriptions, labels, defaults, evidence and what an audit found may change without a new lock. Besides that the version of the language and the
   level of the optimizer.
 - A file that lacks a part for one of its targets is refused as a whole. `tdl lock` always writes a complete one; do not edit it by hand.
 - **A target that you add later is not pinned until you run `tdl lock` again.** Commands accept it with whatever declarations are there and do not warn; only the version of the language and the level of the
@@ -268,6 +324,8 @@ Some of them in more detail:
 | `map filter fold zip range sort-by concat` | Finite static collections. Functions are named or `(fn [x] ...)` |
 | `op-class op-family op-id class-family class-params` | Read-only reflection |
 
+**Several files.** `src/lib/shapes.tdl` begins with `(module lib.shapes)`, the path below a directory in `modules`. Another file writes `(use lib.shapes :as s)` and then `(s/ring 5)` for the definition `ring`.
+
 **Numbered parameters.** The catalog lists the first block of a list, such as `const0name` and `const0value`. Write further ones the same way:
 `:const1name "b" :const1value 2.0`. The number of blocks follows from the program; the list itself (`:const`) cannot be set. Blocks that leave the
 program are removed, blocks that a person added stay.
@@ -293,11 +351,13 @@ nobody knows whether an operator fits, `check` warns with W312 and goes on.
 
 Parameters such as `:camera`, `:geometry` and `:lights` of a Render TOP, `:tops` of a Composite TOP or `:lightmask` take **several operators**, `[(ref a) (ref b)]`, in this order,
 or the result of a `for`. Each is checked, follows a new name and reaches through components. They also take a **pattern** as text, `"geo* ^geo7"`; TouchDesigner
-reads it in the network of the operator, and `tdl` does not know what it finds. `tdl schema show CLASS` names these parameters.
+reads it in the network of the operator, and `tdl` does not know what it finds. `tdl schema show CLASS` names these parameters, and writes `one (ref TOP)` where a parameter takes one operator only; a list is an error there (E210).
+For the others nobody knows: a list or a pattern is a warning (W312), and TouchDesigner decides.
 
 **Operators that nobody described.** Every class of the catalog works, also where `tdl` knows nothing but its parameters: any output with `port`, any number of inputs with gaps,
-what comes out of a component. The optimizer never merges, removes or moves such an operator, the simulator says that it has no value, and `unresolved` lists what is open. A loop needs
-an operator that waits for the next frame: Feedback TOP (`:top`), Feedback POP (`:targetpop`) or Feedback CHOP, through which a loop of wires may go. Every other loop is an error (E410).
+what comes out of a component. The optimizer never merges, removes or moves such an operator, the simulator says that it has no value, and `unmodeled` counts it. A loop needs
+an operator that waits for the next frame: Feedback TOP (`:top`; it needs a wire that gives the size), Feedback POP (`:targetpop`) or Feedback CHOP, through which a loop of wires may go. Every other loop is an error (E410).
+A component can stand in such a loop as a member of `rec` with the family of what it gives: `[c TOP] (get (component ...) :look)`.
 
 `td/CLASS` reserves `:id :named :inputs :pars :flags :after :resource :content :under`. Write a parameter with such a name as
 `:pars {:id "1"}`, for example the MIDI ID of a MIDI In CHOP. Operator classes and parameter names are exactly those of the catalog.
@@ -329,6 +389,24 @@ Components may contain components. A connector keeps its place when the program 
 of others stay. To choose the order yourself, write it: `(component :inputs [clock beat] ...)`. Everything named there gets a connector, even if only
 code in the component reads it, for example an expression of a file that says `op('in_clock')`.
 
+*Connectors of your own.* An In or Out operator that you write into a component **is** its connector, as in TouchDesigner: it keeps its name, its label and its place. `:inputs` then fills the connectors in their order, also with
+`(none)` or with one source twice, and outside of the component you read the Out operator:
+
+```lisp
+(let [film (td/constantTOP :id "film")
+      box (component :inputs [(none) film]
+            (let [level (td/inCHOP :id "level" :connectorder 0.0)
+                  image (td/inTOP :id "image" :connectorder 1.0)
+                  look (td/nullTOP :id "look" :inputs [image])
+                  out1 (td/outTOP :id "out1" :inputs [look])]
+              {:out1 out1 :level level}))
+      view (td/nullTOP :id "view" :inputs [(get box :out1)])]
+  (outputs :view view))
+```
+
+What the body reads from outside without such an operator gets a connector after them. Without a `:connectorder`, or with the same one, they stand in the order of their names, as in TouchDesigner: `in2` before `in10`, capitals first. Where nobody knows the order, a wire to one of them is an error (E320): when a `:connectorder` is computed, or two names differ only in zeros, such as `in1` and `in01`. An import writes this form where
+a component has connectors that the compiler would make otherwise.
+
 *Names and places.* TouchDesigner cannot move an operator into another network, and a new id is a new component. So moving an operator into or out of a
 component, or giving a component another `:id`, makes it again: the plan says which operator that is and asks with `delete:...`. To rename a component and
 keep everything in it, rename it in TouchDesigner: the program follows, also with later changes, and `tdl sync pull` records the name. Give the
@@ -350,7 +428,7 @@ parameters stand beside it like those of an operator, before the controls and th
 
 | Before the body | Meaning |
 |---|---|
-| `:class CLASS` | Class of the component. Without it a Base COMP. Classes that TouchDesigner fills itself, such as FBX or Animation, are refused; make them with `td/CLASS` |
+| `:class CLASS` | Class of the component. Without it a Base COMP. Classes of which TouchDesigner decides the contents, such as FBX or Time, are refused; make them with `td/CLASS` |
 | `:tx 0.0`, `:pars {:tx 0.0}` | Parameters, checked like those of `td/CLASS`. They may use the controls of the component |
 | `:as self` | A name for the component in its own body and parameters: `(ref self)`, `(td-expr F32 :reads {:me self} :body (param :me :tx))` |
 | `:id "name"` | Another name than the one of the `let` |
@@ -526,7 +604,7 @@ ring (component [speed (slider 0.5 0.0 2.0)      ; start min max; whole numbers 
 
 They appear on the page **Controls** of the component, or on the pages that you name. Inside it their names stand for the live value: directly on a parameter, or in the body of
 a `td-expr`, where they need no `:reads`. A color has the parts `:r`, `:g` and `:b`. The parameter is called `Speed`, and `Maxsize` for `max-size`.
-Ordinary arithmetic outside a `td-expr` does not take them. Two controls that would have the same name or share a parameter, such as the color `tint` and a slider
+Ordinary arithmetic outside a `td-expr` does not take them, and a macro does not see them: pass them as arguments. Two controls that would have the same name or share a parameter, such as the color `tint` and a slider
 `tint-r`, are refused (E202).
 
 | Form | In TouchDesigner | Value |
@@ -749,6 +827,7 @@ and does not read it: conditions, `math`, `absTime`, table cells, texts.
 - Declared reads are dependencies like any other: they order the network and a circle through them is found (E410). `tdl` cannot know whether the list is complete.
 - Without `:reads`, `unresolved` says that nobody knows what the text reads, and strict mode refuses it. The optimizer keeps every value whose operator the text may name. It cannot see a name that the
   text puts together, such as `op('a' + str(i))`: declare that one.
+- The Python stays as small as the value that it calculates: TouchDesigner may evaluate it at any time and any number of times, so it must not change anything.
 - `tdl` checks that the text is one expression and that the parameter can have one; the bridge lets Python parse it before anything is written. Type and result are up to TouchDesigner: look with `tdl verify`.
 - Only the policy `open` takes such a text. In a stricter project use `td-expr`, or put the expression into a listed file with `py-expr`.
 - An import repeats an expression that `td-expr` cannot say letter by letter, without `:reads`.
@@ -799,6 +878,19 @@ The columns, as TouchDesigner 2025.33230 has them, with tabs between them. It wr
 
 **Macros.** `define-syntax` with `syntax-rules`: literals, `_`, nested `...`. Names introduced by a template never
 capture names of the caller. A template that repeats a stateful argument is rejected (E122); bind it with `let`.
+A macro is one way to repeat a part of a network. Each use makes operators of its own, named after the `let` name of the use:
+
+```lisp
+(define-syntax band
+  (syntax-rules ()
+    ((_ source kind hz)
+     (let [filter (td/audiofilterCHOP :id "filter" :inputs [source] :filter kind :units "frequency" :cutofffrequency hz)]
+       (td/analyzeCHOP :function "rmspower" :inputs [filter])))))
+; in the patch: low (band sound "lowpass" 150.0)  high (band sound "highpass" 4000.0)
+```
+
+This gives `low_filter` and `low`, `high_filter` and `high`. The inner operators are names of a `let` in the template with plain ids, and the last one has no `:id`. A `_` in the name at the use, such as `high_x`, still
+works but makes names like `high_x_filter_08c88d`.
 
 **State.** `(state s T :init e :clock :frame :key "k")`, `(prev s)`, `(next s e)`. All `prev` reads see the start
 of the tick and all `next` writes commit together.
@@ -913,6 +1005,8 @@ The same way leads on after `.tdl` was lost, or from another computer: the marks
 3. `tdl send` does all of this in one step. `tdl apply change.json --expect-revision R` checks session, revision, object identity, ownership and
    approvals. The base advances only after a matching read-back.
 4. A lost reply leaves the request `unknown` (exit 5). Run `tdl recover`. Nothing is sent again blindly.
+5. If a request stopped partway (exit 5, E721), the message names the step. Correct the cause and look at a new `tdl plan`: it goes on with the operators that were made. New operators may still hold values that TouchDesigner
+   gave them, such as a resolution, so check `overrides` in the plan for some that nobody set. `sync release` gives such a field back. Do not delete `base.json` to get past this: it is the only record of what is whose.
 
 Restoring the program value removes an override. `sync pin` keeps a value through program changes. `sync
 release` returns the field to the program. `sync write-back` edits the source literal when exactly one literal
@@ -934,6 +1028,18 @@ replace operators need `--approve` with the token that `send` or `plan` prints.
 - The marks in the project tell which operators belong to the program. Their identity, your edits and your overrides stay: what was changed in between shows up as a manual change.
 - An operator that was replaced while the project was closed cannot be told from the one before. Within one session it can: look at it, then name it with `--replaced main/source1`.
 - First contents of components count as somebody's from then on, see [What goes with a component](#language).
+
+## Checking the result
+
+`tdl check` says that the program compiles, a finished `tdl send` that TouchDesigner holds it, `tdl verify` that no operator reports an error. None of them says that the result is right.
+
+- `verify` looks at the outputs of the program at two moments. An empty list of `errors` is not enough: look at `small_images` (an image without a source), `signals` (what stands still or is only zero) and `not_in_the_program`.
+- `network_is_the_program` is true while values that a person changed are in effect. `tdl plan` lists them under `overrides`.
+- `tdl observe NAME --cook --samples 4` follows a signal from its source to the output. A short event can fall between two samples; look at what it caused.
+- `tdl observe NAME --cook --preview look.jpg` shows at most 1280x720. The size of the operator stands in the same answer.
+- Setting a value by hand tests what comes after it. Whether a click or a device reaches it, only the click or the device shows.
+- Frames per second need normal playback at the real resolution with an open viewer or output. Cooks that `--cook` forces, and the times of single operators, do not tell them.
+- Afterwards take back what you changed for a test: `tdl plan` should have no operations and no overrides that you do not know.
 
 ## REPL
 

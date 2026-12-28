@@ -4,7 +4,7 @@
 //! `schema show` each say it in their own words, and some of them stay silent where others mention a doubt. Operators in a reference are
 //! decided by `Target::fit`.
 use super::Fit;
-use crate::schema::{Catalog, Contract, Evidence, Fact, Menu, ParKind, Param, Takes, Target};
+use crate::schema::{Catalog, Evidence, Fact, Menu, ParKind, Param, Takes, Target};
 use serde_json::{Value, json};
 
 /// A word that is given to a parameter, as its menu sees it.
@@ -96,13 +96,35 @@ impl Param {
 }
 
 impl Catalog {
+    /// Whether a reference takes several operators, as far as its type tells it. TouchDesigner has a type of its own for that, whose name ends with `Multi`. Beside
+    /// such a type the plain one holds one operator. All other types say nothing about it.
+    pub fn several(&self, p: &Param) -> Fit {
+        if p.ty.ends_with("Multi") {
+            Fit::Yes
+        } else if self.types.contains_key(&format!("{}Multi", p.ty)) {
+            Fit::No
+        } else {
+            Fit::Open
+        }
+    }
+
     pub fn item<'a>(&self, p: &'a Param, word: &str) -> Item<'a> {
         if self.kind(p) != ParKind::Menu {
             return Item::Free;
         }
+        // A number as the interface writes it, so that "07" is none.
+        let number = word.parse::<u32>().ok().filter(|n| n.to_string() == word);
         match &p.menu {
             None => Item::NoList,
             Some(m) if m.values.iter().any(|v| v == word) => Item::Listed,
+            // TouchDesigner keeps a higher number as well. That shows how it stores one, and not that there is such an item.
+            Some(m) if m.numbers.is_some() && number.is_some() => {
+                if number <= m.numbers {
+                    Item::Listed
+                } else {
+                    Item::Unlisted(m)
+                }
+            }
             Some(m) if m.closed => Item::Refused(m),
             Some(m) => Item::Unlisted(m),
         }
@@ -137,17 +159,31 @@ impl Takes<'_> {
         }
         (filled < self.least).then_some(Wires::Few(self.least))
     }
-}
 
-impl Contract {
-    /// The inputs as the adapter describes them.
-    pub fn takes(&self) -> Takes<'_> {
-        let most = self.max_inputs.map_or(usize::MAX, usize::from);
-        Takes { least: self.min_inputs.into(), most, evidence: &self.evidence, elsewhere: None }
+    /// Whether an empty input is sure to keep its number. What another build or platform told does not prove it.
+    pub fn is_fixed(&self) -> bool {
+        self.certain && !self.is_open()
+    }
+
+    /// Whether the operator takes any number of wires. TouchDesigner says 9999 then.
+    pub fn is_open(&self) -> bool {
+        self.most >= 9999
     }
 }
 
 impl Target {
+    /// Whether a new operator of this class can be made. `None` where nobody tried.
+    pub fn creates(&self, class: &str) -> Option<bool> {
+        self.catalog.classes.get(class)?.observed.as_ref().map(|o| !o.refused)
+    }
+
+    /// What to say where a program wants one that nobody can make.
+    pub fn refused(&self, class: &str) -> Option<(String, &'static str)> {
+        let m = || format!("TouchDesigner {} has {class}, but refuses to make a new one", self.catalog.target());
+        let fix = "use another operator. One that stands in the network already can stay: read it with `external`, or take it over with `--adopt`";
+        (self.creates(class) == Some(false)).then(|| (m(), fix))
+    }
+
     /// Family that an input takes, if that is known.
     pub fn input_family(&self, class: &str, slot: usize) -> Option<&str> {
         self.inlet(class, slot).or_else(|| self.adapters.classes.get(class)?.input_family.as_deref())

@@ -54,7 +54,7 @@ def small_schemas():
     small = pathlib.Path(made.name, "schemas")
     shutil.copytree(full, small)
     texts = [p.read_text("utf-8") for d in ("tests/bridge", "examples", "stdlib", "scripts") for p in pathlib.Path(ROOT, d).rglob("*") if p.suffix in (".py", ".tdl")]
-    texts += [(full / f).read_text("utf-8") for f in ("contracts.json", "adapters/stage-a.json")]
+    texts += [(full / f).read_text("utf-8") for f in ("contracts.json", "learning.json", "adapters/stage-a.json")]
     named = set(re.findall(r"\w+", "\n".join(texts)))
     file = small / "td-2025.33550-windows.json"
     catalog = json.loads(file.read_text("utf-8"))

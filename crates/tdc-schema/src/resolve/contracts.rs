@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use tdc_syntax::diag::{Diagnostic, Res};
 
-pub const FORMAT: &str = "tdl.contracts/1";
+pub const FORMAT: &str = "tdl.contracts/3";
 
 /// File in the schema directory.
 pub const FILE: &str = "contracts.json";
@@ -117,7 +117,7 @@ pub struct Custom {
     pub source: String,
 }
 
-/// References that take several operators, or a pattern of names.
+/// References that take several operators, or a pattern of names, where their type does not say it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Several {
@@ -257,25 +257,6 @@ pub struct Loads {
     pub source: String,
 }
 
-/// Parameters by which one sees that an operator may do something to the computer or the project as soon as it exists. An operator that has one
-/// is not made only to look at it, unless somebody asks for exactly that.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Risk {
-    /// What it may do, in words.
-    pub why: String,
-    /// Names, with `*` at the beginning for every name with this end.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub params: Vec<String>,
-    /// Types of the catalog.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub types: Vec<String>,
-    /// Operators whose parameters do not show it.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub classes: Vec<String>,
-    pub source: String,
-}
-
 /// Operator that makes a black, transparent image as large as its input.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -293,12 +274,14 @@ pub struct Stateless {
     pub source: String,
 }
 
-/// Families and classes whose operators have at least one output, so that a wire may start at the first one. Only a component has none until
-/// the program puts something into it.
+/// Kinds of operators that have something in common.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Gives {
     pub classes: Vec<String>,
+    /// Classes of that kind that are none of these all the same.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub except: Vec<String>,
     pub source: String,
 }
 
@@ -374,8 +357,6 @@ pub struct Contracts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub black: Option<Black>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub outputs: Vec<Gives>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub delays: Vec<Delays>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reads: Vec<Reads>,
@@ -384,21 +365,18 @@ pub struct Contracts {
     pub hierarchy: Vec<Gives>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub texts: Vec<Texts>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub creation: Vec<Risk>,
-    /// Operators that declare no parameter of their own, although there is nothing to hide.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub plain: Vec<Stateless>,
 }
 
 impl Contracts {
     pub fn parse(text: &str) -> Res<Contracts> {
-        let c: Contracts =
-            serde_json::from_str(text).map_err(|e| Diagnostic::error("E401", format!("invalid parameter contracts: {e}")))?;
+        let invalid = |e: serde_json::Error| Diagnostic::error("E401", format!("invalid parameter contracts: {e}"));
         let bad = |m: String| Err(Diagnostic::error("E401", format!("parameter contracts: {m}")));
-        if c.format != FORMAT {
-            return bad(format!("unsupported format `{}`", c.format));
+        let v: Value = serde_json::from_str(text).map_err(invalid)?;
+        if v["format"] != FORMAT {
+            return bad(format!("unsupported format {}, this version reads \"{FORMAT}\"", v["format"]))
+                .map_err(|d: Box<Diagnostic>| d.fix(format!("take `{FILE}` and `learning.json` from the schemas of this version"), None));
         }
+        let c: Contracts = serde_json::from_value(v).map_err(invalid)?;
         for r in &c.references {
             if r.accepts.is_empty() || r.source.is_empty() || r.evidence == Proof::Unresolved {
                 return bad(format!("{:?} needs a list, a source and `confirmed` or `inferred`", r.params));
@@ -409,6 +387,10 @@ impl Contracts {
         }
         if let Some(k) = c.components.iter().find(|k| k.classes.is_empty() || k.source.is_empty() || k.evidence == Proof::Unresolved) {
             return bad(format!("{:?} needs classes, a source and `confirmed` or `inferred`", k.classes));
+        }
+        // Such a row refuses a network that TouchDesigner takes, so a guess is not enough.
+        if let Some(k) = c.components.iter().find(|k| k.contents == Contents::Own && k.evidence != Proof::Confirmed) {
+            return bad(format!("{:?}: that TouchDesigner decides what is in a component has to be confirmed", k.classes));
         }
         if let Some(f) =
             c.flags.iter().find(|f| [&f.name, &f.attribute, &f.about, &f.source].iter().any(|s| s.is_empty()) || f.accepts.is_empty())
@@ -449,12 +431,10 @@ impl Contracts {
             .chain(c.stateless.iter().map(|s| &s.source))
             .chain(c.memory.iter().map(|m| &m.source))
             .chain(c.loads.iter().map(|m| &m.source))
-            .chain(c.outputs.iter().chain(&c.hierarchy).map(|m| &m.source))
+            .chain(c.hierarchy.iter().map(|m| &m.source))
             .chain(c.delays.iter().map(|m| &m.source))
             .chain(c.reads.iter().map(|m| &m.source))
-            .chain(c.texts.iter().map(|m| &m.source))
-            .chain(c.creation.iter().flat_map(|m| [&m.source, &m.why]))
-            .chain(c.plain.iter().map(|m| &m.source));
+            .chain(c.texts.iter().map(|m| &m.source));
         if sources.into_iter().any(|s| s.is_empty()) {
             return bad("every row needs a source".into());
         }
@@ -467,12 +447,10 @@ impl Contracts {
     pub fn resolve(&self, c: &Catalog) -> Resolved {
         // The switches, the connectors and the kinds of operators are the same in every build. Which operators have a switch is a warning where nobody looked. What
         // may run code counts everywhere.
-        let (flags, loads, outputs) = (self.flags.clone(), self.loads.clone(), self.outputs.clone());
-        let mut out = Resolved { flags, loads, outputs, ..Resolved::default() };
+        let (flags, loads) = (self.flags.clone(), self.loads.clone());
+        let mut out = Resolved { flags, loads, ..Resolved::default() };
         (out.delays, out.hierarchy, out.texts) = (self.delays.clone(), self.hierarchy.clone(), self.texts.clone());
-        out.reads = self.reads.clone();
-        // What an operator may do to a computer is no matter of the build.
-        (out.several, out.creation, out.plain) = (self.several.clone(), self.creation.clone(), self.plain.clone());
+        (out.reads, out.several) = (self.reads.clone(), self.several.clone());
         self.references(c, &mut out);
         if !self.builds.contains(&c.build) {
             out.elsewhere = Some(self.builds.join(", "));

@@ -2,7 +2,7 @@
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use tdc_schema::resolve::{Fit, any_of};
-use tdc_schema::schema::{Class, ParKind, Param, Params, Target, nearest};
+use tdc_schema::schema::{Class, Menu, ParKind, Param, Params, Target, nearest};
 
 /// Page that nearly every operator has. Its parameters are only named.
 const SHARED: &str = "Common";
@@ -11,13 +11,19 @@ const ITEMS: usize = 60;
 /// Operators that `find` lists because of their descriptions, unless somebody wants all.
 const FOUND: usize = 25;
 
+/// A name as a program writes it, where a space or a tab at its end would not be seen.
+fn shown(item: &str) -> String {
+    if item.trim() == item { item.into() } else { crate::syntax::quote(item) }
+}
+
 fn kind(t: &Target, class: &str, name: &str, p: &Param) -> String {
     let items = |open: &str| match &p.menu {
         None => format!("{open}, items not known"),
+        Some(Menu { numbers: Some(most), .. }) => format!("{open}  a number from 0 to {most} as text, items have no names"),
         Some(m) => {
             let more = m.values.len().saturating_sub(ITEMS);
             let rest = if more == 0 { String::new() } else { format!(" ... {more} more: tdl schema inspect {class} {name}") };
-            format!("{open}  {}{rest}", m.values.iter().take(ITEMS).cloned().collect::<Vec<_>>().join(" "))
+            format!("{open}  {}{rest}", m.values.iter().take(ITEMS).map(|v| shown(v)).collect::<Vec<_>>().join(" "))
         }
     };
     match t.kind(class, name) {
@@ -29,8 +35,11 @@ fn kind(t: &Target, class: &str, name: &str, p: &Param) -> String {
         ParKind::OpenMenu if p.menu.is_none() => "text".into(),
         ParKind::OpenMenu => items("text or"),
         ParKind::Pulse => "pulse".into(),
-        ParKind::Ref(w) if t.several(class, name) => format!("(ref {}), several as [...], or a pattern", any_of(&w)),
-        ParKind::Ref(w) => format!("(ref {})", any_of(&w)),
+        ParKind::Ref(w) => match t.several(class, name) {
+            Fit::Yes => format!("(ref {}), several as [...], or a pattern", any_of(&w)),
+            Fit::Open => format!("(ref {})", any_of(&w)),
+            Fit::No => format!("one (ref {})", any_of(&w)),
+        },
         ParKind::Unknown => match t.catalog.likely(p) {
             Some(_) => format!("not known; the help says {}", p.help_style.as_deref().unwrap_or("nothing")),
             None => format!("not known ({})", p.ty),
@@ -62,7 +71,7 @@ fn details(t: &Target, class: &str, names: &[&str]) -> String {
         let (l, about) = (m.labels.get(v).map_or("", String::as_str), t.told_item(class, n, v));
         let gap = if l.is_empty() || about.is_empty() { "" } else { ": " };
         if !(l.is_empty() && about.is_empty()) {
-            out += &format!("      {v} = {l}{gap}{about}\n");
+            out += &format!("      {} = {l}{gap}{about}\n", shown(v));
         }
     }
     out
@@ -74,12 +83,15 @@ fn block(t: &Target, class: &str, all: bool) -> Option<String> {
         let n = match (k.least, k.most) {
             (_, 0) => "no inputs".to_string(),
             (a, b) if a == b => format!("{a} input{}", if a == 1 { "" } else { "s" }),
-            (a, b) if b > 999 => format!("{a} or more inputs"),
+            (a, _) if k.is_open() => format!("{a} or more inputs"),
             (a, b) => format!("{a} to {b} inputs"),
         };
-        n + &k.elsewhere.map_or(String::new(), |b| format!(" (in {b})"))
+        if k.certain { n } else { format!("{n} (in {})", k.evidence) }
     });
     let mut out = format!("{class}{}\n", wires.map_or(String::new(), |w| format!("  {w}")));
+    if t.creates(class) == Some(false) {
+        out += "  TouchDesigner refuses to make a new one, so a program can only have one that is there already\n";
+    }
     if let Some(x) = t.tox(class) {
         let list = |v: &[String]| if v.is_empty() { "none".to_string() } else { v.join(" ") };
         out = format!("{class}  a {} from {}  inputs: {}  outputs: {}\n", x.class, x.path, list(&x.inputs), list(&x.outputs));
@@ -108,7 +120,7 @@ fn block(t: &Target, class: &str, all: bool) -> Option<String> {
         }
         let mut text =
             if p.ty == Params::SEQUENCE { format!("numbered: {n}0..., {n}1..., as many as needed") } else { kind(t, class, n, p) };
-        if let Some(u) = p.group.as_ref().map(|g| format!("{g}unit")).filter(|u| k.params.contains_key(u)) {
+        if let Some(u) = p.group.as_ref().map(|g| format!("{g}unit")).filter(|u| u != n && k.params.contains_key(u)) {
             text += &format!("  unit: {u}");
         }
         if let Some((_, r)) = p.ends() {
@@ -138,6 +150,10 @@ fn block(t: &Target, class: &str, all: bool) -> Option<String> {
     }
     if !shared.is_empty() {
         out += &format!("  + common (described with --all): {}\n", shared.join(" "));
+    }
+    if all && !k.hidden.is_empty() {
+        let names: Vec<&str> = k.hidden.keys().map(String::as_str).collect();
+        out += &format!("  + hidden in TouchDesigner, no program can set them: {}\n", names.join(" "));
     }
     Some(out)
 }

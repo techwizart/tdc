@@ -28,7 +28,7 @@ for p in sorted((p for p in json.load(sys.stdin)["packages"] if p["source"]), ke
 rm -rf "$out"; mkdir -p "$out"
 for system in linux windows; do
   name="tdl-$version-$system-x86_64"; at="$work/$system/$name"; mkdir -p "$at"
-  cp -r schemas stdlib bridge examples skills editors docs LICENSE README.md CHANGELOG.md "$at/"
+  cp -r schemas stdlib bridge examples agents editors docs LICENSE README.md CHANGELOG.md "$at/"
   cp "$work/THIRD-PARTY.txt" "$at/"; echo "$version $(git -C "$repo" rev-parse HEAD)" > "$at/VERSION"
   if [ $system = linux ]; then
     cp "$CARGO_TARGET_DIR/$linux/release/tdl" "$at/"; tar -C "$work/linux" --owner=0 --group=0 -czf "$out/$name.tar.gz" "$name"

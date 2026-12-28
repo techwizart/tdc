@@ -1,15 +1,15 @@
 //! Which items a menu has, from the lists in the help. A list may stand there twice, may name one item for several labels, and may go on with the
 //! parameters that share the line. What is useful is kept, and what disagrees is written down.
-use super::super::{Evidence, Menu, Param};
+use super::super::{Cause, Discrepancy, Evidence, Menu, Param};
 use super::Raw;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Start of every conflict that quotes the help. What it says beside that is a text and no fact.
 pub const QUOTES: &str = "the help gives";
-/// The conflict of a list that was read completely all the same.
 /// Begins the source of a list that other classes have.
 pub const BORROWED: &str = "not listed for this class";
+/// The conflicts of a list that was read completely all the same.
 pub const REPEATED: &str = "the help lists items of the menu twice";
 pub const NEIGHBOURS: &str = "the list of the help goes on with parameters of the same line, which are left out";
 
@@ -35,7 +35,7 @@ pub(super) struct Read {
     labels: BTreeMap<String, String>,
     /// What the help says about an item.
     pub about: BTreeMap<String, String>,
-    pub conflicts: Vec<String>,
+    pub conflicts: Vec<Discrepancy>,
     /// The one item that the help marks as the default.
     pub default: Option<String>,
 }
@@ -50,15 +50,16 @@ fn read(lists: &[Vec<Row>], own: &str, is_param: &dyn Fn(&str) -> bool) -> Read 
     let mut out = Read::default();
     let kept: Vec<&[Row]> = lists.iter().map(|l| items(l, own, is_param)).collect();
     if kept.iter().zip(lists).any(|(k, l)| k.len() < l.len()) {
-        out.conflicts.push(NEIGHBOURS.into());
+        out.conflicts.push(Discrepancy::new(Cause::Listing, NEIGHBOURS));
     }
+    let unclear = |what: String| Discrepancy::new(Cause::Items, format!("{QUOTES} {what}"));
     let mut labels: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     let mut names: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     let (mut twice, mut defaults) = (false, BTreeSet::new());
     for r in kept.into_iter().flatten() {
         let label = r.label.as_deref().unwrap_or(&r.name);
         if r.name.is_empty() {
-            out.conflicts.push(format!("{QUOTES} no name for the item {label:?}"));
+            out.conflicts.push(unclear(format!("no name for the item {label:?}")));
             continue;
         }
         let known = labels.entry(&r.name).or_default();
@@ -82,14 +83,14 @@ fn read(lists: &[Vec<Row>], own: &str, is_param: &dyn Fn(&str) -> bool) -> Read 
         }
     }
     if twice {
-        out.conflicts.push(REPEATED.into());
+        out.conflicts.push(Discrepancy::new(Cause::Listing, REPEATED));
     }
     let quoted = |v: &[&str]| v.iter().map(|x| format!("{x:?}")).collect::<Vec<_>>().join(", ");
     for (n, l) in labels.iter().filter(|x| x.1.len() > 1) {
-        out.conflicts.push(format!("{QUOTES} one name, {n:?}, for several items: {}; the names of the others are missing", quoted(l)));
+        out.conflicts.push(unclear(format!("one name, {n:?}, for several items: {}; the names of the others are missing", quoted(l))));
     }
     for (l, n) in names.iter().filter(|x| x.1.len() > 1) {
-        out.conflicts.push(format!("{QUOTES} several names for the item {l:?}: {}", quoted(n)));
+        out.conflicts.push(unclear(format!("several names for the item {l:?}: {}", quoted(n))));
     }
     out.default = defaults.pop_first().filter(|_| defaults.is_empty());
     out
@@ -106,7 +107,7 @@ pub(super) fn of(name: &str, x: &Raw, group: Option<&Raw>, is_param: &dyn Fn(&st
 impl Read {
     pub(super) fn menu(self, source: String) -> Option<Menu> {
         let Read { values, labels, .. } = self;
-        (!values.is_empty()).then_some(Menu { values, closed: false, evidence: Evidence::Hint, source, labels })
+        (!values.is_empty()).then_some(Menu { values, evidence: Evidence::Hint, source, labels, ..Menu::default() })
     }
 }
 

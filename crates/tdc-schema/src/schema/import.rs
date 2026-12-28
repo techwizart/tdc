@@ -4,7 +4,7 @@ mod menus;
 pub use menus::{BORROWED, NEIGHBOURS, QUOTES, REPEATED};
 
 use super::texts::Said;
-use super::{CATALOG_FORMAT, Catalog, Class, Evidence, Fact, LABEL, ParKind, Param, Params, Texts, bad};
+use super::{CATALOG_FORMAT, Catalog, Class, Discrepancy, Evidence, Fact, LABEL, ParKind, Param, Params, Texts, bad};
 use crate::learned::LEARNED_ENDING;
 use menus::Row;
 use serde::Deserialize;
@@ -83,10 +83,6 @@ struct Raw {
 }
 
 impl Catalog {
-    pub fn import(raw: &[u8]) -> Res<Catalog> {
-        Self::import_with_texts(raw, false).map(|x| x.0)
-    }
-
     /// Normalizes the output of the extractor. The texts keep their first sentences, or everything if `complete`.
     pub fn import_with_texts(raw: &[u8], complete: bool) -> Res<(Catalog, Texts)> {
         let v: Value = serde_json::from_slice(raw).map_err(|e| Diagnostic::error("E401", format!("extractor output is not JSON: {e}")))?;
@@ -180,12 +176,14 @@ fn class(c: &Catalog, op: &Operator, said: &mut Said) -> Class {
         (p.clone(), param)
     };
     Class {
+        hidden: Params::default(),
         family: op.family.clone(),
         parent: op.parent.clone(),
         file: op.file.clone(),
         doc: op.docs.title.clone(),
         input_indices_hint: op.docs.input_indices.clone(),
         max_inputs_hint: op.docs.max_inputs_hint,
+        inputs: None,
         params: op.params.iter().map(&mut one).collect::<Params>(),
         groups: op.groups.iter().filter(|g| g.1.members.len() > 1).map(|(g, x)| (g.clone(), x.members.clone())).collect(),
         observed: None,
@@ -200,7 +198,7 @@ fn param(x: &Raw, group: Option<&Raw>) -> Param {
     if let (Some(a), Some(b)) = (&x.style, &help_style)
         && a != b
     {
-        conflicts.push(format!("declared style {a}, parameter help says {b}"));
+        conflicts.push(Discrepancy::style(a, b));
     }
     let hint = |h: &Option<Hint>| {
         h.as_ref().map(|h| Fact { value: h.value.clone(), evidence: Evidence::Hint, source: Value::from(h.sources.clone()).to_string() })
@@ -208,17 +206,12 @@ fn param(x: &Raw, group: Option<&Raw>) -> Param {
     Param {
         ty: x.ty.clone(),
         page: x.page.clone(),
-        label: None,
         style: x.style.clone(),
         help_style,
-        group: None,
-        menu: None,
         default: hint(&x.default_hint),
         range: hint(&x.range_hint),
-        unit: None,
         conflicts,
-        read_only: false,
-        dynamic: vec![],
+        ..Param::default()
     }
 }
 

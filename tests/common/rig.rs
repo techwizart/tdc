@@ -21,7 +21,7 @@ pub fn shared() -> Rc<Target> {
 fn host_target() -> &'static Target {
     static T: OnceLock<Target> = OnceLock::new();
     T.get_or_init(|| {
-        let t = Target::load(&root().join("schemas/td-2025.33550-windows.json"), &root().join("schemas/adapters/stage-a.json")).unwrap();
+        let t = bare();
         // A copy keeps a fingerprint that is known.
         t.fingerprint();
         t

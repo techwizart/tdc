@@ -315,7 +315,8 @@ fn build(p: &BTreeMap<u8, Want>, like: &Graph) -> Graph {
             effects: vec![],
         })
         .collect();
-    Graph { nodes, outputs: vec![], ..like.clone() }
+    let t = measured();
+    Graph { nodes, outputs: vec![], target: t.fingerprint(), build: t.catalog.build.clone(), ..like.clone() }
 }
 
 fn observe(w: &World) -> (BTreeMap<u8, Seen>, (u8, Option<u8>)) {
@@ -349,10 +350,11 @@ struct Tally {
 
 fn run(acts: &[Act], like: &Graph, tally: &mut Tally) -> Result<(), String> {
     let mut m = Model::default();
-    let mut w = World::new(&build(&m.program, like));
+    // The model knows the inputs by their numbers, so it needs the build that told them.
+    let mut w = World::on(measured(), &build(&m.program, like), false);
     let own = json!({"name": "mine", "class": "crossTOP", "handle": "u0"});
     w.live.objects.push(serde_json::from_value(own).unwrap());
-    w.base = tdl::sync::Base::confirm(&w.base.author.clone(), &Default::default(), &w.live, target());
+    w.base = tdl::sync::Base::confirm(&w.base.author.clone(), &Default::default(), &w.live, w.t);
     tally.histories += 1;
     // A joint edit is an author edit followed by a manual one.
     let acts: Vec<Act> = acts
@@ -466,7 +468,7 @@ fn run(acts: &[Act], like: &Graph, tally: &mut Tally) -> Result<(), String> {
                 let before = (w.live.clone(), w.base.clone());
                 let mut decisions = Decisions::new();
                 // First without answers: the conflict set itself has to agree.
-                let merged = tdl::sync::merge(&w.base, &g, &w.live, &decisions, target()).map_err(|e| e.to_string())?;
+                let merged = tdl::sync::merge(&w.base, &g, &w.live, &decisions, w.t).map_err(|e| e.to_string())?;
                 let got: BTreeSet<String> = merged.conflicts.iter().filter(|c| c.reason != "invalid_result").map(|c| c.address()).collect();
                 let want = match m.sync(None) {
                     Expected::Conflicts(c) => c,

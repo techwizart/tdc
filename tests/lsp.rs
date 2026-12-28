@@ -404,3 +404,20 @@ fn learned_operators_are_suggested() {
     let p = e.problems();
     assert!(p[0]["code"] == "E401" && p[0]["message"].as_str().unwrap().contains("learn"), "{p:?}");
 }
+
+#[test]
+fn a_menu_without_names_and_a_fact_that_was_left_out_are_explained() {
+    let project = "[project]\nid = \"6f0f7f6e-3b1f-4c55-9a53-5f1a3c1b7a12\"\nmain = \"a b.tdl\"\n[target.stage]\nroot = \"/project1/x\"\ncatalog = \"2025.33230-windows\"\n";
+    let text = "(module t)\n(defpatch main []\n  (let [a (td/constantTOP :id \"a\")\n        b (td/addTOP :id \"b\" :inputs [a a] :chanmask \"16\")\n        i (td/infoDAT :id \"i\" :infotype \"general\")\n        l (td/lfoCHOP :id \"l\" :rate 60.0)]\n    (outputs :b b :i i :l l)))\n";
+    let (mut e, _d) = Editor::open(text, &[("tdl.toml", project)]);
+    // The editor, `schema inspect` and the compiler ask the same place, so they say the same about each of them.
+    let said = json!(e.problems()).to_string();
+    assert!(said.contains("the numbers 0 to 15"), "{said}");
+    let h = |e: &mut Editor, t: String| e.at("textDocument/hover", &t)["contents"]["value"].as_str().unwrap_or_default().to_string();
+    assert!(h(&mut e, text.replace(":chanmask", ":chan|mask")).contains("a number from 0 to 15 as text"));
+    assert!(h(&mut e, text.replace(":infotype", ":info|type")).contains("Menu: TouchDesigner told it, and it was left out"));
+    assert!(h(&mut e, text.replace(":rate", ":ra|te")).contains("Default: differs from one operator to the next"));
+    e.change(&text.replace("\"16\"", "\"rgb\""));
+    let said = json!(e.problems()).to_string();
+    assert!(said.contains("have numbers and no names"), "{said}");
+}

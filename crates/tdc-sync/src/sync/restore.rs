@@ -71,9 +71,9 @@ impl Merge<'_> {
     /// Whether one of these operators gives the wire. A wire at a component also needs the operator behind the connector.
     fn carries(&self, g: &Graph, id: &str, slot: usize, wire: &Value, of: &dyn Fn(&str) -> bool) -> bool {
         let Some(src) = wire["src"].as_str() else { return false };
-        let borders = |at: &str, side: &str, k: u64| {
+        let borders = |at: &str, side: &'static str, k: u64| {
             // Only a component has such connectors, so nothing else needs the search.
-            at.ends_with("/@") && g.borders().get(&(at, side, k as u32)).is_some_and(|i| of(&g.nodes[*i].id))
+            at.ends_with("/@") && g.borders(self.sides.t).get(&(at, side, k as u32)).is_some_and(|i| of(&g.nodes[*i].id))
         };
         of(src) || borders(src, LEAVE, wire["out"].as_u64().unwrap_or(0)) || borders(id, ENTER, slot as u64)
     }
@@ -137,7 +137,9 @@ impl Merge<'_> {
             return v.clone();
         }
         if key == INPUTS {
-            return without(v, &|i, w| self.carries(g, id, i, w, &stays), true);
+            // Only where any number of wires fits, the others move up. Elsewhere that could give a wire to another input.
+            let close = g.node(id).and_then(|n| self.sides.t.takes(&n.class)).is_some_and(|k| k.is_open());
+            return without(v, &|i, w| self.carries(g, id, i, w, &stays), close);
         }
         if key.starts_with("in.") {
             return Value::Null;
@@ -204,7 +206,7 @@ impl Merge<'_> {
         if self.taken(n) {
             return;
         }
-        let fixed = s.t.adapters.classes.get(&n.class).is_some_and(|k| k.max_inputs.is_some());
+        let fixed = s.t.takes(&n.class).is_some_and(|k| k.is_fixed());
         let list = json!(n.inputs);
         let mut fields: Vec<(&str, &Value)> =
             want.iter().filter(|x| fixed || !x.0.starts_with("in.")).map(|(k, v)| (k.as_str(), v)).collect();
