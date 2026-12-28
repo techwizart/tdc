@@ -1,6 +1,6 @@
 //! Operator classes that a running TouchDesigner described: plugins, and components from `.tox` files. They extend the catalog of one project.
 use crate::resolve::{Contents, Keeps, Proof};
-use crate::schema::{Capability, Catalog, Class, Contract, Evidence, Fact, Menu, Param, Target};
+use crate::schema::{Capability, Catalog, Class, Contract, Evidence, Fact, Menu, Observed, Param, Target};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -241,14 +241,10 @@ fn known(c: &Catalog, ty: &str) -> bool {
 
 impl Learned {
     fn contract(&self, source: &str) -> Contract {
-        let small = |n: u32| u8::try_from(n).ok();
         Contract {
             capability: Capability::StructuralRules,
             evidence: source.into(),
-            min_inputs: small(self.min_inputs).unwrap_or(0),
-            max_inputs: small(self.max_inputs),
             input_family: None,
-            outputs: small(self.outputs).unwrap_or(1),
             effects: vec![],
             // Nothing tells whether a plugin remembers something, so a change of it needs an approval like that of any unknown operator.
             stateful: true,
@@ -280,6 +276,14 @@ impl Learned {
             parent: self.family.clone(),
             file: "custom".into(),
             inputs: Some(Fact { value: [self.min_inputs, self.max_inputs], evidence: Evidence::Observed, source: source.into() }),
+            observed: Some(Observed {
+                outputs: Some(self.outputs),
+                content: None,
+                hangs: false,
+                added: vec![],
+                left_out: 0,
+                source: source.into(),
+            }),
             params: self.params.iter().map(|(k, p)| (k.clone(), param(p))).collect(),
             ..Class::default()
         }

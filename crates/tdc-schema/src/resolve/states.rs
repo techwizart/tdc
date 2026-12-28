@@ -1,6 +1,6 @@
 //! How well a property is known. The audit counts these states and `schema inspect` shows them, so both say the same.
 use super::Resolution;
-use crate::learned::{Contradiction, Reviewed, WHOLE};
+use crate::learned::WHOLE;
 use crate::schema::{Class, Evidence, ParKind, Param, Property, Target};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -93,34 +93,22 @@ impl Target {
         Property::COVERED.into_iter().map(|of| (of, self.state(class, name, p, of))).collect()
     }
 
-    /// How well the numbers of inputs and outputs of a class are known. `against` are the reviewed facts that a TouchDesigner contradicts.
-    fn wires(&self, class: &str, against: &[Contradiction]) -> [State; 2] {
+    /// How well the numbers of inputs and outputs of a class are known.
+    fn wires(&self, class: &str) -> [State; 2] {
         // What stands in a component decides about its connectors.
         let none = if self.catalog.is_a(class, "COMP") { State::NotApplicable } else { State::Missing };
-        let own = self.adapters.classes.contains_key(class);
-        let wrong = |what| against.iter().any(|c| c.class == class && c.what == what);
-        let inputs = match self.catalog.classes.get(class).and_then(|k| k.inputs.as_ref()) {
-            _ if wrong(Reviewed::Inputs) => State::Conflicting,
-            Some(f) if f.evidence.certain() => State::Known,
-            Some(_) => State::Inferred,
-            None if own => State::Known,
-            None => none,
-        };
-        let outputs = if wrong(Reviewed::Outputs) {
-            State::Conflicting
-        } else if own || self.outputs(class).is_some() {
-            State::Known
-        } else if self.gives(class).is_some() {
+        let inputs = self.takes(class).map_or(none, |k| if k.certain { State::Known } else { State::Inferred });
+        let outputs = match self.outputs(class) {
+            Some(_) => State::Known,
             // The first one is sure.
-            State::Incomplete
-        } else {
-            none
+            None if self.gives(class).is_some() => State::Incomplete,
+            None => none,
         };
         [inputs, outputs]
     }
 
     /// The states of everything in the classes that `of` names, by property.
-    pub(crate) fn tallies(&self, against: &[Contradiction], of: &dyn Fn(&Class) -> bool) -> BTreeMap<&'static str, Tally> {
+    pub(crate) fn tallies(&self, of: &dyn Fn(&Class) -> bool) -> BTreeMap<&'static str, Tally> {
         let mut all: BTreeMap<&str, Vec<State>> = BTreeMap::new();
         for (n, k) in self.catalog.classes.iter().filter(|x| of(x.1)) {
             let mut note = |what, state| all.entry(what).or_default().push(state);
@@ -129,7 +117,7 @@ impl Target {
             {
                 k.params.iter().for_each(|(p, x)| note(what, self.state(n, p, x, of)));
             }
-            let [inputs, outputs] = self.wires(n, against);
+            let [inputs, outputs] = self.wires(n);
             note("inputs", inputs);
             note("outputs", outputs);
         }

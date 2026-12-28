@@ -1,6 +1,6 @@
 //! Reference model of a native graph, operator by operator. The optimizer is compared with the reference build here,
 //! after lowering, where a logical simulation can no longer see a difference.
-use crate::sim::{Val, class_model};
+use crate::sim::{Val, class_model, slots};
 use std::collections::{BTreeMap, HashMap};
 use tdc_ir::graph::{Driver, Graph, Node};
 use tdc_schema::rules::Model;
@@ -57,7 +57,14 @@ impl<'a> NativeSim<'a> {
         }
         let model = self.model(n);
         let mut wires = vec![];
-        for w in n.inputs.iter().flatten() {
+        for w in slots(&n.inputs) {
+            let w = match w {
+                Ok(w) => w,
+                Err(gap) => {
+                    wires.push(gap);
+                    continue;
+                }
+            };
             wires.push(if w.out == 0 { done.get(&w.src)?.clone() } else { Val::Unsupported("secondary outputs are not modeled".into()) });
         }
         let mut par = BTreeMap::new();

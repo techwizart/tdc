@@ -214,7 +214,9 @@ impl Strict<'_> {
         let slots = used.last().map_or(0, |last| *last as usize + 1);
         // A component with a network has the connectors that this one gives it.
         let Some(takes) = self.t.takes(class).filter(|_| !at.filled.contains(at.name)) else {
-            self.open.insert(format!("{}/{}: the inputs of {class} are not described", at.path, at.name));
+            if at.filled.contains(at.name) || self.t.unsure(class, slots) {
+                self.open.insert(format!("{}/{}: the inputs of {class} are not described", at.path, at.name));
+            }
             return self.connections(at, "comp_inputs", &op["comp_inputs"]).map(|_| ());
         };
         let m = match takes.wires(used.len(), slots) {

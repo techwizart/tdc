@@ -558,12 +558,11 @@ pub struct Target {
     texts: OnceLock<Texts>,
 }
 
-/// How many wires an operator takes, and of which family where that is known for all of them.
+/// How many wires an operator takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Takes<'a> {
     pub least: usize,
     pub most: usize,
-    pub family: Option<&'a str>,
     /// Who says so.
     pub evidence: &'a str,
     /// Without it the numbers come from another build or platform, and refuse nothing.
@@ -677,20 +676,20 @@ impl Target {
     pub(crate) fn contracts(&self) -> &Resolved {
         &self.contracts
     }
-    /// How many wires an operator takes. This is the one place that decides it. An adapter that somebody reviewed for this build says what `tdl` needs, which is
-    /// never more than TouchDesigner allows (`contradictions`). For all other operators the number counts that a TouchDesigner told.
+    /// How many wires an operator takes, as a TouchDesigner told it. This is the one place that decides it, for every check of a native operator.
     pub fn takes(&self, class: &str) -> Option<Takes<'_>> {
-        if let Some(k) = self.adapters.classes.get(class).filter(|_| self.adapters.reviewed(&self.catalog.build)) {
-            return Some(k.takes());
-        }
         let f = self.catalog.classes.get(class)?.inputs.as_ref()?;
         let [least, most] = f.value.map(|n| n as usize);
-        Some(Takes { least, most, family: None, evidence: &f.source, certain: f.evidence.certain() })
+        Some(Takes { least, most, evidence: &f.source, certain: f.evidence.certain() })
     }
-    /// How many outputs an operator has: as reviewed, or else as a running TouchDesigner of this build told.
+    /// Whether nobody knows if an operator has that many inputs: no TouchDesigner was asked, and they go beyond the one whose family the adapter names.
+    pub fn unsure(&self, class: &str, slots: usize) -> bool {
+        let first = |k: &Contract| usize::from(k.input_family.is_some());
+        self.takes(class).is_none() && self.adapters.classes.get(class).is_none_or(|k| slots > first(k))
+    }
+    /// How many outputs an operator has, as a TouchDesigner of this build told it.
     pub fn outputs(&self, class: &str) -> Option<u32> {
-        let own = self.adapters.classes.get(class).map(|k| k.outputs).filter(|n| *n != Contract::ANY_OUTPUTS);
-        own.map(u32::from).or_else(|| self.catalog.classes.get(class)?.observed.as_ref()?.outputs)
+        self.catalog.classes.get(class)?.observed.as_ref()?.outputs
     }
     /// The same target with another state of its catalog.
     pub fn with_catalog(self, catalog: Catalog) -> Target {

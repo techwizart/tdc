@@ -36,6 +36,12 @@ impl Val {
     }
 }
 
+/// The slots of an operator up to its last wire. Models count wires from the first input on, so an empty slot between them is not modeled.
+pub(crate) fn slots<W>(inputs: &[Option<W>]) -> impl Iterator<Item = Result<&W, Val>> {
+    let filled = inputs.iter().rposition(Option::is_some).map_or(0, |i| i + 1);
+    inputs[..filled].iter().map(|w| w.as_ref().ok_or_else(|| Val::Unsupported("an empty input before a wire is not modeled".into())))
+}
+
 /// Scalar model of one native operator. The adapter file supplies the model and its parameter names.
 /// `prev` is the previous value of a delayed reference.
 pub fn class_model(
@@ -359,11 +365,12 @@ impl<'a> Sim<'a> {
                     None => atom(&self.p.states[*s].init, &env),
                 },
                 Rhs::Native(n) => {
-                    let ins: Vec<Val> = n
-                        .inputs
-                        .iter()
-                        .flatten()
+                    let ins: Vec<Val> = slots(&n.inputs)
                         .map(|p| {
+                            let p = match p {
+                                Ok(p) => p,
+                                Err(gap) => return gap,
+                            };
                             match env.get(&p.node) {
                                 _ if p.out > 0 => Val::Unsupported("secondary outputs are not modeled".into()),
                                 Some(v) => v.clone(),

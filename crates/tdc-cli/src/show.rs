@@ -80,7 +80,7 @@ fn block(t: &Target, class: &str, all: bool) -> Option<String> {
         let n = match (k.least, k.most) {
             (_, 0) => "no inputs".to_string(),
             (a, b) if a == b => format!("{a} input{}", if a == 1 { "" } else { "s" }),
-            (a, b) if b > 999 => format!("{a} or more inputs"),
+            (a, _) if k.is_open() => format!("{a} or more inputs"),
             (a, b) => format!("{a} to {b} inputs"),
         };
         if k.certain { n } else { format!("{n} (in {})", k.evidence) }

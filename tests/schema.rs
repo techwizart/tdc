@@ -284,21 +284,21 @@ fn a_graph_for_another_target_cannot_be_planned() {
     assert_eq!(code(plan(&t2, &live(SYNTHETIC_BUILD))), "E401");
     assert_eq!(code(plan(target(), &live("2024.10000"))), "E401");
     // Changed adapter rules are another target too.
-    let a = ok(Adapters::parse(&adapters(|a| a["classes"]["mathCHOP"]["min_inputs"] = json!(0))));
+    let a = ok(Adapters::parse(&adapters(|a| a["classes"]["mathCHOP"]["stateful"] = json!(true))));
     let t3 = ok(Target::new(target().catalog.clone(), a));
     assert_eq!(code(plan(&t3, &live("2025.33550"))), "E401");
 }
 
 /// Warnings and errors of one operator with these arguments, and with the wires that its contract asks for.
 fn says(t: &Target, class: &str, args: &str) -> Vec<Diagnostic> {
-    let need = t.adapters.classes.get(class).filter(|k| k.min_inputs > 0);
+    let need = t.adapters.classes.get(class).filter(|_| t.takes(class).is_some_and(|k| k.least > 0));
     let source = need.map(|k| {
-        let fits = |(n, s): &(&String, &tdl::schema::Contract)| {
-            s.min_inputs == 0 && Some(&t.catalog.classes[*n].family) == k.input_family.as_ref()
+        let fits = |(n, _): &(&String, &tdl::schema::Contract)| {
+            t.takes(n).is_some_and(|k| k.least == 0) && Some(&t.catalog.classes[*n].family) == k.input_family.as_ref()
         };
         t.adapters.classes.iter().find(fits).expect("a source").0
     });
-    let wires = source.map_or(String::new(), |_| format!(":inputs [{}]", "s ".repeat(need.unwrap().min_inputs.into())));
+    let wires = source.map_or(String::new(), |_| format!(":inputs [{}]", "s ".repeat(t.takes(class).unwrap().least)));
     let made = source.map_or(String::new(), |s| format!("s (td/{s} :id \"s\")"));
     match job(t, &format!("(let [{made} x (td/{class} :id \"x\" {wires} {args})] (outputs :v x))"), false) {
         Ok(l) => l.warnings,
@@ -445,14 +445,14 @@ fn an_adapter_supports_no_build_because_its_number_was_added() {
     assert!(target().gaps().is_empty());
     // No limit, no model and no harmless change come from the other build.
     for (n, k) in &t.adapters.classes {
-        assert!(
-            k.model.is_none() && k.max_inputs.is_none() && k.min_inputs == 0 && k.input_family.is_none() && k.state_safe_params.is_empty()
-        );
+        assert!(k.model.is_none() && k.input_family.is_none() && k.state_safe_params.is_empty());
         assert!(k.evidence.contains("assumed for 2099.1"), "{n}");
     }
     let three = "(outputs :v (td/lagCHOP :id \"l\" :inputs [a a a]))";
-    assert_eq!(code(job(target(), three, false)), "E320");
+    // How many wires fit is no rule of the adapter, so it holds whoever reviewed that.
+    assert_eq!(code(job(measured(), three, false)), "E320");
     let l = ok(job(&t, three, false));
+    assert_eq!(codes(&l.warnings), codes(&ok(job(target(), three, false)).warnings));
     assert!(l.certificate.unresolved.contains(gap));
     assert_eq!(code(job(&t, "(outputs :v (td/mathCHOP :id \"m\" :inputs [a]))", true)), "W312");
     // Rules that say which operator does what still build a network, so a program needs no change.
@@ -561,9 +561,9 @@ fn the_facts_of_every_shipped_catalog_stay_the_same() {
                 ("severity", 12449, "3cd9046ed97b"),
                 ("states", 20653, "a24ac3da8f46"),
                 ("findings", 1012, "e410f6645b24"),
-                ("ports", 690, "6511d6a5dc24"),
-                ("shown", 61514, "1c840487f98e"),
-                ("lock", 690, "b7f6d6605bf5"),
+                ("ports", 690, "b35eb7c58729"),
+                ("shown", 61514, "032028a0b220"),
+                ("lock", 690, "9556e6f2011e"),
             ],
         ),
         (
@@ -576,9 +576,9 @@ fn the_facts_of_every_shipped_catalog_stay_the_same() {
                 ("severity", 12313, "228f806ebb81"),
                 ("states", 20667, "fa5188373c9c"),
                 ("findings", 717, "e0103efcca69"),
-                ("ports", 690, "6f370cf40770"),
-                ("shown", 60075, "760cfad5ec34"),
-                ("lock", 690, "532cd907c928"),
+                ("ports", 690, "a2ab754766f4"),
+                ("shown", 60075, "bd9b28897b58"),
+                ("lock", 690, "605878efde80"),
             ],
         ),
         (
@@ -591,9 +591,9 @@ fn the_facts_of_every_shipped_catalog_stay_the_same() {
                 ("severity", 12332, "c098dca594bd"),
                 ("states", 20704, "2803d5cf40c3"),
                 ("findings", 716, "a14cf9c3e6ed"),
-                ("ports", 692, "3fe596dc5ef3"),
-                ("shown", 60187, "8239e79c1e5e"),
-                ("lock", 692, "9797e404e0da"),
+                ("ports", 692, "a7da3c5c7b70"),
+                ("shown", 60187, "a6988a6a8cfa"),
+                ("lock", 692, "140238273628"),
             ],
         ),
     ];
@@ -634,7 +634,7 @@ fn examples_and_inspection_stay_the_same() {
         (nodes.iter().map(|n| n.as_array().unwrap().len()).sum::<usize>(), short(&json!(nodes)), short(&json!(inspected)))
     };
     // The programs become the same operators on every build.
-    let want = [("2025.33230-windows", "3ae70d6a210a"), ("2025.33550-macos-arm64", "e076dc771ec8"), ("2025.33550-windows", "780e6a960b55")];
+    let want = [("2025.33230-windows", "37a26d2ec6dd"), ("2025.33550-macos-arm64", "b8d246160a88"), ("2025.33550-windows", "e4c788b28f69")];
     std::thread::scope(|s| {
         let all = want.map(|(key, inspected)| (key, inspected, s.spawn(move || one(key))));
         for (key, inspected, run) in all {
@@ -817,7 +817,7 @@ fn rules_change_a_digest_and_their_explanations_do_not() {
     ];
     assert!(words.iter().all(|e| of(*e) == base));
     let rules: [fn(&mut Value); 4] = [
-        |a| a["classes"]["mathCHOP"]["max_inputs"] = json!(7),
+        |a| a["classes"]["mathCHOP"]["input_family"] = json!(null),
         |a| a["classes"]["lagCHOP"]["units"]["lag1"] = json!("frames"),
         |a| a["code"]["params_of_code_classes"] = json!(["other"]),
         |a| (a["builds"], a["assumed"]) = (json!(["2099.1"]), json!(["2025.33550"])),

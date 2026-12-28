@@ -257,6 +257,8 @@ fn unknown_facts(p: &Program, t: &Target, b: &Binding, out: &mut BTreeSet<String
                 // Where a running TouchDesigner of this build was asked for the number of inputs, only the rest is open.
                 let ports = if t.takes(&x.class).is_some_and(|k| k.certain) { "" } else { "ports, " };
                 out.insert(format!("{}: {ports}effects and state of {} are unknown", b.path, x.class));
+            } else if wired(b).is_some_and(|x| t.unsure(&x.class, x.inputs.len())) {
+                out.insert(format!("{}: the ports of {} are unknown", b.path, x.class));
             }
         }
         _ => {}
@@ -308,7 +310,7 @@ fn wire_families(p: &Program, t: &Target, b: &Binding) -> Res<()> {
                 .at(&b.origin.span)
                 .path(&b.path)
                 .types(want, got)
-                .contract(t.takes(&x.class).map_or("", |k| k.evidence)));
+                .contract(t.adapters.classes.get(&x.class).map_or("", |k| &k.evidence)));
         }
     }
     Ok(())

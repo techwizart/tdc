@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 use tdl::custom::Learned;
-use tdl::learned::{Answers, Reviewed};
+use tdl::learned::Answers;
 use tdl::learning::{Creation, Learning};
 use tdl::registry::Registry;
 use tdl::resolve::{Contents, Item, Proof, Resolution, State};
@@ -63,13 +63,11 @@ fn agrees(t: &Target, name: &str) -> Learned {
         (n.clone(), v)
     };
     let params: BTreeMap<String, Value> = k.params.iter().filter(|p| p.1.ty != "ParHeader").map(one).collect();
-    let own = t.adapters.classes.get(name);
-    let [least, most] = counted(t, name).unwrap_or([own.map_or(0, |a| a.min_inputs.into()), 9999]);
-    let outputs = own.map_or(1, |a| a.outputs);
+    let [least, most] = counted(t, name).unwrap_or([0, 9999]);
     let text = t.text(name).map(|x| if x.table { "table" } else { "text" });
     let hangs = t.stands_under(name, None) == tdl::resolve::Fit::Yes;
     serde_json::from_value(
-        json!({"label": name, "family": k.family, "custom": false, "min_inputs": least, "max_inputs": most, "outputs": outputs,
+        json!({"label": name, "family": k.family, "custom": false, "min_inputs": least, "max_inputs": most, "outputs": 1,
         "params": params, "groups": k.groups, "text": text, "hangs": hangs}),
     )
     .unwrap()
@@ -135,13 +133,7 @@ fn a_touchdesigner_that_agrees_gives_no_conflict_and_closes_what_the_help_lists(
     for t in targets() {
         let all: Vec<(String, Learned)> = t.catalog.classes.keys().map(|n| (n.clone(), agrees(t, n))).collect();
         let after = with(t, all);
-        // Only where the adapter and the counted inputs do not agree with each other, nobody can agree with both.
-        let split = |n: &str| {
-            let a = &t.adapters.classes[n];
-            counted(t, n).is_some_and(|c| u32::from(a.min_inputs) < c[0] || a.max_inputs.is_none_or(|m| u32::from(m) > c[1]))
-        };
-        let left: Vec<_> = after.contradictions().into_iter().filter(|r| !split(&r.class)).collect();
-        assert_eq!(left, vec![], "{}", t.catalog.target());
+        assert_eq!(after.contradictions(), vec![], "{}", t.catalog.target());
         assert!(after.learnable().is_empty());
         assert_ne!(after.fingerprint(), t.fingerprint());
         for (n, k) in &t.catalog.classes {
@@ -167,8 +159,7 @@ fn a_touchdesigner_that_agrees_gives_no_conflict_and_closes_what_the_help_lists(
         let (a, b) = (t.audit(false), after.audit(false));
         let n = |v: &Value, f: &str, s: &str| v["features"][f][s].as_u64().unwrap();
         for f in ["parameters: menu", "parameters: type", "inputs: number", "outputs: number"] {
-            let known = if f == "inputs: number" { after.contradictions().len() as u64 } else { 0 };
-            assert_eq!(n(&b, f, "conflicting"), known, "{f}");
+            assert_eq!(n(&b, f, "conflicting"), 0, "{f}");
             assert!(n(&b, f, "supported") >= n(&a, f, "supported"), "{f}");
         }
     }
@@ -802,7 +793,7 @@ fn a_parameter_that_only_touchdesigner_names_is_news_and_no_conflict() {
     assert_eq!(rows.iter().map(|r| r.0).collect::<Vec<_>>(), [Resolution::Added, Resolution::Unresolved], "{rows:?}");
 }
 
-/// The contracts of the adapter promise nothing that a TouchDesigner refused, whether its answer stands beside a catalog or in the list of inputs.
+/// What somebody reviewed about contents and connectors of components agrees with the answers, and a loop needs the wire that a Feedback TOP asks for.
 #[test]
 fn contracts_agree_with_the_inputs_that_were_counted() {
     let (t, _) = real();
@@ -813,31 +804,17 @@ fn contracts_agree_with_the_inputs_that_were_counted() {
         assert!(hangs(t, "forceCOMP", None) && hangs(t, "forceCOMP", Some("nullCOMP")));
         assert!(!hangs(t, "constraintCOMP", None) && !hangs(t, "forceCOMP", Some("constraintCOMP")));
     }
-    let ports = ok(tdl::learning::Ports::parse(&read("schemas/ports.json")));
-    for (n, a) in &t.adapters.classes {
-        let Some([least, most]) = ports.classes.get(n) else { continue };
-        assert!(u32::from(a.min_inputs) >= *least && a.max_inputs.map_or(*most >= 255, |m| u32::from(m) <= *most), "{n}");
-    }
-    assert_eq!(ports.classes["feedbackTOP"], [1, 1]);
-    let k = &t.adapters.classes["feedbackTOP"];
-    assert_eq!((k.min_inputs, k.max_inputs), (1, Some(1)));
     for t in targets() {
         let loops = |inputs: &str| {
             let text = format!(
                 "(let [s (td/constantTOP :id \"s\")] (outputs :v (rec [[m TOP] (td/levelTOP :id \"m\" :inputs [f]) [f TOP] (td/feedbackTOP :id \"f\" {inputs} :top (ref m))] m) :s s))"
             );
-            diagnostics(t, &text).into_iter().filter(|d| d.starts_with("E320")).collect::<Vec<_>>()
+            diagnostics(t, &text).into_iter().filter(|d| d.contains("feedbackTOP needs at least 1 wire(s)")).collect::<Vec<_>>()
         };
-        assert_eq!((loops("").len(), loops(":inputs [s]").len()), (1, 0), "{}", t.catalog.target());
+        // An error where this build told it, a warning where another one did.
+        let code = if t.takes("feedbackTOP").unwrap().certain { "E320" } else { "W312" };
+        assert!(loops("")[0].starts_with(code) && loops(":inputs [s]").is_empty(), "{}", t.catalog.target());
     }
-    // One that promises more is found, also for a class that has no answer of its own.
-    assert!(t.catalog.classes["glslTOP"].observed.is_none());
-    let mut a = t.adapters.clone();
-    a.classes.get_mut("glslTOP").unwrap().max_inputs = None;
-    a.classes.get_mut("feedbackTOP").unwrap().min_inputs = 0;
-    let wrong = ok(Target::new(t.catalog.clone(), a)).contradictions();
-    let wrong: Vec<&str> = wrong.iter().filter(|r| r.what == Reviewed::Inputs).map(|r| r.class.as_str()).collect();
-    assert_eq!(wrong, ["feedbackTOP", "glslTOP"]);
 }
 
 #[test]

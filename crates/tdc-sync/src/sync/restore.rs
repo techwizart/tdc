@@ -204,7 +204,7 @@ impl Merge<'_> {
         if self.taken(n) {
             return;
         }
-        let fixed = s.t.adapters.classes.get(&n.class).is_some_and(|k| k.max_inputs.is_some());
+        let fixed = s.t.takes(&n.class).is_some_and(|k| !k.is_open());
         let list = json!(n.inputs);
         let mut fields: Vec<(&str, &Value)> =
             want.iter().filter(|x| fixed || !x.0.starts_with("in.")).map(|(k, v)| (k.as_str(), v)).collect();

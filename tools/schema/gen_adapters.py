@@ -3,48 +3,48 @@ import json, sys
 SPEC = "Typed_Lisp_TD_Spec_0.2 section 1.1 profile rule"
 HYP = "model hypothesis from the offline help; live conformance pending"
 MEASURED = "order from the offline help; rounding measured on build 2025.33230 with scripts/optimizer-conformance.py"
-PORTS = "number of inputs asked from build 2025.33230, schemas/ports.json; " + HYP
 MENU = "menu names from the offline help; " + HYP
-def c(cap, ev, lo, hi, fam, out=1, effects=(), **kw):
-    return dict(capability=cap, evidence=ev, min_inputs=lo, max_inputs=hi, input_family=fam, outputs=out, effects=list(effects), **kw)
+# How many wires an operator takes and gives is no assumption: that stands in the catalog, as TouchDesigner told it.
+def c(cap, ev, fam, effects=(), **kw):
+    return dict(capability=cap, evidence=ev, input_family=fam, effects=list(effects), **kw)
 S, M = "structural_rules", "modeled_semantics"
 k = {
- "constantCHOP": c(M, SPEC, 0, 0, None, model=dict(kind="constant", value="const0value")),
- "mathCHOP": c(M, MEASURED, 1, None, "CHOP", model=dict(kind="combine",
+ "constantCHOP": c(M, SPEC, "CHOP", model=dict(kind="constant", value="const0value")),
+ "mathCHOP": c(M, MEASURED, "CHOP", model=dict(kind="combine",
     pre=dict(param="preop", values=dict(off="same", negate="negate", pos="absolute")),
     fold=dict(param="chopop", values=dict(add="+", sub="-", mul="*", div="/", min="min", max="max")),
     gain="gain", offset="postoff", fold_rounds=True), state_safe_params=["gain", "postoff"]),
- "nullCHOP": c(M, SPEC, 1, 1, "CHOP", model=dict(kind="identity")),
- "limitCHOP": c(M, HYP, 1, 1, "CHOP", model=dict(kind="clamp", when=dict(type="clamp"), low="min", high="max")),
- "lagCHOP": c(M, HYP, 1, 1, "CHOP", model=dict(kind="lag", attack="lag1", release="lag2"), stateful=True, units={"lag1": "seconds", "lag2": "seconds"}, state_safe_params=["lag1", "lag2"]),
- "inCHOP": c(S, HYP, 0, 1, "CHOP"),
- "infoCHOP": c(S, HYP, 0, 1, "CHOP"),
- "crossTOP": c(M, HYP, 2, 2, "TOP", model=dict(kind="blend", amount="cross")),
- "levelTOP": c(M, HYP, 1, 1, "TOP", model=dict(kind="combine", gain="brightness1")),
- "compositeTOP": c(M, HYP, 1, None, "TOP", model=dict(kind="combine", fold=dict(param="operand", values=dict(add="+"), required=True))),
- "constantTOP": c(S, HYP, 0, 1, "TOP"),
- "nullTOP": c(M, HYP, 1, 1, "TOP", model=dict(kind="identity")),
- "inTOP": c(S, HYP, 0, 1, "TOP"),
- "feedbackTOP": c(M, PORTS, 1, 1, "TOP", model=dict(kind="delay", source="top"), stateful=True, delayed_params=["top"]),
- "transformTOP": c(S, HYP, 1, 1, "TOP"),
- "glslTOP": c(S, PORTS, 0, 3, "TOP", effects=["GpuCode"]),
- "glslmultiTOP": c(S, HYP, 0, None, "TOP", effects=["GpuCode"]),
- "renderTOP": c(S, HYP, 0, 0, None),
- "boxSOP": c(M, HYP, 0, 1, "SOP", model=dict(kind="record")),
- "textDAT": c(S, HYP, 0, 1, "DAT"),
- "scriptCHOP": c(S, HYP, 0, None, "CHOP", effects=["HostCode"]),
- "scriptTOP": c(S, HYP, 0, None, "TOP", effects=["HostCode"]),
- "scriptSOP": c(S, HYP, 0, None, "SOP", effects=["HostCode"]),
- "scriptDAT": c(S, HYP, 0, None, "DAT", effects=["HostCode"]),
- "glslMAT": c(S, HYP, 0, 0, None, effects=["GpuCode"]),
- "midiinCHOP": c(S, HYP, 0, 0, None, effects=["DeviceRead"]),
- "oscinCHOP": c(S, HYP, 0, 0, None, effects=["ReadInput"]),
- "oscoutCHOP": c(S, HYP, 1, 1, "CHOP", effects=["ExternalWrite"]),
- "midioutCHOP": c(S, HYP, 1, 1, "CHOP", effects=["ExternalWrite"]),
- "buttonCOMP": c(S, HYP, 0, 1, None),
- "sliderCOMP": c(S, HYP, 0, 1, None),
- "cameraCOMP": c(S, HYP, 0, 1, "COMP"),
- "windowCOMP": c(S, HYP, 0, 0, None),
+ "nullCHOP": c(M, SPEC, "CHOP", model=dict(kind="identity")),
+ "limitCHOP": c(M, HYP, "CHOP", model=dict(kind="clamp", when=dict(type="clamp"), low="min", high="max")),
+ "lagCHOP": c(M, HYP, "CHOP", model=dict(kind="lag", attack="lag1", release="lag2"), stateful=True, units={"lag1": "seconds", "lag2": "seconds"}, state_safe_params=["lag1", "lag2"]),
+ "inCHOP": c(S, HYP, "CHOP"),
+ "infoCHOP": c(S, HYP, "CHOP"),
+ "crossTOP": c(M, HYP, "TOP", model=dict(kind="blend", amount="cross")),
+ "levelTOP": c(M, HYP, "TOP", model=dict(kind="combine", gain="brightness1")),
+ "compositeTOP": c(M, HYP, "TOP", model=dict(kind="combine", fold=dict(param="operand", values=dict(add="+"), required=True))),
+ "constantTOP": c(S, HYP, "TOP"),
+ "nullTOP": c(M, HYP, "TOP", model=dict(kind="identity")),
+ "inTOP": c(S, HYP, "TOP"),
+ "feedbackTOP": c(M, HYP, "TOP", model=dict(kind="delay", source="top"), stateful=True, delayed_params=["top"]),
+ "transformTOP": c(S, HYP, "TOP"),
+ "glslTOP": c(S, HYP, "TOP", effects=["GpuCode"]),
+ "glslmultiTOP": c(S, HYP, "TOP", effects=["GpuCode"]),
+ "renderTOP": c(S, HYP, None),
+ "boxSOP": c(M, HYP, "SOP", model=dict(kind="record")),
+ "textDAT": c(S, HYP, "DAT"),
+ "scriptCHOP": c(S, HYP, "CHOP", effects=["HostCode"]),
+ "scriptTOP": c(S, HYP, "TOP", effects=["HostCode"]),
+ "scriptSOP": c(S, HYP, "SOP", effects=["HostCode"]),
+ "scriptDAT": c(S, HYP, "DAT", effects=["HostCode"]),
+ "glslMAT": c(S, HYP, None, effects=["GpuCode"]),
+ "midiinCHOP": c(S, HYP, None, effects=["DeviceRead"]),
+ "oscinCHOP": c(S, HYP, None, effects=["ReadInput"]),
+ "oscoutCHOP": c(S, HYP, "CHOP", effects=["ExternalWrite"]),
+ "midioutCHOP": c(S, HYP, "CHOP", effects=["ExternalWrite"]),
+ "buttonCOMP": c(S, HYP, None),
+ "sliderCOMP": c(S, HYP, None),
+ "cameraCOMP": c(S, HYP, "COMP"),
+ "windowCOMP": c(S, HYP, None),
 }
 # Generic operation -> operator. Without a rule an operation has no native lowering (E460).
 def r(cls, ev=HYP, values=None, operands=None, notes=()):
@@ -73,7 +73,7 @@ inputs = {f: r("in" + f) for f in ["CHOP", "TOP", "SOP", "POP", "DAT", "MAT"]}
 code = dict(evidence="naming conventions of the declared classes and parameters; review them for every new catalog",
   class_prefixes=["script", "glsl", "cplusplus"], class_substrings=["execute"], classes=["evaluateDAT", "expressionCHOP"],
   param_suffixes=["callbacks", "callback", "script", "expr"], param_shapes=[["ext", "object"]], params_of_code_classes=["file"])
-doc = dict(format="tdl.adapters/2", lowering=lowering, inputs=inputs, code=code, name="stage-a", builds=["2025.33230", "2025.33550"],
+doc = dict(format="tdl.adapters/3", lowering=lowering, inputs=inputs, code=code, name="stage-a", builds=["2025.33230", "2025.33550"],
   live_status="no rule has been checked in a running TouchDesigner",
   classes=k)
 if len(sys.argv) != 2:

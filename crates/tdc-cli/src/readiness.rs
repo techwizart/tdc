@@ -1,7 +1,7 @@
 //! What a successful compilation does and does not show. Each status answers one question.
 use crate::client::Info;
 use crate::compiler::Native;
-use crate::graph::{Driver, EXPORTS, Graph};
+use crate::graph::{Driver, EXPORTS, Graph, is_component};
 use crate::plan::Plan;
 use crate::schema::{Params, Target};
 use crate::snapshot::Snapshot;
@@ -66,7 +66,9 @@ impl Readiness {
     pub fn of(n: &Native, t: &Target) -> Readiness {
         let g = &n.graph;
         let blocked = !g.blockers.is_empty();
-        let described = g.nodes.iter().all(|x| t.adapters.classes.contains_key(&x.class));
+        // A component has the connectors that its contents give it.
+        let ports = |x: &crate::graph::Node| is_component(&x.id) || !t.unsure(&x.class, x.inputs.len());
+        let described = g.nodes.iter().all(|x| t.adapters.classes.contains_key(&x.class) && ports(x));
         let structural = if !blocked && g.check(t).is_err() {
             "failed"
         } else if blocked || !described || !n.logical.certificate.unresolved.is_empty() {

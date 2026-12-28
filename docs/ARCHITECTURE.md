@@ -101,7 +101,7 @@ test enforces this. Files are read at run time, so a new catalog or a renamed op
   names are recorded beside it. Where the help repeats a list, goes on with the parameters of the same line, or gives one name to
   several items, the useful part is kept and the parameter lists the conflict (`tdl schema conflicts`). A menu that the help leaves out is taken over when
   at least two other classes of the family have the same list for the same parameter (name and page, or a long text of the help); its `source` names them.
-- `schemas/adapters/stage-a.json` holds what the compiler assumes beyond the catalog: ports, effects, delays, the operator and
+- `schemas/adapters/stage-a.json` holds what the compiler assumes beyond the catalog: families of inputs, effects, delays, the operator and
   parameters behind each generic operation, simulator models, and the rules that recognize user code. A file
   without code rules is refused. Each entry
   names its evidence. `builds` lists the builds whose declarations somebody compared with the rules, `assumed` those that use them without that. For an assumed build
@@ -327,11 +327,12 @@ queue; the main thread takes it from there, once per frame and from a wall-clock
   are Annotate components with the utility flag, so snapshots and plans do not see them.
 - **Numbered parameters.** The catalog lists the first block of a sequence; `Params::block` in `tdc-schema/src/schema.rs` derives the others. TouchDesigner
   changes the number of blocks only through `numBlocks`, so the bridge adds blocks when a plan sets one and takes away those that it added itself.
-- **Inputs of an operator.** `Target::takes` is the one answer to how many wires an operator takes; the compiler, the checks of a graph, TDXN, the import and `schema show` all ask there.
-  An adapter that somebody reviewed for the build counts first, because it knows what `tdl` can use: TouchDesigner has a second input at a Lag CHOP, the model here has none. `schema audit` reports an adapter
-  that allows more than TouchDesigner. For all other operators the catalog has the smallest and largest number (`Class::inputs`) with its evidence. What this build and platform told is `Observed`, and a wrong
-  number is an error (E320). What another one told is a `Hint`, and gives only a warning (W312) that names both. `schema generate` takes the numbers from `schemas/ports.json`, which were counted in one running
-  TouchDesigner, and an answer of `schema learn` replaces them. No other command reads that file. A component of the program has the connectors that its contents give it, so no number counts there. The bridge checks again.
+- **Inputs and outputs of an operator.** Only TouchDesigner decides how many wires an operator takes and gives. The catalog has the numbers (`Class::inputs`, `Observed::outputs`), `Target::takes` and `Target::outputs`
+  are the one answer, and the compiler, the checks of a graph, TDXN, the import and `schema show` all ask there. What this build and platform told is `Observed`, and a wrong number is an error (E320). What
+  another one told is a `Hint`, and gives only a warning (W312) that names both. An adapter has no numbers: a model that uses one input of a Lag CHOP says so in the simulator (`unsupported`), and never refuses
+  the network. An adapter does name the family of the inputs, because TouchDesigner joins no others. Where nobody counted, the first input of that family is taken as known, and every further wire
+  is reported as open (`Target::unsure`). `schema generate` takes the numbers from `schemas/ports.json`, which were counted in one running TouchDesigner, and an answer of `schema learn` replaces them. No other
+  command reads that file for wires. A component of the program has the connectors that its contents give it, so no number counts there. The bridge checks again.
 - **Docked operators.** What TouchDesigner docks at an operator, such as the help texts of a shader, is deleted with it and does not count as a user of it.
 - **Inputs at once.** A plan names one input slot at a time. The host writes the last state of an operator in one step, because operators with
   any number of inputs cannot hold the gaps in between.

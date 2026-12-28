@@ -32,6 +32,14 @@ pub fn target() -> &'static Target {
     T.get_or_init(|| Registry::open(&root().join("schemas")).and_then(|r| r.target(None, None)).expect("target loads"))
 }
 
+/// The target of which a running TouchDesigner told how many wires its operators take and give.
+pub fn measured() -> &'static Target {
+    static T: OnceLock<Target> = OnceLock::new();
+    T.get_or_init(|| {
+        Registry::open(&root().join("schemas")).and_then(|r| r.target(Some("2025.33230-windows"), None)).expect("target loads")
+    })
+}
+
 /// What the program makes of a file, without a process of its own: `tdl build` in `dir`, or the main file of the project there.
 pub fn compiled(dir: &Path, file: Option<&Path>, patch: Option<&str>, catalog: Option<&str>, level: OptLevel) -> Native {
     let schemas = Some(root().join("schemas"));

@@ -59,8 +59,6 @@ fn differs(of: Property, rest: String) -> Discrepancy {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Reviewed {
-    Inputs,
-    Outputs,
     Content,
     Hierarchy,
 }
@@ -76,26 +74,14 @@ pub struct Contradiction {
 }
 
 impl Target {
-    /// Where a running TouchDesigner of this build contradicts what somebody reviewed about a class: the adapter or the contracts. The reviewed facts stay in use until somebody changes them.
+    /// Where a running TouchDesigner of this build contradicts what somebody reviewed about a class in the contracts. The reviewed facts stay in use until somebody changes them.
     pub fn contradictions(&self) -> Vec<Contradiction> {
         let mut out = vec![];
         for (n, k) in self.catalog.classes.iter().filter(|(_, k)| !k.is_custom()) {
             let mut note = |what: Reviewed, reviewed: Value, told: Value, source: &str| {
                 out.push(Contradiction { class: n.clone(), what, reviewed, told, source: source.into() });
             };
-            let own = self.adapters.classes.get(n).filter(|_| self.adapters.reviewed(&self.catalog.build));
-            if let (Some(a), Some([least, most])) = (own, k.inputs.as_ref().filter(|f| f.evidence.certain()).map(|f| f.value)) {
-                // The adapter may ask for more wires than TouchDesigner, or allow fewer. It must not promise what TouchDesigner refuses.
-                if u32::from(a.min_inputs) < least || a.max_inputs.map_or(255, u32::from) > most {
-                    note(Reviewed::Inputs, json!([a.min_inputs, a.max_inputs]), json!([least, most]), &a.evidence);
-                }
-            }
             let Some(o) = &k.observed else { continue };
-            if let (Some(a), Some(outputs)) = (own, o.outputs)
-                && u32::from(a.outputs) != outputs
-            {
-                note(Reviewed::Outputs, json!(a.outputs), json!(outputs), &a.evidence);
-            }
             let listed = self.text(n);
             let content = listed.map(|t| if t.table { "table" } else { "text" });
             if content != o.content.as_deref() {

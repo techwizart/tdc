@@ -196,9 +196,7 @@ impl Target {
 
     /// Why operators of a class are known to have an output, if they are.
     pub fn gives(&self, class: &str) -> Option<&str> {
-        let own = self.adapters.classes.get(class).filter(|c| c.outputs > 0).map(|c| &c.evidence);
-        let rule = || self.contracts().outputs.iter().find(|g| self.is_one_of(class, g)).map(|g| &g.source);
-        own.or_else(rule).map(String::as_str)
+        self.contracts().outputs.iter().find(|g| self.is_one_of(class, g)).map(|g| g.source.as_str())
     }
 
     /// Whether a reference reads what the other operator had one frame before.

@@ -13,10 +13,9 @@ class Components(Rig):
     def test_an_operator_without_the_wire_it_needs_is_found(self):
         loop = """(let [p (td/constantTOP :id "p") r (rec [[t TOP] (td/feedbackTOP :id "t" %s :top (ref m)) [m TOP] (td/compositeTOP :id "m" :inputs [p t] :operand "add")] m)]
                   (outputs :r r))"""
-        # A reviewed contract refuses it.
+        # The numbers were asked from another build than that of the catalog, so they only warn and name both.
         self.source(loop % "")
-        self.fails(1, "feedbackTOP needs at least 1 wire(s)", "check")
-        # Of an operator without one the numbers were asked from another build than that of the catalog, so they only warn and name both.
+        self.assertIn("feedbackTOP needs at least 1 wire(s), found 0; that is known for", json.dumps(self.ok("check")["diagnostics"]))
         self.source('(outputs :b (td/blurTOP :id "b"))')
         found = json.dumps(self.ok("check")["diagnostics"])
         self.assertIn("blurTOP needs at least 1 wire(s), found 0; that is known for TouchDesigner 2025.33230 Windows, not for 2025.33550 Windows", found)
@@ -163,10 +162,8 @@ void main() { c = vec4(uTint * uSpeed * uSteps, uTime); }
         self.write_file("shade.frag", "out vec4 c;\nvoid main() { c = vec4(1.0); }\n")
         for n in (4, 3):
             self.write_file("src/main.tdl", text % " ".join(["size"] * n))
-            if n == 4:
-                self.fails(1, "glslTOP accepts at most 3 wires, found 4", "check")
-            else:
-                self.assertNotIn("glslTOP accepts", json.dumps(self.ok("check")["diagnostics"]))
+            # Another build told the number, so it is a warning here.
+            self.assertEqual(n == 4, "glslTOP accepts at most 3 wires, found 4" in json.dumps(self.ok("check")["diagnostics"]))
 
     def test_verify_names_what_is_wrong_and_what_stands_still(self):
         self.fails(2, "send it first", "verify")

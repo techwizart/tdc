@@ -39,8 +39,7 @@ fn schema_show_is_short_and_takes_several_classes() {
     let r = tdl(d.path(), &["schema", "show", "lagCHOP", "constantCHOP", "blurTOP"]);
     assert_eq!((r.code, r.err.as_str()), (0, ""));
     for want in [
-        // TouchDesigner has a second input, which nothing here can use.
-        "lagCHOP  1 input\n",
+        "lagCHOP  1 to 2 inputs (in TouchDesigner 2025.33230 Windows)\n",
         "  lag1 lag2          float  unit: lagunit",
         "numbered: const0..., const1..., as many as needed",
         // The numbers come from another build than the catalog, and the text says so.

@@ -4,7 +4,7 @@
 //! `schema show` each say it in their own words, and some of them stay silent where others mention a doubt. Operators in a reference are
 //! decided by `Target::fit`.
 use super::Fit;
-use crate::schema::{Catalog, Contract, Evidence, Fact, Menu, ParKind, Param, Takes, Target};
+use crate::schema::{Catalog, Evidence, Fact, Menu, ParKind, Param, Takes, Target};
 use serde_json::{Value, json};
 
 /// A word that is given to a parameter, as its menu sees it.
@@ -147,20 +147,17 @@ impl Takes<'_> {
         }
         (filled < self.least).then_some(Wires::Few(self.least))
     }
-}
 
-impl Contract {
-    /// The inputs as the adapter describes them.
-    pub fn takes(&self) -> Takes<'_> {
-        let most = self.max_inputs.map_or(usize::MAX, usize::from);
-        Takes { least: self.min_inputs.into(), most, family: self.input_family.as_deref(), evidence: &self.evidence, certain: true }
+    /// Whether the operator takes any number of wires. TouchDesigner says 9999 then.
+    pub fn is_open(&self) -> bool {
+        self.most >= 9999
     }
 }
 
 impl Target {
     /// Family that an input takes, if that is known.
     pub fn input_family(&self, class: &str, slot: usize) -> Option<&str> {
-        self.inlet(class, slot).or_else(|| self.takes(class)?.family)
+        self.inlet(class, slot).or_else(|| self.adapters.classes.get(class)?.input_family.as_deref())
     }
 
     /// Whether an input takes a wire of this family. What a component gives stands in its network, so its own family says nothing.

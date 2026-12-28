@@ -52,14 +52,16 @@ impl<'a> Slice<'a> {
         let next = self.index.len() as u32;
         let id = *self.index.entry(n.id.as_str()).or_insert(next);
         // A component of the program gets its connectors from what stands in it, not from its class.
-        let inputs = t.takes(&n.class).filter(|k| k.certain && !is_component(&n.id));
+        let own = !is_component(&n.id);
+        let most = t.takes(&n.class).filter(|k| own && k.certain).map(|k| k.most);
+        let wants = t.adapters.classes.get(&n.class).filter(|_| own).and_then(|k| k.input_family.as_deref());
         // The kernel counts in bytes. What does not fit is no limit there.
         let small = |n: usize| u8::try_from(n).unwrap_or(UNKNOWN);
         self.rows.push(NodeRow {
             id,
             family: family(&n.family),
-            input_family: inputs.and_then(|k| k.family).map_or(UNKNOWN, family),
-            max_inputs: inputs.map_or(UNKNOWN, |k| small(k.most)),
+            input_family: wants.map_or(UNKNOWN, family),
+            max_inputs: most.map_or(UNKNOWN, small),
             outputs: t.outputs(&n.class).map_or(UNKNOWN, |n| small(n as usize)),
         });
     }

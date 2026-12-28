@@ -150,7 +150,7 @@ tdl lock
   The items are those that TouchDesigner offers. One that only the help names, such as `"aa8high"` of the anti-aliasing of a Render TOP, is a warning (W311).
 - **Differences.** An answer counts more than the help. `settled` lists where it took the place of a default, a range, a menu or a group of parameters, with what stood there before. `incomplete` lists menus of
   which the help names more items than a new operator has, where the menu may grow. `added` lists parameters that no declaration names.
-- **Conflicts.** Where TouchDesigner contradicts what is declared, such as a type, the declaration stays and `conflicts` names both. `contradicts_reviewed` does the same for adapters and contracts.
+- **Conflicts.** Where TouchDesigner contradicts what is declared, such as a type, the declaration stays and `conflicts` names both. `contradicts_reviewed` does the same for contracts.
   Correct the source that is wrong; no option overwrites it.
 - **Operators that are not made.** What may open a device, use the network, read files or run code is left out, with the parameter that shows it (`creation` in `learning.json`). So
   is an operator that nobody ever made this way, or whose declaration shows no parameter of its own. An approved or named one shares no request with others. Name such an operator to ask for it: `tdl schema learn renderTOP`. Where something speaks against it, the message has the approval,

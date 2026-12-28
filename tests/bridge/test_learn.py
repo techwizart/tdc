@@ -210,9 +210,10 @@ class Learning(Rig):
         self.assertEqual(len(v["conflicts"]), 1)
         gain, offset = self.inspect("mathCHOP", "gain"), self.inspect("noiseTOP", "offset")
         self.assertEqual((gain["type"], gain.get("default"), offset["default"]["value"]), ("ParFloat", None, 0.75))
-        self.assertEqual([(r["class"], r["what"], r["told"]) for r in v["contradicts_reviewed"]], [("mathCHOP", "inputs", [3, 9999])])
+        # How many wires fit is nothing that somebody else decides, so the answer counts.
+        self.assertEqual((v["contradicts_reviewed"], self.ok("schema", "inspect", "mathCHOP")["declared"]["inputs"]["value"]), ([], [3, 9999]))
         a = self.ok("schema", "audit")
-        self.assertEqual((a["features"]["parameters: type"]["conflicting"], a["features"]["inputs: number"]["conflicting"]), (2, 1))
+        self.assertEqual((a["features"]["parameters: type"]["conflicting"], a["features"]["inputs: number"]["conflicting"]), (2, 0))
         self.assertEqual(a["contradicts_reviewed"], v["contradicts_reviewed"])
         # The conflict is one of an operator that was asked, and inspection says the same.
         self.assertEqual((a["facts"]["observed"]["types"]["conflicting"], a["facts"]["not_observed"]["types"]["conflicting"]), (1, 1))

@@ -1,6 +1,5 @@
 //! How much of a target is known, for people who decide whether a catalog is good enough.
 use super::{GENERIC, LABEL, ParKind, Param, Property, Target};
-use crate::learned::Contradiction;
 use crate::resolve::{Contents, Fit, Proof, State};
 use crate::rules::OPERATIONS;
 use serde_json::{Value, json};
@@ -10,15 +9,11 @@ impl Target {
     /// Numbers of facts by how well they are known, for all operators and under `facts` for those that a running TouchDesigner told about and the
     /// others. `menus` counts what the compiler does with a list: only a closed one refuses a word.
     pub fn coverage(&self) -> Value {
-        self.covered(&self.contradictions())
-    }
-
-    fn covered(&self, against: &[Contradiction]) -> Value {
-        let total = self.tallies(against, &|_| true);
+        let total = self.tallies(&|_| true);
         let classes = &self.catalog.classes;
         let group = |asked: bool| {
             let these = || classes.values().filter(|k| k.was_asked() == asked);
-            let mut v = json!(self.tallies(against, &|k| k.was_asked() == asked));
+            let mut v = json!(self.tallies(&|k| k.was_asked() == asked));
             v["operators"] = json!(these().count());
             v["parameters"] = json!(these().map(|k| k.params.len()).sum::<usize>());
             // Parameters that TouchDesigner has and the catalog leaves out.
@@ -38,9 +33,7 @@ impl Target {
             all.iter().filter(|(n, p, _)| self.reference(n, p).is_some_and(known)).count()
         };
         let ports = |f: &dyn Fn(&str) -> bool| classes.keys().filter(|n| f(n)).count();
-        let own = |n: &str| self.adapters.classes.contains_key(n);
-        let told = |n: &str| !own(n) && self.outputs(n).is_some();
-        let asked = |n: &str| classes[n].inputs.as_ref().map(|f| f.evidence.certain());
+        let asked = |n: &str| self.takes(n).map(|k| k.certain);
         json!({
             "parameters": all.len(),
             "types": total["types"],
@@ -61,14 +54,12 @@ impl Target {
             "inputs": {
                 "asked_from_this_build": ports(&|n| asked(n) == Some(true)),
                 "asked_from_another": ports(&|n| asked(n) == Some(false)),
-                "only_in_the_adapter": ports(&|n| asked(n).is_none() && own(n)),
-                "unknown": ports(&|n| asked(n).is_none() && !own(n)),
+                "unknown": ports(&|n| asked(n).is_none()),
             },
             "outputs": {
-                "in_the_adapter": ports(&own),
-                "asked_from_this_build": ports(&told),
-                "first_one_by_family": ports(&|n| !own(n) && !told(n) && self.gives(n).is_some()),
-                "unknown": ports(&|n| self.gives(n).is_none() && !own(n) && !told(n)),
+                "asked_from_this_build": ports(&|n| self.outputs(n).is_some()),
+                "first_one_by_family": ports(&|n| self.outputs(n).is_none() && self.gives(n).is_some()),
+                "unknown": ports(&|n| self.outputs(n).is_none() && self.gives(n).is_none()),
             },
             "gaps": self.gaps(),
         })
@@ -130,12 +121,12 @@ impl Target {
     /// `discrepancies` is the record of how the sources differ, and most of those are settled.
     pub fn audit(&self, all: bool) -> Value {
         let reviewed = self.contradictions();
-        let c = self.covered(&reviewed);
+        let c = self.coverage();
         let n = |path: &str| c.pointer(path).and_then(Value::as_u64).unwrap_or(0);
         let classes = &self.catalog.classes;
         let row = |[supported, partly, conflicting, unsupported]: [u64; 4], note: String| json!({"supported": supported, "partly": partly, "conflicting": conflicting, "unsupported": unsupported, "note": note});
         let len = |x: usize| x as u64;
-        let total = self.tallies(&reviewed, &|_| true);
+        let total = self.tallies(&|_| true);
         let sum = |what: &str, all: &[State]| all.iter().map(|s| len(total[what][s])).sum::<u64>();
         let of = |what: &str, state| total[what][&state];
         // What does not apply is no gap, so it is in no column.

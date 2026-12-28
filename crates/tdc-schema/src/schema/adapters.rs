@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use tdc_syntax::diag::{Diagnostic, Res};
 
-pub const ADAPTER_FORMAT: &str = "tdl.adapters/2";
+pub const ADAPTER_FORMAT: &str = "tdl.adapters/3";
 
 /// What is known about a class beyond its declared fields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -18,17 +18,15 @@ pub enum Capability {
     ModeledSemantics,
 }
 
-/// Structural and semantic contract for one class.
+/// What `tdl` assumes about one class: its effects, its memory, and a model for the simulator and the optimizer. How many wires an operator takes and gives stands in the
+/// catalog, because only TouchDesigner decides that. A contract never refuses a network that TouchDesigner takes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Contract {
     pub capability: Capability,
     pub evidence: String,
-    pub min_inputs: u8,
-    /// `null` = variadic.
-    pub max_inputs: Option<u8>,
+    /// Family of the wires that it takes. TouchDesigner joins no others.
     pub input_family: Option<String>,
-    pub outputs: u8,
     #[serde(default)]
     pub effects: Vec<String>,
     #[serde(default)]
@@ -45,11 +43,6 @@ pub struct Contract {
     /// Reference model for the simulator.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<Model>,
-}
-
-impl Contract {
-    /// Nobody knows how many outputs there are. The checks of a graph read the same number that way.
-    pub const ANY_OUTPUTS: u8 = u8::MAX;
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -72,11 +65,14 @@ pub struct Adapters {
 
 impl Adapters {
     pub fn parse(bytes: &[u8]) -> Res<Adapters> {
-        let a: Adapters = serde_json::from_slice(bytes).map_err(|e| Diagnostic::error("E401", format!("invalid adapter file: {e}")))?;
-        if a.format != ADAPTER_FORMAT {
-            return bad(format!("unsupported adapter format `{}`", a.format));
+        let invalid = |e: serde_json::Error| Diagnostic::error("E401", format!("invalid adapter file: {e}"));
+        let v: Value = serde_json::from_slice(bytes).map_err(invalid)?;
+        if v["format"] != ADAPTER_FORMAT {
+            let m = format!("unsupported adapter format {}, this version reads \"{ADAPTER_FORMAT}\"", v["format"]);
+            let fix = "take the file from the schemas of this version, or make it again with `tdl schema generate --install DIR`";
+            return Err(Diagnostic::error("E401", m).fix(fix, None));
         }
-        Ok(a)
+        serde_json::from_value(v).map_err(|e| *invalid(e)).map_err(Box::new)
     }
 
     pub fn load(path: &Path) -> Res<Adapters> {
@@ -118,7 +114,7 @@ impl Adapters {
         (self, gone)
     }
 
-    /// What is left of the rules for a build that nobody compared with them: which operator does what, but no limit and no semantics.
+    /// What is left of the rules for a build that nobody compared with them: which operator does what, but no semantics.
     pub(super) fn loosened(mut self, build: &str) -> Adapters {
         if self.reviewed(build) {
             return self;
@@ -126,8 +122,7 @@ impl Adapters {
         let note = format!("; reviewed for {}, assumed for {build}", self.builds.join(", "));
         for c in self.classes.values_mut() {
             c.capability = c.capability.min(Capability::StructuralRules);
-            (c.min_inputs, c.max_inputs, c.input_family, c.outputs) = (0, None, None, Contract::ANY_OUTPUTS);
-            c.model = None;
+            (c.input_family, c.model) = (None, None);
             c.state_safe_params.clear();
             if !c.evidence.ends_with(&note) {
                 c.evidence += &note;

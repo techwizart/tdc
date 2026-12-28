@@ -336,9 +336,9 @@ impl<'a> Merge<'a> {
         let lens: BTreeSet<usize> = lists.iter().flatten().map(Vec::len).collect();
         // Slots of an operator with a known input count keep their meaning when one is empty. In a
         // variadic list an insertion shifts the others, so lists of different length merge as a whole.
-        let fixed = self.sides.t.adapters.classes.get(&x.node.class).is_some_and(|k| k.max_inputs.is_some());
+        let fixed = self.sides.t.takes(&x.node.class).is_some_and(|k| !k.is_open());
         // A manual order that was kept as a whole stays a whole.
-        if !fixed && (lens.len() > 1 || self.previous.get(x.id, INPUTS).is_some()) {
+        if !fixed && lens.len() > 1 || self.previous.get(x.id, INPUTS).is_some() {
             let [old, base, live, a] = lists.map(|l| l.map(Value::Array));
             self.gather_wires(x.id, base.as_ref());
             self.field(x.id, INPUTS, Origins { old, base, live }, &a.unwrap_or_default());

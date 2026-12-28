@@ -415,6 +415,12 @@ fn host(objects: Vec<Object>) -> Snapshot {
     s
 }
 
+/// The import on the build that told how many wires its operators take. Only there a wrong number keeps an operator out of the program.
+#[track_caller]
+fn counted(s: &Snapshot) -> Imported {
+    ok(import(&Snapshot { build: "2025.33230".into(), ..s.clone() }, "imported", "main", measured()))
+}
+
 /// Imports, compiles, restores and plans. Returns the import and the compiled graph.
 #[track_caller]
 fn accept(s: &Snapshot) -> (Imported, Graph) {
@@ -630,7 +636,7 @@ fn references_name_siblings_or_external_operators() {
     reported(&i, "r.geometry: ", "declared type");
     reported(&i, "sel.chops: ", "relative path");
     reported(&i, "r.lights: ", "declared type");
-    reported(&i, "n: ", "needs at least 1 wire");
+    reported(&counted(&s), "n: ", "needs at least 1 wire");
 }
 
 #[test]
@@ -649,9 +655,12 @@ fn one_external_operator_has_one_type() {
 fn other_outputs_use_port() {
     let (i, _) = accept(&host(vec![object("n", "noiseCHOP"), wired(object("m", "mathCHOP"), &[Some(("n", 2)), Some(("n", 0))])]));
     assert!(i.source.contains(":inputs [(port n 2) n]"), "{}", i.source);
-    let (i, g) = accept(&host(vec![object("c", "constantCHOP"), wired(object("m", "mathCHOP"), &[Some(("c", 1))])]));
-    assert_eq!(g.nodes.len(), 1);
+    let s = host(vec![object("c", "constantCHOP"), wired(object("m", "mathCHOP"), &[Some(("c", 1))])]);
+    let i = counted(&s);
+    assert!(!i.source.contains("mathCHOP"), "{}", i.source);
     reported(&i, "m: ", "output 1");
+    // Where nobody counted the outputs, the wire of the network stays.
+    assert!(accept(&s).0.source.contains(":inputs [(port c 1)]"));
 }
 
 fn feedback(extra: Vec<Object>) -> Vec<Object> {
@@ -678,8 +687,8 @@ fn delayed_cycles_go_through_rec() {
     let many = (0..300).map(|n| looped(&format!("f{n}"))).chain([start()]).collect();
     assert_eq!(accept(&host(many)).1.nodes.len(), 301);
     // Without the wire that gives the size TouchDesigner has an error there, and no program can say it.
-    let (i, g) = accept(&host(vec![set(object("fb", "feedbackTOP"), "top", json!("fb"))]));
-    assert!(g.nodes.is_empty());
+    let i = counted(&host(vec![set(object("fb", "feedbackTOP"), "top", json!("fb"))]));
+    assert!(!i.source.contains("feedbackTOP"), "{}", i.source);
     reported(&i, "fb: ", "needs at least 1 wire");
 }
 
@@ -755,8 +764,9 @@ fn every_input_that_leads_to_nothing_is_reported() {
 fn unknown_and_opaque_data_stays_in_the_overlay() {
     let mut s = parsed(&rich());
     s.complete = false;
-    let (i, g) = accept(&s);
+    let (_, g) = accept(&s);
     assert!(g.node("main/odd").is_none() && g.node("main/src").is_some() && g.node("main/ctl/@").is_some());
+    let told = counted(&s);
     for (prefix, text) in [
         ("the snapshot is partial", ""),
         ("network data `annotations`", ""),
@@ -773,7 +783,7 @@ fn unknown_and_opaque_data_stays_in_the_overlay() {
         ("table1: text content", ""),
         ("text1: text content", ""),
     ] {
-        reported(&i, prefix, text);
+        reported(&told, prefix, text);
     }
     s.build = "2024.1".into();
     reported(&ok(import(&s, "m", "main", target())), "the snapshot comes from build 2024.1", "");

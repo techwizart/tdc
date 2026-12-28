@@ -366,7 +366,7 @@ fn r05_strict_validation_uses_every_known_contract() {
     ];
     for (what, ops, want) in cases {
         let d = doc(ops);
-        assert_eq!(code(tdxn::check(&d, target())), want, "{what}");
+        assert_eq!(code(tdxn::check(&d, measured())), want, "{what}");
         // The tolerant reader keeps the same document, unless it cannot be represented at all.
         if what != "same slot twice" {
             ok(tdxn::read(&d, "main", target()));

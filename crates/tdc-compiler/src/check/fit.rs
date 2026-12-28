@@ -37,9 +37,14 @@ impl Checker<'_> {
                     .error("E210", m)
                     .fix("write `(ref ...)` in the place that uses it, or let the component give a record, such as `{:out x}`", None));
             }
-            if let (Ty::Op(c), Ty::Fam(_)) = (&e.ty, t)
-                && self.target.gives(c).is_none()
-            {
+            let unknown = match (&e.ty, t) {
+                // Here the component itself is meant. Only a place that wants something else reads its output.
+                (_, Ty::Fam(f)) if f == "COMP" => None,
+                (Ty::Op(c), Ty::Fam(_)) if self.target.gives(c).is_none() => Some(c.as_str()),
+                (Ty::Fam(f), Ty::Fam(_)) if f == "COMP" => Some("this component"),
+                _ => None,
+            };
+            if let Some(c) = unknown {
                 self.warnings
                     .push(*s.locate(Diagnostic::warning("W312", format!("whether {c} has an output is not known; output 0 is assumed"))));
             }

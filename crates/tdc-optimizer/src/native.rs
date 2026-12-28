@@ -113,7 +113,7 @@ impl<'a> Native<'a> {
     fn pure(&self, n: &Node) -> Option<&'a Model> {
         let k = self.t.adapters.classes.get(&n.class)?;
         let plain = n.state_id.is_none() && n.effects.is_empty() && n.content.is_none() && n.after.is_empty();
-        let known = !k.stateful && k.effects.is_empty() && k.delayed_params.is_empty() && k.outputs == 1;
+        let known = !k.stateful && k.effects.is_empty() && k.delayed_params.is_empty();
         let constant = n.params.values().all(|d| matches!(d, Driver::Constant { .. }));
         let own = self.g.generated.contains(&n.id) && (self.types.contains_key(&n.id) || self.operand(&n.id).is_some());
         k.model.as_ref().filter(|_| plain && known && constant && own)

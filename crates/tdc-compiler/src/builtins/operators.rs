@@ -43,6 +43,10 @@ pub(super) fn eval_port(e: &mut Elab, x: Use, _: &mut Vec<V>) -> Res<V> {
         let m = format!("{class} has {} output(s); index {i} is invalid", known.unwrap_or(0));
         return e.fail("E320", m, &x.form.origin);
     }
+    if i > 0 && known.is_none() && !class.is_empty() {
+        let m = format!("whether {class} has an output {i} is not known");
+        e.warnings.push(*Diagnostic::warning("W312", m).at(&x.form.origin.span));
+    }
     Ok(V::Port(n, i as u32))
 }
 
