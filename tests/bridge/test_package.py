@@ -127,15 +127,14 @@ class Selection(unittest.TestCase):
         here = pathlib.Path(__file__).parent
         every = {f.stem for f in here.glob("test_*.py")}
         self.assertEqual(set(check_package.test_modules(here)), every)
-        self.assertEqual(set(check_package.test_modules(here, both=True)), every - set(check_package.LOOPBACK))
+        self.assertEqual(set(check_package.test_modules(here, both=True)), set(check_package.PRIVATE))
         with tempfile.TemporaryDirectory() as d:
             for t in [*every, "test_new"]:
                 pathlib.Path(d, t + ".py").touch()
-            # A new one runs everywhere until somebody says why not.
+            # A new one runs without being named anywhere.
             self.assertIn("test_new", check_package.test_modules(d))
-            self.assertIn("test_new", check_package.test_modules(d, both=True))
-            pathlib.Path(d, "test_tox.py").unlink()
-            self.assertRaisesRegex(ValueError, "test_tox", check_package.test_modules, d)
+            pathlib.Path(d, "test_host.py").unlink()
+            self.assertRaisesRegex(ValueError, "test_host", check_package.test_modules, d)
 
     def test_the_script_runs_what_is_selected(self):
         text = pathlib.Path(ROOT, "scripts", "bridge-test.sh").read_text("utf-8")

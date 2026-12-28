@@ -495,7 +495,7 @@ fn coverage_counts_every_parameter_and_class_once() {
 
 // ---- what every shipped catalog means
 //
-// Rules and no checksums, so that a catalog may learn more without an edit here. Whether it lost something is in `learned.rs`.
+// Rules and no checksums, so that a catalog may learn more without an edit here. Whether it lost something is in `audit.rs`.
 
 /// Every shipped catalog as the program loads it: with its answers, the adapter and the contracts.
 fn shipped() -> Vec<Target> {

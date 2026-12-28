@@ -13,7 +13,7 @@ echo "python: $("$py" --version), the version inside TouchDesigner is 3.11"
 "$py" -I tools/bridge/check_package.py modules bridge
 tdi=bundles/windows/TD_2025.33550/tdi
 if [ -d "$tdi" ]; then "$py" -I tools/bridge/check_api.py bridge "$tdi"; else echo "NOT RUN: interface check (no $tdi)"; fi
-# Every tests/bridge/test_*.py runs. Those that check_package.py does not name in LOOPBACK, also a new one, run on both addresses.
+# Every tests/bridge/test_*.py runs. Those that check_package.py names in PRIVATE run on both addresses.
 all=$("$py" -I tools/bridge/check_package.py tests tests/bridge)
 both=$("$py" -I tools/bridge/check_package.py tests tests/bridge both)
 cd tests/bridge

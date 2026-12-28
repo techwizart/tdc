@@ -13,15 +13,8 @@ import sys
 
 # Not loaded from a DAT of its own: the package itself has another name there, and the installer stays outside.
 APART = ("__init__", "install")
-# Test modules that run on loopback only, and why. Every other one runs on the private address as well.
-LOOPBACK = {
-    "test_conformance": "drives whole sessions of a person; the way over HTTP is that of the others",
-    "test_package": "asks about files and texts",
-    "test_panel": "asks about controls; the way over HTTP is that of the others",
-    "test_prepared": "calls the parts behind HTTP itself",
-    "test_round": "asks about programs; the way over HTTP is that of the others",
-    "test_tox": "asks about files; the way over HTTP is that of the others",
-}
+# Test modules that run on the private address as well: they are about the way there. The others ask about something else and run on loopback only.
+PRIVATE = ("test_access", "test_cli", "test_host", "test_recovery")
 
 
 def listed(install):
@@ -84,10 +77,10 @@ def _import_problems(n, trees, loaded):
 def test_modules(tests, both=False):
     """The names of all test modules in a directory, or of those that run on both addresses."""
     found = sorted(f.stem for f in pathlib.Path(tests).glob("test_*.py"))
-    gone = sorted(set(LOOPBACK) - set(found))
+    gone = sorted(set(PRIVATE) - set(found))
     if gone:
-        raise ValueError("LOOPBACK names %s, and there is no such file" % ", ".join(gone))
-    return [t for t in found if not both or t not in LOOPBACK]
+        raise ValueError("PRIVATE names %s, and there is no such file" % ", ".join(gone))
+    return [t for t in found if not both or t in PRIVATE]
 
 
 def main():

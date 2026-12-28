@@ -5,6 +5,7 @@ mod common;
 
 mod acceptance;
 mod agree;
+mod audit;
 mod bridge;
 mod cli;
 mod components;
@@ -26,6 +27,7 @@ mod learned;
 mod limits;
 mod lsp;
 mod macros;
+mod menus;
 mod mixed;
 mod optimizer;
 mod panel;
