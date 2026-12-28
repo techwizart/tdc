@@ -42,6 +42,9 @@ pub struct Answers {
     /// Classes that were asked for without an answer, and how often. Like `failed` this never leaves the project.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub silent: BTreeMap<String, u32>,
+    /// Smallest and largest number of inputs by class, also of those that nobody made an operator of. TouchDesigner says it without one.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub counted: BTreeMap<String, [u32; 2]>,
     pub classes: BTreeMap<String, Learned>,
 }
 
@@ -109,6 +112,7 @@ impl Answers {
             modeled,
             failed: BTreeMap::new(),
             silent: BTreeMap::new(),
+            counted: BTreeMap::new(),
             classes: BTreeMap::new(),
         }
     }
@@ -172,6 +176,7 @@ impl Answers {
         if (&self.build, &self.platform, self.modeled) != (&from.build, &from.platform, from.modeled) {
             return bad("answers of a stand-in and answers of TouchDesigner cannot stand in one file; remove one of them".into());
         }
+        self.counted.extend(from.counted.iter().map(|(n, k)| (n.clone(), *k)));
         self.classes.extend(from.classes.iter().filter(|x| wanted(x.0)).map(|(n, k)| (n.clone(), k.clone())));
         Ok(())
     }
@@ -205,6 +210,12 @@ impl Answers {
         let source = format!("{who} {} {}", self.build, self.platform);
         self.define(&mut c, &source);
         let mut classes = std::mem::take(&mut c.classes);
+        for (name, value) in &self.counted {
+            // What stands in a component decides about its connectors.
+            if let Some(k) = classes.get_mut(name).filter(|k| k.family != "COMP") {
+                k.inputs = Some(Fact { value: *value, evidence: Evidence::Observed, source: source.clone() });
+            }
+        }
         for (name, told) in &self.classes {
             // An operator that the declarations do not have, such as a plugin, belongs into the list of the project.
             if let Some(k) = classes.get_mut(name) {
@@ -330,8 +341,10 @@ fn settle(p: &mut Told, name: &str, documented: Option<&Menu>, public: &Public) 
         // What stands below the operator itself is the same everywhere.
         let below = d.starts_with("./") && !d.contains("..");
         let file = p.ty.starts_with("ParFile") || p.ty == "ParFolder";
-        let path = d.contains(['/', '\\']);
-        held.extend((file || path && !below || !path && !known(d)).then(|| "default".to_string()));
+        // A sign for a tab or a new line has the mark of a path.
+        let sign = matches!(d, "\\t" | "\\n" | "\\r");
+        let path = !sign && d.contains(['/', '\\']);
+        held.extend((file || path && !below || !path && !sign && !known(d)).then(|| "default".to_string()));
     }
     p.varies.iter_mut().filter(|v| *v == "type").for_each(|v| *v = WHOLE.into());
     let said = std::mem::take(&mut p.varies);

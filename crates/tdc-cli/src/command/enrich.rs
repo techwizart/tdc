@@ -14,7 +14,7 @@ use tdl::learned::Answers;
 use tdl::learning::{Creation, Learning};
 use tdl::project::Project;
 use tdl::resolve::{Finding, Resolution};
-use tdl::schema::{Catalog, Cause, Change, Differences, Param, Target};
+use tdl::schema::{Catalog, Cause, Change, Differences, Param, Target, What};
 
 /// Classes in one request. The bridge stops earlier when they take it too long.
 const GROUP: usize = 8;
@@ -198,6 +198,9 @@ fn ask(
         return Err(Diagnostic::error("E401", m).fix(format!("remove {} and {}", was.kept_file.display(), was.file.display()), None));
     }
     let kept = was.kept.get_or_insert_with(|| Answers::new(&t.catalog, modeled));
+    // An older bridge does not say it. Which plugins a computer has is its own business, so only the operators of the catalog count.
+    kept.counted = serde_json::from_value(client.classes()?["inputs"].take()).unwrap_or_default();
+    kept.counted.retain(|n, _| t.catalog.classes.get(n).is_some_and(|k| !k.is_custom()));
     while !left.is_empty() {
         let many = left.iter().take(GROUP).take_while(|n| !alone.contains(*n)).count();
         let group: Vec<String> = left[..many.max(1)].to_vec();
@@ -276,6 +279,7 @@ fn report(t: &Target, after: &Catalog, new: &Answers, brief: bool, out: &mut Val
     out["changes"] = json!(d.counts());
     // A type that only answers define holds for the parameters of other operators too.
     out["type_changes"] = json!(d.type_changes);
+    out["counted_inputs"] = json!(new.counted.len());
     out["closed_menus"] = json!(closed);
     out["dynamic"] = dynamic;
     out["filtered"] = filtered;
@@ -285,7 +289,9 @@ fn report(t: &Target, after: &Catalog, new: &Answers, brief: bool, out: &mut Val
     out["added"] = findings.iter().filter(|f| f.resolution == Resolution::Added).map(|f| format!("{}.{}", f.class, f.param)).collect();
     out["contradicts_reviewed"] = json!(reviewed.iter().filter(|r| new.classes.contains_key(&r.class)).collect::<Vec<_>>());
     if !brief {
-        out["diff"] = d.changes.iter().map(row).collect();
+        // The numbers of inputs come for every class, so of the others only their number is shown.
+        let asked = |c: &&Change| c.what != What::Inputs || new.classes.contains_key(&c.class);
+        out["diff"] = d.changes.iter().filter(asked).map(row).collect();
     }
 }
 

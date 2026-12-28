@@ -214,7 +214,7 @@ The log is `%LOCALAPPDATA%\tdl-bridge\bridge.log`, the request record is `journa
 - **Internal state.** An object that keeps its identity can still lose internal state, for example the memory of a feedback or lag operator.
 - **Scope.** The direct children of the component, and the contents of components that the program made with `(component ...)`. What is
   inside other components is counted and otherwise left alone.
-- **Questions about operators.** `tdl schema learn` makes throw-away operators in `/tdl_bridge/probe`, a component of the bridge that never cooks, and nowhere else. Each is removed before
+- **Questions about operators.** `tdl schema learn` asks how many wires each built-in class takes, which makes no operator, and makes throw-away operators in `/tdl_bridge/probe`, a component of the bridge that never cooks, and nowhere else. Each is removed before
   the next one is made, also after an error or when the client is gone; what an interrupted TouchDesigner left there goes with the next question. If one cannot be removed, the component goes with it.
   One request works for about 50 ms (`detail_ms`) and at least on one class, then the next frame gets its turn. For every class the request has to hold the approval
   `create:CLASS`, or nothing is made; the log names each one. `tdl` sends it for what is harmless by its rules, and otherwise only if a person named or approved the class, see

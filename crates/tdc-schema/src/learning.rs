@@ -77,6 +77,9 @@ pub struct Risk {
     /// Types of the catalog.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub types: Vec<String>,
+    /// Operators of which somebody reviewed that such a parameter means something else there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub except: Vec<String>,
     /// Operators whose parameters do not show it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub classes: Vec<String>,
@@ -215,7 +218,10 @@ impl Learning {
             }
             // The name of a reference says what the other operator is, not what this one does.
             if !matches!(kind, ParKind::Ref(_)) {
-                rules.iter().filter(|r| r.sees(n, &p.ty)).for_each(|r| why.entry(&r.why).or_default().push(n));
+                rules
+                    .iter()
+                    .filter(|r| r.sees(n, &p.ty) && !r.except.iter().any(|c| c == class))
+                    .for_each(|r| why.entry(&r.why).or_default().push(n));
             }
         }
         if !why.is_empty() {

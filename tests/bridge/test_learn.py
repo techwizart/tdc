@@ -10,7 +10,7 @@ import threading
 import time
 import unittest
 
-from rig import TDL, Rig, fake_td, td
+from rig import TDL, Rig, approving, fake_td, td
 
 PROBE = "/tdl_bridge/probe"
 
@@ -42,10 +42,10 @@ class Learning(Rig):
         return [o.name for o in td.op(PROBE)._kids] if td.op(PROBE) else []
 
     def calls(self, tool="tdl_classes"):
-        """Notes the arguments of every call of a tool from now on."""
+        """Notes the arguments of every call of a tool from now on, without those that name no operator."""
         service, seen = self.runtime.listener._server.service.calls, []
         real = service[tool]
-        service[tool] = lambda a: seen.append(a) or real(a)
+        service[tool] = lambda a: ("names" in a and seen.append(a)) or real(a)
         self.addCleanup(service.__setitem__, tool, real)
         return seen
 
@@ -86,7 +86,9 @@ class Learning(Rig):
         bare = os.path.join(self.tmp, "bare.json")
         shutil.copy(os.path.join(self.schemas, "td-2025.33550-windows.declared.json"), bare)
         d = self.ok("schema", "diff", bare, "2025.33550-windows")["diff"]["changes"]
-        self.assertEqual({c["class"] for c in d}, {"mathCHOP", "mathmixPOP"})
+        self.assertEqual({c["class"] for c in d if c["change"] != "inputs"}, {"mathCHOP", "mathmixPOP"})
+        # How many wires a class takes needs no operator, so it is known of the others as well.
+        self.assertGreater(len(d), 500)
 
     def test_a_closed_menu_refuses_and_an_open_one_warns(self):
         self.learn("mathCHOP", "--write")
@@ -315,7 +317,7 @@ class Learning(Rig):
             with self.subTest(c["of"], default=c["default"]):
                 # A component that nobody asked for may need a yes.
                 self.learn(kind, "--again", "--write")
-                p = raw[0]["classes"][kind]["params"][name]
+                p = next(r for r in raw if "classes" in r)["classes"][kind]["params"][name]
                 self.assertEqual((p.get("menu") or None, p["default"], p["varies"]), (c["names"] or None, c["default"], []))
                 with open(self.beside, encoding="utf-8") as f:
                     kept = json.load(f)["classes"][kind]["params"][name]
@@ -388,6 +390,8 @@ class Learning(Rig):
         real, count = service["tdl_classes"], []
 
         def breaks(a):
+            if "names" not in a:
+                return real(a)
             count.append(a["names"])
             v = real(a)
             if len(count) > 2:
@@ -515,6 +519,8 @@ class Learning(Rig):
         real, seen = service["tdl_classes"], []
 
         def crashes(a):
+            if "names" not in a:
+                return real(a)
             seen.append(a["names"])
             if "compositeCHOP" in a["names"]:
                 raise ConnectionError("gone")
@@ -539,6 +545,82 @@ class Learning(Rig):
         self.assertEqual((list(v["failed"]), self.inspect("mathCHOP", "gain")), (["mathCHOP"], before))
         with open(self.beside, encoding="utf-8") as f:
             self.assertNotIn("failed", json.load(f))
+
+    # ---- classes that TouchDesigner has and does not list
+
+    def test_a_class_that_nobody_can_create_is_made_out_of_another_operator(self):
+        self.sync()
+        before = self.everything()
+        self.made.clear()
+        v = self.learn("pitchCHOP", "--write")
+        self.assertEqual((v["learned"], v["failed"], self.left_over()), (1, {}, []))
+        self.assertEqual((self.made, self.everything()), ([(PROBE, False, "nullCHOP")] * 2, before))
+        k = self.inspect("pitchCHOP")
+        self.assertEqual((k["inputs"]["evidence"], k["observed"]["outputs"]), ("Observed", 1))
+        # What both have keeps the value of the operator before, so nobody knows with what a new one starts.
+        shared = {n for n in fake_td.CLASSES["pitchCHOP"]["params"] if n in fake_td.CLASSES["nullCHOP"]["params"]}
+        own = [n for n, p in k["params"].items() if n not in shared and p.get("default", {}).get("evidence") == "Observed"]
+        self.assertTrue(shared and own)
+        for n in shared:
+            self.assertNotEqual(k["params"][n].get("default", {}).get("evidence"), "Observed", n)
+            self.assertIn("default", k["params"][n]["dynamic"])
+        # The same question gives the same answer, and it replaces nothing else.
+        files = [open(os.path.join(self.schemas, "td-2025.33550-windows%s.json" % e), encoding="utf-8").read() for e in ("", ".learned")]
+        self.assertEqual(self.learn("pitchCHOP", "--again", "--write")["changes"], {})
+        self.assertEqual([open(os.path.join(self.schemas, "td-2025.33550-windows%s.json" % e), encoding="utf-8").read() for e in ("", ".learned")], files)
+        # A program still cannot have one, and that is said before anything is made.
+        self.source('(let [p (td/pitchCHOP :id "p")] (outputs :v p))')
+        self.assertIn("cannot create a pitchCHOP", json.dumps(self.tdl("send", *approving(self.plan()["approvals_missing"]))[1]))
+        self.assertEqual(self.everything(), before)
+
+    def test_such_an_operator_goes_also_after_a_failure(self):
+        def fail(o, t):
+            raise td.tdError("it stays what it is")
+
+        td.hooks["change"] = fail
+        v = self.learn("pitchCHOP", "nullCHOP")
+        self.assertEqual((v["learned"], list(v["failed"]), self.left_over()), (1, ["pitchCHOP"], []))
+        self.assertIn("it stays what it is", v["failed"]["pitchCHOP"])
+        td.hooks.pop("change")
+        self.assertEqual(self.learn("pitchCHOP", "--again")["learned"], 1)
+
+    def test_neither_way_leads_around_an_approval_or_an_unsupported_class(self):
+        self.fails(3, "create:webDAT", "schema", "learn", "webDAT")
+        self.assertEqual(self.made, [])
+        self.assertEqual(self.learn("webDAT", "--approve", "create:webDAT")["learned"], 1)
+        self.made.clear()
+        v = self.learn("svgTOP", "--approve", "create:svgTOP")
+        self.assertIn("does not support a svgTOP", v["failed"]["svgTOP"])
+        self.assertEqual((v["learned"], self.made), (0, []))
+
+    # ---- what needs no operator
+
+    def test_the_numbers_of_inputs_come_without_an_operator(self):
+        asked, never, comp = "nullCHOP", ("moviefileinTOP", "pitchCHOP", "switchTOP"), "containerCOMP"
+        v = self.learn(asked)
+        self.assertGreater(v["counted_inputs"], 500)
+        self.assertEqual({r["of"].split(".")[0] for r in v["diff"]}, {asked})
+        self.assertEqual({k for _, _, k in self.made} - {"baseCOMP"}, {asked})
+        self.learn(asked, "--write")
+        for n in never:
+            k = self.inspect(n)
+            self.assertEqual((k["inputs"]["value"], k["inputs"]["evidence"], "observed" in k), (list(fake_td.wires(n)), "Observed", False), n)
+        self.assertNotIn("inputs", self.inspect(comp))
+        # Which plugins this computer has stands nowhere, also if a bridge says it.
+        said = self.runtime.host.classes(1000)
+        self.assertIn("beatfinderCHOP", said["families"]["CHOP"])
+        self.assertNotIn("beatfinderCHOP", said["inputs"])
+        # An older bridge does not say them. What is known stays.
+        service = self.runtime.listener._server.service.calls
+        real = service["tdl_classes"]
+        self.addCleanup(service.__setitem__, "tdl_classes", real)
+        service["tdl_classes"] = lambda a: dict(real(a), **({} if "names" in a else {"inputs": {"beatfinderCHOP": [0, 1], "switchTOP": list(fake_td.wires("switchTOP"))}}))
+        self.learn("mathCHOP", "--write")
+        with open(self.beside, encoding="utf-8") as f:
+            self.assertNotIn("beatfinderCHOP", f.read())
+        service["tdl_classes"] = lambda a: {k: x for k, x in real(a).items() if k != "inputs"}
+        self.assertEqual(self.learn("constantCHOP", "--write")["learned"], 1)
+        self.assertEqual(self.inspect("switchTOP")["inputs"]["evidence"], "Observed")
 
     def test_a_leftover_that_cannot_be_destroyed_spoils_no_answer(self):
         self.learn("nullCHOP")

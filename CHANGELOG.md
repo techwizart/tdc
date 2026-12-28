@@ -4,6 +4,10 @@
 
 ### Changed
 
+- **`tdl schema learn` reaches more operators.** `2025.33230-windows` has answers about 446 operators, 32 more, and the numbers of inputs of all 646 that have a fixed one, 190 more. So a wrong number of wires is an error (E320) there for those too. Run `tdl lock` once.
+  - Operators that TouchDesigner has and does not list, such as `pitchCHOP`, are made out of a Null. The numbers of inputs come without any operator. Both need **bridge 3.0.3**; with 3.0.2 everything goes on as before.
+  - Cache, Trail, Texture 3D, POP to CHOP, POP to DAT and DMX Fixture need no approval any more: `active` turns no device on there.
+  - The default `\t` of Convert DAT and Merge DAT is no longer left out as a path.
 - **`2025.33230-windows` keeps the 1,445 parameters that TouchDesigner has and does not show**, with their menus, defaults and ranges. `tdl schema inspect addTOP parmcolorspace` shows one; `status` tells hidden, read-only and missing parameters apart, for every parameter. Programs cannot set them, suggestions do not name them, and no project has to be locked again.
 - **The skill for coding agents is one file.** `LANGUAGE.md` and `REFERENCE.md` are gone: `tdl explain`, `tdl schema`, `tdl COMMAND --help` and docs/USAGE.md say what they said about `tdl`. `tdl new .` brings `SKILL.md` up to date and leaves the two old files in `.agents/skills/tdl` alone; delete them.
 - `tdl explain` says more about `component`, `rec`, `module`, `use`, `define-syntax`, `external` and `with`, and for codes such as E510, E712 and E721 a `repair`.

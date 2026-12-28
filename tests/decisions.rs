@@ -243,10 +243,13 @@ fn the_output_of_a_component_is_assumed_where_somebody_wires_it() {
     }
 }
 
-/// Nobody made these operators, because they use devices. The adapter names the family of their input, so one wire is fine, and every further one is open.
+/// Nobody made these operators, because they use devices, and nobody asked their classes on this build. The adapter names the family of their input, so one wire is fine, and every further one is open.
 #[test]
 fn where_nobody_counted_only_further_wires_are_open() {
-    for t in [measured(), target()] {
+    // The other build said it itself, so there a wrong number is an error.
+    assert!(["midiinCHOP", "oscoutCHOP"].iter().all(|n| measured().takes(n).is_some_and(|k| k.certain)));
+    assert!(measured().catalog.classes["midiinCHOP"].observed.is_none());
+    for t in [target()] {
         for (class, sure) in [("midiinCHOP", 0), ("oscoutCHOP", 1), ("sliderCOMP", 0)] {
             for wires in 0..3 {
                 let (body, doc) = chain("constantCHOP", class, wires);

@@ -180,8 +180,9 @@ fn only_harmless_operators_are_made_unasked() {
             if code.runs_code(n) || file || filled {
                 assert!(risky, "{n}");
             }
-            for p in ["netaddress", "address", "port", "url", "device", "active"].iter().filter(|p| k.params.contains_key(p) && !shared(p))
-            {
+            let reviewed = |p: &str| p == "active" && rules().creation.iter().any(|r| r.except.iter().any(|c| c == n));
+            let signs = ["netaddress", "address", "port", "url", "device", "active"];
+            for p in signs.iter().filter(|p| k.params.contains_key(p) && !shared(p) && !reviewed(p)) {
                 assert!(risky || matches!(t.kind(n, p), ParKind::Ref(_)), "{n}.{p}");
             }
             if *how == Creation::Harmless {
@@ -402,6 +403,83 @@ fn the_shipped_catalog_loses_no_hidden_parameter() {
     // A heading has no answer.
     assert_eq!(see(&["mathmixPOP", "comb0summary"])["status"]["present"], Value::Null);
     assert_eq!(see(&["addTOP"])["declared"]["hidden"], json!(["parmcolorspace", "parmreferencewhite"]));
+}
+
+/// TouchDesigner says how many wires a class takes without an operator of it. An answer about the operator itself counts more, and no list takes a number away.
+#[test]
+fn counted_inputs_belong_to_every_class_and_to_one_build() {
+    let t = declared(None);
+    let mut a = Answers::new(&t.catalog, false);
+    a.counted = BTreeMap::from([
+        ("mathCHOP".into(), [1, 7]),
+        ("nullCHOP".into(), [1, 1]),
+        ("baseCOMP".into(), [0, 1]),
+        ("noSuchCHOP".into(), [0, 1]),
+    ]);
+    let mut told = agrees(t, "mathCHOP");
+    (told.min_inputs, told.max_inputs) = (1, 9999);
+    a.note(rules(), &t.catalog, "mathCHOP", told);
+    let c = ok(a.resolve(t.catalog.clone()));
+    let inputs = |n: &str| c.classes[n].inputs.as_ref().map(|f| (f.value, f.evidence));
+    assert_eq!((inputs("mathCHOP"), inputs("nullCHOP")), (Some(([1, 9999], Evidence::Observed)), Some(([1, 1], Evidence::Observed))));
+    assert_eq!((inputs("baseCOMP"), c.classes["nullCHOP"].observed.is_none()), (None, true));
+    // Later answers add to them, also when they come from a bridge that does not count.
+    let mut all = a.clone();
+    ok(all.take(&Answers::new(&t.catalog, false), |_| true));
+    assert_eq!(
+        (
+            &all.counted,
+            ok(Answers::load(&{
+                let d = tempfile::tempdir().unwrap().keep().join("x.json");
+                std::fs::write(&d, a.to_json()).unwrap();
+                d
+            }))
+        ),
+        (&a.counted, a.clone())
+    );
+    let other = targets().iter().find(|x| x.catalog.build != t.catalog.build).unwrap();
+    assert_eq!(code(a.resolve(other.catalog.clone())), "E401");
+}
+
+/// A sign for a tab looks like a path and names nothing.
+#[test]
+fn a_sign_for_a_tab_is_no_path() {
+    let of = |d: &str| {
+        let (_, k) = asked("mergeDAT", |v| v["params"]["spacer"]["default"] = json!(d));
+        (k.params["spacer"].default.as_ref().map(|d| d.value.clone()), k.params["spacer"].filtered.clone())
+    };
+    assert_eq!((of("\\t"), of("\\n")), ((Some(json!("\\t")), vec![]), (Some(json!("\\n")), vec![])));
+    for private in ["C:\\temp", "\\\\server", "\\table", "/home/ann"] {
+        assert_eq!(of(private), (None, vec!["default".to_string()]), "{private}");
+    }
+}
+
+/// `active` turns a device on, except where somebody reviewed that it only keeps or converts what comes in. Every other reason still counts there.
+#[test]
+fn a_reviewed_exception_is_only_about_its_own_reason() {
+    let rules = rules();
+    let excepted: Vec<&String> = rules.creation.iter().flat_map(|r| &r.except).collect();
+    assert!(!excepted.is_empty());
+    for t in targets() {
+        let all = rules.creations(t);
+        let mut strict = rules.clone();
+        strict.creation.iter_mut().for_each(|r| r.except.clear());
+        let before = strict.creations(t);
+        for (n, c) in &all {
+            if excepted.iter().any(|x| x == n) {
+                assert!(!matches!(c, Creation::Risky(_)), "{n}: {c:?}");
+            } else {
+                assert_eq!(c, &before[n], "{n}");
+            }
+        }
+    }
+    // With a file as well it stays a question.
+    let t = declared(None);
+    let mut c = t.catalog.clone();
+    let file = Param { ty: "ParFile".into(), page: "Cache".into(), ..Param::default() };
+    c.classes.get_mut(excepted[0].as_str()).unwrap().params.insert("other".into(), file);
+    let t = t.clone().with_catalog(c);
+    assert!(matches!(&rules.creations(&t)[excepted[0].as_str()], Creation::Risky(why) if why.len() == 1 && why[0].contains("file")));
 }
 
 #[test]
@@ -668,12 +746,14 @@ fn private(text: &str) -> bool {
         let path = w.len() > 1 && w.starts_with(['/', '~']);
         drive || path || numbers(w) || w.contains("DESKTOP-") || w.contains("LAPTOP-") || w.contains("//")
     };
-    text.contains(['\\', '@']) || text.split_whitespace().any(word)
+    // Two letters for a tab or a new line name nothing.
+    let sign = ["\\t", "\\n", "\\r"].contains(&text);
+    !sign && (text.contains(['\\', '@']) || text.split_whitespace().any(word))
 }
 
 #[test]
 fn shipped_answers_hold_facts_about_operators_and_nothing_about_a_computer() {
-    for bad in ["C:/x", "C:\\x", "/home/x", "see ~/x", "10.0.0.7", "DESKTOP-1AB2", "x@y.org", "http://x"] {
+    for bad in ["C:/x", "C:\\x", "\\table", "\\t\\x", "/home/x", "see ~/x", "10.0.0.7", "DESKTOP-1AB2", "x@y.org", "http://x"] {
         assert!(private(bad), "{bad}");
     }
     let r = registry();
@@ -687,7 +767,8 @@ fn shipped_answers_hold_facts_about_operators_and_nothing_about_a_computer() {
         let t = declared(Some(&key));
         assert!(!a.modeled && a.failed.is_empty() && a.silent.is_empty() && a.classes.len() > 100, "{key}");
         // Judged again from the declarations of this catalog, it is the same file to the byte.
-        let mut again = Answers::new(&t.catalog, false);
+        let mut again = Answers { counted: a.counted.clone(), ..Answers::new(&t.catalog, false) };
+        assert!(a.counted.keys().all(|n| t.catalog.classes.contains_key(n)), "{key}: a plugin of one computer");
         for (n, k) in &a.classes {
             again.note(rules(), &t.catalog, n, k.clone());
         }
@@ -697,7 +778,7 @@ fn shipped_answers_hold_facts_about_operators_and_nothing_about_a_computer() {
         a.classes.iter().for_each(|(n, k)| help.note(&bare, &t.catalog, n, k.clone()));
         let of = |a: &Answers| a.classes.iter().flat_map(|(n, k)| texts(n, k)).collect::<BTreeSet<_>>();
         let read = &of(&a) - &of(&help);
-        assert_eq!((read.len(), &tdl::canon::digest(&json!(read))[..12]), (2181, "e01b115ea944"), "{key}");
+        assert_eq!((read.len(), &tdl::canon::digest(&json!(read))[..12]), (2320, "c09d3aa34caa"), "{key}");
         for (n, k) in &a.classes {
             for (at, text) in texts(n, k) {
                 assert!(!private(&text), "{key}: {at} says {text:?}");
@@ -914,7 +995,7 @@ fn a_parameter_that_only_touchdesigner_names_is_news_and_no_conflict() {
             assert_eq!(found(t, class, p), [(Resolution::Added, String::new())], "{class}.{p}");
         }
     }
-    assert_eq!((n, t.conflicts(false)["added"].as_array().unwrap().len()), (14, 14));
+    assert_eq!((n, t.conflicts(false)["added"].as_array().unwrap().len()), (15, 15));
     assert!(BTreeMap::contains_key(&t.catalog.classes["nullPOP"].params, "bypass"));
     // One that does contradict a declaration is new and a conflict.
     let (t, _) = asked("mathCHOP", |v| {
@@ -984,7 +1065,7 @@ fn merging_again_changes_nothing() {
     let once = ok(answers.resolve(bare.clone()));
     assert!(once == t.catalog && once.to_json() == ok(answers.resolve(bare.clone())).to_json());
     // Noted one by one, in the other order.
-    let mut other = Answers::new(bare, false);
+    let mut other = Answers { counted: answers.counted.clone(), ..Answers::new(bare, false) };
     answers.classes.iter().rev().for_each(|(n, k)| other.note(rules(), bare, n, k.clone()));
     assert!(ok(other.resolve(bare.clone())) == once);
 }
@@ -1494,7 +1575,7 @@ fn every_menu_of_an_operator_that_was_asked_is_known_or_dynamic() {
             assert_eq!(m.evidence, Evidence::Observed, "{n}.{p}");
         }
     }
-    assert_eq!(numbered, 81);
+    assert_eq!(numbered, 83);
     let said = |class: &str, field: &str| {
         let (first, inputs) = match class {
             "addTOP" => ("a (td/constantTOP :id \"a\")", "[a a]"),
