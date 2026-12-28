@@ -58,8 +58,8 @@ impl Target {
             },
             "outputs": {
                 "asked_from_this_build": ports(&|n| self.outputs(n).is_some()),
-                "first_one_by_family": ports(&|n| self.outputs(n).is_none() && self.gives(n).is_some()),
-                "unknown": ports(&|n| self.outputs(n).is_none() && self.gives(n).is_none()),
+                "first_one_by_family": ports(&|n| self.outputs(n).is_none() && self.gives(n)),
+                "unknown": ports(&|n| self.outputs(n).is_none() && !self.gives(n)),
             },
             "gaps": self.gaps(),
         })

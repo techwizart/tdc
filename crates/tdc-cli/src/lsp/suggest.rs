@@ -124,7 +124,7 @@ impl<'a> World<'a> {
         let (f, before) = self.holder(s, p).filter(|_| p.shape == Shape::Vector)?;
         let (class, c, _) = self.owner(f)?;
         let (n, x) = c.params.get_key_value(before.strip_prefix(':')?)?;
-        self.target.several(class, n).then_some((class, n, x))
+        (self.target.several(class, n) != Fit::No).then_some((class, n, x))
     }
 
     /// The operator or component that holds the record `p` behind this word.

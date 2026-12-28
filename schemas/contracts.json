@@ -1,5 +1,5 @@
 {
- "format": "tdl.contracts/2",
+ "format": "tdl.contracts/3",
  "builds": ["2025.33230", "2025.33550"],
  "references": [
   {"params": ["*.instancetop", "*.instancerop", "*.instancesop", "*.instancepop", "*.instancerottoop", "*.instancerotupop", "*.instancecolorop", "*.instancetexcoordop", "*.instancetexindexop", "*.instance0customop"], "accepts": ["CHOP", "DAT", "POP", "SOP", "TOP"], "evidence": "confirmed", "source": "TouchDesigner help, Geometry COMP, Instance page: \"Instance's attributes can be individually driven by the data from any type of OP\"; Learning About POPs: POPs in the same way"},
@@ -103,7 +103,8 @@
     "Titletext": {"type": "ParStr", "page": "Text", "style": "Str"}}, "source": "TouchDesigner help, Annotate COMP: the pages Text, Settings and OP Viewer"}
  ],
  "several": [
-  {"params": ["actorCOMP.forces", "actorCOMP.sops", "*.lightmask", "*.camlightmask", "*.instancetexs", "bulletsolverCOMP.actors", "bulletsolverCOMP.forces", "lightCOMP.shadowcasters", "nvidiaflexsolverCOMP.actors", "nvidiaflexsolverCOMP.forces", "attributecombinePOP.input0pop", "blendPOP.input0pop", "dmxoutPOP.fixture0pop", "glsladvancedPOP.input0pops", "glslPOP.input0pops", "mathcombinePOP.input0pop", "mergePOP.input0pop", "switchPOP.input0pop", "chopexecuteDAT.chop", "clipDAT.component", "datexecuteDAT.dat", "keyboardinDAT.panels", "mergeDAT.dats", "opexecuteDAT.op", "panelexecuteDAT.panels", "parameterDAT.ops", "parameterexecuteDAT.op", "pargroupexecuteDAT.op", "audiorenderCHOP.mesh0object", "joinCHOP.chops", "keyboardinCHOP.panels", "mouseinCHOP.panels", "parameterCHOP.ops", "selectCHOP.chops", "compositeTOP.tops", "glslTOP.tops", "layoutTOP.tops", "nvidiaflowTOP.emitters", "renderTOP.camera", "renderTOP.geometry", "renderTOP.lights", "mergeSOP.sops", "objectmergeSOP.merge0sop", "selectSOP.sops"], "source": "TouchDesigner help, Pattern Matching Support: the table of node parameters with the pattern type \"Operator\""},
+  {"params": ["actorCOMP.forces", "actorCOMP.sops", "*.lightmask", "*.camlightmask", "bulletsolverCOMP.actors", "bulletsolverCOMP.forces", "lightCOMP.shadowcasters", "nvidiaflexsolverCOMP.actors", "nvidiaflexsolverCOMP.forces", "attributecombinePOP.input0pop", "blendPOP.input0pop", "dmxoutPOP.fixture0pop", "glsladvancedPOP.input0pops", "glslPOP.input0pops", "mathcombinePOP.input0pop", "mergePOP.input0pop", "switchPOP.input0pop", "chopexecuteDAT.chop", "clipDAT.component", "datexecuteDAT.dat", "keyboardinDAT.panels", "mergeDAT.dats", "opexecuteDAT.op", "panelexecuteDAT.panels", "parameterDAT.ops", "parameterexecuteDAT.op", "pargroupexecuteDAT.op", "audiorenderCHOP.mesh0object", "joinCHOP.chops", "keyboardinCHOP.panels", "mouseinCHOP.panels", "parameterCHOP.ops", "selectCHOP.chops", "nvidiaflowTOP.emitters", "renderTOP.camera", "renderTOP.geometry", "renderTOP.lights", "mergeSOP.sops", "objectmergeSOP.merge0sop", "selectSOP.sops"], "source": "TouchDesigner help, Pattern Matching Support: the table of node parameters with the pattern type \"Operator\""},
+  {"params": ["inversecurveCHOP.guide"], "source": "TouchDesigner 2025.33230 Windows gives both operators of a list (Par.eval); help, Inverse Curve CHOP: \"The set of objects describing the curve\""},
   {"params": ["renderpickDAT.custompickcameras"], "source": "TouchDesigner help, Render Pick DAT: \"specifying one or more Camera COMP here\""},
   {"params": ["renderpassTOP.geometry", "renderpassTOP.lights"], "source": "TouchDesigner help, Render Pass TOP: \"You can use Pattern Matching to specify objects using patterns\"; \"You can use Pattern Matching here as well\""}
  ],
@@ -162,7 +163,6 @@
   {"params": ["basisSOP.orderv"], "min": 2, "max": 11, "when": {"param": "vraise", "is": [true]}, "evidence": "confirmed", "source": "TouchDesigner help, Basis SOP: \"Valid orders range from 2 to 11\""},
   {"params": ["kinectCHOP.smoothing", "kinectCHOP.correction"], "min": 0, "max": 1, "evidence": "confirmed", "source": "TouchDesigner help, Kinect CHOP: \"Values must be in the range 0 through 1.0\""},
   {"params": ["kinectCHOP.prediction"], "min": 0, "evidence": "confirmed", "source": "TouchDesigner help, Kinect CHOP: \"Values must be greater than or equal to zero\""},
-  {"params": ["hsvadjustTOP.hueoffset"], "min": 0, "max": 360, "evidence": "inferred", "source": "TouchDesigner help, HSV Adjust TOP: \"The Hue Offset ranges from 0 to 360\""},
   {"params": ["circleTOP.borderoffset", "rectangleTOP.borderoffset"], "min": 0, "max": 1, "evidence": "inferred", "source": "TouchDesigner help, Circle TOP, Rectangle TOP: \"Value from 0 to 1 indicating the fraction of the border\""},
   {"params": ["hokuyoCHOP.startstep"], "not_above": "endstep", "evidence": "confirmed", "source": "TouchDesigner help, Hokuyo CHOP: \"must be less than or equal to the end step parameter\""},
   {"params": ["selectCHOP.channames"], "names_from": ["@0", "chops"], "evidence": "inferred", "source": "TouchDesigner help, Select CHOP: \"The names of the channels to keep\""},
@@ -190,9 +190,6 @@
  "loads": [
   {"classes": ["COMP"], "params": ["externaltox"], "source": "TouchDesigner help, Base COMP: \"the external .tox file will be loaded when the .toe starts and the contents of the COMP will match that of the external .tox\""},
   {"classes": ["engineCOMP"], "params": ["file"], "source": "TouchDesigner help, Engine COMP: \"Specify the .tox file to load with TouchEngine\""}
- ],
- "outputs": [
-  {"classes": ["CHOP", "TOP", "POP", "SOP", "DAT", "MAT"], "source": "TouchDesigner help, Operator: \"they output data to other operators\"; Connector: \"Connectors that let you Wire the output of one Operator to the input of another\". In twelve networks that build 2025.33230 confirmed, all 1046 wires from CHOPs, POPs and TOPs start at output 0"}
  ],
  "delays": [
   {"classes": ["feedbackCHOP"], "wires": true, "source": "TouchDesigner help, Feedback CHOP: \"It allows connecting CHOPs in circular loops without Infinite Recursion errors. It simply copies its input without cooking it first\""},

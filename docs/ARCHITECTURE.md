@@ -120,9 +120,11 @@ test enforces this. Files are read at run time, so a new catalog or a renamed op
   the editor and the reports ask there. The file is not part of the target fingerprint: it decides which programs are accepted, never what an accepted
   program becomes, so confirmed networks stay valid. `tdl.lock` pins it apart from that, with the components from files (`Target::facts`), and leaves out
   the words that only explain. `lock.rs` refuses a file that has only one of both for a target.
-  The same file says which references take several operators (`several`), what a value has to agree with (`settings`: a range, an order of two
-  values, a mode or a companion in another parameter, or the names of the channels in another operator), how channels get their names (`names`) and which operators keep nothing between two cooks (`stateless`). `outputs` names the families whose operators always have an output, so a wire may start there,
-  `delays` what operators without an adapter read one frame late, `reads` which references do not read all of the operator that they name, `hierarchy` the kinds of components with a connector at the top and at the bottom, and `texts` the operators whose content somebody writes.
+  Whether a reference takes several operators follows from its type (`Catalog::several`): a type whose name ends with `Multi` does, and the plain type beside such a one does not. All other
+  types leave it open, which is a warning; `several` in this file lists only those of which somebody knows more than the type tells. A row that repeats its type fails a test.
+  The same file says what a value has to agree with (`settings`: a range, an order of two
+  values, a mode or a companion in another parameter, or the names of the channels in another operator), how channels get their names (`names`) and which operators keep nothing between two cooks (`stateless`). Every operator that is no component has an output, so a wire may start there (`Target::gives`).
+  `delays` says what operators without an adapter read one frame late, `reads` which references do not read all of the operator that they name, `hierarchy` the kinds of components with a connector at the top and at the bottom, and `texts` the operators whose content somebody writes.
   `validate::settings` applies them to the whole program. It says something only about values that the program fixes; a `confirmed` row gives errors, an
   `inferred` one warnings, and a missing companion is always a warning, because a person may have set it. What only TouchDesigner can tell is a note
   (`Logical::notes`, `runtime_facts` in the output), apart from `unresolved`, which lists gaps in the contracts. These are contracts for single parameters, not a language of rules.

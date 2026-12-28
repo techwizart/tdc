@@ -35,8 +35,11 @@ fn kind(t: &Target, class: &str, name: &str, p: &Param) -> String {
         ParKind::OpenMenu if p.menu.is_none() => "text".into(),
         ParKind::OpenMenu => items("text or"),
         ParKind::Pulse => "pulse".into(),
-        ParKind::Ref(w) if t.several(class, name) => format!("(ref {}), several as [...], or a pattern", any_of(&w)),
-        ParKind::Ref(w) => format!("(ref {})", any_of(&w)),
+        ParKind::Ref(w) => match t.several(class, name) {
+            Fit::Yes => format!("(ref {}), several as [...], or a pattern", any_of(&w)),
+            Fit::Open => format!("(ref {})", any_of(&w)),
+            Fit::No => format!("one (ref {})", any_of(&w)),
+        },
         ParKind::Unknown => match t.catalog.likely(p) {
             Some(_) => format!("not known; the help says {}", p.help_style.as_deref().unwrap_or("nothing")),
             None => format!("not known ({})", p.ty),

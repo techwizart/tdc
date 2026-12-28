@@ -246,7 +246,7 @@ impl Snapshot {
         for (i, w) in o.wires().enumerate() {
             f.insert(format!("in.{i}"), json!(w.map(|w| Wire { src: id(&w.src), ..w })));
         }
-        use tdc_schema::controls::find;
+        use tdc_schema::{controls::find, resolve::Fit};
         let own = o.own_params();
         for (k, v) in &o.params {
             let kind = match k.as_str() {
@@ -260,7 +260,8 @@ impl Snapshot {
                     .map(|_| t.kind(&o.class, k))
                     .or_else(|| t.custom(&o.class).get(k).map(|p| t.catalog.kind(p))),
             };
-            f.insert(format!("par.{k}"), self.driver(&o.name, v, kind, ids, t.several(&o.class, k)).json());
+            let several = find(&own, k).map_or_else(|| t.several(&o.class, k), |p| t.catalog.several(p));
+            f.insert(format!("par.{k}"), self.driver(&o.name, v, kind, ids, several != Fit::No).json());
         }
         if let Some(c) = &o.content {
             f.insert("content".into(), json!(c));
@@ -268,7 +269,7 @@ impl Snapshot {
         f
     }
 
-    /// `several` says that a reference may hold more than one operator, or a pattern, which stays a text.
+    /// `several` says that a reference may perhaps hold more than one operator, or a pattern, which stays a text.
     fn driver(&self, at: &str, v: &Value, kind: Option<ParKind>, ids: &Ids, several: bool) -> LogicalDriver {
         let known = |n: &str| ids.get(local(n, &self.root)).cloned();
         let id = |n: &str| known(n).unwrap_or_else(|| format!("{EXTERNAL}{n}"));

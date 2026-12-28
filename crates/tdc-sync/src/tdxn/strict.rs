@@ -252,7 +252,7 @@ impl Strict<'_> {
                 Some(n) if out >= u64::from(n) => {
                     return at.fail("E320", format!("{source} {near:?} has {n} output(s), output {out} does not exist"));
                 }
-                None if out > 0 || self.t.gives(source).is_none() => {
+                None if out > 0 || !self.t.gives(source) => {
                     self.open.insert(format!("{path}/{near}: the outputs of {source} are not described"));
                 }
                 _ => {}

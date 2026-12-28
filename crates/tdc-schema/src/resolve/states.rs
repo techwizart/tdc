@@ -101,7 +101,7 @@ impl Target {
         let outputs = match self.outputs(class) {
             Some(_) => State::Known,
             // The first one is sure.
-            None if self.gives(class).is_some() => State::Incomplete,
+            None if self.gives(class) => State::Incomplete,
             None => none,
         };
         [inputs, outputs]

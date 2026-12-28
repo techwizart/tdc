@@ -40,7 +40,7 @@ impl Checker<'_> {
             let unknown = match (&e.ty, t) {
                 // Here the component itself is meant. Only a place that wants something else reads its output.
                 (_, Ty::Fam(f)) if f == "COMP" => None,
-                (Ty::Op(c), Ty::Fam(_)) if self.target.gives(c).is_none() => Some(c.as_str()),
+                (Ty::Op(c), Ty::Fam(_)) if !self.target.gives(c) => Some(c.as_str()),
                 (Ty::Fam(f), Ty::Fam(_)) if f == "COMP" => Some("this component"),
                 _ => None,
             };

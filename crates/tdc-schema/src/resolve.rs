@@ -37,7 +37,6 @@ pub struct Resolved {
     memory: Vec<Memory>,
     loads: Vec<Loads>,
     black: Option<Black>,
-    outputs: Vec<Gives>,
     delays: Vec<Delays>,
     reads: Vec<Reads>,
     hierarchy: Vec<Gives>,
@@ -59,13 +58,15 @@ pub struct Reference {
     pub refuses: Vec<String>,
     pub evidence: Proof,
     pub source: String,
-    /// Takes several operators or a pattern of names, and who says so.
+    /// Whether it takes several operators or a pattern of names, and who says so.
+    pub several: Fit,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub several: Option<String>,
+    pub several_source: Option<String>,
 }
 
-/// Whether an operator may stand in a reference parameter.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Whether an operator may stand in a reference parameter, or several of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Fit {
     Yes,
     /// Nobody knows for certain. Worth a warning, never an error.
@@ -91,7 +92,6 @@ impl Resolved {
             memory,
             loads,
             black,
-            outputs,
             delays,
             reads,
             hierarchy,
@@ -101,7 +101,7 @@ impl Resolved {
         } = self;
         let references: BTreeMap<String, &Correction> = references.iter().map(|((c, p), r)| (format!("{c}.{p}"), r)).collect();
         let mut v = json!({"references": references, "components": components, "flags": flags, "several": several, "settings": settings, "names": names,
-            "lengths": lengths, "stateless": stateless, "custom": custom, "memory": memory, "loads": loads, "black": black, "outputs": outputs,
+            "lengths": lengths, "stateless": stateless, "custom": custom, "memory": memory, "loads": loads, "black": black,
             "delays": delays, "reads": reads, "hierarchy": hierarchy, "texts": texts, "doubtful": elsewhere.is_some(), "reviewed": reviewed});
         for rows in v.as_object_mut().into_iter().flat_map(|m| m.values_mut()) {
             // Only of a row itself: deeper down such a name may be a parameter.
@@ -174,8 +174,8 @@ impl Target {
     }
 
     /// Whether a reference takes several operators or a pattern of names.
-    pub fn several(&self, class: &str, name: &str) -> bool {
-        self.reference(class, name).is_some_and(|r| r.several.is_some())
+    pub fn several(&self, class: &str, name: &str) -> Fit {
+        self.reference(class, name).map_or(Fit::No, |r| r.several)
     }
 
     /// What the value of a parameter has to agree with. A class that lacks the other parameter of a row is another kind of operator, whose
@@ -194,9 +194,10 @@ impl Target {
         self.contracts().settings.iter().filter(move |s| s.params.iter().any(|p| names(p, &class, &first))).filter(whole)
     }
 
-    /// Why operators of a class are known to have an output, if they are.
-    pub fn gives(&self, class: &str) -> Option<&str> {
-        self.contracts().outputs.iter().find(|g| self.is_one_of(class, g)).map(|g| g.source.as_str())
+    /// Whether operators of a class are known to have an output. Only a component has none until something stands in it.
+    pub fn gives(&self, class: &str) -> bool {
+        let family = self.catalog.classes.get(class).is_some_and(|k| k.family != "COMP");
+        self.outputs(class).map_or(family, |n| n > 0)
     }
 
     /// Whether a reference reads what the other operator had one frame before.
@@ -291,11 +292,14 @@ impl Target {
     /// The contract of a reference parameter. `None` for every other parameter.
     pub fn reference(&self, class: &str, name: &str) -> Option<Reference> {
         let k = self.catalog.classes.get(class)?;
-        let declared = self.catalog.reference(k.params.get(name)?)?.to_string();
+        let p = k.params.get(name)?;
+        let declared = self.catalog.reference(p)?.to_string();
         let first = k.params.block(name).map_or(name.to_string(), |b| b.first);
         let class = self.host_class(class);
         let c = self.contracts();
-        let several = c.several.iter().find(|s| s.params.iter().any(|p| names(p, class, &first))).map(|s| s.source.clone());
+        let row = c.several.iter().find(|s| s.params.iter().any(|p| names(p, class, &first)));
+        let several = if row.is_some() { Fit::Yes } else { self.catalog.several(p) };
+        let several_source = row.map(|s| s.source.clone()).or_else(|| (several != Fit::Open).then(|| format!("declared type {}", p.ty)));
         Some(match c.references.get(&(class.to_string(), first)).filter(|_| c.elsewhere.is_none()) {
             Some(r) => Reference {
                 declared,
@@ -304,6 +308,7 @@ impl Target {
                 evidence: r.evidence,
                 source: r.source.clone(),
                 several,
+                several_source,
             },
             None => Reference {
                 accepts: vec![declared.clone()],
@@ -312,6 +317,7 @@ impl Target {
                 refuses: vec![],
                 evidence: Proof::Unresolved,
                 several,
+                several_source,
             },
         })
     }

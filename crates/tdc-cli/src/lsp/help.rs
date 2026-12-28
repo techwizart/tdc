@@ -1,6 +1,6 @@
 //! Help texts of the editor as Markdown: for classes, parameters, flags, words of the language and definitions.
 use super::words::{RESERVED, Word};
-use crate::resolve::{Flag, Resolution, State, any_of};
+use crate::resolve::{Fit, Flag, Resolution, State, any_of};
 use crate::schema::{Class, Menu, ParKind, Param, Property, Target};
 
 fn kind_name(k: &ParKind) -> String {
@@ -74,8 +74,12 @@ pub(super) fn param_help(class: &str, name: &str, p: &Param, t: &Target) -> Stri
         };
         s += &format!("\n\n{what}: {why}");
     }
-    if t.several(class, name) {
-        s += "\n\nTakes several operators, `[(ref a) (ref b)]`, or a pattern of names, `\"geo* ^geo7\"`";
+    if let Some(r) = t.reference(class, name) {
+        s += match r.several {
+            Fit::Yes => "\n\nTakes several operators, `[(ref a) (ref b)]`, or a pattern of names, `\"geo* ^geo7\"`",
+            Fit::Open => "\n\nWhether it takes several operators or a pattern is not known",
+            Fit::No => "\n\nTakes one operator",
+        };
     }
     for r in t.settings(class, name) {
         let mode = r.when.as_ref().map(|w| (&w.param, w.is.iter().map(|v| format!("`{v}`")).collect::<Vec<_>>().join(" or ")));

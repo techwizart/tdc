@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use tdc_syntax::diag::{Diagnostic, Res};
 
-pub const FORMAT: &str = "tdl.contracts/2";
+pub const FORMAT: &str = "tdl.contracts/3";
 
 /// File in the schema directory.
 pub const FILE: &str = "contracts.json";
@@ -117,7 +117,7 @@ pub struct Custom {
     pub source: String,
 }
 
-/// References that take several operators, or a pattern of names.
+/// References that take several operators, or a pattern of names, where their type does not say it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Several {
@@ -274,8 +274,7 @@ pub struct Stateless {
     pub source: String,
 }
 
-/// Families and classes whose operators have at least one output, so that a wire may start at the first one. Only a component has none until
-/// the program puts something into it.
+/// Kinds of operators that have something in common.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Gives {
@@ -358,8 +357,6 @@ pub struct Contracts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub black: Option<Black>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub outputs: Vec<Gives>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub delays: Vec<Delays>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reads: Vec<Reads>,
@@ -430,7 +427,7 @@ impl Contracts {
             .chain(c.stateless.iter().map(|s| &s.source))
             .chain(c.memory.iter().map(|m| &m.source))
             .chain(c.loads.iter().map(|m| &m.source))
-            .chain(c.outputs.iter().chain(&c.hierarchy).map(|m| &m.source))
+            .chain(c.hierarchy.iter().map(|m| &m.source))
             .chain(c.delays.iter().map(|m| &m.source))
             .chain(c.reads.iter().map(|m| &m.source))
             .chain(c.texts.iter().map(|m| &m.source));
@@ -446,8 +443,8 @@ impl Contracts {
     pub fn resolve(&self, c: &Catalog) -> Resolved {
         // The switches, the connectors and the kinds of operators are the same in every build. Which operators have a switch is a warning where nobody looked. What
         // may run code counts everywhere.
-        let (flags, loads, outputs) = (self.flags.clone(), self.loads.clone(), self.outputs.clone());
-        let mut out = Resolved { flags, loads, outputs, ..Resolved::default() };
+        let (flags, loads) = (self.flags.clone(), self.loads.clone());
+        let mut out = Resolved { flags, loads, ..Resolved::default() };
         (out.delays, out.hierarchy, out.texts) = (self.delays.clone(), self.hierarchy.clone(), self.texts.clone());
         (out.reads, out.several) = (self.reads.clone(), self.several.clone());
         self.references(c, &mut out);

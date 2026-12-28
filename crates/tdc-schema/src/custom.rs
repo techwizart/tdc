@@ -199,7 +199,7 @@ impl Custom {
                 return bad(format!("it has a parameter of unknown type {}", p.ty));
             }
             let source = format!("{} in TouchDesigner {}", x.path, x.build);
-            let mut class = x.interface.class(&source);
+            let mut class = x.interface.class(&catalog, &source);
             // Everything that the class has, and what the file adds.
             let mut params = base.params.clone();
             params.extend(class.params.iter().map(|(k, v)| (k.clone(), v.clone())));
@@ -227,7 +227,8 @@ impl Custom {
             if let Some(p) = k.params.values().find(|p| !known(&catalog, &p.ty)) {
                 return Err(Diagnostic::error("E401", format!("custom operator {name} has a parameter of unknown type {}", p.ty)));
             }
-            catalog.classes.insert(name.clone(), k.class(&source));
+            let class = k.class(&catalog, &source);
+            catalog.classes.insert(name.clone(), class);
             adapters.classes.entry(name.clone()).or_insert_with(|| k.contract(&source));
         }
         // The learned contracts come from this very build.
@@ -255,13 +256,15 @@ impl Learned {
         }
     }
 
-    fn class(&self, source: &str) -> Class {
+    fn class(&self, c: &Catalog, source: &str) -> Class {
+        // Where the answer only says that it is a reference, the style names its type.
+        let ty = |p: &Told| Some(format!("Par{}", p.style)).filter(|t| p.ty == "ParOP" && known(c, t)).unwrap_or_else(|| p.ty.clone());
         let fact =
             |v: &Value| Some(Fact { value: v.clone(), evidence: Evidence::Observed, source: source.into() }).filter(|f| !f.value.is_null());
         let menu =
             |values: &Vec<String>| Menu { values: values.clone(), evidence: Evidence::Observed, source: source.into(), ..Menu::default() };
         let param = |p: &Told| Param {
-            ty: p.ty.clone(),
+            ty: ty(p),
             page: p.page.clone(),
             label: Some(p.label.clone()),
             style: Some(p.style.clone()),

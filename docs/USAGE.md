@@ -329,7 +329,8 @@ nobody knows whether an operator fits, `check` warns with W312 and goes on.
 
 Parameters such as `:camera`, `:geometry` and `:lights` of a Render TOP, `:tops` of a Composite TOP or `:lightmask` take **several operators**, `[(ref a) (ref b)]`, in this order,
 or the result of a `for`. Each is checked, follows a new name and reaches through components. They also take a **pattern** as text, `"geo* ^geo7"`; TouchDesigner
-reads it in the network of the operator, and `tdl` does not know what it finds. `tdl schema show CLASS` names these parameters.
+reads it in the network of the operator, and `tdl` does not know what it finds. `tdl schema show CLASS` names these parameters, and writes `one (ref TOP)` where a parameter takes one operator only; a list is an error there (E210).
+For the others nobody knows: a list or a pattern is a warning (W312), and TouchDesigner decides.
 
 **Operators that nobody described.** Every class of the catalog works, also where `tdl` knows nothing but its parameters: any output with `port`, any number of inputs with gaps,
 what comes out of a component. The optimizer never merges, removes or moves such an operator, the simulator says that it has no value, and `unresolved` lists what is open. A loop needs

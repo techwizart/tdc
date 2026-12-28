@@ -96,7 +96,7 @@ fn every_correction_names_real_things() {
 
 #[test]
 fn contracts_of_an_older_form_are_refused_with_what_to_do() {
-    let old = read("schemas/contracts.json").replacen("tdl.contracts/2", "tdl.contracts/1", 1).replacen('{', "{\"grows\": [],", 1);
+    let old = read("schemas/contracts.json").replacen("tdl.contracts/3", "tdl.contracts/1", 1).replacen('{', "{\"grows\": [],", 1);
     let d = Contracts::parse(&old).unwrap_err();
     assert!(d.code == "E401" && d.message.contains("tdl.contracts/1") && d.fixes[0].message.contains("learning.json"), "{d:?}");
 }

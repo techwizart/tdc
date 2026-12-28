@@ -96,6 +96,18 @@ impl Param {
 }
 
 impl Catalog {
+    /// Whether a reference takes several operators, as far as its type tells it. TouchDesigner has a type of its own for that, whose name ends with `Multi`. Beside
+    /// such a type the plain one holds one operator. All other types say nothing about it.
+    pub fn several(&self, p: &Param) -> Fit {
+        if p.ty.ends_with("Multi") {
+            Fit::Yes
+        } else if self.types.contains_key(&format!("{}Multi", p.ty)) {
+            Fit::No
+        } else {
+            Fit::Open
+        }
+    }
+
     pub fn item<'a>(&self, p: &'a Param, word: &str) -> Item<'a> {
         if self.kind(p) != ParKind::Menu {
             return Item::Free;

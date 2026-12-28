@@ -392,9 +392,9 @@ fn a_wire_from_an_operator_needs_no_adapter() {
     for (class, reader) in [("waveCHOP", "mergeCHOP"), ("spherePOP", "transformPOP"), ("rampTOP", "blurTOP"), ("tableDAT", "mergeDAT")] {
         assert!(!target().adapters.classes.contains_key(class));
         assert_eq!(codes(&wire(class, reader)), Vec::<&str>::new(), "{class}");
-        assert!(target().gives(class).is_some());
+        assert!(target().gives(class));
     }
-    assert!(target().gives("nullCOMP").is_none());
+    assert!(!target().gives("nullCOMP"));
     let w = wire("nullCOMP", "geometryCOMP");
     assert!(w.iter().any(|d| d.code == "W312" && d.message.contains("whether nullCOMP has an output")), "{w:?}");
     // What the class does with the data stays open.
@@ -528,7 +528,7 @@ fn baseline(t: &Target) -> Vec<(&'static str, usize, String)> {
     };
     let ports = |n: &str| {
         let takes = t.takes(n).map(|k| json!([k.least, k.most, k.certain]));
-        json!([n, takes, t.outputs(n), t.gives(n).is_some(), t.input_family(n, 0), t.stands_under(n, None) == tdl::resolve::Fit::Yes])
+        json!([n, takes, t.outputs(n), t.gives(n), t.input_family(n, 0), t.stands_under(n, None) == tdl::resolve::Fit::Yes])
     };
     let names: Vec<String> = c.classes.keys().cloned().collect();
     let shown = tdl::show::show(t, &names, true).0;
@@ -562,7 +562,7 @@ fn the_facts_of_every_shipped_catalog_stay_the_same() {
                 ("states", 20653, "a24ac3da8f46"),
                 ("findings", 1012, "e410f6645b24"),
                 ("ports", 690, "b35eb7c58729"),
-                ("shown", 61514, "032028a0b220"),
+                ("shown", 61514, "25e417a11b73"),
                 ("lock", 690, "9556e6f2011e"),
             ],
         ),
@@ -577,7 +577,7 @@ fn the_facts_of_every_shipped_catalog_stay_the_same() {
                 ("states", 20667, "fa5188373c9c"),
                 ("findings", 717, "e0103efcca69"),
                 ("ports", 690, "a2ab754766f4"),
-                ("shown", 60075, "bd9b28897b58"),
+                ("shown", 60075, "36150f82366a"),
                 ("lock", 690, "605878efde80"),
             ],
         ),
@@ -592,7 +592,7 @@ fn the_facts_of_every_shipped_catalog_stay_the_same() {
                 ("states", 20704, "2803d5cf40c3"),
                 ("findings", 716, "a14cf9c3e6ed"),
                 ("ports", 692, "a7da3c5c7b70"),
-                ("shown", 60187, "a6988a6a8cfa"),
+                ("shown", 60187, "f1b0b435dd98"),
                 ("lock", 692, "140238273628"),
             ],
         ),
@@ -634,7 +634,7 @@ fn examples_and_inspection_stay_the_same() {
         (nodes.iter().map(|n| n.as_array().unwrap().len()).sum::<usize>(), short(&json!(nodes)), short(&json!(inspected)))
     };
     // The programs become the same operators on every build.
-    let want = [("2025.33230-windows", "37a26d2ec6dd"), ("2025.33550-macos-arm64", "b8d246160a88"), ("2025.33550-windows", "e4c788b28f69")];
+    let want = [("2025.33230-windows", "1680aeee458d"), ("2025.33550-macos-arm64", "c415e06ad928"), ("2025.33550-windows", "19ba247aba31")];
     std::thread::scope(|s| {
         let all = want.map(|(key, inspected)| (key, inspected, s.spawn(move || one(key))));
         for (key, inspected, run) in all {
@@ -833,7 +833,7 @@ fn rules_change_a_digest_and_their_explanations_do_not() {
     assert_eq!(with(|c| c["references"][0]["source"] = json!("said in another way")), target().facts());
     let edits: [fn(&mut Value); 6] = [
         |c| c["references"][0]["accepts"] = json!(["TOP"]),
-        |c| c["outputs"] = json!([]),
+        |c| c["several"] = json!([]),
         |c| c["delays"] = json!([]),
         |c| c["hierarchy"] = json!([]),
         |c| c["texts"][0]["classes"] = json!(["textDAT"]),
