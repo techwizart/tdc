@@ -113,7 +113,7 @@ fn unknown_facts_are_recorded_and_strict_mode_refuses_them() {
     // No adapter describes the ports and effects of this class.
     let class = "(outputs :v (td/waveCHOP :id \"w\"))";
     let r = ok(job(target(), class, false));
-    assert!(r.certificate.unresolved.iter().any(|u| u.contains("waveCHOP")), "{:?}", r.certificate.unresolved);
+    assert_eq!((r.certificate.unresolved.len(), &r.certificate.unmodeled["waveCHOP"]), (0, &vec!["main/w".to_string()]));
     assert_eq!(code(job(target(), class, true)), "W312");
     let known = "(outputs :v (td/mathCHOP :id \"m\" :inputs [a] :gain 2.0))";
     let r = ok(job(target(), known, true));
@@ -134,7 +134,7 @@ fn range_and_port_hints_do_not_reject() {
         .unwrap()
         .0;
     let r = ok(job(target(), &format!("(outputs :v (td/{hinted} :id \"c\" :inputs [a a a]))"), false));
-    assert!(!r.certificate.unresolved.is_empty());
+    assert!(r.certificate.unmodeled.contains_key(hinted));
 }
 
 #[test]
@@ -399,7 +399,7 @@ fn a_wire_from_an_operator_needs_no_adapter() {
     assert!(w.iter().any(|d| d.code == "W312" && d.message.contains("whether nullCOMP has an output")), "{w:?}");
     // What the class does with the data stays open.
     let l = ok(job(target(), "(outputs :v (td/waveCHOP :id \"w\"))", false));
-    assert!(l.certificate.unresolved.iter().any(|u| u.contains("effects and state of waveCHOP")), "{:?}", l.certificate.unresolved);
+    assert!(l.certificate.unmodeled.contains_key("waveCHOP"), "{:?}", l.certificate);
 }
 
 fn counted(build: &str, platform: &str) -> Target {

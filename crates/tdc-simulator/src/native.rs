@@ -1,6 +1,6 @@
 //! Reference model of a native graph, operator by operator. The optimizer is compared with the reference build here,
 //! after lowering, where a logical simulation can no longer see a difference.
-use crate::sim::{Val, class_model, slots};
+use crate::sim::{START, Val, class_model, held, is_held, moved, slots};
 use std::collections::{BTreeMap, HashMap};
 use tdc_ir::graph::{Driver, Graph, Node};
 use tdc_schema::rules::Model;
@@ -10,13 +10,19 @@ use tdc_types::scalar::Lit;
 pub struct NativeSim<'a> {
     g: &'a Graph,
     t: &'a Target,
-    memory: HashMap<&'a str, f32>,
-    last: HashMap<&'a str, f32>,
+    memory: HashMap<&'a str, Val>,
+    last: HashMap<&'a str, Val>,
+    held: Vec<String>,
 }
 
 impl<'a> NativeSim<'a> {
     pub fn new(g: &'a Graph, t: &'a Target) -> NativeSim<'a> {
-        NativeSim { g, t, memory: HashMap::new(), last: HashMap::new() }
+        let switches = g.nodes.iter().flat_map(|n| {
+            n.params
+                .iter()
+                .map(|(k, d)| (n.id.as_str(), k.as_str(), if let Driver::Constant { value } = d { value.as_bool() } else { None }))
+        });
+        NativeSim { g, t, memory: HashMap::new(), last: HashMap::new(), held: held(switches) }
     }
 
     fn model(&self, n: &Node) -> Option<&'a Model> {
@@ -43,9 +49,8 @@ impl<'a> NativeSim<'a> {
         for n in &self.g.nodes {
             if let Some(Model::Delay { source }) = self.model(n)
                 && let Some(Driver::Reference { target }) = n.params.get(source)
-                && let Some(x) = done.get(target).and_then(Val::f32)
             {
-                self.last.insert(&n.id, x);
+                self.last.insert(&n.id, done.get(target).cloned().unwrap_or_else(|| Val::Unsupported(format!("{target} has no value"))));
             }
         }
         done
@@ -55,7 +60,15 @@ impl<'a> NativeSim<'a> {
         if let Some(x) = inputs.get(&n.id) {
             return Some(Val::Lit(Lit::F32(*x)));
         }
+        if let Some(v) = is_held(&self.held, &n.id) {
+            return Some(v);
+        }
         let model = self.model(n);
+        if let Some(Model::Delay { source }) = model
+            && !matches!(n.params.get(source), Some(Driver::Reference { .. }))
+        {
+            return Some(Val::Unsupported(format!("{}.{source} names no operator", n.class)));
+        }
         let mut wires = vec![];
         for w in slots(&n.inputs) {
             let w = match w {
@@ -83,10 +96,13 @@ impl<'a> NativeSim<'a> {
                     _ => return Some(Val::Unsupported(format!("{}.{k} is not a modeled value", n.class))),
                 },
             };
+            if let Some(outside) = moved(self.t, &n.class, k, &v) {
+                return Some(outside);
+            }
             par.insert(k.clone(), v);
         }
-        let prev = self.last.get(n.id.as_str()).copied().unwrap_or(0.0);
-        let memory = self.memory.entry(&n.id).or_insert(0.0);
-        Some(class_model(&n.class, model, &wires, &par, prev, dt, memory))
+        let prev = self.last.get(n.id.as_str()).cloned().unwrap_or(START);
+        let memory = self.memory.entry(&n.id).or_insert(START);
+        Some(class_model(&n.class, model, &wires, &par, &prev, dt, memory))
     }
 }

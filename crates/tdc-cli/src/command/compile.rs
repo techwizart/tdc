@@ -23,7 +23,7 @@ pub(super) fn check(c: &Common, file: Option<&Path>) -> Res<Output> {
     let not_sendable = unsendable(&n.graph, &x.p.target);
     Ok(Output::Json(
         json!({"ok": true, "can_be_sent": not_sendable.is_empty(), "not_sendable": not_sendable, "pulses": n.graph.pulses, "module": l.program.module, "patch": l.program.patch, "bindings": l.program.bindings.len(), "states": l.program.states.len(),
-            "readiness": r, "unresolved": r.unresolved, "diagnostics": diags, "runtime_facts": l.notes, "inputs": x.p.inputs(&x.patch, &n)?}),
+            "readiness": r, "unresolved": r.unresolved, "unmodeled": r.unmodeled, "diagnostics": diags, "runtime_facts": l.notes, "inputs": x.p.inputs(&x.patch, &n)?}),
     ))
 }
 
@@ -158,7 +158,7 @@ fn build_all(x: &Ctx, name: &str, text: &str, out: Option<PathBuf>) -> Res<Outpu
     let (readiness, inputs) = (Readiness::of(&n, &x.p.target), x.p.inputs(&x.patch, &n)?);
     let mut diags = n.graph.blockers.clone();
     diags.extend(n.logical.warnings);
-    let mut v = json!({"ok": true, "fingerprint": n.graph.fingerprint(), "operators": n.graph.nodes.len(), "readiness": readiness, "unresolved": readiness.unresolved,
+    let mut v = json!({"ok": true, "fingerprint": n.graph.fingerprint(), "operators": n.graph.nodes.len(), "readiness": readiness, "unresolved": readiness.unresolved, "unmodeled": readiness.unmodeled,
         "written": files.iter().map(|f| f.0).collect::<Vec<_>>(), "directory": dir, "diagnostics": diags, "runtime_facts": n.logical.notes, "inputs": inputs});
     if let Some(r) = report {
         v["optimization"] = json!({"level": r.level, "before": r.before, "after": r.after, "applied": r.applied.len(), "statistics": r.statistics, "skipped": r.skipped.len(), "converged": r.converged});

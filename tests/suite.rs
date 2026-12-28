@@ -22,6 +22,7 @@ mod interfaces;
 mod inventory;
 mod language;
 mod learned;
+mod limits;
 mod lsp;
 mod macros;
 mod mixed;

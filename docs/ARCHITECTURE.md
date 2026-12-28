@@ -196,6 +196,10 @@ These give a diagnostic or an `unresolved` entry. None is replaced by generated 
 - No native lowering: `iterate` (E451), scalar `state` cells. They type-check and simulate.
 - Nothing looks into shaders or Python: a uniform without a value, a wrong callback or a missing include shows in TouchDesigner.
 - An included file without an operator that holds it (`includes` in the manifest) is an `unresolved` entry.
+- **What the analysis does not know never refuses a network.** The certificate of the validator keeps questions about the program (`unresolved`) apart from operators without an adapter
+  (`unmodeled`); only strict mode refuses either. A model answers for the configurations that it covers and says `unsupported` for all others: another parameter, a value outside of the range, more
+  wires, an empty input before a wire, a second output, a locked operator, or a component around it that is bypassed, locked or stopped. What follows from an unsupported frame, through a feedback or a lag,
+  is unsupported as well. The optimizer combines and shares only operators that lowering made and a model describes.
 - The simulator does not model multi-sample signals, resampling by mean or secondary outputs. It evaluates the demanded part anew every
   tick and has no dirty tracking.
 - Operator state is kept, or its reset needs an approval. There is no migration mechanism.

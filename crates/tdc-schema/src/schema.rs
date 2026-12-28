@@ -685,7 +685,7 @@ impl Target {
     /// Whether nobody knows if an operator has that many inputs: no TouchDesigner was asked, and they go beyond the one whose family the adapter names.
     pub fn unsure(&self, class: &str, slots: usize) -> bool {
         let first = |k: &Contract| usize::from(k.input_family.is_some());
-        self.takes(class).is_none() && self.adapters.classes.get(class).is_none_or(|k| slots > first(k))
+        self.takes(class).is_none() && slots > self.adapters.classes.get(class).map_or(0, first)
     }
     /// How many outputs an operator has, as a TouchDesigner of this build told it.
     pub fn outputs(&self, class: &str) -> Option<u32> {

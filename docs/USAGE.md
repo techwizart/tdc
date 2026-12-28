@@ -17,14 +17,21 @@ diagnostics for people on standard error. Artifacts requested with `--emit` are 
 ### Readiness
 
 Exit code 0 of `check` and `build` means that the program compiles. It says nothing about TouchDesigner. `check`, `build` and `plan`
-print a `readiness` object with separate answers, and `unresolved` with every open fact.
+print a `readiness` object with separate answers, and two lists of what is not known:
+
+- `unresolved` has the questions about this program, such as an expression that does not say what it reads, a loop that nobody can exclude, or code. Look at them.
+- `unmodeled` counts, by class, the operators whose effects and state `tdl` does not know. That limits only the analysis here: they compile, can be sent and run in TouchDesigner like all others.
+  The simulator says that they have no value, and the optimizer leaves them alone. `tdl build --emit logical` marks each one with the effect `Unknown`.
+
+Strict mode refuses both.
+
 
 | Field | Values |
 |---|---|
 | `typecheck` | `passed`; a type error ends the command instead |
 | `lowering` | `complete`: every operation has a native form. `blocked`: see `diagnostics` |
 | `structural_validation` | `passed`: a contract covers every operator. `partial`: some ports, families or dependencies are not described. `failed`: a known contract is violated |
-| `simulation` | One tick of the CPU model: `modeled`, `partial`, `unsupported` |
+| `simulation` | Two ticks of the CPU model: `modeled`, `partial` (some output has no value, or some operator is needed by no output and was not evaluated), `unsupported`. Says nothing about whether the program can be sent |
 | `live_conformance` | `unknown`; `modeled` for a plan on the simulated host. Nothing in this stage reports real conformance |
 | `unresolved_count` | Length of `unresolved` |
 | `safe_to_apply` | True only for a plan on a connected host, with everything above complete, no open fact, approvals given and writes enabled. With `modeled` conformance it refers to the simulation. `reasons` lists what is missing |
@@ -333,7 +340,7 @@ reads it in the network of the operator, and `tdl` does not know what it finds. 
 For the others nobody knows: a list or a pattern is a warning (W312), and TouchDesigner decides.
 
 **Operators that nobody described.** Every class of the catalog works, also where `tdl` knows nothing but its parameters: any output with `port`, any number of inputs with gaps,
-what comes out of a component. The optimizer never merges, removes or moves such an operator, the simulator says that it has no value, and `unresolved` lists what is open. A loop needs
+what comes out of a component. The optimizer never merges, removes or moves such an operator, the simulator says that it has no value, and `unmodeled` counts it. A loop needs
 an operator that waits for the next frame: Feedback TOP (`:top`; it needs a wire that gives the size), Feedback POP (`:targetpop`) or Feedback CHOP, through which a loop of wires may go. Every other loop is an error (E410).
 
 `td/CLASS` reserves `:id :named :inputs :pars :flags :after :resource :content :under`. Write a parameter with such a name as

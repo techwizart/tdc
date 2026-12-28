@@ -96,7 +96,7 @@ fn a_manifest_selects_the_platform_per_target() {
     let r = json_of(d.path(), &check("pc"));
     assert_eq!(r["inputs"]["catalog"], WINDOWS);
     // Declared does not mean available: nothing beyond the declaration is known.
-    assert!(r["unresolved"].to_string().contains("udtinDAT"), "{r}");
+    assert_eq!((&r["unmodeled"], &r["unresolved"]), (&serde_json::json!({"udtinDAT": 1}), &serde_json::json!([])), "{r}");
     assert_eq!(code_of(d.path(), &check("mac")), "E301");
     let lock = json_of(d.path(), &["--target", "pc", "lock"]);
     assert_ne!(lock["lock"]["targets"]["pc"], lock["lock"]["targets"]["mac"]);

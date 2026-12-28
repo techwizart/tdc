@@ -473,7 +473,6 @@ fn r07_compiling_is_not_readiness() {
         (&unknown["lowering"], &unknown["structural_validation"], &unknown["simulation"]),
         (&json!("complete"), &json!("partial"), &json!("unsupported"))
     );
-    assert!(unknown["unresolved_count"].as_u64().unwrap() > 0);
     let blocked = check("(iterate [y x] :max 3 (* y 0.5))");
     assert_eq!((&blocked["lowering"], &blocked["simulation"]), (&json!("blocked"), &json!("modeled")));
     // A gap that only the validator sees is counted as well.

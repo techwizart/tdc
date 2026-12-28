@@ -132,10 +132,6 @@ impl<'a> Lower<'a> {
             }
             self.derived(b, n, tdc_ir::graph::TOX, Value::String(f.field()), "lower.tox");
         }
-        let level = self.t.adapters.capability(&x.class);
-        if level == tdc_schema::schema::Capability::KnownSchema {
-            self.note(format!("{}: only declared fields of {} are known", b.path, x.class));
-        }
         let set: Vec<&str> = x.params.iter().map(|p| p.0.as_str()).collect();
         for (k, v, at) in &x.params {
             self.drive(b, n, k, v, at, &set)?;

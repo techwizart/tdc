@@ -6,7 +6,7 @@ use crate::plan::Plan;
 use crate::schema::{Params, Target};
 use crate::snapshot::Snapshot;
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Readiness {
@@ -17,7 +17,7 @@ pub struct Readiness {
     /// `passed`: ports, families and cycles agree with a contract for every operator. `partial`: some operators
     /// have no contract, or lowering is blocked. `failed`: a known contract is violated.
     pub structural_validation: &'static str,
-    /// Result of one tick of the CPU model: `modeled`, `partial` or `unsupported`. Never evidence about TouchDesigner.
+    /// Result of two ticks of the CPU model: `modeled`, `partial` or `unsupported`. Never evidence about TouchDesigner.
     pub simulation: &'static str,
     /// `unknown`, or `modeled` for a plan against the simulated host. No live conformance exists in this stage.
     pub live_conformance: &'static str,
@@ -29,6 +29,9 @@ pub struct Readiness {
     pub reasons: Vec<String>,
     #[serde(skip)]
     pub unresolved: Vec<String>,
+    /// How many operators of a class the analysis does not know.
+    #[serde(skip)]
+    pub unmodeled: BTreeMap<String, usize>,
 }
 
 /// Most inputs, outputs and operators in one parameter that the bridge takes. The same as `MOST` in `rules.py`.
@@ -87,6 +90,7 @@ impl Readiness {
             safe_to_apply: false,
             reasons: vec![],
             unresolved: unresolved.into_iter().cloned().collect(),
+            unmodeled: n.logical.certificate.unmodeled.iter().map(|(class, at)| (class.clone(), at.len())).collect(),
         };
         r.reasons = r.open();
         r.reasons.push("nothing was compared with a host; only a plan can be safe to apply".into());

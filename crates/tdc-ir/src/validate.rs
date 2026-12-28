@@ -10,7 +10,7 @@ use crate::flow::{Flow, Need, Place, Uses, entangled, reached, readers};
 use crate::graph::is_component;
 use crate::ir::*;
 use crate::kernel::rank::Dep;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use tdc_schema::resolve::{Fit, Wires};
 use tdc_schema::schema::Target;
 use tdc_syntax::diag::{Diagnostic, Res};
@@ -22,14 +22,18 @@ use tdc_types::types::{PyAst, Ty};
 pub struct Certificate {
     /// Rank of every binding; an evaluation order for one tick.
     pub ranks: Vec<u64>,
-    /// Properties that could not be proven from the catalog and adapters.
+    /// Questions about this program that the catalog and the adapters leave open, such as what a value reads.
     pub unresolved: Vec<String>,
+    /// Operators whose effects and state no adapter describes, by class. That limits only the analysis: the simulator has no value for them and the optimizer leaves them
+    /// alone, but TouchDesigner runs them like all others.
+    pub unmodeled: BTreeMap<String, Vec<String>>,
 }
 
 impl Certificate {
     /// Strict mode refuses a program with unknown facts and names the first one.
     pub fn require_resolved(&self) -> Res<()> {
-        match self.unresolved.first() {
+        let unmodeled = || self.unmodeled.iter().next().map(|(class, at)| format!("{}: effects and state of {class} are unknown", at[0]));
+        match self.unresolved.first().cloned().or_else(unmodeled) {
             Some(first) => Err(Diagnostic::error("W312", format!("strict mode: {first}"))),
             None => Ok(()),
         }
@@ -207,14 +211,20 @@ pub fn validate(p: &Program, t: &Target, strict: bool) -> Res<Certificate> {
     effects(p, &deps)?;
     let mut unresolved = BTreeSet::from_iter(t.gaps());
     unresolved.extend(entangled(p.bindings.len(), &deps).iter().map(|g| loop_text(p, g)));
+    let mut unmodeled: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for b in &p.bindings {
         unknown_facts(p, t, b, &mut unresolved);
+        if let Rhs::Native(x) = &b.rhs
+            && !t.adapters.classes.contains_key(&x.class)
+        {
+            unmodeled.entry(x.class.clone()).or_default().push(b.path.clone());
+        }
         if let Some(d) = ports(t, b).filter(Diagnostic::is_error) {
             return Err(Box::new(d));
         }
         wire_families(p, t, b)?;
     }
-    let c = Certificate { ranks, unresolved: unresolved.into_iter().collect() };
+    let c = Certificate { ranks, unresolved: unresolved.into_iter().collect(), unmodeled };
     if strict {
         c.require_resolved()?;
     }
@@ -250,14 +260,11 @@ fn unknown_facts(p: &Program, t: &Target, b: &Binding, out: &mut BTreeSet<String
             for (k, ..) in x.params.iter().filter(|q| matches!(&q.1, PVal::Opaque { reads, .. } if reads.is_empty())) {
                 out.insert(format!("{}: the opaque value of `{k}` is not interpreted, so nobody knows what it reads", b.path));
             }
-            if b.effects.iter().any(|e| e == "HostCode") {
+            let known = t.adapters.classes.contains_key(&x.class);
+            if b.effects.iter().any(|e| e == "HostCode") || !known && t.adapters.code.runs_code(&x.class) {
                 out.insert(format!("{}: {} runs code, so nobody knows its state and what it reads", b.path, x.class));
             }
-            if !t.adapters.classes.contains_key(&x.class) {
-                // Where a running TouchDesigner of this build was asked for the number of inputs, only the rest is open.
-                let ports = if t.takes(&x.class).is_some_and(|k| k.certain) { "" } else { "ports, " };
-                out.insert(format!("{}: {ports}effects and state of {} are unknown", b.path, x.class));
-            } else if wired(b).is_some_and(|x| t.unsure(&x.class, x.inputs.len())) {
+            if wired(b).is_some_and(|x| t.unsure(&x.class, x.inputs.len())) {
                 out.insert(format!("{}: the ports of {} are unknown", b.path, x.class));
             }
         }

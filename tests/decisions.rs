@@ -318,7 +318,8 @@ fn the_simulator_says_what_its_models_do_not_cover() {
         let n = graph(&body, tdl::optimizer::OptLevel::O0);
         let said = tdl::native_sim::NativeSim::new(&n.graph, measured()).step(&BTreeMap::new(), 1.0 / 60.0)["main/x"].clone();
         assert_eq!(matches!(said, tdl::sim::Val::Lit(_)), modeled, "{what}: {said:?}");
-        assert_eq!(tdl::sim::coverage(&n.logical.program, measured()) == "modeled", modeled, "{what}");
+        // The other source has no reader, so it is not all of the program.
+        assert_eq!(tdl::sim::coverage(&n.logical.program, measured()) == "partial", modeled, "{what}");
         let nodes = |n: &tdl::compiler::Native| json!(n.graph.nodes.iter().find(|x| x.id == "main/x"));
         assert_eq!(nodes(&graph(&body, tdl::optimizer::OptLevel::O1)), nodes(&n), "{what}");
     }
