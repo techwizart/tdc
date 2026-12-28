@@ -773,14 +773,5 @@
    "values": {}
   }
  },
- "name": "stage-a",
- "slice_fields": {
-  "constantCHOP": [
-   "const0value"
-  ],
-  "mathCHOP": [
-   "gain"
-  ],
-  "nullCHOP": []
- }
+ "name": "stage-a"
 }
