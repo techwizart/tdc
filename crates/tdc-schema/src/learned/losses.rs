@@ -15,12 +15,13 @@ fn disputed(p: &Param, of: Property) -> bool {
     p.conflicts.iter().any(|c| matches!(c.cause, Cause::Told(x, _) if x == of))
 }
 
-/// Numbers count and not how they are written. A parameter may hold them in single precision only.
-fn same(a: &Value, b: &Value) -> bool {
+/// Numbers count and not how they are written. Whole numbers are the same only to the last digit. A parameter that takes fractions may hold them in `single` precision.
+fn same(a: &Value, b: &Value, single: bool) -> bool {
+    let fraction = |a: f64, b: f64| a == b || single && a as f32 == b as f32;
     match (a, b) {
-        (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b)),
+        (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b, single)),
         (Value::Bool(x), n) | (n, Value::Bool(x)) if n.is_number() => n.as_f64() == Some(f64::from(u8::from(*x))),
-        _ => a == b || a.as_f64().zip(b.as_f64()).is_some_and(|(a, b)| a as f32 == b as f32),
+        _ => a == b || (single || a.is_f64() || b.is_f64()) && a.as_f64().zip(b.as_f64()).is_some_and(|(a, b)| fraction(a, b)),
     }
 }
 
@@ -37,7 +38,10 @@ fn declared(c: &Catalog, x: &Param, y: &Param) -> Vec<String> {
     }
     for (of, old, new) in [(Property::Default, &x.default, &y.default), (Property::Range, &x.range, &y.range)] {
         let Some(old) = old else { continue };
-        lost(!new.as_ref().is_some_and(|n| same(&n.value, &old.value) || disputed(y, of)), format!("the {} {}", of.word(), old.value));
+        lost(
+            !new.as_ref().is_some_and(|n| same(&n.value, &old.value, c.kind(y) == ParKind::Float) || disputed(y, of)),
+            format!("the {} {}", of.word(), old.value),
+        );
     }
     out
 }
@@ -60,7 +64,9 @@ fn told(c: &Catalog, x: &Told, y: &Param) -> Vec<String> {
     lost(kind == ParKind::Unknown && c.types.contains_key(&x.ty), format!("the type {}", x.ty));
     lost(!x.label.is_empty() && y.label.as_ref() != Some(&x.label), format!("the label {:?}", x.label));
     lost((x.read_only, x.hidden) != (y.read_only, y.hidden), "whether it is read-only or hidden".into());
-    let has = |f: &Option<crate::schema::Fact<Value>>, v: &Value| f.as_ref().is_some_and(|f| f.evidence.certain() && same(&f.value, v));
+    let has = |f: &Option<crate::schema::Fact<Value>>, v: &Value| {
+        f.as_ref().is_some_and(|f| f.evidence.certain() && same(&f.value, v, kind == ParKind::Float))
+    };
     // An event keeps no value.
     lost(!x.default.is_null() && kind != ParKind::Pulse && !has(&y.default, &x.default), format!("the default {}", x.default));
     if let Some(r) = x.range.as_ref().filter(|_| matches!(kind, ParKind::Float | ParKind::Int)) {
@@ -92,6 +98,7 @@ fn operator(x: &Learned, k: &Class) -> Vec<String> {
         lost(o.outputs != Some(x.outputs) && steady("outputs"), "the number of outputs");
     }
     lost(o.content != x.text && steady("text"), "whether it has a text");
+    lost(o.refused != x.refused, "whether a new one can be made");
     lost(o.hangs != x.hangs && steady("hangs"), "its connectors at the top and the bottom");
     for (g, all) in x.groups.iter().filter(|_| steady("groups")) {
         let shown = all.iter().all(|m| BTreeMap::contains_key(&k.params, m));

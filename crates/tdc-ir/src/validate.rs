@@ -272,6 +272,16 @@ fn unknown_facts(p: &Program, t: &Target, b: &Binding, out: &mut BTreeSet<String
     }
 }
 
+/// Operators that nobody can make. A network may have one from an older project, so the program is no error, and only the plan knows whether a new one is needed.
+pub fn refused(p: &Program, t: &Target) -> Vec<Diagnostic> {
+    let one = |b: &Binding| {
+        let Rhs::Native(x) = &b.rhs else { return None };
+        let (m, fix) = t.refused(&x.class)?;
+        Some(*Diagnostic::warning("W327", m).at(&b.origin.span).path(&b.path).fix(fix, None))
+    };
+    p.bindings.iter().filter_map(one).collect()
+}
+
 /// Numbers of wires that another build or platform would not take. Nobody asked the one of the program, so they are only warnings.
 pub fn doubtful_ports(p: &Program, t: &Target) -> Vec<Diagnostic> {
     let one = |b: &Binding| ports(t, b).filter(|d| !d.is_error()).or_else(|| gap(t, b));

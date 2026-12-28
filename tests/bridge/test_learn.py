@@ -554,7 +554,7 @@ class Learning(Rig):
         self.made.clear()
         v = self.learn("pitchCHOP", "--write")
         self.assertEqual((v["learned"], v["failed"], self.left_over()), (1, {}, []))
-        self.assertEqual((self.made, self.everything()), ([(PROBE, False, "nullCHOP")] * 2, before))
+        self.assertEqual((self.made, self.everything()), ([(PROBE, False, "pitchCHOP"), (PROBE, False, "nullCHOP")] * 2, before))
         k = self.inspect("pitchCHOP")
         self.assertEqual((k["inputs"]["evidence"], k["observed"]["outputs"]), ("Observed", 1))
         # What both have keeps the value of the operator before, so nobody knows with what a new one starts.
@@ -568,10 +568,36 @@ class Learning(Rig):
         files = [open(os.path.join(self.schemas, "td-2025.33550-windows%s.json" % e), encoding="utf-8").read() for e in ("", ".learned")]
         self.assertEqual(self.learn("pitchCHOP", "--again", "--write")["changes"], {})
         self.assertEqual([open(os.path.join(self.schemas, "td-2025.33550-windows%s.json" % e), encoding="utf-8").read() for e in ("", ".learned")], files)
-        # A program still cannot have one, and that is said before anything is made.
+        # `check` says it, and no plan asks for approvals of something that cannot be made.
         self.source('(let [p (td/pitchCHOP :id "p")] (outputs :v p))')
+        self.ok("lock")
+        self.assertEqual([(d["code"], d["fixes"][0]["message"][:21]) for d in self.ok("check")["diagnostics"]], [("W327", "use another operator.")])
+        self.made.clear()
+        for command in ("plan", "send"):
+            self.fails(4, "refuses to make a new one", command)
+        self.assertEqual((self.made, self.everything()), ([], before))
+        known = lambda n: self.ok("schema", "inspect", n)["can_be_created"]  # noqa: E731
+        self.learn("nullCHOP", "--write")
+        self.ok("lock")
+        self.assertEqual([known(n) for n in ("pitchCHOP", "nullCHOP", "webDAT")], [False, True, None])
+
+    def test_where_nobody_tried_the_bridge_still_refuses(self):
+        self.sync()
+        before = self.everything()
+        self.source('(let [p (td/pitchCHOP :id "p")] (outputs :v p))')
+        self.assertEqual(self.ok("check")["diagnostics"], [])
         self.assertIn("cannot create a pitchCHOP", json.dumps(self.tdl("send", *approving(self.plan()["approvals_missing"]))[1]))
         self.assertEqual(self.everything(), before)
+
+    def test_an_unlisted_class_that_can_be_created_is_no_refused_one(self):
+        fake_td.UNLISTED.discard("pitchCHOP")
+        self.addCleanup(fake_td.UNLISTED.add, "pitchCHOP")
+        families = type(td).families
+        self.addCleanup(setattr, type(td), "families", families)
+        type(td).families = property(lambda s: {f: [t for t in v if t.__name__ != "pitchCHOP"] for f, v in families.fget(s).items()})
+        self.made.clear()
+        self.learn("pitchCHOP", "--write")
+        self.assertEqual((self.kinds(), self.ok("schema", "inspect", "pitchCHOP")["can_be_created"]), (["pitchCHOP"], True))
 
     def test_such_an_operator_goes_also_after_a_failure(self):
         def fail(o, t):
@@ -594,6 +620,34 @@ class Learning(Rig):
         self.assertEqual((v["learned"], self.made), (0, []))
 
     # ---- what needs no operator
+
+    def test_the_numbers_of_inputs_survive_when_no_operator_answers(self):
+        td.hooks["change"] = lambda o, t: 1 / 0
+        v = self.learn("pitchCHOP", "--write")
+        self.assertEqual((v["learned"], list(v["failed"]), "written" in v), (0, ["pitchCHOP"], True))
+        k = self.inspect("switchTOP")
+        self.assertEqual((k["inputs"]["evidence"], "observed" in k, self.ok("schema", "audit")["learning"]["sources"]), ("Observed", False, {"state": "consistent"}))
+        # Nothing new the second time.
+        td.hooks.pop("change")
+        self.assertEqual(self.learn("pitchCHOP", "--write")["asked"], 0)
+
+    def test_waiting_numbers_survive_a_lost_connection_and_an_older_bridge(self):
+        service = self.runtime.listener._server.service.calls
+        real = service["tdl_classes"]
+        self.addCleanup(service.__setitem__, "tdl_classes", real)
+
+        def breaks(a):
+            if "names" in a:
+                raise ConnectionError("the network went away")
+            return real(a)
+
+        service["tdl_classes"] = breaks
+        self.fails(2, "0 of 1 operators are answered and kept", "schema", "learn", "nullCHOP", "--write")
+        with open(self.kept, encoding="utf-8") as f:
+            self.assertGreater(len(json.load(f)["counted"]), 500)
+        service["tdl_classes"] = lambda a: {k: x for k, x in real(a).items() if k != "inputs"}
+        self.learn("nullCHOP", "--write")
+        self.assertEqual(self.inspect("switchTOP")["inputs"]["evidence"], "Observed")
 
     def test_the_numbers_of_inputs_come_without_an_operator(self):
         asked, never, comp = "nullCHOP", ("moviefileinTOP", "pitchCHOP", "switchTOP"), "containerCOMP"

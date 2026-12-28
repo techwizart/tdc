@@ -162,6 +162,7 @@ pub const CODES: &[(&str, &str)] = &[
     ("W324", "a value outside the range that the help or TouchDesigner names"),
     ("W325", "a value that needs another parameter, which the program does not set"),
     ("W326", "a parameter that TouchDesigner lets nobody set"),
+    ("W327", "an operator that TouchDesigner has and lets nobody make"),
     ("N330", "something that only TouchDesigner can tell"),
     ("E313", "value outside a closed contract"),
     ("E320", "invalid port, slot or wire"),

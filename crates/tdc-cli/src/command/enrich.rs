@@ -48,7 +48,8 @@ impl Answered {
     /// The accepted answers with `new` in place of earlier ones. The preview shows what follows from them, and `--write` stores them.
     fn with(&self, t: &Target, new: &Answers) -> Res<Answers> {
         let mut all = self.accepted.clone().unwrap_or_else(|| Answers::new(&t.catalog, new.modeled));
-        if !new.classes.is_empty() {
+        // Numbers of inputs are worth something also where no operator could be made.
+        if !new.classes.is_empty() || !new.counted.is_empty() {
             all.take(new, |_| true)?;
         }
         Ok(all)
@@ -199,7 +200,8 @@ fn ask(
     }
     let kept = was.kept.get_or_insert_with(|| Answers::new(&t.catalog, modeled));
     // An older bridge does not say it. Which plugins a computer has is its own business, so only the operators of the catalog count.
-    kept.counted = serde_json::from_value(client.classes()?["inputs"].take()).unwrap_or_default();
+    let counted: BTreeMap<String, [u32; 2]> = serde_json::from_value(client.classes()?["inputs"].take()).unwrap_or_default();
+    kept.counted.extend(counted);
     kept.counted.retain(|n, _| t.catalog.classes.get(n).is_some_and(|k| !k.is_custom()));
     while !left.is_empty() {
         let many = left.iter().take(GROUP).take_while(|n| !alone.contains(*n)).count();

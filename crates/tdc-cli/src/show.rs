@@ -89,6 +89,9 @@ fn block(t: &Target, class: &str, all: bool) -> Option<String> {
         if k.certain { n } else { format!("{n} (in {})", k.evidence) }
     });
     let mut out = format!("{class}{}\n", wires.map_or(String::new(), |w| format!("  {w}")));
+    if t.creates(class) == Some(false) {
+        out += "  TouchDesigner refuses to make a new one, so a program can only have one that is there already\n";
+    }
     if let Some(x) = t.tox(class) {
         let list = |v: &[String]| if v.is_empty() { "none".to_string() } else { v.join(" ") };
         out = format!("{class}  a {} from {}  inputs: {}  outputs: {}\n", x.class, x.path, list(&x.inputs), list(&x.outputs));

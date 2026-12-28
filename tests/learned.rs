@@ -1909,6 +1909,7 @@ fn every_kind_of_loss_is_found() {
         ("the number of outputs", class(&|k| k.inputs.is_some()), |k| k.observed.as_mut().unwrap().outputs = None),
         ("left out", class(&|_| true), |k| k.observed.as_mut().unwrap().left_out += 1),
         ("whether it has a text", class(&|_| true), |k| k.observed.as_mut().unwrap().content = Some("text".into())),
+        ("whether a new one can be made", class(&|_| true), |k| k.observed.as_mut().unwrap().refused ^= true),
         ("its connectors", class(&|k| k.observed.as_ref().unwrap().hangs), |k| k.observed.as_mut().unwrap().hangs = false),
         ("the whole answer", class(&|_| true), |k| k.observed = None),
     ];
@@ -1966,4 +1967,78 @@ fn every_measured_fact_names_the_touchdesigner_of_its_own_catalog() {
             assert!(a.as_ref().is_none_or(|a| code(a.resolve(other.catalog.clone())) == "E401"), "{key} on {}", other.catalog.key());
         }
     }
+}
+
+/// A whole number that differs in its last digit is another one, also where a fraction could not tell them apart.
+#[test]
+fn a_loss_of_the_last_digit_is_found_where_the_parameter_can_hold_it() {
+    let (t, _) = asked("mathCHOP", |v| {
+        for (n, ty) in [("whole", "ParInt"), ("fraction", "ParFloat")] {
+            v["params"][n] = json!({"type": ty, "label": n, "page": "New", "style": "Int", "default": 16777217, "range": [-16777217, 9007199254740993i64]});
+        }
+    });
+    let bare = declared(None);
+    let told = |name: &str| t.catalog.classes["mathCHOP"].params[name].clone();
+    let lost = |name: &str, default: Value, range: Value| {
+        let mut a = Answers::new(&bare.catalog, false);
+        let mut k = agrees(bare, "mathCHOP");
+        let ty = told(name).ty;
+        let new = json!({"type": ty, "label": name, "page": "New", "style": "Int", "default": 16777217, "range": [-16777217, 9007199254740993i64]});
+        k.params.insert(name.into(), serde_json::from_value(new).unwrap());
+        a.note(rules(), &bare.catalog, "mathCHOP", k);
+        let mut c = ok(a.resolve(bare.catalog.clone()));
+        let p = c.classes.get_mut("mathCHOP").unwrap().params.get_mut(name).unwrap();
+        (p.default.as_mut().unwrap().value, p.range.as_mut().unwrap().value) = (default, range);
+        a.unexplained(&bare.catalog, &c).len()
+    };
+    let right = json!([-16777217, 9007199254740993i64]);
+    for name in ["whole", "fraction"] {
+        assert_eq!(lost(name, json!(16777217), right.clone()), 0, "{name}");
+        // How it is written does not count.
+        assert_eq!(lost(name, json!(16777217.0), right.clone()), 0, "{name}");
+        assert_eq!(lost(name, json!(16777300), right.clone()), 1, "{name}");
+    }
+    assert_eq!(lost("whole", json!(16777216), right.clone()), 1);
+    assert_eq!(lost("whole", json!(16777217), json!([-16777216, 9007199254740993i64])), 1);
+    // Not even double precision can tell these apart.
+    assert_eq!(lost("whole", json!(16777217), json!([-16777217, 9007199254740992i64])), 1);
+    // Single precision holds the same number for both.
+    assert_eq!(lost("fraction", json!(16777216), json!([-16777216, 9007199254740992i64])), 0);
+}
+
+/// TouchDesigner has it and makes no new one: the program is warned, a plan that needs a new one stops, and one that is there may stay.
+#[test]
+fn an_operator_that_nobody_can_make_is_named_before_a_deployment() {
+    let (plain, _) = asked("mathCHOP", |_| {});
+    let (t, _) = asked("mathCHOP", |v| v["refused"] = json!(true));
+    assert_eq!([&t, &plain, declared(None)].map(|t| t.creates("mathCHOP")), [Some(false), Some(true), None]);
+    let body = "(let [k (td/constantCHOP :id \"k\") m (td/mathCHOP :id \"m\" :inputs [k])] (outputs :m m))";
+    let codes = |t: &Target| diagnostics(t, body).iter().filter(|d| d.starts_with("W327")).count();
+    assert_eq!((codes(&t), codes(&plain), codes(declared(None))), (1, 0, 0));
+    // It decides something about a program, so a lock and a comparison see it.
+    let d = tdl::schema::Differences::between(&plain.catalog, &t.catalog);
+    assert!(d.catalog_changed && d.compatibility_review_required && t.fingerprint() != plain.fingerprint());
+    let (libs, assets) = (BTreeMap::new(), BTreeMap::new());
+    let plan = |t: &Target, there: bool| {
+        let text = format!("(module t)\n(defpatch main []\n {body})");
+        let (sources, budget) = (&libs, Default::default());
+        let job = tdl::compiler::Job { file: "t.tdl", text: &text, sources, patch: "main", target: t, budget, strict: false };
+        let policy = tdl::lower::Policy { level: tdl::lower::Level::Native, rules: vec![], assets: &assets };
+        let g = ok(job.native(&policy, ROOT)).graph;
+        let live = if there { ok(tdl::tdxn::snapshot_of(&g)) } else { tdl::snapshot::Snapshot::empty(ROOT, "p1", "s1", &t.catalog.build) };
+        let none = BTreeSet::new();
+        tdl::plan::build(&tdl::plan::Request { graph: &g, live: &live, target: t, deletes: &none, approvals: &none })
+            .map(|p| p.operations.len())
+    };
+    let e = plan(&t, false).unwrap_err();
+    assert!(e.code == "E702" && e.logical_path.as_deref() == Some("main/m") && e.fixes[0].message.contains("`external`"), "{e:?}");
+    assert_eq!((ok(plan(&plain, false)), ok(plan(&t, true))), (2, 0));
+    assert!(tdl::show::show(&t, &["mathCHOP".into()], false).0.contains("refuses to make a new one"));
+    // The shipped catalog knows some, and nothing is said about those that nobody tried.
+    let (t, answers) = real();
+    let refused: Vec<&String> = t.catalog.classes.keys().filter(|n| t.creates(n) == Some(false)).collect();
+    assert!(!refused.is_empty() && refused.iter().all(|n| answers.classes[*n].refused && t.refused(n).is_some()));
+    assert!(
+        t.catalog.classes.keys().filter(|n| !answers.classes.contains_key(*n)).all(|n| t.creates(n).is_none() && t.refused(n).is_none())
+    );
 }

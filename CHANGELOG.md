@@ -4,6 +4,9 @@
 
 ### Changed
 
+- **`tdl check` warns about operators that TouchDesigner refuses to make** (W327), such as `pitchCHOP`, and `tdl plan` stops (E702) if a new one is needed. Before, only the bridge said so, after all approvals. One that is in the network already may stay. `schema inspect` shows it as `can_be_created`. `schema learn` notes it with bridge 3.0.4; `2025.33230-windows` knows 23.
+- Numbers of inputs that `tdl schema learn` got are kept also if no operator could be asked.
+- `tdl schema audit` notices a whole number that differs only in its last digits.
 - `tdl schema audit` names facts that a catalog lost on the way from its sources without a reason (`learning.sources.unexplained`). The shipped catalogs have none.
 - Where TouchDesigner uses one name for several menu items, such as `bltaltec` of `:comb0oper`, all of their labels are shown.
 - **`tdl schema learn` reaches more operators.** `2025.33230-windows` has answers about 446 operators, 32 more, and the numbers of inputs of all 646 that have a fixed one, 190 more. So a wrong number of wires is an error (E320) there for those too. Run `tdl lock` once.

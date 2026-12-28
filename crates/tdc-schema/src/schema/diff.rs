@@ -84,7 +84,9 @@ impl Change {
             What::Members => self.before != Some(Value::Null),
             // How many parameters were counted or added says nothing by itself. Those that count are changes of their own.
             What::Observed => {
-                let of = |v: &Option<Value>| ["outputs", "content", "hangs"].map(|f| v.as_ref().map_or(Value::Null, |v| v[f].clone()));
+                let of = |v: &Option<Value>| {
+                    ["outputs", "content", "hangs", "refused"].map(|f| v.as_ref().map_or(Value::Null, |v| v[f].clone()))
+                };
                 of(&self.before) != of(&self.after)
             }
             _ => true,

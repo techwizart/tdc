@@ -91,6 +91,9 @@ pub struct Learned {
     pub text: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hangs: bool,
+    /// TouchDesigner refused to make one, and another operator had to become it. What such a one starts with is not known, so no program gets one that way.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refused: bool,
     /// What two new operators do not agree about.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub varies: Vec<String>,
@@ -283,6 +286,7 @@ impl Learned {
                 outputs: Some(self.outputs),
                 content: None,
                 hangs: false,
+                refused: false,
                 added: vec![],
                 left_out: 0,
                 source: source.into(),

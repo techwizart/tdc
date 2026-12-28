@@ -165,6 +165,9 @@ impl<'a> Draft<'a> {
                 Diagnostic::error("E731", format!("name {} is taken by an operator that this project does not manage", n.name)).path(&n.id)
             );
         }
+        if let Some((m, fix)) = self.r.target.refused(&n.class) {
+            return Err(Diagnostic::error("E702", m).path(&n.id).fix(fix, None));
+        }
         if !live.complete {
             return Err(Diagnostic::error(
                 "E702",

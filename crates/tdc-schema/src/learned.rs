@@ -440,6 +440,7 @@ fn class(c: &Catalog, k: &mut Class, told: &Learned, source: &str) {
         outputs: (wires && steady("outputs")).then_some(told.outputs),
         content: told.text.clone().filter(|_| steady("text")),
         hangs: told.hangs && steady("hangs"),
+        refused: told.refused,
         added,
         left_out,
         source: source.into(),

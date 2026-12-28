@@ -144,6 +144,9 @@ pub struct Observed {
     /// Has a connector at the top and one at the bottom.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hangs: bool,
+    /// TouchDesigner has such operators and refuses to make a new one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refused: bool,
     /// Parameters that no declaration names. Everything about them comes from the answer.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub added: Vec<String>,
@@ -414,7 +417,11 @@ impl Catalog {
         let inputs = inputs.as_ref().map(|f| (f.value, f.evidence.certain()));
         let outputs = observed.as_ref().and_then(|o| o.outputs);
         let params = params.iter().map(|(n, p)| (n.as_str(), self.param_facts(k, p)));
-        canonical_object([("class", text(&(family, parent, inputs, outputs))), ("params", canonical_object(params))])
+        // Only where it is so, so that it changes no other fingerprint.
+        let refused = observed.as_ref().filter(|o| o.refused).map(|_| ("refused", text(&true)));
+        canonical_object(
+            [("class", text(&(family, parent, inputs, outputs))), ("params", canonical_object(params))].into_iter().chain(refused),
+        )
     }
 
     fn param_facts(&self, k: &Class, p: &Param) -> String {

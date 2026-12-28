@@ -131,7 +131,7 @@ fn inspect(c: &Common, class: &str, param: Option<&str>) -> Res<Value> {
     let Some(p) = param else {
         let (own, x) = (t.host_class(class), t.texts());
         let help = json!({"label": x.class(own).label, "about": x.class(own).about, "inputs": x.inputs(own).collect::<BTreeMap<_, _>>()});
-        let mut v = json!({"ok": true, "about": head, "help": help, "declared": k});
+        let mut v = json!({"ok": true, "about": head, "help": help, "can_be_created": t.creates(class), "declared": k});
         // Their names are enough here. With a name the command shows one of them.
         if !k.hidden.is_empty() {
             v["declared"]["hidden"] = json!(k.hidden.keys().collect::<Vec<_>>());

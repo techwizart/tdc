@@ -147,8 +147,9 @@ tdl lock
 - **What is asked.** Types, names and labels of parameters, items of menus, defaults, limits, groups, numbered lists, what is read-only, the number of inputs and outputs, and whether somebody
   writes the content. The bridge makes two throw-away operators of each class, one after the other, in its own component, where nothing cooks, and removes them.
   How many wires a class takes TouchDesigner says without an operator, so this comes for every built-in operator with the first question (`counted_inputs`), also for those that need an approval. This needs bridge 3.0.3.
-- **Operators that TouchDesigner has and does not list**, mostly old ones such as `pitchCHOP`: `create` refuses them, so the bridge turns a Null into one (`changeType`). What both have in common keeps the value of the Null, so its default is `dynamic`. A program still cannot have
-  one: `tdl plan` accepts it, and the bridge refuses it before anything is made.
+- **Operators that TouchDesigner has and does not list**, mostly old ones such as `pitchCHOP`: `create` refuses them, so the bridge turns a Null into one (`changeType`). What both have in common keeps the value of the Null, so its default is `dynamic`. No program gets a new one
+  that way, because nobody can check that it starts like a normal one. The answer notes that `create` was refused: `check` warns (W327), and a plan that needs a new one stops (E702) before it asks for anything. One that stands in the network already may stay. `tdl schema inspect CLASS` says it as `can_be_created`,
+  with `null` where nobody tried; there only the bridge can refuse it. A class that TouchDesigner itself calls unsupported is reported under `failed` and is no fact, because that may depend on the computer.
 - **What becomes a fact.** What both operators and the interface agree about. A default that is an expression, a path or the name of a device, a menu that follows another one, and
   everything that differs between the two is listed as `dynamic` and stays unknown. A limit counts only where TouchDesigner clamps the value; `[null, null]` means that there is none.
 - **Menus.** A menu is closed, so that another word is an error, only if TouchDesigner lists exactly the items that the help of this build lists for this parameter. Each menu is judged by itself; whether the

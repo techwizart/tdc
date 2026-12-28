@@ -126,11 +126,14 @@ def sample(host, kind, look, name="probe1", initialize=True, unlisted=False):
     listed = t is None or any(x.__name__ == kind for x in host.td.families.get(t.family, ()))
     home = pen(host)
     try:
-        if unlisted and not listed:
+        seen = look
+        try:
+            o = home.create(kind, name, initialize=initialize)
+        except Exception:  # noqa: BLE001 - only then it is known that nobody can make one
+            if listed or not unlisted:
+                raise
             o, before = _turned(host, home, t, name)
             seen = lambda o: look(o, before)  # noqa: E731
-        else:
-            o, seen = home.create(kind, name, initialize=initialize), look
         if o is None or o.OPType != kind or not o.supported:
             raise HostError("this TouchDesigner cannot create a %s" % kind)
         return seen(o)
@@ -212,7 +215,7 @@ def describe(host, kind):
 def detail(host, kind):
     """Everything that a catalog can hold about a class, from two throw-away operators, one after the other. `varies` names what they do not agree
     about, and what each of them says is no fact about the class. Their start scripts do not run."""
-    first, second = [sample(host, kind, lambda o, before=(): _whole(host, o, before), n, initialize=False, unlisted=True) for n in ("probe1", "probe2")]
+    first, second = [sample(host, kind, lambda o, before=None: _whole(host, o, before), n, initialize=False, unlisted=True) for n in ("probe1", "probe2")]
     first["varies"] = _differ(first, second, ("params",))
     for n, v in first["params"].items():
         w = second["params"].get(n)
@@ -241,9 +244,9 @@ def _whole(host, o, before):
     return {
         "label": str(o.label), "family": o.family, "custom": bool(o.isCustom), "min_inputs": o.minInputs, "max_inputs": o.maxInputs,
         "outputs": len(o.outputConnectors), "groups": groups,
-        "text": None if not written(o) else "table" if o.isTable else "text",
+        "text": None if not written(o) else "table" if o.isTable else "text", "refused": before is not None,
         "hangs": bool(o.isCOMP and o.inputCOMPConnectors and o.outputCOMPConnectors),
-        "params": {p.name: _closely(host, p, p.name in before) for p in o.pars("*") if p.style != "Header" and not p.isCustom},
+        "params": {p.name: _closely(host, p, p.name in (before or ())) for p in o.pars("*") if p.style != "Header" and not p.isCustom},
     }  # fmt: skip
 
 

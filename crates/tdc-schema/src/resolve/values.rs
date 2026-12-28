@@ -172,6 +172,18 @@ impl Takes<'_> {
 }
 
 impl Target {
+    /// Whether a new operator of this class can be made. `None` where nobody tried.
+    pub fn creates(&self, class: &str) -> Option<bool> {
+        self.catalog.classes.get(class)?.observed.as_ref().map(|o| !o.refused)
+    }
+
+    /// What to say where a program wants one that nobody can make.
+    pub fn refused(&self, class: &str) -> Option<(String, &'static str)> {
+        let m = || format!("TouchDesigner {} has {class}, but refuses to make a new one", self.catalog.target());
+        let fix = "use another operator. One that stands in the network already can stay: read it with `external`, or take it over with `--adopt`";
+        (self.creates(class) == Some(false)).then(|| (m(), fix))
+    }
+
     /// Family that an input takes, if that is known.
     pub fn input_family(&self, class: &str, slot: usize) -> Option<&str> {
         self.inlet(class, slot).or_else(|| self.adapters.classes.get(class)?.input_family.as_deref())

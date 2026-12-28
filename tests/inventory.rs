@@ -12,7 +12,8 @@ use tdl::resolve::{Contents, Fit};
 use tdl::schema::{ParKind, Params, Target};
 use tdl::snapshot::Snapshot;
 
-/// Every shipped catalog as the program loads it.
+/// Every shipped catalog as the program loads it, but for one thing: the operators that TouchDesigner refuses to make count here as well. A network of an older project may
+/// have them, so they have to go out and come back like all others. That no plan makes a new one is the last test in `learned.rs`.
 fn targets() -> &'static [Target] {
     static T: OnceLock<Vec<Target>> = OnceLock::new();
     T.get_or_init(load_targets)
@@ -25,7 +26,12 @@ fn load_targets() -> Vec<Target> {
     let catalog = |n: &str| n.starts_with("td-") && ![".help.json", ".learned.json", ".declared.json"].iter().any(|e| n.ends_with(e));
     files.retain(|p| catalog(p.file_name().unwrap().to_str().unwrap()));
     files.sort();
-    files.into_iter().map(load).collect()
+    let all_can_be_made = |t: Target| {
+        let mut c = t.catalog.clone();
+        c.classes.values_mut().filter_map(|k| k.observed.as_mut()).for_each(|o| o.refused = false);
+        t.with_catalog(c)
+    };
+    files.into_iter().map(load).map(all_can_be_made).collect()
 }
 
 /// A class for operators that stand for a family or a class: the one that brings a value of the family into a network.
