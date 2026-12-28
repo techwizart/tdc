@@ -1,11 +1,12 @@
 //! Comparison of two catalogs.
 use super::{Catalog, Class, without_texts};
-use serde::{Serialize, Serializer};
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What differs about a class or a parameter that both catalogs have, or which side has it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum What {
     Added,
     Removed,
@@ -27,34 +28,18 @@ pub enum What {
 }
 
 impl What {
-    /// Facts of a parameter that count as a change, by the names that they have in a catalog.
-    const FACTS: [What; 9] =
-        [What::Type, What::Style, What::Menu, What::Default, What::Range, What::Unit, What::Group, What::ReadOnly, What::Dynamic];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            What::Added => "added",
-            What::Removed => "removed",
-            What::Lineage => "lineage",
-            What::Observed => "observed",
-            What::Members => "members",
-            What::Type => "type",
-            What::Style => "style",
-            What::Menu => "menu",
-            What::Default => "default",
-            What::Range => "range",
-            What::Unit => "unit",
-            What::Group => "group",
-            What::ReadOnly => "read_only",
-            What::Dynamic => "dynamic",
-        }
-    }
-}
-
-impl Serialize for What {
-    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(self.name())
-    }
+    /// Facts of a parameter that count as a change, with the names that they have in a catalog.
+    const FACTS: [(What, &str); 9] = [
+        (What::Type, "type"),
+        (What::Style, "style"),
+        (What::Menu, "menu"),
+        (What::Default, "default"),
+        (What::Range, "range"),
+        (What::Unit, "unit"),
+        (What::Group, "group"),
+        (What::ReadOnly, "read_only"),
+        (What::Dynamic, "dynamic"),
+    ];
 }
 
 /// One change of a class, or of the parameter or group of it that is named.
@@ -151,9 +136,9 @@ impl Differences {
     }
 
     /// How many changes there are of each kind.
-    pub fn counts(&self) -> BTreeMap<&'static str, usize> {
+    pub fn counts(&self) -> BTreeMap<What, usize> {
         let mut out = BTreeMap::new();
-        self.changes.iter().for_each(|c| *out.entry(c.what.name()).or_default() += 1);
+        self.changes.iter().for_each(|c| *out.entry(c.what).or_default() += 1);
         out
     }
 }
@@ -192,8 +177,8 @@ fn class_changes(name: &str, x: &Class, y: &Class) -> Vec<Change> {
         };
         let (u, v) = (facts(u), facts(v));
         let show = |x: Option<&Value>| x.cloned().unwrap_or_else(|| json!("unknown"));
-        let other = What::FACTS.into_iter().filter(|f| u.get(f.name()) != v.get(f.name()));
-        changed.extend(other.map(|f| of(p, f).sides(show(u.get(f.name())), show(v.get(f.name())))));
+        let other = What::FACTS.into_iter().filter(|(_, f)| u.get(f) != v.get(f));
+        changed.extend(other.map(|(what, f)| of(p, what).sides(show(u.get(f)), show(v.get(f)))));
     }
     changed
 }

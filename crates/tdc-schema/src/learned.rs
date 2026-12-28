@@ -44,11 +44,6 @@ pub struct Answers {
     pub classes: BTreeMap<String, Learned>,
 }
 
-/// Whether a running TouchDesigner contradicts what is declared or reviewed about a property of a parameter.
-pub fn disputes(p: &Param, of: Property) -> bool {
-    p.conflicts.iter().any(|c| c.cause == Cause::Told(of, Outcome::Contradicted))
-}
-
 /// A difference between an answer and the catalog. `rest` goes on after "a running TouchDesigner".
 fn says(of: Property, outcome: Outcome, rest: String) -> Discrepancy {
     Discrepancy::new(Cause::Told(of, outcome), format!("{SAYS} {rest}"))
@@ -100,7 +95,6 @@ impl Target {
                 }
             }
             let Some(o) = &k.observed else { continue };
-            let own = self.adapters.classes.get(n).filter(|_| self.adapters.reviewed(&self.catalog.build));
             if let (Some(a), Some(outputs)) = (own, o.outputs)
                 && u32::from(a.outputs) != outputs
             {
@@ -217,18 +211,13 @@ impl Answers {
     pub fn resolve(&self, declared: Catalog) -> Res<Catalog> {
         let mut c = declared;
         if c.classes.values().any(|k| k.observed.is_some()) {
-            let m = format!(
-                "answers belong on top of the declarations alone, and this catalog has some already; its file {DECLARED_ENDING} holds them"
-            );
-            return bad(m);
+            return bad(format!(
+                "answers belong on top of the declarations alone; those of this catalog lie in its file {DECLARED_ENDING}"
+            ));
         }
         if (&self.build, &self.platform) != (&c.build, &c.platform) {
-            let m = format!(
-                "the answers beside the catalog come from TouchDesigner {} {}, the catalog describes {}",
-                self.build,
-                self.platform,
-                c.target()
-            );
+            let from = format!("{} {}", self.build, self.platform);
+            let m = format!("the answers beside the catalog come from TouchDesigner {from}, the catalog describes {}", c.target());
             return Err(Diagnostic::error("E401", m).fix(format!("remove the file {LEARNED_ENDING} beside it, or learn again"), None));
         }
         let who = if self.modeled { "a stand-in for TouchDesigner" } else { "TouchDesigner" };
@@ -245,16 +234,14 @@ impl Answers {
         c.validate()?;
         Ok(c)
     }
-}
 
-impl Answers {
     /// Gives a meaning to types that the declarations use and never define. One name is one type, so the answers about some of its parameters hold for
     /// all of them, if every answer says the same. `GENERIC` is no such name.
     fn define(&self, c: &mut Catalog, source: &str) {
         let mut said: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
         for (class, told) in &self.classes {
             let Some(k) = c.classes.get(class) else { continue };
-            for (n, x) in told.params.iter().filter(|(_, x)| !x.varies.iter().any(|v| v == WHOLE)) {
+            for (n, x) in told.params.iter().filter(|x| !hides(&x.1.varies, WHOLE)) {
                 let undefined = k.params.get(n).map(|p| &p.ty).filter(|ty| *ty != GENERIC && !c.types.contains_key(*ty));
                 if let Some(ty) = undefined {
                     said.entry(ty.clone()).or_default().insert(&x.ty);
@@ -265,7 +252,7 @@ impl Answers {
             let [told] = &answers.into_iter().collect::<Vec<_>>()[..] else { continue };
             // What a menu or a pulse is hangs on its own name and not on its value.
             let by_value = |k: ParKind| !matches!(k, ParKind::Menu | ParKind::OpenMenu | ParKind::Pulse | ParKind::Unknown);
-            let Some(value) = c.types.get(*told).cloned().filter(|_| by_value(c.kind(&of_type(told)))) else { continue };
+            let Some(value) = c.types.get(*told).cloned().filter(|_| by_value(c.kind_of(told))) else { continue };
             c.provenance.insert(format!("type {ty}"), format!("no file defines it; every answer of {source} says {told}"));
             c.types.insert(ty, value);
         }
@@ -362,12 +349,9 @@ fn settle(p: &mut Told, documented: Option<&Menu>, public: &Public) {
     p.varies.iter_mut().filter(|v| *v == "type").for_each(|v| *v = WHOLE.into());
     let said = std::mem::take(&mut p.varies);
     let gone = |f: &str| hides(&said, f) || hides(&held, f);
-    if gone("menu") || p.menu.is_none() {
-        p.menu = None;
-    }
-    if gone("menu_labels") || p.menu.is_none() {
-        p.menu_labels = None;
-    }
+    p.menu.take_if(|_| gone("menu"));
+    let labels = p.menu.is_some() && !gone("menu_labels");
+    p.menu_labels.take_if(|_| !labels);
     // A label only explains, so one that may be private is left empty and the item stays.
     for (n, l) in p.menu.iter().flatten().zip(p.menu_labels.iter_mut().flatten()) {
         if !public.label(n, l) {
@@ -380,9 +364,7 @@ fn settle(p: &mut Told, documented: Option<&Menu>, public: &Public) {
     if gone("default") {
         p.default = Value::Null;
     }
-    if gone("range") {
-        p.range = None;
-    }
+    p.range.take_if(|_| gone("range"));
     p.read_only &= !gone("read_only");
     for (f, text) in [("label", &mut p.label), ("page", &mut p.page), ("style", &mut p.style)] {
         if gone(f) {
@@ -398,22 +380,16 @@ fn settle(p: &mut Told, documented: Option<&Menu>, public: &Public) {
 }
 
 fn class(c: &Catalog, k: &mut Class, told: &Learned, source: &str) {
-    let first = |k: &Class, n: &str| {
-        k.params.iter().any(|(s, p)| p.ty == Params::SEQUENCE && n.strip_prefix(s.as_str()).is_some_and(|r| r.starts_with('0')))
-    };
-    let absent: Vec<String> = k
-        .params
-        .iter()
-        .filter(|(n, p)| !told.params.contains_key(*n) && p.ty != "ParHeader" && !first(k, n))
-        .map(|x| x.0.clone())
-        .collect();
-    for n in &absent {
-        dispute(&mut k.params, n, differs(Property::Presence, "has no such parameter in a new operator".into()));
+    // A new operator may have no block of a numbered list yet.
+    let blocks: Vec<String> = k.params.iter().filter(|x| x.1.ty == Params::SEQUENCE).map(|x| format!("{}0", x.0)).collect();
+    let absent = |n: &str| !told.params.contains_key(n) && !blocks.iter().any(|b| n.starts_with(b.as_str()));
+    for (_, p) in k.params.iter_mut().filter(|(n, p)| p.ty != "ParHeader" && absent(n)) {
+        p.conflicts.push(differs(Property::Presence, "has no such parameter in a new operator".into()));
     }
     let mut added = vec![];
     let mut left_out = 0;
     for (n, x) in &told.params {
-        if x.varies.iter().any(|v| v == WHOLE) {
+        if hides(&x.varies, WHOLE) {
             match k.params.get_mut(n) {
                 Some(p) => p.dynamic = vec![WHOLE.into()],
                 None => left_out += 1,
@@ -427,7 +403,8 @@ fn class(c: &Catalog, k: &mut Class, told: &Learned, source: &str) {
             None if later || view_state(x) => {}
             None if x.hidden || !c.types.contains_key(&x.ty) => left_out += 1,
             None => {
-                let mut p = bare(x);
+                let style = Some(x.style.clone()).filter(|s| !s.is_empty());
+                let mut p = Param { ty: x.ty.clone(), page: x.page.clone(), style, ..Param::default() };
                 param(c, &mut p, x, source);
                 k.params.insert(n.clone(), p);
                 added.push(n.clone());
@@ -438,10 +415,10 @@ fn class(c: &Catalog, k: &mut Class, told: &Learned, source: &str) {
             dispute(&mut k.params, n, differs(Property::Sequence, what));
         }
     }
-    if !told.varies.iter().any(|v| v == "groups") {
+    let steady = |f: &str| !told.varies.iter().any(|v| v == f);
+    if steady("groups") {
         groups(k, &told.groups);
     }
-    let steady = |f: &str| !told.varies.iter().any(|v| v == f);
     // What stands in a component decides about its connectors.
     let wires = k.family != "COMP";
     k.observed = Some(Observed {
@@ -453,31 +430,6 @@ fn class(c: &Catalog, k: &mut Class, told: &Learned, source: &str) {
         left_out,
         source: source.into(),
     });
-}
-
-/// A parameter of which only the answer is known.
-fn bare(x: &Told) -> Param {
-    Param { page: x.page.clone(), style: Some(x.style.clone()).filter(|s| !s.is_empty()), ..of_type(&x.ty) }
-}
-
-/// A parameter of which only the type is known.
-fn of_type(ty: &str) -> Param {
-    Param {
-        ty: ty.into(),
-        page: String::new(),
-        label: None,
-        style: None,
-        help_style: None,
-        group: None,
-        menu: None,
-        default: None,
-        range: None,
-        unit: None,
-        conflicts: vec![],
-        read_only: false,
-        dynamic: vec![],
-        filtered: vec![],
-    }
 }
 
 fn dispute(all: &mut Params, name: &str, what: Discrepancy) {
@@ -524,7 +476,7 @@ fn groups(k: &mut Class, told: &BTreeMap<String, Vec<String>>) {
 
 fn param(c: &Catalog, p: &mut Param, x: &Told, source: &str) {
     p.label = Some(x.label.clone()).filter(|l| !l.is_empty());
-    let (old, new) = (c.kind(p), c.kind(&bare(x)));
+    let (old, new) = (c.kind(p), c.kind_of(&x.ty));
     let text = |k: &ParKind| matches!(k, ParKind::Str | ParKind::OpenMenu);
     match (&old, &new) {
         (_, ParKind::Unknown) => {}
@@ -604,38 +556,20 @@ fn may_grow(x: &Told, names: &[String]) -> bool {
     x.grows || names.len() < 2 || names.iter().any(|n| n.contains(' ') || n.starts_with(char::is_uppercase))
 }
 
-/// A menu that has no names in a new operator. That alone proves nothing: with a review its items have numbers, and the words of the help are wrong
-/// there. A number as the default without one leaves open what the items are. Any other menu gets them from a file or another operator.
-fn nameless(p: &mut Param, x: &Told, source: &str) {
-    let Some(most) = x.numbers.filter(|_| !x.grows) else {
-        let number = x.default.as_str().is_some_and(|d| d.parse::<u32>().is_ok());
-        p.dynamic.extend((x.grows || !number).then(|| "menu".to_string()));
-        return;
-    };
-    let old = p.menu.take().filter(|m| !m.is_borrowed());
-    if let Some(m) = old {
-        let words = m.values.iter().map(|v| format!("{v:?}")).collect::<Vec<_>>().join(", ");
-        if m.evidence.certain() {
-            p.conflicts.push(differs(Property::Menu, format!("has a menu without names, declared are {words}")));
-            p.menu = Some(m);
-            return;
-        }
-        let rest = format!("decides the menu, which has numbers and no names; items that only {} names: {words}", m.source);
-        p.conflicts.push(says(Property::Menu, Outcome::Settled, rest));
-    }
-    let (source, labels) = (source.into(), BTreeMap::new());
-    p.menu = Some(Menu { values: vec![], closed: true, evidence: Evidence::Observed, source, numbers: Some(most), labels });
-}
-
 /// The menu of a parameter. The items are those that TouchDesigner offers. The list is complete if it cannot grow and the help of the same build names
 /// exactly the same items for this very parameter. All of this is evidence about the parameter, so the same evidence closes it on every class. Items that
 /// only the help names are written down and are no items; in an open list they are a warning, not an error. Of a text the items are suggestions, so
 /// there they stay.
+///
+/// That a new operator has a menu without names proves nothing. With a review its items have numbers, and the words of the help are wrong there. A number
+/// as the default without one leaves open what the items are. Any other such menu gets them from a file or another operator.
 fn menu(p: &mut Param, x: &Told, strict: bool, source: &str) {
-    let Some(names) = &x.menu else {
-        if strict && !hides(&x.varies, "menu") && !hides(&x.filtered, "menu") {
-            nameless(p, x, source);
-        }
+    let numbers = x.numbers.filter(|_| strict && !x.grows);
+    let none = vec![];
+    let Some(names) = x.menu.as_ref().or(numbers.is_some().then_some(&none)) else {
+        let number = x.default.as_str().is_some_and(|d| d.parse::<u32>().is_ok());
+        let told = strict && !hides(&x.varies, "menu") && !hides(&x.filtered, "menu");
+        p.dynamic.extend((told && (x.grows || !number)).then(|| "menu".to_string()));
         return;
     };
     let old = p.menu.take().filter(|m| !m.is_borrowed());
@@ -644,20 +578,22 @@ fn menu(p: &mut Param, x: &Told, strict: bool, source: &str) {
     let same = old.as_ref().is_some_and(|m| missing.is_empty() && names.iter().all(|n| m.values.contains(n)));
     if let Some(m) = old.as_ref().filter(|m| m.evidence.certain()) {
         if !same {
-            let rest = format!("has the items {}, declared are {}", list(names), list(&m.values));
+            let has = if names.is_empty() { "a menu without names".into() } else { format!("the items {}", list(names)) };
+            let rest = format!("has {has}, declared are {}", list(&m.values));
             p.conflicts.push(differs(Property::Menu, rest));
         }
         p.menu = old;
         return;
     }
-    let grows = may_grow(x, names);
+    let grows = numbers.is_none() && may_grow(x, names);
     let page = old.as_ref().map_or(String::new(), |m| m.source.clone());
     if !missing.is_empty() && strict {
         // Where the menu may grow nobody knows whether another operator has them.
         let (outcome, what) = if grows {
             (Outcome::Incomplete, "does not offer documented items in a new operator".to_string())
         } else {
-            (Outcome::Settled, format!("decides the menu; items that only {page} names"))
+            let has = if numbers.is_some() { ", which has numbers and no names" } else { "" };
+            (Outcome::Settled, format!("decides the menu{has}; items that only {page} names"))
         };
         p.conflicts.push(says(Property::Menu, outcome, format!("{what}: {}", list(&missing))));
     }
@@ -673,5 +609,5 @@ fn menu(p: &mut Param, x: &Told, strict: bool, source: &str) {
         values.extend(missing);
         (evidence, from) = (Evidence::Hint, page);
     }
-    p.menu = Some(Menu { values, closed: strict && !grows && same, evidence, source: from, numbers: None, labels });
+    p.menu = Some(Menu { values, closed: numbers.is_some() || strict && !grows && same, evidence, source: from, numbers, labels });
 }

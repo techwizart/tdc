@@ -1,7 +1,7 @@
 //! How much of a target is known, for people who decide whether a catalog is good enough.
 use super::{GENERIC, LABEL, ParKind, Param, Property, Target};
 use crate::learned::Contradiction;
-use crate::resolve::{Contents, Fit, Proof, State, Tally};
+use crate::resolve::{Contents, Fit, Proof, State};
 use crate::rules::OPERATIONS;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -14,15 +14,24 @@ impl Target {
     }
 
     fn covered(&self, against: &[Contradiction]) -> Value {
-        let facts = self.known_about(against, &|_| true);
+        let total = self.tallies(against, &|_| true);
         let classes = &self.catalog.classes;
+        let group = |asked: bool| {
+            let these = || classes.values().filter(|k| k.was_asked() == asked);
+            let mut v = json!(self.tallies(against, &|k| k.was_asked() == asked));
+            v["operators"] = json!(these().count());
+            v["parameters"] = json!(these().map(|k| k.params.len()).sum::<usize>());
+            // Parameters that TouchDesigner has and the catalog leaves out.
+            v["left_out"] = json!(these().filter_map(|k| k.observed.as_ref()).map(|o| o.left_out).sum::<usize>());
+            v
+        };
+        let lists = |state| total["menus"][&state];
         let all: Vec<(&str, &str, &Param)> =
             classes.iter().flat_map(|(n, k)| k.params.iter().map(move |(p, x)| (n.as_str(), p.as_str(), x))).collect();
         let count = |f: &dyn Fn(&Param) -> bool| all.iter().filter(|(.., x)| f(x)).count();
         let kind = |x: &Param| self.catalog.kind(x);
         let menu = |x: &Param| kind(x) == ParKind::Menu;
         let text = |x: &Param| kind(x) == ParKind::OpenMenu;
-        let lists = |state: State| all.iter().filter(|(n, p, x)| self.state(n, p, x, Property::Menu) == state).count();
         let closed = |x: &Param| x.menu.as_ref().is_some_and(|m| m.closed);
         let references = |known: bool| {
             let known = |r: crate::resolve::Reference| (r.evidence != Proof::Unresolved) == known;
@@ -34,7 +43,7 @@ impl Target {
         let asked = |n: &str| self.takes(n).map(|k| k.elsewhere.is_none());
         json!({
             "parameters": all.len(),
-            "types": facts.types,
+            "types": total["types"],
             "menus": {
                 "closed": count(&|x| menu(x) && closed(x)),
                 "open": count(&|x| menu(x) && x.menu.is_some() && !closed(x)) - lists(State::Incomplete) - lists(State::Conflicting),
@@ -43,9 +52,9 @@ impl Target {
                 "unknown": count(&|x| menu(x) && x.menu.is_none()),
             },
             "texts_with_a_menu": {"listed": count(&|x| text(x) && x.menu.is_some()), "without_suggestions": count(&|x| text(x) && x.menu.is_none())},
-            "defaults": facts.defaults,
-            "ranges": facts.ranges,
-            "facts": {"observed": self.known_about(against, &|k| k.was_asked()), "not_observed": self.known_about(against, &|k| !k.was_asked())},
+            "defaults": total["defaults"],
+            "ranges": total["ranges"],
+            "facts": {"observed": group(true), "not_observed": group(false)},
             "dynamic": count(&|x| !x.dynamic.is_empty()),
             "filtered": count(&|x| !x.filtered.is_empty()),
             "references": {"reviewed": references(true), "only_declared": references(false)},
@@ -126,19 +135,18 @@ impl Target {
         let classes = &self.catalog.classes;
         let row = |[supported, partly, conflicting, unsupported]: [u64; 4], note: String| json!({"supported": supported, "partly": partly, "conflicting": conflicting, "unsupported": unsupported, "note": note});
         let len = |x: usize| x as u64;
-        let facts = self.known_about(&reviewed, &|_| true);
+        let total = self.tallies(&reviewed, &|_| true);
+        let sum = |what: &str, all: &[State]| all.iter().map(|s| len(total[what][s])).sum::<u64>();
+        let of = |what: &str, state| total[what][&state];
         // What does not apply is no gap, so it is in no column.
-        let by_state = |t: &Tally, note: String| {
-            let sum = |all: &[State]| all.iter().map(|s| len(t[s])).sum();
-            let partly = sum(&[State::Incomplete, State::Dynamic, State::Filtered, State::Missing]);
-            row([sum(&[State::Known, State::Inferred]), partly, sum(&[State::Conflicting]), 0], note)
+        let by_state = |what: &str, note: String| {
+            let partly = sum(what, &[State::Incomplete, State::Dynamic, State::Filtered, State::Missing]);
+            row([sum(what, &[State::Known, State::Inferred]), partly, sum(what, &[State::Conflicting]), 0], note)
         };
-        let types = {
-            // What only the help names is not refused, so it is not known well enough to check.
-            let sum = |all: &[State]| all.iter().map(|s| len(facts.types[s])).sum();
-            [sum(&[State::Known]), sum(&[State::Inferred, State::Missing]), sum(&[State::Conflicting]), 0]
+        // What only the help or another build names is not refused, so it is not known well enough to check.
+        let sure = |what: &str, note: String| {
+            row([sum(what, &[State::Known]), sum(what, &[State::Inferred, State::Missing]), sum(what, &[State::Conflicting]), 0], note)
         };
-        let inside = facts.inputs[&State::NotApplicable];
         let comps = || classes.keys().filter(|k| self.catalog.is_a(k, "COMP"));
         let filled = |f: &dyn Fn(Option<(Contents, Proof)>) -> bool| {
             len(comps().filter(|k| f(self.contents(k).map(|x| (x.contents, x.evidence)))).count())
@@ -155,14 +163,14 @@ impl Target {
             "target": self.catalog.target(), "key": self.catalog.key(), "fingerprint": self.fingerprint(),
             "features": {
                 "operators": row([len(classes.len()), 0, 0, 0], "every class of the catalog has a constructor".into()),
-                "parameters: type": row(types, format!("partly: any value is accepted, with a warning unless the help agrees{}", self.untyped())),
+                "parameters: type": sure("types", format!("partly: any value is accepted, with a warning unless the help agrees{}", self.untyped())),
                 "parameters: menu": row([n("/menus/closed") + n("/menus/open"), n("/menus/unknown") + n("/menus/incomplete"), n("/menus/conflicting"), 0], format!("{} lists are complete; an unknown word is only a warning elsewhere. partly: of {} the help names more items than a new operator has, {} are not known", n("/menus/closed"), n("/menus/incomplete"), n("/menus/unknown"))),
-                "parameters: default": by_state(&facts.defaults, format!("partly: a program that relies on a default cannot be checked; {} differ between operators, {} were left out because they may name something on a computer. Not counted: {} pulses, which have none", facts.defaults[&State::Dynamic], facts.defaults[&State::Filtered], facts.defaults[&State::NotApplicable])),
-                "parameters: range": by_state(&facts.ranges, "of numbers; partly: a value outside is not noticed".into()),
+                "parameters: default": by_state("defaults", format!("partly: a program that relies on a default cannot be checked; {} differ between operators, {} were left out because they may name something on a computer. Not counted: {} pulses, which have none", of("defaults", State::Dynamic), of("defaults", State::Filtered), of("defaults", State::NotApplicable))),
+                "parameters: range": by_state("ranges", "of numbers; partly: a value outside is not noticed".into()),
                 "parameters: description": row([len(told), n("/parameters") - len(told), 0, 0], self.texts().problem.clone().unwrap_or_default()),
                 "references: what fits": row([n("/references/reviewed"), n("/references/only_declared"), 0, 0], "partly: only the declaration is known".into()),
-                "inputs: number": row([len(facts.inputs[&State::Known]), len(facts.inputs[&State::Inferred] + facts.inputs[&State::Missing]), len(facts.inputs[&State::Conflicting]), 0], format!("partly: {} asked from another build, {} not known. Not counted: {inside} components, whose contents decide", facts.inputs[&State::Inferred], facts.inputs[&State::Missing])),
-                "outputs: number": by_state(&facts.outputs, format!("partly: for {} only the first one is known. Not counted: {} components, whose contents decide", facts.outputs[&State::Incomplete], facts.outputs[&State::NotApplicable])),
+                "inputs: number": sure("inputs", format!("partly: {} asked from another build, {} not known. Not counted: {} components, whose contents decide", of("inputs", State::Inferred), of("inputs", State::Missing), of("inputs", State::NotApplicable))),
+                "outputs: number": by_state("outputs", format!("partly: for {} only the first one is known. Not counted: {} components, whose contents decide", of("outputs", State::Incomplete), of("outputs", State::NotApplicable))),
                 "components: own network": row([
                     filled(&|k| k == Some((Contents::Program, Proof::Confirmed))),
                     filled(&|k| k.is_none_or(|k| k.0 == Contents::Program && k.1 != Proof::Confirmed)),

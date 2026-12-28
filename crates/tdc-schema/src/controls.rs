@@ -156,23 +156,15 @@ fn plain(ty: &str, r: &Value) -> Param {
         closed: r["kind"] == "choice",
         evidence: Evidence::Declared,
         source: SOURCE.into(),
-        numbers: None,
-        labels: BTreeMap::new(),
+        ..Menu::default()
     });
     Param {
         ty: ty.into(),
         page: r["page"].as_str().unwrap_or("Controls").into(),
         label: r["label"].as_str().map(String::from),
         style: None,
-        help_style: None,
-        group: None,
         menu,
-        default: None,
         range: if range == json!([null, null]) { None } else { fact(&range) },
-        unit: None,
-        conflicts: vec![],
-        read_only: false,
-        dynamic: vec![],
-        filtered: vec![],
+        ..Param::default()
     }
 }

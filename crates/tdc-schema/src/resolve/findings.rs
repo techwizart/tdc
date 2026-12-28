@@ -1,6 +1,5 @@
 //! The report of all places where the sources of the catalog disagree.
 use super::{Proof, Reference, Style};
-use crate::learned::disputes;
 use crate::schema::{Cause, Class, Discrepancy, Outcome, Param, Property, Target};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -51,64 +50,55 @@ pub struct Finding {
 impl Target {
     /// Everything about one parameter that the sources of the catalog tell in different ways.
     pub fn findings_of(&self, class: &str, name: &str, p: &Param) -> Vec<Finding> {
+        use Resolution::*;
         let r = self.reference(class, name).filter(|r| r.evidence != Proof::Unresolved);
-        let find = |resolution, of: Option<&Discrepancy>, why: String, accepts| Finding {
+        let told = self.catalog.classes.get(class).and_then(|k| k.observed.as_ref());
+        let finding = |c: Option<&Discrepancy>, (resolution, why): (Resolution, &str), r: Option<&Reference>| Finding {
             class: class.into(),
             param: name.into(),
             resolution,
-            cause: of.map(|d| d.cause),
-            conflict: of.map_or(String::new(), |d| d.text.clone()),
-            why,
-            accepts,
+            cause: c.map(|c| c.cause),
+            conflict: c.map_or(String::new(), |c| c.text.clone()),
+            why: why.into(),
+            accepts: r.map(|r| r.accepts.clone()),
         };
-        let corrected = |r: &Reference, c: Option<&Discrepancy>, how| find(how, c, r.source.clone(), Some(r.accepts.clone()));
-        // Both were compared with a running TouchDesigner, and what it says stands in conflicts of its own.
-        let told = self.catalog.classes.get(class).and_then(|k| k.observed.as_ref());
-        let asked = told.is_some();
         let mut out = vec![];
         if told.is_some_and(|o| o.added.iter().any(|n| n == name)) {
-            out.push(find(Resolution::Added, None, "no declaration names it; a running TouchDesigner has it".into(), None));
+            out.push(finding(None, (Added, "no declaration names it; a running TouchDesigner has it"), None));
         }
         if p.conflicts.is_empty() {
-            out.extend(r.iter().filter(|r| r.accepts != [r.declared.clone()]).map(|r| corrected(r, None, Resolution::Corrected)));
-            return out;
+            out.extend(r.iter().filter(|r| r.accepts != [r.declared.clone()]).map(|r| finding(None, (Corrected, &r.source), Some(r))));
         }
-        let row = |how, c: &Discrepancy, why: &str| find(how, Some(c), why.into(), None);
-        let agreed = |c: &Discrepancy, what: &str| row(Resolution::Confirmed, c, &format!("a running TouchDesigner has {what}"));
-        // A conflict about the list of a menu in the help.
-        let list = |c: &Discrepancy| match &p.menu {
-            _ if p.menu_is_observed() && !disputes(p, Property::Menu) => agreed(c, "this list"),
-            Some(_) => row(Resolution::Unresolved, c, "every name of the list is kept; one outside of it is only a warning"),
-            // Without a list nothing contradicts anything.
-            None => row(Resolution::Incomplete, c, "the items of the menu are not known"),
+        let disputed = |of| p.conflicts.iter().any(|c| c.cause == Cause::Told(of, Outcome::Contradicted));
+        // Where the help is at odds with itself, a running TouchDesigner decides. Without a list nothing contradicts anything.
+        let listed = match &p.menu {
+            _ if p.menu_is_observed() && !disputed(Property::Menu) => (Confirmed, "a running TouchDesigner has this list"),
+            Some(_) => (Unresolved, "every name of the list is kept; one outside of it is only a warning"),
+            None => (Incomplete, "the items of the menu are not known"),
         };
-        let style = |c: &Discrepancy| {
-            if let Some(r) = &r {
-                return corrected(r, Some(c), if r.evidence == Proof::Confirmed { Resolution::Confirmed } else { Resolution::Inferred });
-            }
-            let both = p.style.as_ref().zip(p.help_style.as_ref());
-            match both.and_then(|(a, b)| self.contracts().styles.iter().find(|s| s.declared == *a && s.help.contains(b))) {
-                Some(Style { why: None, .. }) => row(Resolution::Normalized, c, "two spellings of one style"),
-                Some(Style { why: Some(w), .. }) => row(Resolution::Inferred, c, w),
-                None if asked && !disputes(p, Property::Type) => agreed(c, "the declared type"),
-                None => row(Resolution::Unresolved, c, "the declared style is used as it is"),
-            }
-        };
-        let one = |c: &Discrepancy| match c.cause {
-            Cause::Told(_, Outcome::Settled) => row(Resolution::Confirmed, c, "what a running TouchDesigner has is used"),
-            Cause::Told(_, Outcome::Incomplete) => row(
-                Resolution::Incomplete,
-                c,
-                "the items of a new operator are used; nobody knows whether a device, a file or another computer adds the others, so they are a warning",
-            ),
-            Cause::Told(_, Outcome::Contradicted) => {
-                row(Resolution::Unresolved, c, "the declaration is used as it is; one of both is wrong")
-            }
-            Cause::Listing if p.menu.is_some() => row(Resolution::Normalized, c, "every item is known"),
-            Cause::Style => style(c),
-            Cause::Listing | Cause::Items | Cause::Other => list(c),
-        };
-        out.extend(p.conflicts.iter().map(one));
+        let both = p.style.as_ref().zip(p.help_style.as_ref());
+        let spelling = both.and_then(|(a, b)| self.contracts().styles.iter().find(|s| s.declared == *a && s.help.contains(b)));
+        for c in &p.conflicts {
+            let r = r.as_ref().filter(|_| c.cause == Cause::Style);
+            let verdict = match (c.cause, r, spelling) {
+                (Cause::Told(_, Outcome::Settled), ..) => (Confirmed, "what a running TouchDesigner has is used"),
+                (Cause::Told(_, Outcome::Incomplete), ..) => (
+                    Incomplete,
+                    "the items of a new operator are used; nobody knows whether a device, a file or another computer adds the others, so they are a warning",
+                ),
+                (Cause::Told(_, Outcome::Contradicted), ..) => (Unresolved, "the declaration is used as it is; one of both is wrong"),
+                (Cause::Listing, ..) if p.menu.is_some() => (Normalized, "every item is known"),
+                (Cause::Listing | Cause::Items | Cause::Other, ..) => listed,
+                (Cause::Style, Some(r), _) => (if r.evidence == Proof::Confirmed { Confirmed } else { Inferred }, r.source.as_str()),
+                (Cause::Style, _, Some(Style { why: None, .. })) => (Normalized, "two spellings of one style"),
+                (Cause::Style, _, Some(Style { why: Some(w), .. })) => (Inferred, w.as_str()),
+                (Cause::Style, ..) if told.is_some() && !disputed(Property::Type) => {
+                    (Confirmed, "a running TouchDesigner has the declared type")
+                }
+                (Cause::Style, ..) => (Unresolved, "the declared style is used as it is"),
+            };
+            out.push(finding(Some(c), verdict, r));
+        }
         out
     }
 
@@ -132,13 +122,9 @@ impl Target {
             // Rows that differ only in the parameter are one entry.
             let mut by: BTreeMap<String, (Value, Vec<String>)> = BTreeMap::new();
             for r in rows.iter().filter(|r| keep(r)) {
-                let mut v = json!({"resolution": r.resolution, "why": r.why});
-                if !r.conflict.is_empty() {
-                    v["conflict"] = json!(r.conflict);
-                }
-                if let Some(a) = &r.accepts {
-                    v["accepts"] = json!(a);
-                }
+                let mut v = json!(r);
+                let row = v.as_object_mut().expect("a finding is an object");
+                row.retain(|k, x| !["class", "param"].contains(&k.as_str()) && *x != "");
                 by.entry(v.to_string()).or_insert((v, vec![])).1.push(format!("{}.{}", r.class, r.param));
             }
             let row = |(mut v, params): (Value, Vec<String>)| {

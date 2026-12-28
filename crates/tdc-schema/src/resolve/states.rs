@@ -1,7 +1,7 @@
 //! How well a property is known. The audit counts these states and `schema inspect` shows them, so both say the same.
 use super::Resolution;
-use crate::learned::{Contradiction, Reviewed, WHOLE, disputes};
-use crate::schema::{Cause, Class, Evidence, Outcome, ParKind, Param, Property, Target};
+use crate::learned::{Contradiction, Reviewed, WHOLE};
+use crate::schema::{Class, Evidence, ParKind, Param, Property, Target};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -42,21 +42,6 @@ impl State {
     }
 }
 
-/// How well one group of operators is known.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct Facts {
-    pub operators: usize,
-    pub parameters: usize,
-    /// Parameters that a running TouchDesigner has and the catalog leaves out: hidden ones, and those that only one of two operators had.
-    pub left_out: usize,
-    pub types: Tally,
-    pub menus: Tally,
-    pub defaults: Tally,
-    pub ranges: Tally,
-    pub inputs: Tally,
-    pub outputs: Tally,
-}
-
 impl Property {
     /// Those that every parameter is asked for.
     pub const COVERED: [Property; 4] = [Property::Type, Property::Menu, Property::Default, Property::Range];
@@ -76,48 +61,28 @@ impl Target {
         if !applies {
             return State::NotApplicable;
         }
-        // Whether a parameter exists, and what kind of thing it is, is one question to its declaration.
-        let whole = of == Property::Type && (disputes(p, Property::Presence) || disputes(p, Property::Sequence));
-        if disputes(p, of) || whole {
+        // What the report of conflicts leaves open is open here too.
+        let findings = if p.conflicts.is_empty() { vec![] } else { self.findings_of(class, name, p) };
+        let is = |how| findings.iter().any(|f| f.resolution == how && f.cause.is_some_and(|c| c.about() == of));
+        if is(Resolution::Unresolved) {
             return State::Conflicting;
         }
-        let dynamic = p.dynamic.iter().any(|d| d == of.word() || d == WHOLE);
-        let sure = |e: Option<Evidence>| match e {
+        let evidence = match of {
+            Property::Menu if p.menu.is_some() && is(Resolution::Incomplete) => return State::Incomplete,
+            Property::Type if kind == ParKind::Unknown => self.catalog.likely(p).map(|_| Evidence::Hint),
+            Property::Menu => p.menu.as_ref().map(|m| m.evidence),
+            Property::Default => p.default.as_ref().map(|d| d.evidence),
+            Property::Range => p.range.as_ref().map(|r| r.evidence),
+            _ => Some(Evidence::Declared),
+        };
+        let named = |all: &[String]| all.iter().any(|d| d == of.word() || d == WHOLE);
+        match evidence {
             Some(e) if e.certain() => State::Known,
             // The help cannot know that it differs from one operator to the next.
-            _ if dynamic => State::Dynamic,
-            _ if p.filtered.iter().any(|d| d == of.word()) => State::Filtered,
+            _ if of != Property::Type && named(&p.dynamic) => State::Dynamic,
+            _ if named(&p.filtered) => State::Filtered,
             Some(_) => State::Inferred,
             None => State::Missing,
-        };
-        match of {
-            Property::Type => {
-                let open = |c: &Cause| *c == Cause::Style;
-                let styles = p.conflicts.iter().any(|c| open(&c.cause))
-                    && self
-                        .findings_of(class, name, p)
-                        .iter()
-                        .any(|f| f.cause.as_ref().is_some_and(open) && f.resolution == Resolution::Unresolved);
-                match kind {
-                    _ if styles => State::Conflicting,
-                    ParKind::Unknown if self.catalog.likely(p).is_some() => State::Inferred,
-                    ParKind::Unknown => State::Missing,
-                    _ => State::Known,
-                }
-            }
-            Property::Menu => {
-                let cause = |c: Cause| p.conflicts.iter().any(|x| x.cause == c);
-                // What a running TouchDesigner listed settles what the help left open.
-                let unclear = !p.menu_is_observed() && (cause(Cause::Items) || cause(Cause::Other));
-                match &p.menu {
-                    Some(_) if unclear => State::Conflicting,
-                    Some(_) if cause(Cause::Told(of, Outcome::Incomplete)) => State::Incomplete,
-                    m => sure(m.as_ref().map(|m| m.evidence)),
-                }
-            }
-            Property::Default => sure(p.default.as_ref().map(|d| d.evidence)),
-            Property::Range => sure(p.range.as_ref().map(|r| r.evidence)),
-            Property::Group | Property::Sequence | Property::Presence => State::Known,
         }
     }
 
@@ -152,22 +117,21 @@ impl Target {
         [inputs, outputs]
     }
 
-    /// The states of everything in the classes that `of` names.
-    pub(crate) fn known_about(&self, against: &[Contradiction], of: &dyn Fn(&Class) -> bool) -> Facts {
-        let classes: Vec<(&String, &Class)> = self.catalog.classes.iter().filter(|x| of(x.1)).collect();
-        let params = || classes.iter().flat_map(|(n, k)| k.params.iter().map(move |(p, x)| (*n, p, x)));
-        let states = |of: Property| State::tally(params().map(|(n, p, x)| self.state(n, p, x, of)));
-        let wires: Vec<[State; 2]> = classes.iter().map(|(n, _)| self.wires(n, against)).collect();
-        Facts {
-            operators: classes.len(),
-            parameters: params().count(),
-            left_out: classes.iter().filter_map(|x| x.1.observed.as_ref()).map(|o| o.left_out).sum(),
-            types: states(Property::Type),
-            menus: states(Property::Menu),
-            defaults: states(Property::Default),
-            ranges: states(Property::Range),
-            inputs: State::tally(wires.iter().map(|w| w[0])),
-            outputs: State::tally(wires.iter().map(|w| w[1])),
+    /// The states of everything in the classes that `of` names, by property.
+    pub(crate) fn tallies(&self, against: &[Contradiction], of: &dyn Fn(&Class) -> bool) -> BTreeMap<&'static str, Tally> {
+        let mut all: BTreeMap<&str, Vec<State>> = BTreeMap::new();
+        for (n, k) in self.catalog.classes.iter().filter(|x| of(x.1)) {
+            let mut note = |what, state| all.entry(what).or_default().push(state);
+            for (what, of) in
+                [("types", Property::Type), ("menus", Property::Menu), ("defaults", Property::Default), ("ranges", Property::Range)]
+            {
+                k.params.iter().for_each(|(p, x)| note(what, self.state(n, p, x, of)));
+            }
+            let [inputs, outputs] = self.wires(n, against);
+            note("inputs", inputs);
+            note("outputs", outputs);
         }
+        let names = ["types", "menus", "defaults", "ranges", "inputs", "outputs"];
+        names.map(|what| (what, State::tally(all.remove(what).unwrap_or_default()))).into()
     }
 }

@@ -48,7 +48,7 @@ pub struct Fact<T> {
     pub source: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Menu {
     /// Names that a program writes. For a text with a menu they are only suggestions.
     pub values: Vec<String>,
@@ -109,7 +109,7 @@ fn without_texts(param: &mut Value) {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Param {
     #[serde(rename = "type")]
     pub ty: String,
@@ -234,7 +234,7 @@ impl FromIterator<(String, Param)> for Params {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Class {
     pub family: String,
     pub parent: String,
@@ -292,12 +292,12 @@ impl Param {
 }
 
 impl Class {
-    /// From a plugin or a file of the project, and not from TouchDesigner itself.
     /// Whether a running TouchDesigner of this build told what it knows about the class. A custom operator is described in no other way.
     pub fn was_asked(&self) -> bool {
         self.observed.is_some() || self.is_custom()
     }
 
+    /// From a plugin or a file of the project, and not from TouchDesigner itself.
     pub fn is_custom(&self) -> bool {
         self.file == "custom" || self.file == "tox"
     }
@@ -408,27 +408,30 @@ impl Catalog {
 
     /// Value shape as declared. For a reference `Target::kind` also knows the reviewed corrections.
     pub fn kind(&self, p: &Param) -> ParKind {
-        match p.ty.as_str() {
+        self.kind_of(&p.ty)
+    }
+
+    pub(crate) fn kind_of(&self, ty: &str) -> ParKind {
+        match ty {
             "ParMenu" => return ParKind::Menu,
             "ParStrMenu" => return ParKind::OpenMenu,
             "ParPulse" | "ParMomentary" => return ParKind::Pulse,
             _ => {}
         }
-        let base = self.types.get(&p.ty).and_then(|t| t.strip_prefix("Par['")).and_then(|t| t.strip_suffix("']"));
-        match base {
+        match self.types.get(ty).and_then(|t| t.strip_prefix("Par['")?.strip_suffix("']")) {
             Some("float") => ParKind::Float,
             Some("int") => ParKind::Int,
             Some("bool") => ParKind::Bool,
             Some("str") => ParKind::Str,
-            _ => self.reference(p).map_or(ParKind::Unknown, |r| ParKind::Ref(vec![r.into()])),
+            Some(r) => r.strip_prefix("None | ").map_or(ParKind::Unknown, |r| ParKind::Ref(vec![r.into()])),
+            None => ParKind::Unknown,
         }
     }
 
     /// Value shape that the help names where the declaration tells none. Enough to stay silent about a value that fits, never to refuse one.
     pub fn likely(&self, p: &Param) -> Option<ParKind> {
-        let ty = format!("Par{}", p.help_style.as_ref()?);
-        let told = Param { ty, ..p.clone() };
-        Some(self.kind(&told)).filter(|k| self.kind(p) == ParKind::Unknown && *k != ParKind::Unknown)
+        let told = self.kind_of(&format!("Par{}", p.help_style.as_ref()?));
+        (self.kind(p) == ParKind::Unknown && told != ParKind::Unknown).then_some(told)
     }
 
     /// Declared restriction of a reference parameter, `None` for other parameters.

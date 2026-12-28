@@ -256,41 +256,26 @@ impl Learned {
     fn class(&self, source: &str) -> Class {
         let fact =
             |v: &Value| Some(Fact { value: v.clone(), evidence: Evidence::Observed, source: source.into() }).filter(|f| !f.value.is_null());
-        let menu = |values: &Vec<String>| Menu {
-            values: values.clone(),
-            closed: false,
-            evidence: Evidence::Observed,
-            source: source.into(),
-            numbers: None,
-            labels: BTreeMap::new(),
-        };
+        let menu =
+            |values: &Vec<String>| Menu { values: values.clone(), evidence: Evidence::Observed, source: source.into(), ..Menu::default() };
         let param = |p: &Told| Param {
             ty: p.ty.clone(),
             page: p.page.clone(),
             label: Some(p.label.clone()),
             style: Some(p.style.clone()),
-            help_style: None,
-            group: None,
             // A plugin may change its menus while it runs, so an unknown word is only a warning.
             menu: p.menu.as_ref().map(menu),
             default: fact(&p.default),
             range: p.range.as_ref().filter(|r| r.iter().any(|x| !x.is_null())).and_then(|r| fact(&serde_json::json!(r))),
-            unit: None,
-            conflicts: vec![],
-            read_only: false,
-            dynamic: vec![],
-            filtered: vec![],
+            ..Param::default()
         };
         Class {
             family: self.family.clone(),
             parent: self.family.clone(),
             file: "custom".into(),
-            doc: None,
-            input_indices_hint: vec![],
             max_inputs_hint: Some(self.max_inputs),
             params: self.params.iter().map(|(k, p)| (k.clone(), param(p))).collect(),
-            groups: BTreeMap::new(),
-            observed: None,
+            ..Class::default()
         }
     }
 }

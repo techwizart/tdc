@@ -208,18 +208,12 @@ fn param(x: &Raw, group: Option<&Raw>) -> Param {
     Param {
         ty: x.ty.clone(),
         page: x.page.clone(),
-        label: None,
         style: x.style.clone(),
         help_style,
-        group: None,
-        menu: None,
         default: hint(&x.default_hint),
         range: hint(&x.range_hint),
-        unit: None,
         conflicts,
-        read_only: false,
-        dynamic: vec![],
-        filtered: vec![],
+        ..Param::default()
     }
 }
 

@@ -66,17 +66,15 @@ impl Answered {
     }
 }
 
-/// Why a class is not asked for.
-type Skipped = BTreeMap<String, String>;
-
 #[derive(Default)]
 struct Sorted {
     ask: Vec<String>,
     /// Those of them that share no request with others.
     alone: BTreeSet<String>,
     known: usize,
-    by_name: Skipped,
-    risky: Skipped,
+    /// Why a class is not asked for.
+    by_name: BTreeMap<String, String>,
+    risky: BTreeMap<String, String>,
 }
 
 /// Which of the classes may be asked for. `named` are those that somebody wrote one by one.
@@ -138,6 +136,8 @@ pub(super) fn enrich(x: &Ctx, a: &LearnArgs) -> Res<Value> {
     if a.list {
         return Ok(json!({"ok": true, "would_ask": s.ask, "answered_before": s.known, "skipped": skipped, "written": null}));
     }
+    // Earlier answers are part of the catalog in use, and they are no evidence for the new ones.
+    let declared = Catalog::load_declared(&x.p.catalog)?;
     let asked = s.ask.len();
     if asked > 0 {
         let mut client = x.p.connect()?;
@@ -145,8 +145,6 @@ pub(super) fn enrich(x: &Ctx, a: &LearnArgs) -> Res<Value> {
         if client.info.platform.is_none() {
             return err("E401", "the host does not say on which platform it runs, so its answers belong to no catalog");
         }
-        // Earlier answers are part of the catalog in use, and they are no evidence for the new ones.
-        let declared = Catalog::load_declared(&x.p.catalog)?;
         ask(&mut client, t, &declared, &mut was, s.ask, &s.alone)?;
     }
     let kept = was.kept.take().unwrap_or_else(|| Answers::new(&t.catalog, false));
@@ -158,7 +156,6 @@ pub(super) fn enrich(x: &Ctx, a: &LearnArgs) -> Res<Value> {
         out["skipped"] = skipped;
     }
     let all = was.with(t, &new)?;
-    let declared = Catalog::load_declared(&x.p.catalog)?;
     let after = all.resolve(declared.clone())?;
     report(t, &after, &new, a.brief, &mut out);
     // Without new answers the catalog can still differ from its sources, after an interrupted write or a merge of their files.

@@ -50,6 +50,17 @@ pub struct Discrepancy {
 
 const STYLE: &str = "declared style ";
 
+impl Cause {
+    /// The property in question. Whether a parameter exists, and what kind of thing it is, is one question to its declaration.
+    pub fn about(self) -> Property {
+        match self {
+            Cause::Style | Cause::Told(Property::Presence | Property::Sequence, _) => Property::Type,
+            Cause::Listing | Cause::Items | Cause::Other => Property::Menu,
+            Cause::Told(of, _) => of,
+        }
+    }
+}
+
 impl Property {
     /// Its name in messages, and in the lists of what varies between operators.
     pub fn word(self) -> &'static str {

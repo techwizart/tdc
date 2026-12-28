@@ -4,7 +4,7 @@ use super::schema::here;
 use clap::{Args, ValueEnum};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-use tdl::diag::{Res, err};
+use tdl::diag::{Diagnostic, Res, err};
 use tdl::extract::extract;
 use tdl::files::{publish, write_atomic};
 use tdl::learned::Answers;
@@ -79,19 +79,16 @@ pub(super) fn generate(c: &Common, a: &GenerateArgs) -> Res<Value> {
     }
     let fresh = !out.dir.join("default.json").is_file();
     // Answers of this build stay, on top of the new declarations.
-    let fingerprint = match Answers::beside(&file)? {
-        None => {
-            out.put(&format!("td-{key}.json"), &catalog.to_json())?;
-            fingerprint
-        }
+    let (resolved, files) = match Answers::beside(&file)? {
         Some(told) => {
             let resolved = told.resolve(catalog.clone())?;
             let files = told.files(&file, catalog, &resolved);
-            publish(&files, true)?;
-            out.written.extend(files.into_iter().map(|f| f.0));
-            resolved.fingerprint()
+            (resolved, files)
         }
+        None => (catalog.clone(), vec![(file, catalog.to_json().into_bytes())]),
     };
+    publish(&files, true).map_err(elsewhere)?;
+    out.written.extend(files.into_iter().map(|f| f.0));
     out.put(&format!("td-{key}{TEXTS_ENDING}"), &texts.to_json())?;
     if let Some(rules) = own {
         out.put(&format!("adapters/{key}.json"), &rules)?;
@@ -101,7 +98,7 @@ pub(super) fn generate(c: &Common, a: &GenerateArgs) -> Res<Value> {
     }
     let (count, bytes) = texts.size();
     Ok(json!({
-        "ok": true, "key": key, "target": catalog.target(), "fingerprint": fingerprint, "python": read.python, "written": out.written,
+        "ok": true, "key": key, "target": catalog.target(), "fingerprint": resolved.fingerprint(), "python": read.python, "written": out.written,
         "counts": catalog.counts(), "texts": {"different": count, "bytes": bytes, "complete": texts.complete}, "rules_left_out": dropped,
         "sentences_about_numbers": read.candidates, "notes": notes, "next": next(&out.dir, &known, &key),
     }))
@@ -125,6 +122,10 @@ fn number(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_ascii_digit())
 }
 
+fn elsewhere(d: Box<Diagnostic>) -> Box<Diagnostic> {
+    d.fix("choose another place with `--out DIR`", None)
+}
+
 /// Files of a schema directory, and which ones were written.
 struct Out {
     dir: PathBuf,
@@ -134,7 +135,7 @@ struct Out {
 impl Out {
     fn put(&mut self, name: &str, text: &str) -> Res<()> {
         let p = self.dir.join(name);
-        write_atomic(&p, text.as_bytes()).map_err(|d| d.fix("choose another place with `--out DIR`", None))?;
+        write_atomic(&p, text.as_bytes()).map_err(elsewhere)?;
         self.written.push(p);
         Ok(())
     }

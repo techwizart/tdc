@@ -14,7 +14,7 @@ pub use contracts::{
 };
 pub use creation::Creation;
 pub use findings::{Finding, Resolution};
-pub use states::{Facts, State, Tally};
+pub use states::{State, Tally};
 pub use values::{Ends, Item, Limit, Wires, switch};
 
 use crate::schema::{ParKind, Target};

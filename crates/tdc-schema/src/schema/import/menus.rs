@@ -107,7 +107,7 @@ pub(super) fn of(name: &str, x: &Raw, group: Option<&Raw>, is_param: &dyn Fn(&st
 impl Read {
     pub(super) fn menu(self, source: String) -> Option<Menu> {
         let Read { values, labels, .. } = self;
-        (!values.is_empty()).then_some(Menu { values, closed: false, evidence: Evidence::Hint, source, numbers: None, labels })
+        (!values.is_empty()).then_some(Menu { values, evidence: Evidence::Hint, source, labels, ..Menu::default() })
     }
 }
 
