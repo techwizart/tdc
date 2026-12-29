@@ -1,12 +1,13 @@
 //! Places the operators of a program for reading, and derives notes from the comments of its source.
 //!
-//! A paragraph of the patch (up to an empty line) is a block with one note; the comment lines in it are its text. A named instance
-//! with many operators, such as `l1 (leg ...)`, is a block of its own, described by the comment before the macro or function.
+//! Each network is read where it is written: in the definition or component whose bindings became its operators, in whatever file that is. A comment
+//! or an empty line begins a block there, and the comment is its note. A name with many operators, such as `l1 (leg ...)` or a filled component, is
+//! a block of its own. Where no comment stands, the one before the definition speaks, and then the names.
 use crate::compiler::Native;
 use crate::diag::Span;
-use crate::graph::{Driver, Node, container, is_root};
+use crate::graph::{Driver, Node, border, container, is_root};
+use crate::lsp::tree::{self, Item, Shape};
 use serde::Serialize;
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Distance of operators in network units. A tile is 130 by 90.
@@ -52,14 +53,13 @@ pub struct Layout {
     pub notes: Vec<Note>,
 }
 
+#[derive(Default)]
 struct Block {
     key: String,
     title: String,
     text: String,
     /// Blocks with the same kind look alike and are arranged as a grid.
     kind: String,
-    /// Place in the source.
-    order: usize,
     nodes: Vec<usize>,
     cells: Vec<[i64; 2]>,
     size: [i64; 2],
@@ -138,21 +138,6 @@ fn cells(edges: &[BTreeSet<usize>]) -> Vec<[i64; 2]> {
     out
 }
 
-/// Comment lines directly above an offset, without markers.
-fn comment_before(text: &str, at: usize) -> String {
-    let mut lines: Vec<&str> = text[..at].lines().collect();
-    if !text[..at].ends_with('\n') {
-        lines.pop();
-    }
-    let mut out: Vec<&str> = lines.iter().rev().take_while(|l| l.trim_start().starts_with(';')).copied().collect();
-    out.reverse();
-    joined(&out)
-}
-
-fn joined(lines: &[&str]) -> String {
-    lines.iter().map(|l| l.trim_start().trim_start_matches(';').trim()).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ")
-}
-
 /// First sentence and the rest. A first sentence that is too long for a title stays in the text.
 fn split(comment: &str, fallback: &str) -> (String, String) {
     let end =
@@ -162,31 +147,6 @@ fn split(comment: &str, fallback: &str) -> (String, String) {
         n if n <= 64 => (comment[..n].into(), comment[(n + 1).min(comment.len())..].trim().into()),
         _ => (fallback.into(), comment.into()),
     }
-}
-
-/// Paragraphs of the patch: byte range and comment.
-fn paragraphs(text: &str, start: usize) -> Vec<(usize, usize, String)> {
-    let (mut out, mut from, mut at, mut lines) = (vec![], start, start, vec![]);
-    for l in text[start..].split_inclusive('\n') {
-        if l.trim().is_empty() {
-            out.push((from, at, joined(&lines)));
-            (from, lines) = (at + l.len(), vec![]);
-        } else if l.trim_start().starts_with(';') {
-            lines.push(l);
-        } else if let Some(i) = l.find("[;") {
-            // The first comment of a list may follow its bracket.
-            lines.push(&l[i + 1..]);
-        }
-        at += l.len();
-    }
-    out.push((from, at, joined(&lines)));
-    out
-}
-
-/// The head symbol of the form at an offset.
-fn head(text: &str, at: usize) -> &str {
-    let t = text[at..].trim_start_matches('(');
-    &t[..t.find(|c: char| c.is_whitespace() || "()[]".contains(c)).unwrap_or(t.len())]
 }
 
 /// The item of the network `home` that is, or contains, an operator.
@@ -200,101 +160,207 @@ fn item<'x>(home: Option<&str>, mut id: &'x str) -> Option<&'x str> {
 /// The operators of one network, with their numbers in the program.
 type Members<'a> = Vec<(usize, &'a Node)>;
 
-/// What the source says about the whole program, which every network needs.
+/// What stands before an item of a form: the comment lines directly above it, or an empty text for an empty line. `None` where neither is.
+fn before(text: &str, form: &Item, i: usize) -> Option<String> {
+    let from = if i == 0 { form.start + 1 } else { form.items[i - 1].end };
+    let mut lines: Vec<&str> = text[from..form.items[i].start].split('\n').collect();
+    lines.pop();
+    // A comment behind the item before belongs to that one, and the first one of a list may follow its bracket.
+    let lines = lines.get(usize::from(i > 0)..).unwrap_or_default();
+    let mut said: Vec<&str> = lines.iter().rev().map(|l| l.trim()).take_while(|l| l.starts_with(';')).collect();
+    said.reverse();
+    let said = said.iter().map(|l| l.trim_start_matches(';').trim()).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ");
+    (!said.is_empty() || i > 0 && lines.iter().any(|l| l.trim().is_empty())).then_some(said)
+}
+
+/// Where an operator is written, seen from its network.
+#[derive(Clone)]
+struct Place<'a> {
+    /// File, and the start of the definition or the component around it.
+    scope: (&'a str, usize),
+    /// Start of its section and of itself.
+    at: (usize, usize),
+    /// Name and comment of the definition.
+    name: &'a str,
+    doc: String,
+    /// The definition is about this network, and not about one around it.
+    own: bool,
+    /// The comment of the section.
+    comment: String,
+}
+
+/// Where everything comes from, as the compiler noted it.
 struct Source<'a> {
-    text: &'a str,
-    parts: Vec<(usize, usize, String)>,
-    /// Where the patch itself mentions each operator.
-    place: BTreeMap<&'a str, &'a Span>,
-    /// Where the macros and functions begin that somebody asked for.
-    begins: RefCell<BTreeMap<String, Option<usize>>>,
+    files: BTreeMap<&'a str, (&'a str, Vec<Item>)>,
+    /// The places of each operator, from the patch down to the form that makes it: calls, uses of macros, and the form.
+    ways: BTreeMap<&'a str, Vec<&'a Span>>,
+    /// Number of operators in and under each part of an id.
+    size: BTreeMap<&'a str, usize>,
 }
 
 impl<'a> Source<'a> {
-    fn new(n: &'a Native, file: &str, text: &'a str) -> Source<'a> {
-        let start = text.find("(defpatch").unwrap_or(0);
-        let mut place: BTreeMap<&str, &Span> = BTreeMap::new();
+    fn new(n: &'a Native) -> Source<'a> {
+        let files = n.logical.texts.iter().map(|(f, t)| (f.as_str(), (t.as_str(), tree::read(t)))).collect();
+        let (mut ways, mut size) = (BTreeMap::new(), BTreeMap::new());
         for o in n.origins.entries.iter().filter(|o| o.field.is_none()) {
-            let mine = o.macros.iter().chain(&o.calls).chain(&o.spans).filter(|s| s.file == file && s.start >= start);
-            if let Some(s) = mine.min_by_key(|s| (s.start, usize::MAX - s.end)) {
-                place.insert(&o.physical, s);
-            }
+            ways.entry(o.physical.as_str()).or_insert_with(|| o.calls.iter().chain(&o.macros).chain(o.spans.first()).collect());
         }
-        Source { text, parts: paragraphs(text, start), place, begins: RefCell::default() }
+        for x in &n.graph.nodes {
+            let ends = x.id.match_indices('/').map(|m| m.0).chain([x.id.len()]);
+            ends.for_each(|e| *size.entry(&x.id[..e]).or_default() += 1);
+        }
+        Source { files, ways, size }
     }
 
-    fn about(&self, name: &str) -> Option<usize> {
-        if let Some(known) = self.begins.borrow().get(name) {
-            return *known;
+    fn place(&self, s: &'a Span) -> Option<Place<'a>> {
+        let (text, items) = self.files.get(s.file.as_str())?;
+        let around = tree::chain(items, s.start);
+        let def = around.first()?;
+        let component = around.iter().rposition(|x| x.head(text) == Some("component"));
+        // The comment of a definition is about the component that it gives, and not about one that it only binds.
+        let own = component.is_none_or(|c| around[..c].iter().all(|x| x.shape != Shape::Vector && x.head(text) != Some("component")));
+        let (mut section, mut comment) = (0, String::new());
+        for form in &around[component.unwrap_or(0)..] {
+            let i = form.items.iter().rposition(|x| x.start <= s.start)?;
+            if let Some((k, said)) = (0..=i).rev().find_map(|k| Some((k, before(text, form, k)?))) {
+                (section, comment) = (form.items[k].start, said);
+            }
+            // The first vector holds the bindings. What is deeper belongs to one of them.
+            if form.shape == Shape::Vector {
+                break;
+            }
         }
-        let find = |k: &&str| self.text.find(&format!("{k}{name}\n")).or(self.text.find(&format!("{k}{name} ")));
-        let at = ["(define-syntax ", "(defn "].iter().find_map(find);
-        self.begins.borrow_mut().insert(name.into(), at);
-        at
+        let name = def.items.get(1).map_or("", |n| n.text(text));
+        let doc = tree::comment_before(text, def.start).split_whitespace().collect::<Vec<_>>().join(" ");
+        Some(Place { scope: (&s.file, around[component.unwrap_or(0)].start), at: (section, s.start), name, doc, own, comment })
     }
+}
+
+/// What one name of the program stands for in a network: an operator, a component, or all operators that a function or macro made.
+struct Unit<'a> {
+    name: &'a str,
+    nodes: Vec<usize>,
+    place: Place<'a>,
+    /// The definition that made it.
+    made: Option<Place<'a>>,
+    large: bool,
+}
+
+/// Units of one network in the order of the source, and the operators that the compiler added.
+fn units<'a>(source: &Source<'a>, members: &Members<'a>, home: Option<&Node>) -> (Vec<Unit<'a>>, Vec<usize>) {
+    let from = |id: &str| home.map_or_else(|| id.find('/').map_or(0, |i| i + 1), |h| h.id.len() + 1);
+    let (mut by, mut loose): (BTreeMap<&str, Members>, _) = (BTreeMap::new(), vec![]);
+    for &(i, x) in members {
+        let from = from(&x.id);
+        let name = x.id[from..].split('/').next().unwrap_or_default();
+        if border(&x.id).is_some() || !source.ways.contains_key(x.id.as_str()) {
+            loose.push(i);
+        } else {
+            by.entry(&x.id[..from + name.len()]).or_default().push((i, x));
+        }
+    }
+    let way = |x: &'a Node| source.ways[x.id.as_str()].as_slice();
+    // What all of them have in common leads to this network. The place after that is inside of it.
+    let mut all = by.values().flatten().map(|x| way(x.1));
+    let first = all.next().unwrap_or_default();
+    let common = |a: usize, w: &[&Span]| first[..a].iter().zip(&w[..w.len() - 1]).take_while(|(a, b)| a == b).count();
+    let depth = all.fold(first.len().saturating_sub(1), common);
+    let mut scopes: BTreeMap<(&str, usize), usize> = BTreeMap::new();
+    let mut found = vec![];
+    for (id, v) in by {
+        let nodes: Vec<usize> = v.iter().map(|x| x.0).collect();
+        let places: Vec<Place> = v.iter().filter_map(|x| source.place(way(x.1)[depth])).collect();
+        // Each name has one vote, because a function may make any number of operators.
+        places.iter().map(|p| p.scope).collect::<BTreeSet<_>>().into_iter().for_each(|s| *scopes.entry(s).or_default() += 1);
+        let made = v.iter().find_map(|x| source.place(way(x.1).get(depth + 1)?));
+        found.push((id, nodes, places, made));
+    }
+    // A function that a macro calls is written elsewhere, but its neighbours tell the place.
+    let most = scopes.iter().max_by_key(|x| *x.1).map(|x| *x.0);
+    let rank = |p: &Place<'a>| (Some(p.scope) != most, p.scope, p.at);
+    let mut out = vec![];
+    for (id, nodes, places, made) in found {
+        match places.into_iter().min_by_key(rank) {
+            Some(place) => {
+                out.push(Unit { name: id.rsplit('/').next().unwrap_or(id), nodes, place, made, large: source.size[id] >= LARGE })
+            }
+            None => loose.extend(nodes),
+        }
+    }
+    out.sort_by_key(|u| rank(&u.place));
+    (out, loose)
+}
+
+/// The names of units, as many as fit into a title.
+fn names(units: &[&Unit]) -> String {
+    let mut out = units[0].name.to_string();
+    for (k, u) in units.iter().enumerate().skip(1) {
+        if out.len() + u.name.len() > 40 {
+            return format!("{out} and {} more", units.len() - k);
+        }
+        out += ", ";
+        out += u.name;
+    }
+    out
 }
 
 /// Blocks of one network: the root, or the inside of the component `home`.
-fn blocks(source: &Source, members: &Members, home: Option<&Node>) -> Vec<Block> {
-    let (text, parts) = (source.text, &source.parts);
-    let site = |id: &str| source.place.get(id).map_or(usize::MAX, |s| s.start);
-    let about = |name: &str| source.about(name);
-    // A component that one macro or function made is one block, whatever its parts are.
-    let whole = home.filter(|_| {
-        let at = members.first().map_or(usize::MAX, |x| site(&x.1.id));
-        at < text.len() && about(head(text, at)).is_some() && members.iter().all(|x| site(&x.1.id) == at)
-    });
-    let (name, home) = (home.map_or("", |h| h.name.as_str()), home.map(|h| h.id.as_str()));
-    let group = |id: &str| {
-        if whole.is_some() {
-            return Some(name.to_string());
+fn blocks<'a>(source: &Source<'a>, uses: &[BTreeSet<usize>], members: &Members<'a>, home: Option<&Node>) -> Vec<Block> {
+    let (units, loose) = units(source, members, home);
+    let mut out: Vec<Block> = vec![];
+    // The definition around a block that no comment is about yet.
+    let mut silent: Vec<(usize, &Place)> = vec![];
+    for section in units.chunk_by(|a, b| (a.place.scope, a.place.at.0) == (b.place.scope, b.place.at.0)) {
+        let place = &section[0].place;
+        // Components under one comment stay together. Otherwise what is large has a block of its own.
+        let together = !place.comment.is_empty() && section.iter().all(|u| u.large && u.nodes.len() == 1);
+        let (large, rest): (Vec<&Unit>, Vec<&Unit>) = section.iter().partition(|u| u.large && !together);
+        if !rest.is_empty() {
+            if place.comment.is_empty() {
+                silent.push((out.len(), place));
+            }
+            let (title, text) = split(&place.comment, &names(&rest));
+            let nodes = rest.iter().flat_map(|u| u.nodes.iter().copied()).collect();
+            out.push(Block { key: format!("part:{}", rest[0].name), title, text, nodes, ..Block::default() });
         }
-        let rest = home.map_or_else(|| id.split_once('/').map_or("", |x| x.1), |h| &id[h.len() + 1..]);
-        rest.split_once('/').map(|x| x.0.to_string()).filter(|g| g != "from")
-    };
-    let mut size: BTreeMap<String, usize> = BTreeMap::new();
-    for (_, x) in members {
-        if let Some(g) = group(&x.id) {
-            *size.entry(g).or_default() += 1;
+        for u in large {
+            let (title, text) = match &u.made {
+                // The comment of several is not the title of one of them.
+                _ if section.len() == 1 && !place.comment.is_empty() => split(&place.comment, u.name),
+                Some(m) if !m.doc.is_empty() => {
+                    let (t, text) = split(&m.doc, m.name);
+                    (format!("{}: {t}", u.name), text)
+                }
+                made => {
+                    silent.push((out.len(), &u.place));
+                    let made = made.as_ref().filter(|m| m.name != u.name);
+                    (made.map_or(u.name.into(), |m| format!("{}: {}", u.name, m.name)), String::new())
+                }
+            };
+            let kind = u.made.as_ref().map_or(String::new(), |m| format!("{} {}", m.scope.0, m.name));
+            out.push(Block { key: u.name.into(), title, text, kind, nodes: u.nodes.clone(), ..Block::default() });
         }
     }
-    let mut out: BTreeMap<String, Block> = BTreeMap::new();
-    for &(i, x) in members {
-        let at = site(&x.id);
-        let instance = group(&x.id).filter(|g| whole.is_some() || size[g] >= LARGE);
-        let (key, kind, order, title, note) = if let Some(g) = instance {
-            let name = if at < text.len() { head(text, at) } else { "" };
-            let (t, rest) = split(&about(name).map_or(String::new(), |a| comment_before(text, a)), name);
-            (g.clone(), name.to_string(), at, format!("{g}: {t}"), rest)
-        } else {
-            let k = parts.iter().position(|p| p.0 <= at && at < p.1);
-            let (from, comment) = k.map_or((usize::MAX, ""), |k| (parts[k].0, parts[k].2.as_str()));
-            let first = x.name.rsplit('/').next().unwrap_or(&x.name);
-            let (t, rest) = split(comment, first);
-            (k.map_or("other".into(), |k| format!("part{k}")), String::new(), from, t, rest)
-        };
-        let b = out.entry(key.clone()).or_insert_with(|| Block {
-            key,
-            title,
-            text: note,
-            kind,
-            order,
-            nodes: vec![],
-            cells: vec![],
-            size: [0, 0],
-            header: 0,
-        });
-        b.order = b.order.min(order);
-        b.nodes.push(i);
+    let label = home.map(|h| h.name.rsplit('/').next().unwrap_or(&h.name));
+    // A definition speaks for one block. Where several say nothing, it is about all of them, and their names tell them apart.
+    if let [(k, place)] = silent[..] {
+        let name = label.filter(|_| out.len() == 1).unwrap_or(&out[k].title).to_string();
+        (out[k].title, out[k].text) = split(if place.own { &place.doc } else { "" }, &name);
     }
-    // Titles that come from an operator name are not a key, so equal names cannot clash. Order follows the source.
-    let mut v: Vec<Block> = out.into_values().collect();
-    v.sort_by(|a, b| (a.order, &a.key).cmp(&(b.order, &b.key)));
-    v
+    // An operator of the compiler stands beside the one that it is for.
+    for i in loose {
+        let near = |b: &Block| b.nodes.iter().any(|j| uses[*j].contains(&i) || uses[i].contains(j));
+        if out.is_empty() {
+            out.push(Block { key: "other".into(), title: label.unwrap_or("other").into(), ..Block::default() });
+        }
+        let k = out.iter().position(near).unwrap_or(0);
+        out[k].nodes.push(i);
+    }
+    out
 }
 
 /// None when the program has nothing to group: one paragraph without a comment.
-pub fn layout(n: &Native, file: &str, text: &str) -> Option<Layout> {
+pub fn layout(n: &Native) -> Option<Layout> {
     let nodes = &n.graph.nodes;
     let mut homes: BTreeMap<&str, Members> = BTreeMap::new();
     let mut top: Members = vec![];
@@ -306,16 +372,16 @@ pub fn layout(n: &Native, file: &str, text: &str) -> Option<Layout> {
         }
     }
     let index: BTreeMap<&str, usize> = nodes.iter().enumerate().map(|(i, x)| (x.id.as_str(), i)).collect();
-    let source = Source::new(n, file, text);
-    let all = blocks(&source, &top, None);
+    let source = Source::new(n);
+    let uses = uses(nodes, &index);
+    let all = blocks(&source, &uses, &top, None);
     if all.is_empty() || homes.is_empty() && all.len() == 1 && all[0].text.is_empty() {
         return None;
     }
-    let uses = uses(nodes, &index);
     let mut out = network(nodes, &uses, all, "");
     for (h, members) in homes {
         let home = index.get(h).map(|i| &nodes[*i]);
-        let more = network(nodes, &uses, blocks(&source, &members, home), home.map_or("", |h| h.name.as_str()));
+        let more = network(nodes, &uses, blocks(&source, &uses, &members, home), home.map_or("", |h| h.name.as_str()));
         out.positions.extend(more.positions);
         out.notes.extend(more.notes);
     }
@@ -427,9 +493,10 @@ mod tests {
         let long = "This first sentence is much too long to stand in the title bar of a small note in a network.";
         assert_eq!(split(long, "clock"), ("clock".into(), long.into()));
         assert_eq!(split("Speed 1.5 is fast", "x").0, "Speed 1.5 is fast");
-        let t = "; one\n; two\n(define-syntax leg\n";
-        assert_eq!(comment_before(t, t.find('(').unwrap()), "one two");
-        assert_eq!(head("(leg a b)", 0), "leg");
+        let t = "[; One\n ; two.\n a 1 ; behind it\n b 2\n\n c 3]";
+        let v = tree::read(t);
+        let said: Vec<_> = [0, 2, 4].iter().map(|i| before(t, &v[0], *i)).collect();
+        assert_eq!(said, [Some("One two.".to_string()), None, Some(String::new())]);
     }
 
     #[test]

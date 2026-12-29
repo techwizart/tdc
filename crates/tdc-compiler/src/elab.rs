@@ -103,6 +103,7 @@ pub(crate) struct Elab<'a> {
     pub(crate) places: HashMap<String, bool>,
     pub(crate) in_region: bool,
     pub(crate) independent: std::collections::BTreeSet<String>,
+    components: std::collections::BTreeMap<String, (Rc<Origin>, Vec<Span>)>,
     pub(crate) warnings: Vec<Diagnostic>,
 }
 
@@ -131,6 +132,7 @@ pub fn elaborate(unit: &Unit, patch: &Gid, target: &Target, budget: &Budget) -> 
         places: HashMap::new(),
         in_region: false,
         independent: Default::default(),
+        components: Default::default(),
         warnings: vec![],
     };
     let mut env = vec![];

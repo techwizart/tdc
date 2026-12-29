@@ -137,8 +137,10 @@ tdl verify                                       # errors, warnings, lines of sh
 tdl observe result1 --samples 4
 ```
 
-`tdl send` also sorts the network when operators or wires changed. `tdl layout` sorts the operators of the project in the network editor and writes notes: one box per paragraph of the patch and one per large
-instance, such as a leg. The text comes from the comments in the source: the first sentence is the title. It moves only operators of this
+`tdl send` also sorts the network when operators or wires changed. `tdl layout` sorts the operators of the project in the network editor and writes notes. Every network
+is read where it is written, in whatever file that is. A comment above a binding begins a box, an empty line does too, and an instance or component with many
+operators, such as a leg, has a box of its own. The text comes from that comment, else from the one above the `defn` or `define-syntax`, and the first
+sentence is the title. Without a comment the names of the operators are the title. It moves only operators of this
 project; `tdl layout --dry-run` prints the result. Dragging a box moves what is in it. New operators get
 their sorted place when they are created.
 

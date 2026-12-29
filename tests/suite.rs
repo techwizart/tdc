@@ -23,6 +23,7 @@ mod instances;
 mod interfaces;
 mod inventory;
 mod language;
+mod layout;
 mod learned;
 mod limits;
 mod lsp;

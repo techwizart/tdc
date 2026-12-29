@@ -331,7 +331,9 @@ queue; the main thread takes it from there, once per frame and from a wall-clock
 - **No permission lists.** The bridge has no policy of its own and accepts every operator class, expression and text that the policy named in the plan allows. Access is limited by the network, the optional token
   and `mutations` in `tdl.toml`. A project can still restrict itself with `[policy]`.
 - **Created on demand.** A missing component reads as an empty one with the handle `new`; the first plan creates it with all parents.
-- **Layout.** `tdc-cli/src/layout.rs` places blocks from left to right by their dependencies, and operators inside a block the same way. Notes
+- **Layout.** `tdc-cli/src/layout.rs` places blocks from left to right by their dependencies, and operators inside a block the same way. What a
+  block is follows from `OriginMap`: the calls, macro uses and spans of the operators of a network share a beginning, and the first place where they differ is
+  the definition or component that the network is written in. `lsp/tree.rs` reads the comments there, in the texts that `Logical::texts` kept. Notes
   are Annotate components with the utility flag, so snapshots and plans do not see them.
 - **Numbered parameters.** The catalog lists the first block of a sequence; `Params::block` in `tdc-schema/src/schema.rs` derives the others. TouchDesigner
   changes the number of blocks only through `numBlocks`, so the bridge adds blocks when a plan sets one and takes away those that it added itself.
