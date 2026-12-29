@@ -16,7 +16,7 @@ sends only the difference. What you change by hand in TouchDesigner stays; if bo
     (outputs :image out)))
 ```
 
-**Status: early preview (0.2).** Tested live with one setup only: `tdl` on Linux, TouchDesigner 2025.33230 on Windows, both in one
+**Status: early preview (0.3).** Tested live with one setup only: `tdl` on Linux, TouchDesigner 2025.33230 on Windows, both in one
 home network. The largest network so far has 827 operators. `tdl.exe` builds but has not been tried on Windows. macOS has not been tried.
 Expect changes in the language and the files.
 

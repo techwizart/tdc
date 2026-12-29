@@ -521,7 +521,9 @@ fn a_catalog_without_its_sources_works_and_is_never_replaced() {
             "--catalog",
             file.file_stem().unwrap().to_str().unwrap().strip_prefix("td-").unwrap(),
         ];
-        assert_eq!(at(&d, 0, &new)["written"].to_string().matches("catalog/catalog-").count(), there.len() + 1);
+        // The texts of the help go along as well, but only who generated them has them.
+        let written = at(&d, 0, &new)["written"].to_string();
+        assert_eq!(written.matches("catalog/catalog-").count() - written.matches(".help.json").count(), there.len());
         std::fs::remove_dir_all(d.path().join("fresh")).unwrap();
     }
 }
