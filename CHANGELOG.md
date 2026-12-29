@@ -1,11 +1,13 @@
 # Changelog
 
-## Not released yet
+## 0.3.0, early preview (2026-12-29)
+
+`tdl` knows much more about the operators of TouchDesigner 2025.33230 on Windows and finds more mistakes before anything is sent. What you deleted by hand comes back whole, and imports take more components apart. Compared with 0.2.0.
 
 ### After the update
 
 1. **`tdl lock`** once in each project that has a `tdl.lock`.
-2. **Bridge 3.0.4** is needed only for the new parts of `tdl schema learn`; 3.0.2 and later go on working. Save, start TouchDesigner again, then `install.install()`.
+2. **Bridge 3.0.4** is needed only for the new parts of `tdl schema learn`; 3.0.2 and 3.0.3 go on working. Save, start TouchDesigner again, then `install.install()`. If you drag in the `.tox`, delete the old `/tdl_bridge` first.
 3. **`tdl new .`** brings the skill for coding agents up to date. It is one file now: delete `LANGUAGE.md` and `REFERENCE.md` in `.agents/skills/tdl`.
 4. **Only if a project has schema files of its own:** the formats changed, and most old files are refused.
    - Take the files of this version, or run `tdl schema generate` again. A schema directory needs both `contracts.json` and `learning.json`.
@@ -45,6 +47,25 @@
 - `(port x 4294967296)` is an error. Before, it was the first output.
 - `tdl schema learn` keeps 49 more menus and 220 more defaults that it threw away, compares numbers with the precision of their parameter, never takes an earlier answer as evidence, and keeps what it got when some operators fail.
 - `tdl schema learn` keeps a text only if the help or a review knows it. Before, a name such as `webcam1` could get into the answers.
+
+### Please know
+
+- Tried live with one setup: `tdl` on Linux, TouchDesigner 2025.33230 on Windows. **`tdl.exe` is built, but was never started on Windows.** It is not signed, so Windows may warn. macOS was not tried.
+- **Whoever reaches the port of the bridge can run code on that computer**, and there is no password by default. Use it only in a network that you trust, see `docs/BRIDGE.md`.
+- The language and the files may still change.
+
+### Files
+
+| File | For |
+|---|---|
+| `tdl-0.3.0-linux-x86_64.tar.gz` | any 64-bit Linux |
+| `tdl-0.3.0-windows-x86_64.zip` | 64-bit Windows |
+| `tdl-bridge-3.0.4.tox` | the bridge, to drag into TouchDesigner |
+| `tdl-bridge-3.0.4.zip` | the same as Python files, for `install.install()`; also in both packages |
+| `tdl-0.3.0-schemas.zip` | the declarations of TouchDesigner alone; also in both packages |
+| `SHA256SUMS` | checksums |
+
+Unpack a package, keep `schemas` beside `tdl`, and put the folder on your `PATH`. Then follow "Use it with TouchDesigner" in the README.
 
 ## 0.2.0, early preview (2026-12-26)
 
