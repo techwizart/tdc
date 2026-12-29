@@ -1,5 +1,12 @@
 # Changelog
 
+## Not released yet
+
+### Fixed
+
+- **`tdl layout` and `send` read all files of a project for the notes in the network editor.** Before, only the main file counted, and everything in a component got the title of the comment above it, such as "The music". Each network has the comments of the function, macro or component that it is written in now, and names where there are none. Empty lines are no longer needed between groups. The next sorting replaces the old notes.
+- `tdl explain` gives the place of a component itself, and no longer that of the first operator in it.
+
 ## 0.3.0, early preview (2026-12-29)
 
 `tdl` knows much more about the operators of TouchDesigner 2025.33230 on Windows and finds more mistakes before anything is sent. What you deleted by hand comes back whole, and imports take more components apart. Compared with 0.2.0.

@@ -65,11 +65,6 @@ impl Ctx {
         self.p.native_for_network(&name, &text, &self.patch, decisions)
     }
 
-    pub(super) fn layout(&self, n: &Native, file: Option<&Path>) -> Res<Option<tdl::layout::Layout>> {
-        let (name, text) = self.p.source(file)?;
-        Ok(tdl::layout::layout(n, &name, &text))
-    }
-
     pub(super) fn live(&self, against: Option<&Path>) -> Res<Snapshot> {
         Ok(self.observe(against, &[])?.0)
     }

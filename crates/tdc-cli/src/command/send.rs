@@ -104,8 +104,7 @@ fn give_files(x: &Ctx, client: &mut Client, p: &Plan) -> Res<()> {
 pub(super) fn layout(c: &Common, dry_run: bool) -> Res<Output> {
     let x = Ctx::new(c, None)?;
     let n = x.native_for_network(None, &x.decisions(&[])?)?;
-    let mut l = x
-        .layout(&n, None)?
+    let mut l = tdl::layout::layout(&n)
         .unwrap_or_else(|| Layout { positions: n.graph.nodes.iter().map(|n| (n.id.clone(), n.position)).collect(), notes: vec![] });
     if dry_run {
         return Ok(Output::Json(json!({"ok": true, "layout": l})));

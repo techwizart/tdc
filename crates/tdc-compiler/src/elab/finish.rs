@@ -46,6 +46,7 @@ impl Elab<'_> {
         let index: HashMap<VId, VId> = bindings.iter().enumerate().map(|(i, b)| (b.id, i)).collect();
         let mut p = Program {
             independent: std::mem::take(&mut self.independent),
+            components: std::mem::take(&mut self.components),
             module: patch.module.clone(),
             patch: patch.name.text.clone(),
             bindings,

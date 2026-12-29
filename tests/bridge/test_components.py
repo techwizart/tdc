@@ -147,6 +147,40 @@ class Components(Scenes):
         self.assertEqual(sum(o.utility for o in self.op("leg")._kids), 1)
         self.settled()
 
+    def test_sorting_a_project_of_several_files_changes_nothing_but_places(self):
+        self.write_file("src/parts.tdl", """(module parts)
+; Hearing.
+(defn hear [[s CHOP]] CHOP
+  (component
+    (let [calm (td/lagCHOP :id "calm" :inputs [s] :lag1 0.5)
+          ; Never above one.
+          safe (td/mathCHOP :id "safe" :inputs [calm] :gain 0.5)]
+      safe)))""")
+        self.write_file("src/main.tdl", """(module stage)
+(use parts :as p)
+(defpatch main []
+  (let [; The music.
+        a (td/constantCHOP :id "a" :const0value 1.0)
+        one (p/hear a) two (p/hear one)]
+    (outputs :v two)))""")
+        self.sync()
+        self.ok("layout")
+        titles = lambda n: sorted(o.par.Titletext.val for o in self.op(n)._kids if o.utility)  # noqa: E731
+        self.assertEqual([titles("one"), titles("two")], [["Hearing", "Never above one"]] * 2)
+        self.assertEqual(sorted(o.par.Titletext.val for o in self.op()._kids if o.utility), ["The music"])
+
+        def network():
+            at = os.path.join(self.tmp, "s.json")
+            self.ok("snapshot", "--out", at)
+            with open(at, encoding="utf-8") as f:
+                return [{k: v for k, v in o.items() if k != "position"} for o in json.load(f)["objects"]]
+
+        before, notes = network(), {o.id for o in self.op("one")._kids if o.utility}
+        self.op("one/calm").nodeX = 5000
+        self.assertEqual(self.ok("layout")["moved"], 1)
+        self.assertEqual((network(), {o.id for o in self.op("one")._kids if o.utility}), (before, notes))
+        self.settled()
+
     def test_looking_inside(self):
         self.walk()
         self.sync()

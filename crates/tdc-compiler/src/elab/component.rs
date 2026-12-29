@@ -41,6 +41,7 @@ impl Elab<'_> {
         if self.places.insert(home.path.clone(), special).is_some_and(|before| before || special) {
             return self.fail("E202", format!("two components would have the path `{base}`; give each its own name or `:id`"), at);
         }
+        self.components.insert(home.path.clone(), (at.clone(), self.calls.clone()));
         self.equip(&home, c, env)?;
         let scope = Scope { prefix: home.path.clone(), binder: None };
         let v = self.within(scope, |s| s.eval(&c.body, env))?;

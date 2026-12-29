@@ -34,6 +34,8 @@ pub struct Logical {
     pub notes: Vec<Diagnostic>,
     /// SHA-256 of every source file that took part.
     pub files: BTreeMap<String, String>,
+    /// Text of every module, by the file that the spans name.
+    pub texts: BTreeMap<String, String>,
     /// Absent at O0.
     pub optimization: Option<Report>,
 }
@@ -49,12 +51,14 @@ pub struct Native {
 struct Recorder<'a> {
     inner: &'a dyn Sources,
     files: RefCell<BTreeMap<String, String>>,
+    texts: RefCell<BTreeMap<String, String>>,
 }
 
 impl Sources for Recorder<'_> {
     fn module(&self, name: &str) -> Option<(String, String)> {
         let (file, text) = self.inner.module(name)?;
         self.files.borrow_mut().insert(file.clone(), sha256_hex(text.as_bytes()));
+        self.texts.borrow_mut().insert(file.clone(), text.clone());
         Some((file, text))
     }
 
@@ -96,6 +100,7 @@ impl Job<'_> {
         let rec = Recorder {
             inner: self.sources,
             files: RefCell::new(BTreeMap::from([(self.file.to_string(), sha256_hex(self.text.as_bytes()))])),
+            texts: RefCell::new(BTreeMap::from([(self.file.to_string(), self.text.to_string())])),
         };
         let modules = load(self.file, self.text, &rec, &self.budget)?;
         let (unit, mut warnings) = check(&modules, self.target)?;
@@ -118,7 +123,15 @@ impl Job<'_> {
             w.severity = Diagnostic::error("E401", "").severity;
             return Err(Box::new(w));
         }
-        Ok(Logical { program, certificate, warnings, notes, files: rec.files.into_inner(), optimization: None })
+        Ok(Logical {
+            program,
+            certificate,
+            warnings,
+            notes,
+            files: rec.files.into_inner(),
+            texts: rec.texts.into_inner(),
+            optimization: None,
+        })
     }
 
     pub fn native(&self, policy: &Policy, root: &str) -> Res<Native> {
@@ -186,6 +199,12 @@ impl Job<'_> {
             finish(&logical.program, &mut graph, &mut origins, self.target, o, r)?;
         }
         components(&mut graph, &mut origins, self.target)?;
+        // The backend knows a component only by its contents.
+        for o in origins.entries.iter_mut().filter(|o| o.field.is_none()) {
+            if let Some((at, calls)) = logical.program.components.get(&o.physical) {
+                (o.spans, o.calls, o.macros) = (vec![at.span.clone()], calls.clone(), at.stack.clone());
+            }
+        }
         if graph.settle_names()? && graph.blockers.is_empty() {
             graph.check(self.target)?;
         }

@@ -148,6 +148,8 @@ pub struct Program {
     pub outputs: Vec<(String, Out)>,
     /// External operators that the author declares to read nothing from this program. Not proved.
     pub independent: BTreeSet<String>,
+    /// Where each component is written, by its path, and the calls that lead there.
+    pub components: BTreeMap<String, (Rc<Origin>, Vec<Span>)>,
     /// Static evaluation steps spent.
     pub steps: usize,
 }

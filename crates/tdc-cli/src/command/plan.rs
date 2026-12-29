@@ -112,7 +112,7 @@ pub(super) fn plan_in(x: &Ctx, a: PlanArgs) -> Res<Planned> {
 fn placed(x: &Ctx, file: Option<&Path>, o: &Options) -> Res<Native> {
     let (name, text) = x.p.source(file)?;
     let mut n = x.p.native_with(&name, &text, &x.patch, o.clone())?;
-    if let Some(l) = x.layout(&n, file)? {
+    if let Some(l) = tdl::layout::layout(&n) {
         for node in &mut n.graph.nodes {
             node.position = l.positions.get(&node.id).copied().unwrap_or(node.position);
         }
