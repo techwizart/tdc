@@ -16,6 +16,7 @@ pub mod extract;
 pub mod hosts;
 pub mod layout;
 pub mod lsp;
+pub mod networks;
 pub mod project;
 pub mod readiness;
 pub mod repl;

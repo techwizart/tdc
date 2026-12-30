@@ -1,4 +1,5 @@
 //! The command line: options that every command takes, and the list of commands.
+use super::arrange::ArrangeArgs;
 use super::compile::{BuildArgs, ExplainArgs};
 use super::cook::CookCmd;
 use super::host::{ImportArgs, ObserveArgs};
@@ -173,6 +174,11 @@ pub(super) enum Cmd {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Arrange any network in TouchDesigner from left to right, also one that was made by hand. Needs no TDL source and changes nothing but places
+    ///
+    /// Shows how much better the network could be read, and with `--pictures` how it would look. `--apply` moves the operators and writes a file for
+    /// the way back. Annotations keep what stands in them. Components that follow a master or are private stay as they are.
+    Arrange(ArrangeArgs),
     /// Simulated host for tests and demonstrations
     Mock {
         #[arg(long, default_value = ".tdl/mock.json")]

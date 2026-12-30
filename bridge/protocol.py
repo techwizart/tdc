@@ -67,6 +67,17 @@ TOOLS = {
         {"session": TEXT, "project": TEXT, "root": TEXT, "positions": OBJECT, "notes": {"type": "array", "items": OBJECT, "maxItems": 500}},
         ["session", "project", "root", "positions", "notes"],
     ),
+    "tdl_networks": (
+        "Operators of any components with places, wires and references, whoever made them. Evaluates and changes nothing. `left` names those for "
+        "which the time was too short, to be asked for again.",
+        {"session": TEXT, "paths": {"type": "array", "items": TEXT, "maxItems": 1000}},
+        ["session", "paths"],
+    ),
+    "tdl_move": (
+        "Moves operators in the network editor, whoever made them, if they still stand where the request says. Changes nothing else.",
+        {"session": TEXT, "moves": OBJECT},
+        ["session", "moves"],
+    ),
 }  # fmt: skip
 _KINDS = {"string": str, "object": dict, "array": list, "integer": int, "boolean": bool}
 

@@ -37,6 +37,11 @@ pub struct Tools {
     pub observe: Option<String>,
     /// Moves operators of the project in the network editor and keeps its notes.
     pub layout: Option<String>,
+    /// Reads any network with places and wires, whoever made it.
+    pub networks: Option<String>,
+    /// Moves operators of any network that still stand where they were seen.
+    #[serde(rename = "move")]
+    pub relocate: Option<String>,
     /// Lists and describes operator classes.
     pub classes: Option<String>,
     /// Says who made the custom parameters of components.

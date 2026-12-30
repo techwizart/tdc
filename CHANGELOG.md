@@ -2,6 +2,14 @@
 
 ## Not released yet
 
+### New
+
+- **`tdl arrange /project1/thing -r` puts any network in TouchDesigner in order**, also one that was made by hand or by another tool. It needs no TDL source and takes nothing over: only places change, and `--restore` brings the old ones back. Without `--apply` it only tells how much better the network could be read; `--pictures DIR` shows it. Needs bridge 3.1.0.
+- **Networks are laid out by a new engine.** Data runs from left to right, chains are straight, parallel branches stand in line, and large components are no longer one tall column. The next `tdl send` that adds or removes something sorts the network anew.
+- **What you moved by hand stays.** `tdl send` leaves a network alone in which you moved an operator, and finds a free place for new ones. `tdl layout` sorts everything again.
+- The DATs that TouchDesigner docks at a shader move with it.
+- **A package for macOS** 11 and later, Apple Silicon and Intel. `sh install.sh` puts `tdl` into your home folder and the skill for coding agents where they find it, and updates both. Built on Linux and not yet tried on a Mac.
+
 ### Fixed
 
 - **`tdl layout` and `send` read all files of a project for the notes in the network editor.** Before, only the main file counted, and everything in a component got the title of the comment above it, such as "The music". Each network has the comments of the function, macro or component that it is written in now, and names where there are none. Empty lines are no longer needed between groups. The next sorting replaces the old notes.

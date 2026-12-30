@@ -3,8 +3,12 @@ use crate::common::*;
 use std::collections::{BTreeMap, BTreeSet};
 use tdl::compiler::{Job, Native};
 use tdl::graph::container;
-use tdl::layout::{Layout, layout};
+use tdl::layout::{Docked, Layout};
 use tdl::optimizer::OptLevel;
+
+fn layout(n: &Native) -> Layout {
+    tdl::layout::layout(n, &Docked::new())
+}
 
 fn native(text: &str, files: &[(&str, &str)]) -> Native {
     let sources: BTreeMap<String, String> = files.iter().map(|(n, t)| (n.to_string(), t.to_string())).collect();
@@ -15,8 +19,8 @@ fn native(text: &str, files: &[(&str, &str)]) -> Native {
 
 /// The layout, after the rules that hold for each one.
 fn sorted(n: &Native) -> Layout {
-    let l = layout(n).expect("something to group");
-    assert_eq!(l, layout(n).unwrap(), "the same every time");
+    let l = layout(n);
+    assert_eq!(l, layout(n), "the same every time");
     let homes: BTreeMap<&str, &str> = n.graph.nodes.iter().map(|x| (x.id.as_str(), x.name.as_str())).collect();
     let boxes = |home: &str| l.notes.iter().filter(|n| n.home == home).map(|n| n.area).collect::<Vec<_>>();
     // Left, bottom, width and height.
@@ -25,8 +29,9 @@ fn sorted(n: &Native) -> Layout {
     for x in n.graph.nodes.iter().filter(|x| !tdl::graph::is_root(&x.id)) {
         let home = container(&x.id).map_or("", |h| homes[h]);
         let [left, bottom] = l.positions[&x.id];
-        let tile = [left, bottom, 130, 90];
-        let holds = |b: &[i64; 4]| b[0] <= left && left + 130 <= b[0] + b[2] && b[1] <= bottom && bottom + 90 <= b[1] + b[3];
+        let [wide, high] = if x.family == "COMP" { [160, 130] } else { [130, 90] };
+        let tile = [left, bottom, wide, high];
+        let holds = |b: &[i64; 4]| b[0] <= left && left + wide <= b[0] + b[2] && b[1] <= bottom && bottom + high <= b[1] + b[3];
         assert_eq!(boxes(home).iter().filter(|b| holds(b)).count(), 1, "{} stands in one box", x.id);
         let others = tiles.entry(home).or_default();
         assert!(others.iter().all(|o| apart(*o, tile)), "{} covers another one", x.id);

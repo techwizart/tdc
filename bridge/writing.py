@@ -14,7 +14,7 @@ def create(host, scope, kind, name, logical, position, empty=False, file=None):
     if root.op(name) is not None:
         raise HostError("the name %s is taken" % name)
     o = _make(host, scope, kind, name, file)
-    o.nodeX, o.nodeY = position
+    _put(o, position)
     if empty:
         clear(o, reading.everything(o))
     if file:
@@ -332,6 +332,14 @@ def delete(host, scope, name, handle):
     host.forget(scope, logical)
 
 
+def _put(o, at):
+    """Moves an operator. What TouchDesigner docked at it, such as the DATs of a shader, goes along, which it does by itself only for a mouse."""
+    by = at[0] - o.nodeX, at[1] - o.nodeY
+    for x in o.docked:
+        x.nodeX, x.nodeY = x.nodeX + by[0], x.nodeY + by[1]
+    o.nodeX, o.nodeY = at
+
+
 def arrange(host, scope, positions, notes):
     """Moves managed operators and brings the notes of this project to the given set. Other operators and notes stay."""
     root = host.root(scope)
@@ -342,7 +350,7 @@ def arrange(host, scope, positions, notes):
         # Where a person put an operator before the program took it over, it stays.
         at = positions.get(name) if o.id in good and not host.record(o).get("adopted") else None
         if at is not None and [o.nodeX, o.nodeY] != at:
-            o.nodeX, o.nodeY = at
+            _put(o, at)
             moved += 1
     mine = _notes(host, scope, homes, {(n.get("in", ""), n["key"]) for n in notes})
     for n in notes:

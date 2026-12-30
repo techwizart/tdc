@@ -17,6 +17,8 @@ LIMITS = {
     "request_ms": 60000, "read_ms": 5000, "files": 64, "files_bytes": 256 << 20,
     # How long one request may look at throw-away operators, before the next frame gets its turn.
     "detail_ms": 50,
+    # The same for reading networks that are to be arranged.
+    "networks_ms": 100,
 }  # fmt: skip
 LAN = [ipaddress.IPv4Network(n) for n in ("192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12")]
 

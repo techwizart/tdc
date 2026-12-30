@@ -1,5 +1,6 @@
 //! The commands of `tdl`. Each module holds the options and the work of the commands on one subject.
 pub(crate) mod args;
+mod arrange;
 mod compile;
 mod context;
 mod cook;
@@ -54,7 +55,8 @@ pub(crate) fn run(cli: Cli) -> Res<Output> {
         }
         Cmd::Mock { state, command } => mock::mock(c, state, command),
         Cmd::Doctor => host::doctor(c),
-        Cmd::Layout { dry_run } => send::layout(c, dry_run),
+        Cmd::Arrange(a) => arrange::arrange(c, a),
+        Cmd::Layout { dry_run } => send::layout(c, dry_run, false),
         Cmd::Observe(a) => host::observe(c, a),
     }
 }

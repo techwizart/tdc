@@ -89,3 +89,16 @@ impl Project {
         Client::connect(mcp, profile)
     }
 }
+
+/// Connects to a bridge without a project. A token goes only to an address that the person has listed.
+pub fn connect_to(url: &str) -> Res<Client> {
+    let p = user_hosts()?;
+    let known: UserHosts = if p.is_file() {
+        toml::from_str(&read_file(&p)?).map_err(|e| config(format!("{}: {e}", p.display())))?
+    } else {
+        UserHosts::default()
+    };
+    let var = known.host.into_iter().find(|h| h.url == url).map(|h| h.token_env);
+    let token = var.map(|v| std::env::var(&v).map_err(|_| config(format!("environment variable {v} is not set")))).transpose()?;
+    Client::connect(Mcp::connect(Box::new(Http::new(url, token, Duration::from_secs(60))?))?, Profile::named("touchdesigner")?)
+}

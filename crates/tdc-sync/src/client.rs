@@ -40,6 +40,8 @@ pub enum Status {
     Unavailable,
 }
 
+const OLD: &str = "this bridge cannot arrange networks of others; it needs version 3.1.0: copy the bridge that comes with this tdl and run install.install()";
+
 enum Sent {
     All(Value),
     Partial(Value),
@@ -269,6 +271,33 @@ impl Client {
         let tool = self.offered(&self.profile.tools.layout, "this host has no layout tool")?;
         let args = json!({"session": self.info.session, "project": project, "root": root, "positions": positions, "notes": notes});
         answer(self.mcp.read(&tool, args))
+    }
+
+    /// Whether the host can read and move networks of others.
+    pub fn arranges(&self) -> bool {
+        self.offered(&self.profile.tools.networks, OLD).is_ok()
+    }
+
+    /// The networks in these components, whoever made them. Changes nothing.
+    pub fn networks(&mut self, paths: &[String]) -> Res<Vec<Value>> {
+        let tool = self.offered(&self.profile.tools.networks, OLD)?;
+        let (mut left, mut out) = (json!(paths), vec![]);
+        while left.as_array().is_some_and(|l| !l.is_empty()) {
+            let mut v = answer(self.mcp.read(&tool, json!({"session": self.info.session, "paths": left})))?;
+            let Value::Array(more) = v["networks"].take() else { return err("E701", "the bridge gave no networks") };
+            if more.is_empty() {
+                return err("E701", "the bridge read none of the networks");
+            }
+            out.extend(more);
+            left = v["left"].take();
+        }
+        Ok(out)
+    }
+
+    /// Moves operators that still stand where they were seen, `{path: {name: [seen, new]}}`. May be repeated, because one that moved is not there any more.
+    pub fn relocate(&mut self, moves: Value) -> Res<Value> {
+        let tool = self.offered(&self.profile.tools.relocate, OLD)?;
+        answer(self.mcp.read(&tool, json!({"session": self.info.session, "moves": moves})))
     }
 
     /// The connected host must be the one that the catalog describes.

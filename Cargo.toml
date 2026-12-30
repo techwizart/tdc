@@ -13,6 +13,7 @@ rust-version = "1.93"
 tdc-syntax = { path = "crates/tdc-syntax" }
 tdc-schema = { path = "crates/tdc-schema" }
 tdc-types = { path = "crates/tdc-types" }
+tdc-layout = { path = "crates/tdc-layout" }
 tdc-ir = { path = "crates/tdc-ir" }
 tdc-backend = { path = "crates/tdc-backend" }
 tdc-optimizer = { path = "crates/tdc-optimizer" }

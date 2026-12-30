@@ -75,7 +75,8 @@ TouchDesigner on another computer: [BRIDGE.md](BRIDGE.md) explains the setup, `t
 | `tdl doctor` | Read-only report about connection, root and permissions; every check names its repair |
 | `tdl observe NAME... [--cook] [--samples N]` | Values, errors and cook time of up to 16 operators. `--cook` cooks them first. `tdl observe .` or a box shows where its controls stand now |
 | `tdl observe NAME --cook --preview look.jpg` | Picture of one image operator, up to 1280x720 |
-| `tdl layout [--dry-run]` | Sort the network and write notes from the comments; `send` does it when operators or wires changed |
+| `tdl layout [--dry-run]` | Sort the network and write notes from the comments; `send` does it when operators or wires changed, but not in a network in which a person moved something |
+| `tdl arrange PATH [-r] [--pictures DIR] [--apply]` | Arrange any network in TouchDesigner, also one made by hand, see [Arrange any network](#arrange-any-network). `tdl arrange --restore FILE` puts it back |
 | `tdl status`, `tdl recover [--dismiss ID --reason TEXT]` | Requests and unknown outcomes. Neither sends writes |
 | `tdl plan --adopt NAME`, `tdl send --adopt NAME` | Take over an operator or a component that people made, see [People in the same network](#people-in-the-same-network) |
 | `tdl sync pull [--dry-run]`, `resolve`, `pin`, `release`, `write-back`, `adopt` | Manual changes |
@@ -996,6 +997,31 @@ The same way leads on after `.tdl` was lost, or from another computer: the marks
 
 **Moved operators.** TouchDesigner cannot move an operator into another network, only copy it there. After cut and paste the plan names the copy: put the operator there in the program as well, then
 `tdl plan --adopt deck/b`.
+
+## Arrange any network
+
+`tdl arrange` puts the operators of a network in order, whoever made it. It needs no TDL source, takes nothing over and changes nothing but places. The bridge has to be
+3.1.0 or newer.
+
+```sh
+tdl arrange /project1/show                                       # how much better it could be read; nothing moves
+tdl arrange /project1/show --recursive --pictures look           # the same for every network in it, with pictures before and after
+tdl arrange /project1/show --recursive --apply                   # move the operators
+tdl arrange --restore .tdl/arranged/arranged-project1-show-1798620000.json
+```
+
+Outside of a TDL project add the address that the bridge printed: `--url http://192.168.1.100:9876/mcp`. In a project `mutations = true` is needed for `--apply`.
+
+- **What it does.** Data runs from left to right, chains are straight, parallel branches stand in line, a loop has as few wires back as possible. What an operator only names in
+  a parameter stands near it. Annotations go around what stood in them, docked operators stay beside their host, and components hang under each other as before.
+- **What it says.** `before` and `after` count wires that cross (`crossings`), run over a strange operator (`covered`) or lead back (`backward`), operators that cover each other
+  (`overlaps`), the mean length of wires and references, the share of wires that run `level`, the `size`, and how much of the area is `filled`.
+- **In order already.** A network that would not become clearly better stays as it is (`in_order`). People often know better what belongs together.
+- **Way back.** `--apply` first writes a file with all old places, and `restore` in the answer names the command. What somebody moved since then stays, and `kept` lists it.
+- **What it leaves alone.** Components that are private or follow a master are not entered (`not_entered`). A network in which an expression or a script reads the places of
+  operators, or an OP Execute DAT waits for such changes, could behave differently afterwards, so it is only reported (`left_alone`); `--force` arranges it all the same. What a
+  script puts together at run time cannot be seen.
+- A second run changes nothing. Where nothing else decides, names do, so another name can move an operator.
 
 ## Synchronization
 

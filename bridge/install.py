@@ -17,7 +17,7 @@ PATH = "/tdl_bridge"
 # In the order in which they are loaded: a module comes after those that it imports.
 MODULES = (
     "canon", "settings", "dispatcher", "journal", "rules", "shapes", "reading", "uses", "toxfile", "panel", "writing", "upgrade", "introspect",
-    "snapshot", "form", "feasible", "execute", "apply", "protocol", "server", "runtime", "manage",
+    "networks", "snapshot", "form", "feasible", "execute", "apply", "protocol", "server", "runtime", "manage",
 )  # fmt: skip
 
 BOOT = '''"""Loads the bridge from the DATs of this component. Written by install.py; do not edit."""

@@ -26,6 +26,7 @@ tdc-backend.workspace = true
 tdc-optimizer.workspace = true
 tdc-compiler.workspace = true
 tdc-sync.workspace = true
+tdc-layout.workspace = true
 tdc-simulator.workspace = true
 tdc-cook.workspace = true
 clap.workspace = true

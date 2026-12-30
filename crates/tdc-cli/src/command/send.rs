@@ -1,7 +1,7 @@
 //! Commands that write to the host: `tdl apply`, `tdl layout`, and `tdl send`, which does all steps from the program to the host.
 use super::args::Common;
 use super::context::{Ctx, finish};
-use super::output::{Output, exit_code};
+use super::output::{Output, exit_code, pretty};
 use super::plan::{PlanArgs, Planned, plan_in};
 use clap::Args;
 use serde_json::json;
@@ -9,8 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use tdl::client::{Approval, Change, Client, Store};
 use tdl::diag::{Diagnostic, Res, err};
-use tdl::layout::Layout;
+use tdl::files::write_atomic;
+use tdl::layout::{Docked, Places};
 use tdl::lower::{Assets, Dir};
+use tdl::networks::Network;
 use tdl::plan::Plan;
 use tdl::project::{read_file, request_id};
 use tdl::sync::Conflict;
@@ -101,13 +103,34 @@ fn give_files(x: &Ctx, client: &mut Client, p: &Plan) -> Res<()> {
     Ok(())
 }
 
-pub(super) fn layout(c: &Common, dry_run: bool) -> Res<Output> {
+/// Places of the operators of the program in the network, and what is docked at them.
+fn seen(client: &mut Client, root: &str, names: &BTreeMap<&str, &str>) -> Res<(Places, Docked)> {
+    let (mut places, mut docked) = (Places::new(), Docked::new());
+    let homes: BTreeSet<&str> = names.keys().filter_map(|n| Some(n.rsplit_once('/')?.0)).filter(|h| names.contains_key(h)).collect();
+    let paths: Vec<String> = std::iter::once(root.to_string()).chain(homes.iter().map(|h| format!("{root}/{h}"))).collect();
+    for v in client.networks(&paths)? {
+        let net: Network = serde_json::from_value(v).map_err(|e| Diagnostic::error("E701", format!("unusable network: {e}")))?;
+        let own = net.path.strip_prefix(root).unwrap_or_default().trim_start_matches('/');
+        let id = |name: &str| names.get(if own.is_empty() { name.to_string() } else { format!("{own}/{name}") }.as_str()).copied();
+        let area: BTreeMap<&str, [i64; 4]> = net.operators.iter().map(|o| (o.name.as_str(), o.area)).collect();
+        for o in &net.operators {
+            let [x, y, wide, high] = o.area;
+            if let Some(id) = id(&o.name) {
+                places.insert(id.into(), [x, y]);
+            } else if let Some((host, at)) = o.dock.as_deref().and_then(|d| Some((id(d)?, area.get(d)?))) {
+                docked.entry(host.into()).or_default().push([x - at[0], at[1] + at[3] - y - high, wide, high]);
+            }
+        }
+    }
+    Ok((places, docked))
+}
+
+/// Sorts the network and writes the notes. With `keep` a network in which a person moved something stays as it is, but for new operators.
+pub(super) fn layout(c: &Common, dry_run: bool, keep: bool) -> Res<Output> {
     let x = Ctx::new(c, None)?;
     let n = x.native_for_network(None, &x.decisions(&[])?)?;
-    let mut l = tdl::layout::layout(&n)
-        .unwrap_or_else(|| Layout { positions: n.graph.nodes.iter().map(|n| (n.id.clone(), n.position)).collect(), notes: vec![] });
     if dry_run {
-        return Ok(Output::Json(json!({"ok": true, "layout": l})));
+        return Ok(Output::Json(json!({"ok": true, "layout": tdl::layout::layout(&n, &Docked::new())})));
     }
     let i = x.p.info();
     if !i.mutations {
@@ -117,6 +140,14 @@ pub(super) fn layout(c: &Common, dry_run: bool) -> Res<Output> {
     let mut client = x.p.connect()?;
     client.compatible(&x.p.target)?;
     let live = client.snapshot(project, &i.root, &x.p.target)?;
+    // Where everything was put last, in a file of this computer.
+    let file = x.p.session_dir().join("layout.json");
+    let last: Places = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let names: BTreeMap<&str, &str> =
+        n.graph.nodes.iter().filter_map(|n| Some((live.by_id(&n.id)?.name.as_str(), n.id.as_str()))).collect();
+    let (places, docked) = if client.arranges() { seen(&mut client, &i.root, &names)? } else { Default::default() };
+    let mut l = tdl::layout::layout(&n, &docked);
+    let mut put = if keep { l.keep(&n, &places, &last) } else { l.positions.clone() };
     let at: BTreeMap<&str, [i64; 2]> = l.positions.iter().filter_map(|(id, p)| Some((live.by_id(id)?.name.as_str(), *p))).collect();
     if at.is_empty() {
         return err("E801", "nothing of this program is in the network yet; apply it first");
@@ -132,6 +163,8 @@ pub(super) fn layout(c: &Common, dry_run: bool) -> Res<Output> {
         None => note.home.is_empty(),
     });
     let v = client.layout(project, &i.root, json!(at), json!(l.notes))?;
+    put.retain(|id, _| live.by_id(id).is_some());
+    write_atomic(&file, pretty(&put).as_bytes())?;
     Ok(Output::Json(json!({"ok": true, "moved": v["moved"], "notes": v["notes"], "not_there": l.positions.len() - at.len()})))
 }
 
@@ -217,7 +250,7 @@ pub(super) fn send(c: &Common, approve: Vec<String>, adopt: Vec<String>, dry_run
     // Whoever takes over a network that people arranged does not want it sorted.
     if ["create", "delete", "rename", "wire"].iter().any(|k| changes[k] != 0)
         && !changes.contains_key("adopt")
-        && let Output::Json(l) = layout(c, false)?
+        && let Output::Json(l) = layout(c, false, true)?
     {
         v["layout"] = json!({"moved": l["moved"], "notes": l["notes"]});
     }

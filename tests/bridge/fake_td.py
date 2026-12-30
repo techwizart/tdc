@@ -681,6 +681,8 @@ class OP:
                 d = OP(own, name + what, self)
                 d.dock = o
                 self._kids.append(d)
+                # Measured in 2025.33230: side by side below it.
+                d.nodeX, d.nodeY = o.nodeX + 160 * len(o.docked), o.nodeY - 120
                 o.docked.append(d)
             d.par.op = name
         if kind == "geometryCOMP":
