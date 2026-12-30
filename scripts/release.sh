@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# release.sh VERSION [OUT_DIR]: packages for Linux and Windows (x86-64), the schemas, the bridge, the changelog and checksums, made from the last commit.
+# release.sh VERSION [OUT_DIR]: packages for Linux, Windows (both x86-64) and macOS, the schemas, the bridge, the changelog and checksums, made from the last commit.
 # `tox/tdl_bridge.tox`, which Git ignores, is added if it is there. Only TouchDesigner can make it: `install.export_tox`, see docs/BRIDGE.md.
 # Needs rustup, zig and python3. Linux: a static program that runs on any distribution.
 set -euo pipefail
@@ -14,6 +14,7 @@ linux=x86_64-unknown-linux-musl
 rustup target add $linux > /dev/null 2>&1
 cargo build --release --locked --target $linux --bin tdl
 scripts/build-windows.sh "$work/windows.zip" > /dev/null
+scripts/build-macos.sh "$work/programs"
 
 # Licenses of the libraries that are part of the programs.
 cargo metadata --locked --format-version 1 | python3 -I -c '
@@ -26,12 +27,15 @@ for p in sorted((p for p in json.load(sys.stdin)["packages"] if p["source"]), ke
 ' > "$work/THIRD-PARTY.txt"
 
 rm -rf "$out"; mkdir -p "$out"
-for system in linux windows; do
-  name="tdl-$version-$system-x86_64"; at="$work/$system/$name"; mkdir -p "$at"
+for system in linux windows macos; do
+  name="tdl-$version-$system"; [ $system = macos ] || name="$name-x86_64"; at="$work/$system/$name"; mkdir -p "$at"
   cp -r schemas stdlib bridge examples agents editors docs LICENSE README.md CHANGELOG.md "$at/"
   cp "$work/THIRD-PARTY.txt" "$at/"; echo "$version $(git -C "$repo" rev-parse HEAD)" > "$at/VERSION"
   if [ $system = linux ]; then
     cp "$CARGO_TARGET_DIR/$linux/release/tdl" "$at/"; tar -C "$work/linux" --owner=0 --group=0 -czf "$out/$name.tar.gz" "$name"
+  elif [ $system = macos ]; then
+    cp "$work"/programs/* scripts/macos/* "$at/"; [ ! -f "$repo/tox/tdl_bridge.tox" ] || cp "$repo/tox/tdl_bridge.tox" "$at/"
+    tar -C "$work/macos" --owner=0 --group=0 -czf "$out/$name.tar.gz" "$name"
   else
     python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extract("tdl/tdl.exe", sys.argv[2])' "$work/windows.zip" "$work"
     cp "$work/tdl/tdl.exe" "$at/"

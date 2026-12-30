@@ -1,0 +1,24 @@
+tdl for macOS 11 and later, Apple Silicon and Intel
+
+INSTALL
+1. Open Terminal. Type `sh ` with a space, drag the file install.sh into the window, and press Return.
+   A double click does not work: the program is not signed by Apple. No password is needed.
+2. Open a new Terminal window and type: tdl --version
+
+FIRST PROJECT
+1. In TouchDesigner drag tdl_bridge.tox into the root (/) of a project. Open the Textport (Alt+T): it shows an address.
+2. In Terminal, with that address:
+     tdl new my-visuals http://192.168.1.100:9876/mcp --catalog 2025.33550-macos-arm64
+     cd my-visuals
+     tdl doctor
+     tdl send
+   The catalog is for TouchDesigner 2025.33550. For another build see "Catalog" in README.md.
+
+CODING AGENTS
+The skill `tdl` is installed for all projects: in ~/.agents/skills, and in ~/.claude/skills if you use Claude Code. Start your agent in the
+project and tell it what you want to see.
+
+UPDATE     Run install.sh of the new package. The version before stays in ~/.local/share/tdl.old.
+REMOVE     rm -rf ~/.local/share/tdl ~/.local/share/tdl.old ~/.local/bin/tdl ~/.agents/skills/tdl ~/.claude/skills/tdl
+
+The programs were built on Linux and have not been tried by the authors on a Mac.
