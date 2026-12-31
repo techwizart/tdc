@@ -291,13 +291,14 @@ impl Expander<'_> {
             let made = if g.head().is_some_and(|h| h.text == "begin") { &g.list().expect("list")[1..] } else { std::slice::from_ref(&g) };
             return self.top_all(made, depth + 1, out);
         }
-        match h.text.as_str() {
+        // One has to stand in the list of all words before anything here takes it.
+        match SPECIAL.iter().copied().find(|w| *w == h.text).unwrap_or_default() {
             "define-syntax" => self.define_syntax(f)?,
             "begin" => self.top_all(&f.list().expect("has a head")[1..], depth, out)?,
             "defn" | "defpatch" => out.push(self.function(f, &h.text, depth)?),
             "def" => out.push(self.children(f, 2, &env, depth)?),
             "deftype" => out.push(f.clone()),
-            other => return Err(f.error("E103", format!("`{other}` is not a top-level form"))),
+            _ => return Err(f.error("E103", format!("`{}` is not a top-level form", h.text))),
         }
         Ok(())
     }

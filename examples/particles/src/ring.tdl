@@ -1,0 +1,16 @@
+(module ring)
+; RING. The body that sheds the dust, bent by noise that moves on. Swap `hoop` for any other POP and everything after it follows.
+
+(defn ring [] component
+  (component [size (slider 1.15 0.3 3.0)
+              tube (slider 0.2 0.05 0.6 :help "Thickness, as a part of the size")
+              bend (slider 0.2 0.0 1.0 :help "How far the noise pushes the surface")
+              turn (slider 0.03 -0.2 0.2 :help "Turns per second")]
+    (let [clock (td/lfoCHOP :id "clock" :wavetype "ramp" :frequency turn :amp 360.0)
+          drift (td/lfoCHOP :id "drift" :frequency 0.02 :amp 2.0)
+          hoop (td/torusPOP :id "hoop" :orient "z" :rows 20 :cols 140 :radx 1.0 :rady tube)
+          bent (td/noisePOP :id "bent" :inputs [hoop] :period 1.5 :harmon 0 :t4d (channel drift 0) :amp0 bend)
+          turned (td/transformPOP :id "turned" :inputs [bent] :rz (channel clock 0) :rx -28.0 :ry 22.0 :scale size)
+          ; The noise bends the surface, so it needs new normals.
+          body (td/normalPOP :id "body" :inputs [turned])]
+      body)))

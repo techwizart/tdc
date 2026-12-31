@@ -1,6 +1,6 @@
 (module meters)
 ; Eight bars of a level meter. Every column takes the same rectified and scaled signal, and a label shows the headroom.
-; `tdl build examples/meters.tdl --patch meters --opt-level O1 --emit optimization` shows what the optimizer does with it.
+; `tdl build examples/offline/meters.tdl --patch meters --opt-level O1 --emit optimization` shows what the optimizer does with it.
 (defn level [[v (Signal F32)] [gain F32]] (Signal F32) (* (abs v) gain))
 (defn headroom [[v (Signal F32)]] (Signal F32) (- 1.0 v))
 

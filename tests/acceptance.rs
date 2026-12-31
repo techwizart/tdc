@@ -72,12 +72,12 @@ fn check(id: &str, e: &Value) -> Evidence {
             Offline
         }
         "F04" => {
-            let p = ok(compile(&read("examples/cube.tdl")));
+            let p = ok(compile(&read("examples/offline/cube.tdl")));
             assert_eq!(json!(lags(&p)), want["lag_instances"]);
             Offline
         }
         "F05" => {
-            let src = read("examples/cube.tdl");
+            let src = read("examples/offline/cube.tdl");
             let mut w = World::new(&graph(&src));
             let p = ok(w.sync(&graph(&src.replace("2.2", "2.4")), &Default::default()));
             assert_eq!(json!(p.operations.len()), want["set_fields"]);
@@ -341,7 +341,7 @@ fn check(id: &str, e: &Value) -> Evidence {
             Offline
         }
         "F31" => {
-            let src = read("examples/cube.tdl").replace("(let [e (envelope audio)", "(let [e audio");
+            let src = read("examples/offline/cube.tdl").replace("(let [e (envelope audio)", "(let [e audio");
             let g = "(module t)\n(defpatch main [[e (Signal F32)]] (outputs :w (+ 1.0 (* e 0.55)) :h (+ 1.0 (* e 2.2))))";
             // The box itself reports its sizes in the reference model.
             let p = ok(compile(&src));
@@ -516,7 +516,7 @@ fn every_fixture_is_covered() {
 #[test]
 fn scalar_sanity_for_the_stage_example() {
     for (gain, want) in [(2.0, 0.5), (3.0, 0.75)] {
-        let src = read("examples/stage.tdl").replace(":gain 2.0", &format!(":gain {gain:?}"));
+        let src = read("examples/offline/stage.tdl").replace(":gain 2.0", &format!(":gain {gain:?}"));
         assert!(near(output(&ok(compile(&src)), &[], "value"), want));
     }
 }

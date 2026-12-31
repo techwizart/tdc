@@ -206,6 +206,24 @@ class Components(Rig):
         self.yes("delete:main/box/@#Size")
         self.assertEqual([p.name for p in self.op("box").customPars], ["Speed"])
 
+    def test_what_only_the_bridge_knows_is_approved_in_advance_as_well(self):
+        self.approve_in_advance("delete", "state")
+        self.panel("speed (slider 0.5 0.0 2.0) size (slider 0.5 0.0 2.0)")
+        self.ok("send")
+        self.op("box").par.Size.val = 1.0
+        self.op("box").par.Speed.val = 1.5
+        # One goes, which the project approves. The other loses its position, which nobody approved.
+        self.panel("speed (toggle true)", "1.0")
+        writes = self.writes()
+        v = self.fails(3, "reset:main/box/@#Speed", "send")
+        self.assertEqual((v["approvals_missing"], v["approved_by_project"]), (["reset:main/box/@#Speed"], ["delete:main/box/@#Size"]))
+        self.assertEqual((self.writes(), self.op("box").par.Size.val), (writes, 1.0))
+        # The change file holds both, so `apply` needs nothing of the project.
+        self.plan("--approve", "reset:main/box/@#Speed")
+        self.ok(*self.apply_args())
+        self.assertEqual([p.name for p in self.op("box").customPars], ["Speed"])
+        self.settled()
+
     def test_a_control_that_others_read_is_protected(self):
         self.panel("speed (slider 0.5 0.0 2.0) size (slider 0.5 0.0 2.0)")
         self.ok("send")

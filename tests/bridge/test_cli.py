@@ -1,7 +1,11 @@
 """End to end: the real `tdl` program, the real HTTP listener and dispatcher, a stand-in for the TouchDesigner API."""
+import contextlib
 import json
 import os
+import sys
+import types
 import unittest
+import unittest.mock
 
 from rig import Rig, approving, fake_td, install, quiet, td
 
@@ -185,6 +189,34 @@ class Everyday(Rig):
                 self.assertEqual((self.op("cam").id, self.op("r").par.camera.val), (cam, "cam"))
                 self.settled()
 
+    def test_a_project_may_approve_removals_in_advance(self):
+        two = '(let [a (td/constantCHOP :id "a") b (td/nullCHOP :id "b" :inputs [a])] (outputs :a a%s))'
+        self.source(two % " :b b")
+        self.sync()
+        self.source('(outputs :a (td/constantCHOP :id "a"))')
+        v = self.fails(3, "delete:main/b", "send")
+        self.assertEqual((v["approvals_missing"], v["approved_by_project"]), (["delete:main/b"], []))
+        # The other kind is no yes to this one.
+        self.approve_in_advance("state")
+        self.assertEqual(self.fails(3, "delete:main/b", "send")["approved_by_project"], [])
+        self.edit_file("tdl.toml", '["state"]', '["state", "delete"]')
+        for command in (("plan",), ("send", "--dry-run")):
+            v = self.ok(*command)
+            self.assertEqual((v["approved_by_project"], v.get("approvals_missing", [])), (["delete:main/b"], []), command)
+        self.assertIsNotNone(self.op("b"))
+        # What somebody approved by hand is not said to come from the project.
+        self.assertEqual(self.ok("send", "--dry-run", "--approve", "delete:main/b")["approved_by_project"], [])
+        v = self.ok("send")
+        self.assertEqual((v["approved_by_project"], v["sent"], self.op("b")), (["delete:main/b"], True, None))
+        # Ownership is another question: nothing of a person goes, whatever is approved.
+        self.source(two % " :b b")
+        self.ok("send")
+        self.op().create("nullCHOP", "mine").inputConnectors[0].connect(self.op("b").outputConnectors[0])
+        self.source('(outputs :a (td/constantCHOP :id "a"))')
+        writes = self.writes()
+        self.fails(3, "E731", "send")
+        self.assertEqual((self.writes(), self.op("b") is not None), (writes, True))
+
     def test_observation_is_bounded(self):
         self.sync()
         v = self.ok("observe", "main/result1", "--samples", "4")["operators"][0]
@@ -196,8 +228,99 @@ class Everyday(Rig):
         jpg = os.path.join(self.tmp, "p.jpg")
         self.ok("observe", "picture", "--preview", jpg)
         self.assertEqual(os.path.getsize(jpg), 8)
-        image.__dict__["width"] = 40000
-        self.assertIn("larger than", json.dumps(self.ok("observe", "picture", "--preview", jpg)))
+
+    def pictured(self, w, h):
+        """An image operator beside the program, and the path for a picture where an older one lies."""
+        self.sync()
+        image = self.op().create("constantTOP", "picture")
+        image.__dict__.update(width=w, height=h)
+        jpg = os.path.join(self.tmp, "p.jpg")
+        with open(jpg, "w") as f:
+            f.write("an older picture")
+        return image, jpg
+
+    def test_no_picture_is_an_error_and_leaves_no_older_one(self):
+        _, jpg = self.pictured(40000, 64)
+        v = self.fails(2, "larger than 1280x720", "observe", "picture", "--preview", jpg)
+        self.assertEqual((v["ok"], v["operators"][0]["size"], os.path.exists(jpg)), (False, [40000, 64], False))
+        for name in ("result1", "elsewhere"):
+            with open(jpg, "w") as f:
+                f.write("an older picture")
+            self.fails(2, "only image operators" if name == "result1" else "no operator", "observe", name, "--preview", jpg)
+            self.assertFalse(os.path.exists(jpg), name)
+        # A mistake in the command itself touches nothing.
+        with open(jpg, "w") as f:
+            f.write("an older picture")
+        self.fails(2, "exactly one", "observe", "picture", "result1", "--preview", jpg)
+        self.assertTrue(os.path.exists(jpg))
+
+    def test_a_larger_image_is_scaled_down(self):
+        image, jpg = self.pictured(2560, 720)
+        # The pixels as TouchDesigner gives them: the lowest row first; red, green, blue, alpha; values beyond 0 and 1.
+        low, high = [1.0, 0.0, 0.0, 0.5], [0.0, -1.0, 3.0, 1.0]
+        for channels, want in ((4, [[[255, 0, 0]], [[0, 0, 255]]]), (1, [[0], [255]])):
+            pixels = Pixels([[low[:channels]], [high[:channels]]])
+            image.numpyArray = lambda delayed=False, writable=False, neverNone=False, p=pixels: p
+            with libraries() as asked:
+                v = self.ok("observe", "picture", "--preview", jpg)["operators"][0]
+            self.assertEqual((v["size"], v["preview"]["size"], asked["size"]), ([2560, 720], [1280, 360], (1280, 360)))
+            self.assertNotIn("preview_size", v)
+            with open(jpg, encoding="utf-8") as f:
+                self.assertEqual(json.load(f), want)
+        self.assertEqual(sorted(o.name for o in self.inside()), ["picture", "result1", "scale1", "source1"], "nothing was made for it")
+        # One that fits goes as TouchDesigner writes it, and one that is only too wide too, if the library is not there.
+        image.__dict__.update(width=1600, height=200)
+        self.assertEqual(self.ok("observe", "picture", "--preview", jpg)["operators"][0]["preview"]["size"], [1600, 200])
+
+    def test_an_older_bridge_is_told_apart(self):
+        _, jpg = self.pictured(4000, 3000)
+        old = self.runtime.host.look
+        self.runtime.host.look = lambda *a: {k: v for k, v in old(*a).items() if k not in ("script_errors", "preview_size")}
+        self.fails(2, "3.2.0 or newer", "observe", "picture", "--preview", jpg)
+
+
+class Pixels(list):
+    """What the bridge asks of an array, on nested lists."""
+
+    @property
+    def shape(self):
+        return (len(self), len(self[0]), *([len(self[0][0])] if isinstance(self[0][0], list) else []))
+
+    def __getitem__(self, i):
+        if not isinstance(i, tuple):
+            return Pixels(list.__getitem__(self, i)) if isinstance(i, slice) else list.__getitem__(self, i)
+        rows, columns, order = i
+        pick = lambda p: p[order] if isinstance(order, int) else [p[k] for k in order]
+        return Pixels([[pick(p) for p in list.__getitem__(r, columns)] for r in list.__getitem__(self, rows)])
+
+    def each(self, f):
+        deep = lambda x: [deep(y) for y in x] if isinstance(x, list) else f(x)
+        return Pixels(deep(list(self)))
+
+    def __mul__(self, k):
+        return self.each(lambda x: x * k)
+
+    def astype(self, kind):
+        return self.each(int)
+
+
+@contextlib.contextmanager
+def libraries():
+    """OpenCV and NumPy as far as the bridge uses them. The JPEG is the list of the pixels."""
+    asked = {}
+
+    class Data(bytes):
+        def tobytes(self):
+            return bytes(self)
+
+    cv2, numpy = types.ModuleType("cv2"), types.ModuleType("numpy")
+    cv2.INTER_AREA, cv2.IMWRITE_JPEG_QUALITY = 3, 1
+    cv2.resize = lambda p, size, interpolation: asked.update(size=size) or p
+    cv2.imencode = lambda kind, p, options: (True, Data(json.dumps(p).encode()))
+    numpy.nan_to_num = lambda p: p
+    numpy.clip = lambda p, a, b: p.each(lambda x: min(max(x, a), b))
+    with unittest.mock.patch.dict(sys.modules, cv2=cv2, numpy=numpy):
+        yield asked
 
 
 class Visual(Rig):

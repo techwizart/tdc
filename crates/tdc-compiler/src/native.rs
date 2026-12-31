@@ -12,6 +12,9 @@ mod parameter;
 
 pub const RESERVED: [&str; 9] = ["id", "inputs", "pars", "flags", "after", "resource", "content", "under", "named"];
 
+/// Options of `(component ...)`. The checker takes every other keyword for a parameter.
+pub const COMPONENT: [&str; 9] = ["class", "id", "named", "as", "pars", "flags", "inputs", "under", "initial"];
+
 /// Explains how to reach a parameter whose name is a word of the language, after a value did not fit that word.
 fn reserved(d: Box<Diagnostic>, class: &str, c: &Class, k: &str) -> Box<Diagnostic> {
     if !c.params.contains_key(k) {

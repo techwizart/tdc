@@ -1,0 +1,59 @@
+(module stage)
+; STAGE. Camera, sun and glow. The parts that need the bus stand deep inside and only consult it, so each reads it through one Select.
+
+(defn sky [[bus CHOP]] component
+  (component [:page "Sky"
+              sun (color 1.0 0.35 0.25)
+              size (slider 0.08 0.02 0.3)
+              pulse (slider 0.35 0.0 1.0)]
+    (let [heard (td/selectCHOP :id "heard" :chops (direct bus))
+          disc (td/circleTOP :id "disc" :radiusunit "fractionaspect" :antialias true
+                 :radiusx (td-expr F32 :reads {:h (ref heard)} :body (* size (+ 1.0 (* pulse (channel :h "low")))))
+                 :radiusy (td-expr F32 :reads {:h (ref heard)} :body (* size (+ 1.0 (* pulse (channel :h "low")))))
+                 :centery (td-expr F32 :reads {:h (ref heard)} :body (+ 0.13 (* 0.1 pulse (channel :h "low")))) :centerunit "fraction"
+                 :fillcolorr (get sun :r) :fillcolorg (get sun :g) :fillcolorb (get sun :b)
+                 :bgcolorr 0.0 :bgcolorg 0.0 :bgcolorb 0.0 :bgalpha 0.0 :outputresolution "custom" :resolutionw 1280 :resolutionh 720 :format "rgba16float")
+          ; Darker towards the land, with a soft halo, and a little light above the land.
+          light (td/rampTOP :id "light" :type "vertical" :outputresolution "custom" :resolutionw 1280 :resolutionh 720 :format "rgba16float")
+          shade (td/levelTOP :id "shade" :inputs [light] :inlow 0.4 :inhigh 0.9 :outlow 0.55 :outhigh 1.0)
+          shaded (td/compositeTOP :id "shaded" :inputs [disc shade] :operand "multiply")
+          dusk (td/levelTOP :id "dusk" :inputs [light] :invert 1.0 :brightness1 0.05)
+          halo (td/blurTOP :id "halo" :inputs [shaded] :size 120)
+          air (td/compositeTOP :id "air" :inputs [halo dusk] :operand "add")
+          backdrop (td/compositeTOP :id "backdrop" :inputs [shaded air] :operand "over")]
+      backdrop)))
+
+(defn stage [[ridges POP] [ground POP] [bus CHOP]] component
+  (component [:page "Camera"
+              above (slider 3.4 0.3 8.0 :help "Height of the camera")
+              tilt (slider -14.0 -45.0 10.0)
+              :page "Light"
+              width (slider 2.8 0.5 6.0 :help "Width of the lines")
+              pulse (slider 0.35 0.0 1.0)
+              sun (color 1.0 0.35 0.25)
+              glow (slider 0.35 0.0 2.0)]
+    (let [; LAND.
+          line (td/lineMAT :id "line" :widthnear width :widthfar 0.8 :distancenear 4.0 :distancefar 16.0 :linenearcolorr 1.0 :linenearcolorg 1.0 :linenearcolorb 1.0
+                 :linefarcolorr 1.0 :linefarcolorg 1.0 :linefarcolorb 1.0)
+          black (td/constantMAT :id "black" :applypointcolor false :colorr 0.0 :colorg 0.0 :colorb 0.0)
+          land (component :class geometryCOMP :initial :empty :material (ref line)
+                 (td/nullPOP :id "lines" :inputs [ridges] :flags {:render true :display true}))
+          cover (component :class geometryCOMP :initial :empty :material (ref black)
+                  (td/nullPOP :id "solid" :inputs [ground] :flags {:render true :display true}))
+          ; The camera hangs on an arm, so it can look around without tilting the horizon.
+          drift (td/lfoCHOP :id "drift" :frequency 0.02 :amp 3.0)
+          arm (td/nullCOMP :id "arm" :ry (channel drift 0))
+          cam (td/cameraCOMP :id "cam" :under (ref arm) :ty above :tz 9.5 :rx tilt)
+          view (td/renderTOP :id "view" :camera (ref cam) :geometry [(ref land) (ref cover)] :resolutionw 1280 :resolutionh 720 :antialias "aa4" :format "rgba16float" :bgcolora 0.0)
+
+          ; SKY AND PICTURE.
+          behind (with (sky bus) :sun [(get sun :r) (get sun :g) (get sun :b)] :pulse pulse)
+          whole (td/compositeTOP :id "whole" :inputs [view behind] :operand "over")
+          shimmer (component
+                    (let [loud (td/selectCHOP :id "loud" :chops (direct bus))]
+                      ; Only what the lines add, and more of it with the high tones.
+                      (td/bloomTOP :id "bloom" :inputs [view] :output "bloom" :bloomthreshold 0.1
+                        :bloomintensity (td-expr F32 :reads {:l (ref loud)} :body (* glow (+ 0.6 (channel :l "high")))))))
+          lit (td/compositeTOP :id "lit" :inputs [whole shimmer] :operand "add")
+          picture (td/nullTOP :id "picture" :inputs [lit])]
+      picture)))

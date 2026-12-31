@@ -165,5 +165,5 @@ impl Rig {
 }
 
 pub fn stage(gain: f64) -> Graph {
-    graph(&read("examples/stage.tdl").replace(":gain 2.0", &format!(":gain {gain:?}")))
+    graph(&read("examples/offline/stage.tdl").replace(":gain 2.0", &format!(":gain {gain:?}")))
 }

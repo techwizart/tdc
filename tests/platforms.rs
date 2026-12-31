@@ -69,7 +69,9 @@ fn the_platform_difference_is_exactly_known() {
 
 #[test]
 fn one_binary_builds_the_same_network_for_both_platforms() {
-    for (file, patch) in [("examples/stage.tdl", "main"), ("examples/cube.tdl", "main"), ("examples/wall.tdl", "wall")] {
+    for (file, patch) in
+        [("examples/offline/stage.tdl", "main"), ("examples/offline/cube.tdl", "main"), ("examples/offline/wall.tdl", "wall")]
+    {
         let build = |key: &str| json_of(workspace(), &["build", file, "--patch", patch, "--emit", "native", "--catalog", key]);
         let (mut w, mut m) = (build(WINDOWS), build(MACOS));
         // A plan made for one platform is not valid for the other.
@@ -79,7 +81,7 @@ fn one_binary_builds_the_same_network_for_both_platforms() {
         }
         assert_eq!(w, m, "{file}");
     }
-    let doc = |key: &str| run_tdl(workspace(), &["build", "examples/stage.tdl", "--emit", "tdxn", "--catalog", key]);
+    let doc = |key: &str| run_tdl(workspace(), &["build", "examples/offline/stage.tdl", "--emit", "tdxn", "--catalog", key]);
     assert_eq!(doc(WINDOWS), doc(MACOS));
 }
 
@@ -135,7 +137,7 @@ fn a_new_catalog_and_renamed_operators_need_no_new_compiler() {
     let list = json_of(workspace(), &["--schemas", schemas, "schema", "list"]);
     assert_eq!((&list["catalogs"][0]["key"], &list["catalogs"][0]["default"]), (&json!("2099.1-test-bed"), &json!(true)));
 
-    let g = json_of(workspace(), &["--schemas", schemas, "build", "examples/cube.tdl", "--emit", "native"]);
+    let g = json_of(workspace(), &["--schemas", schemas, "build", "examples/offline/cube.tdl", "--emit", "native"]);
     let classes: Vec<&str> = g["nodes"].as_array().unwrap().iter().map(|n| n["class"].as_str().unwrap()).collect();
     assert!(classes.contains(&"arithmeticCHOP") && !classes.contains(&"mathCHOP"), "{classes:?}");
     assert_eq!(g["build"], "2099.1");
@@ -165,7 +167,7 @@ fn an_operation_without_a_rule_is_reported() {
     let mut a: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
     a["lowering"].as_object_mut().unwrap().remove("clamp");
     std::fs::write(&p, a.to_string()).unwrap();
-    let r = json_of(workspace(), &["--schemas", d.path().to_str().unwrap(), "check", "examples/cube.tdl"]);
+    let r = json_of(workspace(), &["--schemas", d.path().to_str().unwrap(), "check", "examples/offline/cube.tdl"]);
     assert_eq!(r["readiness"]["lowering"], "blocked");
     assert!(r["diagnostics"].to_string().contains("clamp") && r["diagnostics"].to_string().contains("E460"), "{r}");
 }
@@ -203,7 +205,7 @@ fn bad_schema_directories_are_refused() {
 
 #[test]
 fn a_host_on_another_platform_is_refused() {
-    let g = graph(&read("examples/stage.tdl"));
+    let g = graph(&read("examples/offline/stage.tdl"));
     let live = |platform: Option<&str>| {
         let mut s = tdl::snapshot::Snapshot::empty(ROOT, "p1", "s1", "2025.33550");
         s.platform = platform.map(String::from);

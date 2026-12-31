@@ -1,0 +1,35 @@
+(module listen)
+; LISTEN. What the piece hears, and the only part that knows about sound. It gives two things:
+; `bus`, one channel each for low, mid and high from 0 to 1, and `spectrum`, 128 values from low to high.
+
+(def bands (List {:name Str :filter Str :hertz F32})
+  [{:name "low" :filter "lowpass" :hertz 120.0}
+   {:name "mid" :filter "bandpass" :hertz 900.0}
+   {:name "high" :filter "highpass" :hertz 5000.0}])
+
+; One band of the sound, from 0 to 1.
+(defn band [[sound CHOP] [name Str] [filter Str] [hertz F32]] component
+  (component [cutoff (slider hertz 20.0 16000.0 :help "Hertz")
+              rise (slider 0.02 0.0 0.5 :help "Seconds until it has risen")
+              fall (slider 0.18 0.0 2.0 :help "Seconds until it has fallen")]
+    (let [part (td/audiofilterCHOP :id "part" :inputs [sound] :filter filter :units "frequency" :cutofffrequency cutoff)
+          power (td/analyzeCHOP :id "power" :inputs [part] :function "rmspower")
+          ; Divided by its own loudest moment of the last seconds, so quiet and loud music move the picture alike.
+          loudest (td/lagCHOP :id "loudest" :inputs [power] :lagunit "seconds" :lag1 0.1 :lag2 12.0)
+          floor (td/limitCHOP :id "floor" :inputs [loudest] :type "clamp" :min 0.01 :max 10.0)
+          relative (td/mathCHOP :id "relative" :inputs [power floor] :chopop "div")
+          smooth (td/lagCHOP :id "smooth" :inputs [relative] :lagunit "seconds" :lag1 rise :lag2 fall)
+          whole (td/limitCHOP :id "whole" :inputs [smooth] :type "clamp" :min 0.0 :max 1.0)]
+      (td/renameCHOP :id "level" :inputs [whole] :renamefrom "*" :renameto name))))
+
+(defn listen [[sound CHOP]] component
+  (component [gain (slider 1.0 0.0 4.0)]
+    (let [mono (td/mathCHOP :id "mono" :inputs [sound] :chanop "avg" :gain gain)
+          levels (for [b bands :key (get b :name)]
+                   (with (band mono (get b :name) (get b :filter) (get b :hertz)) :named (get b :name)))
+          bus (td/mergeCHOP :id "bus" :inputs levels)
+
+          ; Already bent the way an ear hears: more room for low tones, more weight for high ones.
+          tones (td/audiospectrumCHOP :id "tones" :inputs [mono] :fftsize "4096" :outputmenu "setmanually" :outlength 128 :frequencylog 0.8 :highfreqboost 1.0)
+          spectrum (td/nullCHOP :id "spectrum" :inputs [tones])]
+      {:bus bus :spectrum spectrum})))

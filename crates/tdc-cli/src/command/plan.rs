@@ -87,12 +87,14 @@ pub(super) fn plan_in(x: &Ctx, a: PlanArgs) -> Res<Planned> {
         let more = x.p.connect()?.control_approvals(&x.p.manifest.project.id, &x.p.info().root, &ch.plan)?;
         ch.require(more);
     }
+    let in_advance = &x.p.manifest.policy.auto_approve;
+    let by_project = ch.approve(|token| in_advance.iter().any(|k| k.covers(token)));
     let calls = if a.embody { json!(embody_calls(&ch.plan, &live, GENERATOR, &x.p.target)?) } else { Value::Null };
     if let Some(o) = &a.out {
         write_atomic(o, pretty(&json!(ch)).as_bytes())?;
     }
     let mut v = json!({"ok": true, "plan_hash": ch.plan_hash, "base_revision": ch.plan.base_revision, "operations": ch.plan.operations, "state": ch.plan.state,
-        "approvals_missing": ch.plan.missing_approvals(), "overrides": ch.overrides, "pulses_not_executed": ch.plan.pulses, "notes": start.notes(&ch.plan.notes), "written": a.out});
+        "approvals_missing": ch.plan.missing_approvals(), "approved_by_project": by_project, "overrides": ch.overrides, "pulses_not_executed": ch.plan.pulses, "notes": start.notes(&ch.plan.notes), "written": a.out});
     v["changes"] = json!(ch.plan.changes());
     if start.base.is_some() || n.graph.optimized.is_some() {
         let from = start.base.as_ref().map(|b| ruleset(&b.author));

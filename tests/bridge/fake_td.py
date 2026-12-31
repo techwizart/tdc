@@ -753,12 +753,32 @@ class OP:
         return ""
 
     warnings = errors
+    _noted = ("", "")
+
+    def scriptErrors(self, recurse=False):
+        """As observed in 2025.33230: what was noted for this text of the DAT. Another text forgets it."""
+        return self._noted[1] if self._noted[0] == self._text else ""
 
     # A deliberately tiny evaluation for the smoke test: constant, gain, null and lag at rest.
     def cook(self, force=False):
         self.totalCooks += 1
+        self._run_callbacks()
         if self._flags.get("export"):
             self._export()
+
+    def _run_callbacks(self):
+        """As observed in 2025.33230: an exception in `onCook` is noted at the DAT with the code, the second time as a warning too. The operator itself
+        says nothing."""
+        code = self._parent._find(self._pars["callbacks"].__dict__["_val"]) if self.OPType.startswith("script") and "callbacks" in self._pars else None
+        if code is None or not code._text:
+            return
+        there = {}
+        exec(compile(code._text, code.path, "exec"), there)
+        try:
+            there["onCook"](self)
+        except Exception as e:  # noqa: BLE001 - the code of a test may raise anything
+            text = "Traceback (most recent call last):\n  File \"%s\", line 2, in onCook\n%s: %s\n (%s)" % (code.path, type(e).__name__, e, code.path)
+            code._noted = (code._text, "  Error: " + text + ("\nWarning: " + text if code.scriptErrors() else ""))
 
     def _value(self):
         if self._kept is not None:
@@ -887,6 +907,7 @@ class TD(types.ModuleType):
         self.app = types.SimpleNamespace(build="2025.33550", version="2025", osName="Windows", product="FakeTouchDesigner")
         self.project = types.SimpleNamespace(folder=".", name="fake.toe")
         self._runs, self.paused = [], False
+        self.absTime = types.SimpleNamespace(frame=1000)
         # Every component file that was loaded: (where, name). Its code would have run then.
         self.loaded = []
         for n, c in CLASSES.items():
@@ -947,6 +968,7 @@ class TD(types.ModuleType):
         return n
 
     def frame(self):
+        self.absTime.frame += 1
         runs, self._runs = self._runs, []
         for f, args in runs:
             f(*args)

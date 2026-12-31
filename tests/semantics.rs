@@ -587,7 +587,7 @@ fn lag_with_zero_or_negative_time() {
 #[test]
 fn f31_sizes_for_a_full_envelope() {
     // The envelope is an input here, as the fixture demands: `e` equals one.
-    let src = read("examples/cube.tdl").replace("(envelope audio)", "(clamp audio 0.0 1.0)");
+    let src = read("examples/offline/cube.tdl").replace("(envelope audio)", "(clamp audio 0.0 1.0)");
     let f = run(&ok(compile(&src)), &[("audio", 1.0)]);
     let Some(Val::Shape(m)) = f.output("body") else { panic!("{f:?}") };
     for (k, want) in [("sizex", 1.55), ("sizey", 3.2), ("sizez", 1.55)] {
@@ -599,7 +599,7 @@ fn f31_sizes_for_a_full_envelope() {
 
 #[test]
 fn f05_a_coefficient_change_is_one_field() {
-    let src = read("examples/cube.tdl");
+    let src = read("examples/offline/cube.tdl");
     let fixture: Value = serde_json::from_str(&read("tests/fixtures/acceptance.json")).unwrap();
     let want = &fixture.as_array().unwrap().iter().find(|f| f["id"] == "F05").unwrap()["expected"];
     let (old, new) = (graph(&src), graph(&src.replace("2.2", "2.4")));
@@ -722,7 +722,7 @@ fn text_of<'a>(src: &'a str, s: &tdl::diag::Span) -> &'a str {
 
 #[test]
 fn origins_answer_both_directions() {
-    let src = read("examples/cube.tdl");
+    let src = read("examples/offline/cube.tdl");
     let n = native(&src);
     // Physical field to source literal, with the call and lowering steps.
     let o = n.origins.find("main/h/mul", Some("par.gain"))[0];
@@ -761,7 +761,7 @@ fn origins_are_many_to_many() {
     assert_eq!(logical, BTreeSet::from(["main/k", "main/v/channel"]));
     assert!(n.origins.eliminated.iter().any(|e| e.0 == "main/v/channel"));
     // A state cell carries its read and its initializer.
-    let n = native(&format!("(module e)\n{}", read("examples/echo.fragment.tdl").replace("defpatch echo", "defpatch main")));
+    let n = native(&format!("(module e)\n{}", read("examples/fragments/echo.fragment.tdl").replace("defpatch echo", "defpatch main")));
     let o = n.origins.find("main/echo", None)[0];
     assert_eq!(o.logical.len(), 2, "{o:?}");
 }

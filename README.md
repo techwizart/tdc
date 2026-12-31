@@ -1,118 +1,128 @@
-# tdl: Typed Lisp for TouchDesigner
+# TDL — Typed Lisp for TouchDesigner
 
-Write a TouchDesigner network as a short text program. `tdl` checks it, compares it with the network in your running TouchDesigner and
-sends only the difference. What you change by hand in TouchDesigner stays; if both sides changed the same thing, `tdl` asks.
+Write a patch in a text file. Open it in TouchDesigner as **editable operators, wires and controls**. You can use TDL for one component in an existing `.toe`, keep its source in Git and continue working by hand.
+
+| [![Blue and orange particle trails around a twisted ring](examples/particles/preview.jpg)](examples/particles/) | [![Blue ridgelines receding toward a red sun](examples/audio-reactive/preview.jpg)](examples/audio-reactive/) |
+|---|---|
+| **[Murmur](examples/particles/)** · Press the mouse to pull a stream of POP particles toward the cursor. | **[Ridges](examples/audio-reactive/)** · Sound draws the terrain and bass lifts the sun. Try the built-in rhythm or connect your own audio. |
+
+[Get started](#get-started) · [All examples](examples/README.md) · [Language and CLI](docs/USAGE.md) · [What's new](CHANGELOG.md)
+
+## Why Lisp for a visual tool?
+
+Suppose you want five rings to pulse in sequence. Each needs its own timing, color and controls. In the [rings patch](examples/rings/src/main.tdl), one expression builds the third ring.
+
+`(ring clock 0.24 0.6 0.80 0.30 0.80)`
+
+The arguments specify a shared clock, radius, phase offset and RGB color. Change the pulse shape in one place to update all five rings. During a show, open `ring3` in TouchDesigner and turn down just its **Strength** slider.
+
+**You can give a name to a pattern you'd otherwise wire by hand.** Functions build reusable components, like the three channel strips in the [mixer](examples/mixer/). Lisp macros let you extend the language itself. The author of the rings patch defined `ring` right in the file.
+
+TDC, the compiler in this repository, expands those macros and checks the resulting network. The `tdl` command sends the changes through a small bridge inside TouchDesigner. TouchDesigner runs the patch, so you can close the terminal.
+
+## A first patch
+
+An LFO CHOP changes the radius of an orange dot. A Composite TOP puts it over dark blue paper. Follow the names `breath`, `dot`, `paper` and `picture` from the code to the operators in TouchDesigner.
 
 ```lisp
-(module demo)
+(module sync)
 
 (defpatch main []
-  (let [; Picture. A slowly changing circle.
-        beat (td/lfoCHOP :id "beat" :wavetype "sin" :frequency 0.5)
-        circle (td/circleTOP :id "circle" :radiusunit "fraction"
-                 :radiusx (td-expr F32 :reads {:b (ref beat)} :body (+ 0.3 (* 0.1 (channel :b 0))))
-                 :radiusy (td-expr F32 :reads {:b (ref beat)} :body (+ 0.3 (* 0.1 (channel :b 0)))))
-        out (td/nullTOP :id "out1" :inputs [circle])]
+  (let [breath (td/lfoCHOP :id "breath" :frequency 0.5 :amp 0.05 :offset 0.25)
+        dot (td/circleTOP :id "dot" :radiusunit "fractionaspect"
+              :radiusx (channel breath 0) :radiusy (channel breath 0)
+              :fillcolorr 1.0 :fillcolorg 0.4 :fillcolorb 0.1 :bgalpha 0.0
+              :outputresolution "custom" :resolutionw 720 :resolutionh 720)
+        paper (td/constantTOP :id "paper" :colorr 0.1 :colorg 0.1 :colorb 0.2
+                :outputresolution "custom" :resolutionw 720 :resolutionh 720)
+        picture (td/compositeTOP :id "picture" :inputs [dot paper] :operand "over")
+        out (td/nullTOP :id "out1" :inputs [picture])]
     (outputs :image out)))
 ```
 
-**Status: early preview (0.3).** Tested live with one setup only: `tdl` on Linux, TouchDesigner 2025.33230 on Windows, both in one
-home network. The largest network so far has 827 operators. `tdl.exe` builds but has not been tried on Windows. The macOS programs are built on Linux and have not been tried on a Mac.
-Expect changes in the language and the files.
+**What happens when you edit both versions?** Change the dot's color in TouchDesigner and the paper's color in the file. The next update keeps both edits. If you change the same color channel differently on both sides, `tdl` stops and lets you choose.
 
-**Security.** The bridge has no password unless you set one, and whoever reaches its port can run code on that computer. Use it only in a
-network you trust, and read [docs/BRIDGE.md](docs/BRIDGE.md) first.
+Manual edits stay local until you bring them into the source. The [synchronization walkthrough](examples/sync/) uses this exact patch to show how to review changes, resolve a conflict and write a value back to the file.
 
-## Get `tdl`
+## Get started
 
-**From the source** (needs [Rust](https://rustup.rs)). This page describes this state:
+**Early preview.** Live testing used the Linux CLI with TouchDesigner 2025.33230 on Windows over a LAN. The Windows and macOS CLI builds haven't been tested on those platforms yet.
+
+Download a [release](https://github.com/techwizart/tdc/releases), unpack it, keep `schemas` beside `tdl` and add that folder to your `PATH`. On macOS, see `INSTALL.txt`.
+
+<details>
+<summary>Build from source with Rust</summary>
+
+Install [Rust](https://rustup.rs), then run these commands in a Unix shell.
 
 ```sh
-git clone https://github.com/techwizart/tdc && cd tdc
+git clone https://github.com/techwizart/tdc
+cd tdc
 cargo build --release --locked
+export PATH="$PWD/target/release:$PATH"
 ```
 
-Then put `target/release` on your `PATH`, in this shell with `export PATH="$PWD/target/release:$PATH"`.
+</details>
 
-**As a package** for Linux, Windows or macOS from the [releases](https://github.com/techwizart/tdc/releases). Unpack it, keep `schemas` beside `tdl`, and put the folder on
-your `PATH`. A package can be older than this page; the README inside it describes that version. The one for macOS has an installer: `sh install.sh`, see its `INSTALL.txt`.
-
-Try it without TouchDesigner, in the folder of the source or of the package:
+From the repository or package directory, try an [offline example](examples/README.md#without-touchdesigner). No running TouchDesigner is needed.
 
 ```sh
-tdl check examples/stage.tdl
+tdl check examples/offline/stage.tdl
 ```
 
-## Use it with TouchDesigner
+## Send your first network to TouchDesigner
 
-1. **Bridge.** Copy `bridge/` to the computer with TouchDesigner, for example as `C:\tdl\bridge`. In TouchDesigner open the Textport (Alt+T) and run:
+> **Security** — The bridge uses plain HTTP with authentication off by default. Anyone who can reach it can run code on that computer. Restrict access to trusted machines. Read the [firewall and token instructions](docs/BRIDGE.md) before connecting.
 
-   ```python
-   import sys; sys.path.insert(0, r'C:\tdl')
-   from bridge import install
-   install.install()
-   ```
+**1. Start the bridge.** Save your project. Drag the bridge `.tox` into the project root (`/`) if your release includes it, or [install the Python bridge](docs/BRIDGE.md#1-once-on-windows). Copy the address printed in the Textport (Alt+T).
 
-   Or drag `tdl-bridge-*.tox` from the [releases](https://github.com/techwizart/tdc/releases) into the root (`/`) of the project. Both print an address in the Textport; you need it in step 3. Firewall and password: [docs/BRIDGE.md](docs/BRIDGE.md).
-2. **Catalog.** `tdl` must know the operators of your TouchDesigner build. Builds 2025.33550 and, for Windows, 2025.33230 are included. For 2025.33230 add
-   `--catalog 2025.33230-windows` in step 3 and leave out the next command; [docs/USAGE.md](docs/USAGE.md#catalogs-that-come-with-tdl) says where its facts come from. For another build `tdl` reads the files of your own
-   installation. TouchDesigner does not have to run, and the only thing needed beside `tdl` is Python 3.9 or newer, for this one command. If TouchDesigner is on
-   another computer, copy its folders `bin/lib/tdi`, `Config` and the one with the offline help (`https.docs.derivative.ca`) first:
+**2. Create a project.** Replace the address below with yours. Choose the catalog for the machine running TouchDesigner, even if you run the CLI elsewhere.
 
-   ```sh
-   tdl schema generate --install "/path/to/TouchDesigner"
-   ```
-
-   It says when the files do not tell the build or the platform, and prints the name of the catalog, such as `2099.10002-windows`. Add that name in step 3:
-   `tdl new ... --catalog 2099.10002-windows`. For a build that nobody reviewed the result is more careful: `tdl check` names what it only assumes, and refuses or
-   simplifies nothing because of it. Updating a project to a newer TouchDesigner: [docs/USAGE.md](docs/USAGE.md#a-new-touchdesigner-build).
-
-3. **Project.** Give the address that the bridge printed:
-
-   ```sh
-   tdl new my-visuals http://192.168.1.100:9876/mcp
-   cd my-visuals
-   tdl doctor
-   ```
-
-4. **Send.** Edit `src/main.tdl`, then:
-
-   ```sh
-   tdl send --dry-run   # what would change
-   tdl send
-   tdl verify           # errors, warnings, what moves and what stands still
-   ```
-
-[examples/rings](examples/rings) shows five pulsing rings with sliders, [examples/mixer](examples/mixer) one component used several times with settings of its own, [examples/instances](examples/instances) thousands of moving boxes drawn by hardware instancing,
-[examples/paint](examples/paint) a panel to draw on with the mouse. [examples/tox](examples/tox) uses a component from a `.tox` file. The single files `examples/*.tdl` are for `tdl check`, `sim` and `cook`; some have inputs that you connect in TouchDesigner. [editors/nvim](editors/nvim) has a plugin for Neovim.
-
-## Let an agent write it
-
-`tdl new` also puts instructions for coding agents into the project: `AGENTS.md` and a skill, `.agents/skills/tdl/SKILL.md`. Details of the language and of operators it looks up with `tdl explain` and `tdl schema`. Start your agent in the project
-directory and say what you want, for example "make a control panel that mixes two videos, with a crossfader". The agent looks up operators, writes
-the program, sends it, looks at the result and repairs it. All it needs are the `tdl` command and files; it runs no scripts, so this does not depend on the
-operating system. To judge an image it must be able to open image files.
-
-`tdl new .` in a project brings the skill up to date after an update of `tdl`.
-
-## Documents
-
-- [docs/USAGE.md](docs/USAGE.md): all commands, the language, controls, shaders, changes made by hand
-- [docs/BRIDGE.md](docs/BRIDGE.md): connection to TouchDesigner, firewall, password, repair
-- [CHANGELOG.md](CHANGELOG.md): what is new, and what to do after an update
-
-## For developers
-
-`crates/` compiler workspace (`tdc-*`), `schemas/` operator catalog and contracts, `stdlib/` tdl library, `examples/`, `tests/`,
-`docs/`, `bridge/` the TouchDesigner side, `agents/` the instructions for coding agents that `tdl new` puts into a project. The command and the source files keep the name `tdl`.
-
-| File | Content |
+| TouchDesigner build | Option for `tdl new` |
 |---|---|
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Pipeline, modules, design decisions, limits |
-| [docs/COOK.md](docs/COOK.md) | Offline prediction of when operators cook |
-| [docs/OPTIMIZER.md](docs/OPTIMIZER.md) | Levels, rules, guarantees, reports and limits |
-| [docs/VERIFICATION.md](docs/VERIFICATION.md) | Kani and Verus: statements, bounds, trusted base, exclusions |
-| [docs/TRACEABILITY.md](docs/TRACEABILITY.md), [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) | Each requirement with its code and tests; the 40 acceptance entries |
+| Windows 2025.33230 | `--catalog 2025.33230-windows` |
+| Windows 2025.33550 | Omit the option |
+| Apple Silicon 2025.33550 | `--catalog 2025.33550-macos-arm64` |
+| Another build | [Generate a catalog from your installation](docs/USAGE.md#a-new-touchdesigner-build) |
+
+```sh
+tdl new my-visuals http://192.168.1.100:9876/mcp --catalog 2025.33230-windows
+cd my-visuals
+tdl doctor
+```
+
+**3. Send the patch.** Replace `src/main.tdl` with the [dot example](#a-first-patch). Check that the target in `tdl.toml` is unused. Review the plan before sending.
+
+```sh
+tdl check
+tdl plan
+tdl send
+tdl verify
+```
+
+Open `/project1/my_visuals/out1`. The dot should pulse once every two seconds. Change `:colorb` on `paper` from `0.2` to `0.4` and run `tdl plan`. You should see one parameter change. Run `tdl send` to apply it.
+
+## Where to go next
+
+- **Explore a patch.** The [example guide](examples/README.md) walks through ten projects, from a single signal to instancing, particle systems and interactive panels.
+- **Inspect the output.** Run `tdl observe out1 --cook --preview look.jpg`. With the viewer open, `tdl observe out1 --rate 5` measures how often the operator cooks.
+- **Learn the language.** Try `tdl explain`, `tdl schema find blur` or the [REPL](docs/USAGE.md#repl).
+- **Organize an existing network.** Preview a new [layout](docs/USAGE.md#arrange-any-network) with `tdl arrange /project1/thing -r`. This also works for networks built by hand.
+
+## Working with a coding agent
+
+`tdl new` includes project instructions for coding agents. Start one in the project directory with terminal and file access. To judge renders, it also needs to open images. Try a brief like this one.
+
+> Build a two-input video mixer with a crossfader on the component. Show me the plan before sending it. Then check both ends of the fade and show me the halfway point.
+
+## Reference
+
+[User guide](docs/USAGE.md) · [Bridge troubleshooting](docs/BRIDGE.md#6-troubleshooting) · [Neovim](editors/nvim) · [Architecture](docs/ARCHITECTURE.md) · [Cook model](docs/COOK.md) · [Optimizer](docs/OPTIMIZER.md) · [Verification](docs/VERIFICATION.md)
+
+When upgrading, read the [changelog](CHANGELOG.md), update the bridge and refresh the [lock file](docs/USAGE.md#the-lock-file) with `tdl lock`. Run `tdl new .` to refresh the project's agent instructions after saving any local changes to the bundled skill.
+
+<details>
+<summary>Developer checks</summary>
 
 The checks need bash; the bridge tests also need Python 3.11:
 
@@ -127,13 +137,12 @@ cargo test --release --test suite -- --ignored histories:: review::   # extended
 scripts/bootstrap-verifiers.sh && scripts/verify-all.sh       # Kani, Verus, negative controls
 ```
 
+[Traceability](docs/TRACEABILITY.md) · [Acceptance tests](docs/ACCEPTANCE.md)
+
+</details>
+
 ## License
 
-MIT, see [LICENSE](LICENSE). `schemas/tdxn/` comes from Embody and is MIT too, with its license beside it.
+[MIT](LICENSE). The TDXN schema from Embody has its own MIT license in `schemas/tdxn/`.
 
-The catalogs `schemas/td-*.json` are generated from an installed TouchDesigner: names, types, labels and menu values. `schemas/td-*.help.json` holds the
-first sentences of its descriptions of operators, parameters and menu items; `tdl` works without these files. `schemas/td-*.learned.json` holds what a running TouchDesigner answered about its operators: names, labels, menu values,
-defaults, limits and numbers of inputs. Such a catalog contains these answers already; `schemas/td-*.declared.json` is the same without them. `schemas/cook/offline.json` also holds short quotes from its help, each with the name of the page. TouchDesigner and its help belong to Derivative Inc.; no original
-files of it are part of this repository.
-
-TouchDesigner is a trademark of Derivative Inc. This project is not affiliated with Derivative.
+The catalogs contain operator metadata extracted from TouchDesigner. The offline cook model includes short excerpts from its help. TouchDesigner and its documentation belong to Derivative Inc. TouchDesigner is a trademark of Derivative Inc. This project is independent of Derivative.

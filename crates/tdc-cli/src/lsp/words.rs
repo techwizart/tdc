@@ -209,6 +209,16 @@ pub const WORDS: &[Word] = &[
     w("assert", &["condition \"message\" value"], "Stops the build with the message unless the condition holds."),
 ];
 
+/// Words that only the body of a `td-expr` knows. What else it takes has the same meaning as outside.
+const IN_EXPRESSIONS: &[Word] = &[
+    w(
+        "property",
+        &[":KEY :width"],
+        "Only in a `td-expr`: a size, length or rate of an operator in `:reads`. There are :width, :height, :numChans, :numSamples and :rate.",
+    ),
+    w("menu-index", &["name"], "Only in a `td-expr`: the place of the chosen item of a `choice` or `combo`, from 0."),
+];
+
 /// Keywords with their help.
 pub type Keywords = &'static [(&'static str, &'static str)];
 
@@ -273,6 +283,27 @@ pub fn control_options(kind: &str) -> Vec<(&'static str, &'static str)> {
     keywords(w).into_iter().map(|k| (k, w.about)).chain(common).collect()
 }
 
+/// All words by group with the first sentence of their help. The tables of the compiler say which there are.
+pub fn list() -> Value {
+    let first = |about: &str| about.split_once(". ").map_or(about.to_string(), |(s, _)| format!("{s}."));
+    let group = |names: &[&str]| {
+        let help = |n: &str| word(n).or_else(|| IN_EXPRESSIONS.iter().find(|w| w.name == n)).map_or("", |w| w.about);
+        names.iter().map(|n| (n.to_string(), json!(first(help(n))))).collect::<serde_json::Map<_, _>>()
+    };
+    let option = |n: &&str| {
+        let k = format!(":{n}");
+        let about = COMPONENT.iter().find(|o| o.0 == k).map_or("", |o| o.1);
+        (k, json!(first(about)))
+    };
+    json!({
+        "forms": group(crate::expand::SPECIAL),
+        "functions": group(crate::builtins::NAMES),
+        "component_options": tdc_compiler::native::COMPONENT.iter().map(option).collect::<serde_json::Map<_, _>>(),
+        "controls": group(&tdc_compiler::controls::NAMES),
+        "in_td_expr": group(&tdc_compiler::expression::WORDS),
+    })
+}
+
 /// The help for a word of the language or for a keyword such as `:under`, for the command line.
 pub fn describe(name: &str) -> Option<Value> {
     let rows = |k: &[(&str, &str)]| k.iter().map(|(k, about)| json!({"write": k, "about": about})).collect::<Vec<_>>();
@@ -283,6 +314,9 @@ pub fn describe(name: &str) -> Option<Value> {
             v["options"] = json!(options);
         }
         return Some(v);
+    }
+    if let Some(w) = IN_EXPRESSIONS.iter().find(|w| w.name == name) {
+        return Some(json!({"word": name, "write": w.calls.iter().map(|c| call(name, c)).collect::<Vec<_>>(), "about": w.about}));
     }
     let places = [("operator", RESERVED), ("component", COMPONENT), ("control", CONTROL), ("between controls", BETWEEN)];
     let found = places.iter().flat_map(|(at, all)| all.iter().filter(|k| k.0 == name).map(move |k| json!({"in": at, "about": k.1})));
@@ -326,6 +360,32 @@ mod tests {
             assert!(word(n).is_some(), "{n}");
         }
         assert_eq!(WORDS.len(), crate::expand::SPECIAL.len() + crate::builtins::NAMES.len() + controls.len());
+    }
+
+    /// The list is made from the tables that the compiler works with, so a word without help shows up here.
+    #[test]
+    fn the_list_has_every_word_that_the_compiler_takes_with_a_description() {
+        let v = list();
+        let names = |k: &str| v[k].as_object().unwrap().keys().cloned().collect::<std::collections::BTreeSet<_>>();
+        let has = |k: &str, table: &[&str], sign: &str| {
+            assert_eq!(names(k), table.iter().map(|n| format!("{sign}{n}")).collect(), "{k}");
+        };
+        has("forms", crate::expand::SPECIAL, "");
+        has("functions", crate::builtins::NAMES, "");
+        has("component_options", &tdc_compiler::native::COMPONENT, ":");
+        has("controls", &tdc_compiler::controls::NAMES, "");
+        has("in_td_expr", &tdc_compiler::expression::WORDS, "");
+        assert_eq!(COMPONENT.len(), tdc_compiler::native::COMPONENT.len());
+        for (group, words) in v.as_object().unwrap() {
+            for (n, about) in words.as_object().unwrap() {
+                let about = about.as_str().unwrap();
+                assert!(about.len() > 3 && !about.contains('\n'), "{group}: {n} has no help");
+                assert!(describe(n).is_some(), "{n}");
+            }
+        }
+        // The properties are named in the help of one word.
+        let property = IN_EXPRESSIONS.iter().find(|w| w.name == "property").unwrap();
+        assert!(tdc_compiler::expression::PROPERTIES.iter().all(|p| property.about.contains(&format!(":{p}"))));
     }
 
     /// The table of the compiler knows how many arguments a function has and which keywords.

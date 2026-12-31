@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 use tdl::client::{Approval, Change, Client, Profile, Store, apply, plan_change, recover, settle};
+use tdl::journal::{Journal, Key};
 use tdl::kernel::journal::Phase;
 use tdl::mcp::{Http, Lost, Mcp, Transport};
 use tdl::mock::{Fault, Host};
@@ -468,9 +469,201 @@ fn damaged_journal_and_second_process_are_refused() {
     let text = std::fs::read_to_string(&path).unwrap();
     std::fs::write(&path, text.replacen("send", "sent", 1)).unwrap();
     assert_eq!(code(Store::open(&dir)), "E801");
-    std::fs::write(&path, format!("{text}{{\"sum\": \"torn")).unwrap();
-    ok(Store::open(&dir));
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    // A torn last line leaves what the journal without it gives.
+    let opened = |t: String| {
+        std::fs::write(&path, t).unwrap();
+        ok(Store::open(&dir));
+        std::fs::read_to_string(&path).unwrap()
+    };
+    let whole = opened(text.clone());
+    assert_eq!(opened(format!("{text}{{\"sum\": \"torn")), whole);
+    assert_eq!(opened(format!("{whole}{{\"sum\": \"torn")), whole);
+}
+
+/// Requests in every phase with all their lines, as an older program left them: key, whether it ended, and what the journal knew.
+fn every_phase(path: &std::path::Path) -> (Vec<(Key, bool)>, Vec<Kept>) {
+    let mut j = ok(Journal::open(path));
+    let names = ["confirmed", "refused", "partial", "acknowledged", "unknown", "dismissed", "prepared", "recovered"];
+    let keys = names.map(|n| Key { project: "p".into(), root: "/r".into(), session: "s".into(), request_id: n.into() });
+    for k in &keys {
+        ok(j.prepare(k, &format!("hash of {}", k.request_id), json!({"plan": "x".repeat(500), "author": k.request_id})));
+    }
+    // One after the other in each step, so that the lines of the requests are mixed.
+    let receipt = |k: &Key| json!({"revision": k.request_id});
+    for k in keys.iter().filter(|k| k.request_id != "prepared") {
+        ok(j.send(k));
+    }
+    for k in &keys {
+        match k.request_id.as_str() {
+            "confirmed" | "acknowledged" => {
+                ok(j.ack(k, true, receipt(k)));
+            }
+            "partial" => {
+                ok(j.ack(k, false, receipt(k)));
+            }
+            "refused" => {
+                ok(j.refused(k, receipt(k)));
+            }
+            "unknown" | "dismissed" | "recovered" => {
+                ok(j.lost(k, "gone"));
+            }
+            _ => {}
+        }
+    }
+    ok(j.read_back(&keys[0], true, true));
+    ok(j.dismiss(&keys[5], "seen"));
+    ok(j.status(&keys[7], Some(Some(receipt(&keys[7])))));
+    ok(j.read_back(&keys[7], true, true));
+    let ended = |k: &Key| ["confirmed", "refused", "recovered"].contains(&k.request_id.as_str());
+    (keys.iter().map(|k| (k.clone(), ended(k))).collect(), kept(&j))
+}
+
+fn lines_of(bytes: &[u8], k: &Key) -> Vec<Vec<u8>> {
+    let mine = format!("\"request_id\":\"{}\"", k.request_id);
+    bytes.split(|b| *b == b'\n').filter(|l| String::from_utf8_lossy(l).contains(&mine)).map(<[u8]>::to_vec).collect()
+}
+
+/// What has to survive: hash, phase, whether the base advanced, sends, receipt, and whether somebody dismissed it.
+type Kept = (Key, String, Phase, bool, u8, serde_json::Value, bool);
+
+fn kept(j: &Journal) -> Vec<Kept> {
+    let one = |(k, i): (&Key, &tdl::journal::Item)| {
+        (k.clone(), i.plan_hash.clone(), i.entry.phase, i.entry.base_advanced, i.entry.sends, i.receipt.clone(), i.dismissed)
+    };
+    j.items.iter().map(one).collect()
+}
+
+#[test]
+fn a_request_that_ended_keeps_one_line_and_every_other_one_keeps_all() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.jsonl");
+    // The old journal opens by itself and says the same as before.
+    let (keys, before) = every_phase(&path);
+    let old = std::fs::read(&path).unwrap();
+    let mut j = ok(Journal::open(&path));
+    let new = std::fs::read(&path).unwrap();
+    assert_eq!(kept(&j), before);
+    assert_eq!(j.items.values().map(|i| i.entry.phase).filter(|p| *p == Phase::Confirmed).count(), 2);
+    for (k, ended) in &keys {
+        let (item, was, is) = (&j.items[k], lines_of(&old, k), lines_of(&new, k));
+        assert_eq!(item.plan_hash, format!("hash of {}", k.request_id));
+        if *ended {
+            assert_eq!((is.len(), item.pending.is_null(), item.receipt["revision"].as_str()), (1, true, Some(k.request_id.as_str())));
+            assert!(is[0].len() < 400 && !String::from_utf8_lossy(&is[0]).contains("author"));
+        } else {
+            assert_eq!(is, was, "{} keeps every line as it was", k.request_id);
+            assert_eq!(item.pending["author"], json!(k.request_id));
+        }
+        // An id is never free again, in whatever form it is kept.
+        assert_eq!(code(j.prepare(k, "another", json!({}))), "E711");
+    }
+    // It goes on in the new file, and there is nothing left to do the next time.
+    let more = Key { request_id: "more".into(), ..keys[0].0.clone() };
+    ok(j.prepare(&more, "h", json!({"plan": 1})));
+    drop(j);
+    let now = std::fs::read(&path).unwrap();
+    assert!(now.starts_with(&new) && now.len() > new.len());
+    assert_eq!(ok(Journal::open(&path)).items[&more].pending, json!({"plan": 1}));
+    assert_eq!(std::fs::read(&path).unwrap(), now);
+}
+
+#[test]
+fn a_crash_around_the_replacement_leaves_a_valid_journal() {
+    let dir = tempfile::tempdir().unwrap();
+    let (work, path) = (dir.path().join("work"), dir.path().join("work/journal.jsonl"));
+    std::fs::create_dir(&work).unwrap();
+    let (_, wanted) = every_phase(&path);
+    let old = std::fs::read(&path).unwrap();
+    ok(Journal::open(&path));
+    let new = std::fs::read(&path).unwrap();
+    assert!(new.len() < old.len());
+    // Before: the old journal, and beside it nothing, a part, or all of the new one. After: the new one. Each opens to the same.
+    let beside = work.join(".journal.jsonl.1.abcdef01");
+    for (there, other) in [(&old, None), (&old, Some(&new[..new.len() / 2])), (&old, Some(&new[..])), (&new, None)] {
+        std::fs::write(&path, there).unwrap();
+        if let Some(o) = other {
+            std::fs::write(&beside, o).unwrap();
+        }
+        assert_eq!(kept(&ok(Journal::open(&path))), wanted);
+        assert_eq!(std::fs::read(&path).unwrap(), new);
+        let _ = std::fs::remove_file(&beside);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_journal_that_cannot_be_replaced_goes_on_as_it_is() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.jsonl");
+    let (keys, _) = every_phase(&path);
+    let old = std::fs::read(&path).unwrap();
+    let allow = |mode| std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o500);
+    if std::fs::write(dir.path().join("x"), "").is_ok() {
+        // Nothing is forbidden to root.
+        return;
+    }
+    let mut j = ok(Journal::open(&path));
+    let more = Key { request_id: "more".into(), ..keys[0].0.clone() };
+    ok(j.prepare(&more, "h", json!({})));
+    drop(j);
+    assert!(std::fs::read(&path).unwrap().starts_with(&old));
+    allow(0o700);
+    let j = ok(Journal::open(&path));
+    assert!(j.items.contains_key(&more) && j.items[&keys[0].0].pending.is_null());
+}
+
+#[test]
+fn many_at_once_lose_no_request_while_the_journal_is_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.jsonl");
+    let one = |n: usize| {
+        for i in 0..25 {
+            // The one that comes too late is told so, and tries again.
+            let mut j = loop {
+                match Journal::open(&path) {
+                    Ok(j) => break j,
+                    Err(d) => assert!(d.message.contains("another process"), "{d:?}"),
+                }
+            };
+            let k = Key { project: "p".into(), root: "/r".into(), session: "s".into(), request_id: format!("{n}-{i}") };
+            ok(j.prepare(&k, "h", json!({"plan": "x".repeat(2000)})));
+            ok(j.send(&k));
+            ok(j.ack(&k, true, json!({"n": n})));
+            ok(j.read_back(&k, true, true));
+        }
+    };
+    std::thread::scope(|s| (0..4).for_each(|n| drop(s.spawn(move || one(n)))));
+    let j = ok(Journal::open(&path));
+    assert_eq!(j.items.values().filter(|i| i.entry.phase == Phase::Confirmed && i.pending.is_null()).count(), 100);
+    assert!(std::fs::metadata(&path).unwrap().len() < 100 * 400);
+}
+
+#[test]
+fn an_open_request_beside_ended_ones_is_still_recovered() {
+    let mut r = Rig::ready();
+    let first = r.change(&stage(3.0));
+    let a = r.approval(&first);
+    ok(r.apply_as(&first, &a));
+    let c = r.change(&stage(4.0));
+    r.fault(Fault::LoseReply);
+    let b = r.approval(&c);
+    assert_eq!(code(r.apply_as(&c, &b)), "E720");
+    r.reopen();
+    let pending: Vec<bool> = r.store().journal.items.values().map(|i| i.pending.is_null()).collect();
+    assert_eq!((pending.len(), pending.iter().filter(|p| **p).count()), (3, 2));
+    let mut client = r.client();
+    assert_eq!(ok(recover(&mut client, r.store(), target()))[0].phase, "confirmed");
+    assert_eq!(r.base_gain(), json!(4.0));
+    // Both ids are still known after both have become short.
+    r.reopen();
+    assert!(r.store().journal.items.values().all(|i| i.pending.is_null()));
+    let writes = r.writes();
+    assert!(ok(r.apply_as(&first, &a)).replayed && ok(r.apply_as(&c, &b)).replayed);
+    let other = Approval { plan_hash: c.plan_hash.clone(), revision: None, ..a };
+    assert_eq!(code(r.apply_as(&c, &other)), "E711");
+    assert_eq!(r.writes(), writes);
 }
 
 #[test]

@@ -222,7 +222,7 @@ pub(super) fn send(c: &Common, approve: Vec<String>, adopt: Vec<String>, dry_run
     };
     let p = &planned.plan;
     let changes = p.changes();
-    let mut v = json!({"ok": true, "sent": false, "changes": changes, "notes": report["notes"]});
+    let mut v = json!({"ok": true, "sent": false, "changes": changes, "notes": report["notes"], "approved_by_project": report["approved_by_project"]});
     if !p.pulses.is_empty() {
         v["pulses"] = json!(p.pulses.iter().map(|(id, k)| format!("not pressed: tdl pulse {id} {k}")).collect::<Vec<_>>());
     }

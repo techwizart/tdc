@@ -8,6 +8,9 @@ use tdc_types::types::*;
 /// Advice where an operator is meant and a reference stands.
 pub(crate) const BARE: &str = "write the operator itself, without `ref` or `direct` around it";
 
+/// Advice where a plain value is expected and a control stands.
+const LIVE: &str = "a function cannot take a control or another live expression: write a macro, `(define-syntax name (syntax-rules () ((_ x) ...)))`, which puts it where it is used, or give the component in the function a control of its own and set that, `(with (name) :control x)`";
+
 impl Checker<'_> {
     /// Checks `s` against an expected type.
     pub(crate) fn want(&mut self, s: &Syn, t: &Ty) -> Res<Expr> {
@@ -67,6 +70,11 @@ impl Checker<'_> {
         }
         d = match (&e.ty, t) {
             (Ty::Ref(_), Ty::Op(_) | Ty::Fam(_)) => d.fix(BARE, None),
+            (Ty::Driver(x), Ty::Bool | Ty::Int | Ty::F32 | Ty::F64 | Ty::Str | Ty::Unit(_) | Ty::Sig(..))
+                if !matches!(**x, Ty::Opaque(_)) =>
+            {
+                d.fix(LIVE, None)
+            }
             (Ty::Ref(_), Ty::Opaque(p)) if p == "param" => d.fix("name one parameter of it: `(param (ref x) :Name)`", None),
             _ => d,
         };

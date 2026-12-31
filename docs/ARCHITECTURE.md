@@ -64,6 +64,8 @@ Paths leave out `crates/` and `src/`. Where a module has a directory of the same
 | A project: building; `tdl.toml`; where declarations come from; `tdl.lock`; host and token | `tdc-cli/project.rs`; `project/manifest.rs`; `project/declarations.rs`; `project/lock.rs`; `project/host.rs` |
 | Editor | `tdc-cli/lsp/requests.rs`; suggestions in `lsp/suggest.rs`, help and definitions in `lsp/navigate.rs`, messages of the compiler in `lsp/messages.rs` |
 | Bridge: checks before a write; the checked plan; the write; operators | `bridge/feasible.py`; `PreparedPlan` in `bridge/form.py`; `bridge/execute.py`; `bridge/reading.py`, `bridge/writing.py` |
+| Several looks, `tdl observe --frames` and `--rate` | `tdc-cli/src/command/series.rs`, which waits; `count` in `bridge/reading.py` |
+| Other values of controls for one look, `tdl observe --with` | `tdc-cli/src/command/trial.rs`; `bridge/trial.py`, which owns them and gives the earlier ones back |
 | A decision that is proved | `tdc-ir/kernel/`, with `verification/`; `kernel/own.rs` has a twin in `bridge/rules.py` |
 
 ## Data, not code
@@ -186,6 +188,8 @@ before every merge and plan, `Merged::author` is the program with these places. 
   or stays unknown, and the base does not move.
 - Apply, recovery and settlement observe the host through one function, which first compares the catalog and adapters of the plan, the host's
   build and its platform. A mismatch leaves the journal untouched.
+- The journal drops the plan and program of a request only in `confirmed` and `not_applied`. No event leads out of these phases, and only `confirm`, `resolve` (acknowledged, unknown) and `Store::resumed` (partial)
+  read them. `Journal::open` replaces the whole file at once and keeps all other lines byte for byte. The lock is a file of its own, because a lock on the journal would stay with the replaced file.
 - An operator with our tag that the program does not contain never enters the base.
 - The object that a create operation made is first seen at read-back. If the reply was lost and someone replaced that object before
   recovery, the client cannot notice, because no earlier identity exists.

@@ -17,7 +17,7 @@ PATH = "/tdl_bridge"
 # In the order in which they are loaded: a module comes after those that it imports.
 MODULES = (
     "canon", "settings", "dispatcher", "journal", "rules", "shapes", "reading", "uses", "toxfile", "panel", "writing", "upgrade", "introspect",
-    "networks", "snapshot", "form", "feasible", "execute", "apply", "protocol", "server", "runtime", "manage",
+    "networks", "trial", "snapshot", "form", "feasible", "execute", "apply", "protocol", "server", "runtime", "manage",
 )  # fmt: skip
 
 BOOT = '''"""Loads the bridge from the DATs of this component. Written by install.py; do not edit."""
@@ -72,6 +72,13 @@ def stop():
     manager().stop()
 
 
+def before_save():
+    """Nothing that is there only for a moment gets into a file."""
+    r = getattr(sys, "_tdl_bridge_runtime", None)
+    if r is not None:
+        r.trials.end_all("save")
+
+
 def pump():
     """Once per frame. Starts the bridge after loading a project or this component."""
     r = getattr(sys, "_tdl_bridge_runtime", None)
@@ -91,6 +98,10 @@ def onExit():
 
 def onFrameStart(frame):
     me.parent().op("boot").module.pump()
+
+
+def onProjectPreSave():
+    me.parent().op("boot").module.before_save()
 '''
 
 WATCH = '''def onValueChange(par, prev):
@@ -166,7 +177,7 @@ def _fill(comp, sources):
     for p, v in (("op", ".."), ("pars", " ".join(settings.PARAMETERS)), ("custom", True), ("builtin", False), ("valuechange", True)):
         setattr(watch.par, p, v)
     call = dat("executeDAT", "callbacks", CALLBACKS, (200, 200))
-    for p, on in (("start", True), ("exit", True), ("framestart", True), ("create", False), ("frameend", False), ("playstatechange", False)):
+    for p, on in (("start", True), ("exit", True), ("framestart", True), ("projectpresave", True), ("create", False), ("frameend", False), ("playstatechange", False)):
         setattr(call.par, p, on)
     return watch, call
 

@@ -117,9 +117,9 @@ Values are logical, operators are native. Counts, not speed.
 |---|---|---|
 | `bank`: 8 rows through a general function with a static mode | 73 to 35 | 81 to 42. O0 cannot build it: `select` has no native form |
 | `library`: a gain, lift and clamp stage used four times, mostly with neutral settings | 16 to 9 | 16 to 9 |
-| `examples/wall.tdl` (does not lower completely at either level) | 86 to 85 | 74 to 73 |
+| `examples/offline/wall.tdl` (does not lower completely at either level) | 86 to 85 | 74 to 73 |
 | `examples/` stage, cube, audio-visual, workloads | no change | no change |
-| `examples/meters.tdl`: eight bars from one level signal | | 58 to 20, wires and references 72 to 34 |
+| `examples/offline/meters.tdl`: eight bars from one level signal | | 58 to 20, wires and references 72 to 34 |
 | `bank of 16`: rows with a common part and a different factor | | 258 to 117, wires and references 288 to 132 |
 | the walking spider (301 operators), the audio box (11) | no change | no change |
 | 60,000 generated programs, three seeds | about 1.98 million to 0.77 million | not counted |

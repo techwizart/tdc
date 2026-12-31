@@ -289,7 +289,7 @@ pub fn workspace() -> &'static Path {
         for k in ["stdlib", "examples", "schemas", "tests/suites"] {
             copy_dir(&root().join(k), &d.join(k));
         }
-        let settings = "[project]\nid = \"5d9b7a0e-7f0e-4b58-8a77-0c7f3b3f2a01\"\nmain = \"examples/stage.tdl\"\nmodules = [\"stdlib\", \"examples\"]\n\n[target.stage]\nroot = \"/project1/tdl_sandbox\"\n";
+        let settings = "[project]\nid = \"5d9b7a0e-7f0e-4b58-8a77-0c7f3b3f2a01\"\nmain = \"examples/offline/stage.tdl\"\nmodules = [\"stdlib\", \"examples\"]\n\n[target.stage]\nroot = \"/project1/tdl_sandbox\"\n";
         std::fs::write(d.join("tdl.toml"), settings).unwrap();
         d
     })
