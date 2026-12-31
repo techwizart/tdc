@@ -446,7 +446,10 @@ class Open(Rig):
         self.assertEqual({o.id for o in self.op()._kids if o.utility}, ids)
         self.edit_file("src/main.tdl", "        ; Work.\n", "")
         self.edit_file("src/main.tdl", '(td/constantCHOP :id "b")\n\n', '(td/constantCHOP :id "b")\n')
-        self.assertEqual(self.ok("layout")["notes"], 3)
+        # Now one comment is about the start and the end. The end stands in a note of its own, behind what feeds it.
+        v = self.ok("layout")
+        self.assertLess(max(self.op(n).nodeX for n in ("a", "x_n7", "y_n7")), self.op("all").nodeX)
+        self.assertEqual(v["notes"], 4)
 
     def test_work_inside_a_component_is_still_protected(self):
         self.source('  (let [b (td/nullCOMP :id "b") k (td/constantCHOP :id "k")] (outputs :v b :w k))')

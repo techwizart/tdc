@@ -19,6 +19,8 @@ pub struct Measure {
     pub covered: usize,
     /// Wires that lead to the left.
     pub backward: usize,
+    /// References whose source stands behind its reader.
+    pub backward_references: usize,
     /// Pairs of operators that cover each other.
     pub overlaps: usize,
     /// Mean length of a wire, and of a reference.
@@ -152,6 +154,7 @@ pub fn measure(boxes: &[[i64; 4]], edges: &[Edge]) -> Measure {
         crossings: crossed.len(),
         covered: covered.len(),
         backward: wires.iter().filter(|e| ends(e)[0] < 0.0).count(),
+        backward_references: named.iter().filter(|e| ends(e)[0] < 0.0).count(),
         overlaps: over.len(),
         wire_length: mean(&wires) as i64,
         reference_length: mean(&named) as i64,
@@ -167,7 +170,8 @@ impl Measure {
     pub fn cost(&self) -> i64 {
         let length = self.wire_length * self.wires as i64 + self.reference_length * self.references as i64 / 4;
         // A wire that runs over a box looks like one that ends there, which is worse than two that cross.
-        let faults = 250 * self.crossings + 1000 * self.covered + 1000 * self.backward + 5000 * self.overlaps;
+        let faults =
+            250 * self.crossings + 1000 * self.covered + 1000 * self.backward + 150 * self.backward_references + 5000 * self.overlaps;
         // The side of the window in which all of it can be seen.
         let window = (self.size[0] as f64).max(self.size[1] as f64 * ASPECT);
         length + faults as i64 + (window * self.tiles.sqrt() * 2.0) as i64

@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use tdl::compiler::{Job, Native};
 use tdl::graph::container;
 use tdl::layout::{Docked, Layout};
+use tdl::lower::Level;
 use tdl::optimizer::OptLevel;
 
 fn layout(n: &Native) -> Layout {
@@ -11,10 +12,14 @@ fn layout(n: &Native) -> Layout {
 }
 
 fn native(text: &str, files: &[(&str, &str)]) -> Native {
+    lowered(text, files, Level::Native)
+}
+
+fn lowered(text: &str, files: &[(&str, &str)], level: Level) -> Native {
     let sources: BTreeMap<String, String> = files.iter().map(|(n, t)| (n.to_string(), t.to_string())).collect();
     let assets = BTreeMap::new();
     let job = Job { file: "main.tdl", text, sources: &sources, patch: "main", target: target(), budget: Default::default(), strict: false };
-    ok(job.native(&tdl::lower::Policy { level: tdl::lower::Level::Native, rules: vec![], assets: &assets }, "/project1/t"))
+    ok(job.native(&tdl::lower::Policy { level, rules: vec![], assets: &assets }, "/project1/t"))
 }
 
 /// The layout, after the rules that hold for each one.
@@ -32,7 +37,9 @@ fn sorted(n: &Native) -> Layout {
         let [wide, high] = if x.family == "COMP" { [160, 130] } else { [130, 90] };
         let tile = [left, bottom, wide, high];
         let holds = |b: &[i64; 4]| b[0] <= left && left + wide <= b[0] + b[2] && b[1] <= bottom && bottom + high <= b[1] + b[3];
-        assert_eq!(boxes(home).iter().filter(|b| holds(b)).count(), 1, "{} stands in one box", x.id);
+        // A component alone needs no note that says its name again.
+        let around = boxes(home).iter().filter(|b| holds(b)).count();
+        assert!(around == 1 || around == 0 && x.family == "COMP", "{} stands in {around} boxes", x.id);
         let others = tiles.entry(home).or_default();
         assert!(others.iter().all(|o| apart(*o, tile)), "{} covers another one", x.id);
         others.push(tile);
@@ -90,7 +97,7 @@ const IMAGE: &str = r#"(module image)
 fn each_network_is_named_by_the_file_and_the_form_that_it_is_written_in() {
     let n = native(MAIN, &[("sound", SOUND), ("image", IMAGE)]);
     let l = sorted(&n);
-    assert_eq!(notes(&l, ""), [("part:music", "The music"), ("show", "show"), ("part:wall", "The end")]);
+    assert_eq!(notes(&l, ""), [("part:music", "The music"), ("part:wall", "The end")]);
     assert_eq!(notes(&l, "show"), [("show/part:heard", "show")]);
     assert_eq!(notes(&l, "show/heard"), [("show/heard/part:calm", "Hearing"), ("show/heard/part:safe", "Never above one")]);
     assert_eq!(notes(&l, "show/drawn"), [("show/drawn/part:level", "Drawing")]);
@@ -201,6 +208,109 @@ fn a_reference_across_networks_does_not_disturb_the_layout() {
         assert!(at("main/stage/@/deep/@/pick")[0] < at("main/stage/@/deep/@/end")[0]);
     }
     assert!(direct.positions.len() < wired.positions.len());
+}
+
+/// A note around one component that only repeats its name is noise. What somebody wrote about it is not.
+#[test]
+fn a_note_that_only_repeats_the_name_of_a_component_is_left_out() {
+    let text = |said: &str| {
+        format!(
+            "(module main)\n(defpatch main []\n (let [a (td/constantCHOP :id \"a\")\n\n {said}\n box (component (let [; Inside. Said here.\n d (td/nullCHOP :id \"d\" :inputs [a])\n\n deep (component (let [e (td/nullCHOP :id \"e\" :inputs [d])] e))] deep))]\n (outputs :v box)))"
+        )
+    };
+    let all = |said: &str| {
+        let l = sorted(&native(&text(said), &[]));
+        l.notes.iter().map(|n| format!("{}|{}|{}", n.home, n.title, n.text)).collect::<Vec<_>>()
+    };
+    let inside = ["box|Inside|Said here.", "box/deep|deep|"];
+    assert_eq!(all(""), [&["|a|"][..], &inside].concat());
+    // The same word, but a person wrote it.
+    assert_eq!(all("; Box."), [&["|a|", "|Box|"][..], &inside].concat());
+    assert_eq!(all("; Box. It holds the rest."), [&["|a|", "|Box|It holds the rest."][..], &inside].concat());
+}
+
+/// The note around a place in the root network.
+fn holding(l: &Layout, [x, y]: [i64; 2]) -> &tdl::layout::Note {
+    let inside = |a: [i64; 4]| a[0] <= x && x < a[0] + a[2] && a[1] <= y && y < a[1] + a[3];
+    l.notes.iter().find(|n| n.home.is_empty() && inside(n.area)).unwrap()
+}
+
+const LOOK: &str = r#"(module look)
+; Shining. From the other file.
+(defn shine [[t TOP]] TOP
+  (let [glow (td/textDAT :id "glow")
+        lit (td/glslTOP :id "lit" :inputs [t] :pixeldat (ref glow))]
+    lit))
+"#;
+
+/// The code of a shader stands below it and in its note, wherever it is written. A comment about texts alone keeps them.
+#[test]
+fn texts_stand_below_the_one_operator_that_reads_them() {
+    let text = |said: &str| {
+        format!(
+            r#"(module main)
+(use look :as look)
+(defpatch main []
+  (let [; First. Where it begins.
+        code (td/textDAT :id "code")
+        shape (td/textDAT :id "shape")
+        {said}both (td/textDAT :id "both")
+        src (td/noiseTOP :id "src")
+        ; Middle. A few steps.
+        m (td/nullTOP :id "m" :inputs [src])
+        k (td/nullTOP :id "k" :inputs [m])
+        lit (look/shine k)
+        ; Last. The shader.
+        end (td/glslTOP :id "end" :inputs [lit] :pixeldat (ref code) :vertexdat (ref shape))
+        a (td/glslTOP :id "a" :inputs [end] :pixeldat (ref both))
+        b (td/glslTOP :id "b" :inputs [a] :pixeldat (ref both))]
+    (outputs :v b)))"#
+        )
+    };
+    let l = sorted(&lowered(&text(""), &[("look", LOOK)], Level::Open));
+    let named = |name: &str| l.positions.iter().find(|p| p.0.ends_with(name)).unwrap_or_else(|| panic!("{name}: {:?}", l.positions));
+    let at = |name: &str| *named(name).1;
+    let note = |name: &str| holding(&l, at(name)).title.as_str();
+    // Bottom to bottom: the height of a tile and a little space, the second one below the first.
+    assert_eq!((at("/end")[0], at("/end")[1] - 110), (at("/code")[0], at("/code")[1]));
+    assert_eq!((at("/end")[0], at("/end")[1] - 220), (at("/shape")[0], at("/shape")[1]));
+    assert_eq!((at("/lit")[0], at("/lit")[1] - 110), (at("/glow")[0], at("/glow")[1]));
+    assert_eq!([note("/code"), note("/shape"), note("/end")], ["Last"; 3]);
+    assert_eq!(note("/glow"), note("/lit"));
+    // Two read this one, so it belongs to neither and stays where it was written.
+    assert_eq!(note("/both"), "First");
+    // A comment about texts and nothing else keeps all of them.
+    let said = text("; Start.\n").replace("; First. Where it begins.", "; Code. Both programs.");
+    let l = sorted(&lowered(&said, &[("look", LOOK)], Level::Open));
+    for name in ["main/code", "main/shape"] {
+        assert_eq!(holding(&l, l.positions[name]).text, "Both programs.");
+    }
+}
+
+/// One comment about the start and the end of a chain. It held both in one note, and the start stood behind what it feeds.
+#[test]
+fn a_comment_does_not_make_a_wire_run_backwards() {
+    let text = r#"(module main)
+(defpatch main []
+  (let [music (td/constantCHOP :id "music")
+        ; Cues. For rehearsal.
+        cue (td/constantCHOP :id "cue")
+        show (component (let [n0 (td/mathCHOP :id "n0" :inputs [music cue]) LINKS] n7))
+        wall (td/selectCHOP :id "wall" :chops (ref show))
+        ; Instruments. They measure.
+        proof (td/nullCHOP :id "proof" :inputs [show])
+        meter (td/nullCHOP :id "meter" :inputs [show])]
+    (outputs :v wall :p proof :m meter)))"#;
+    // Large enough for a note of its own.
+    let links: String = (1..8).map(|i| format!("n{i} (td/nullCHOP :id \"n{i}\" :inputs [n{}]) ", i - 1)).collect();
+    let l = sorted(&native(&text.replace("LINKS", &links), &[]));
+    let at = |id: &str| l.positions[id];
+    for (from, to) in [("music", "show/@"), ("cue", "show/@"), ("show/@", "wall"), ("show/@", "proof"), ("show/@", "meter")] {
+        assert!(at(&format!("main/{from}"))[0] < at(&format!("main/{to}"))[0], "{from} to {to}: {:?}", l.positions);
+    }
+    // The first part keeps what was said, and nothing says it twice.
+    assert_eq!(l.notes.iter().filter(|n| n.text == "For rehearsal.").count(), 1);
+    assert_eq!(holding(&l, at("main/cue")).title, "Cues");
 }
 
 /// Real programs with components, clones, panels, instances and loops. `sorted` holds the rules.

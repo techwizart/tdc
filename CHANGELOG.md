@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Sorted networks are easier to read.** Operators with the same inputs and readers stay in one column. A control source that many operators read stands in front of them. The code of a shader or a callback stands below its operator, also if it is written elsewhere. A comment about the start and the end of a chain no longer makes wires run backwards. A component gets no note that only repeats its name. The next `tdl send` that adds or removes something sorts the network anew, except where you moved an operator by hand.
+
 ## 0.4.0, early preview (2026-12-31)
 
 Networks in TouchDesigner are much easier to read, also those that nobody wrote in TDL. `tdl observe` shows other cameras, motion and the real update rate without a change of the program. Compared with 0.3.0.

@@ -340,10 +340,13 @@ queue; the main thread takes it from there, once per frame and from a wall-clock
 - **Layout.** `tdc-layout` arranges boxes, wires and groups, and knows nothing of TDL or TouchDesigner. It is the layered method of Sugiyama: loops are opened by
   the order of Eades, Lin and Smyth, in which a wire weighs as much as eight references; columns follow the longest path, and one that would be too high is filled up to
   a limit, whole branches at a time, as Coffman and Graham do it box by box; barycenters and swaps of neighbours lower the crossings; blocks as with Brandes and Köpf keep
-  chains level. Several limits are tried, and `Measure::cost` picks one. A reference holds boxes together only where no wire carries the result. Groups are arranged from the
+  chains level. Several limits are tried, and `Measure::cost` picks one. A reference holds boxes together only where no wire carries the result. What many
+  boxes read and no wire joins may stand in front of them all. Up to ten boxes with the same neighbours share a column. Groups are arranged from the
   inside to the outside, with boxes without a size for what is wired to them from elsewhere.
 - **Who uses it.** `tdc-cli/src/layout.rs` finds the groups of a program: the calls, macro uses and spans in `OriginMap` of the operators of a network share a beginning, and
   the first place where they differ is the definition or component that the network is written in. `lsp/tree.rs` reads the comments there, in the texts that `Logical::texts` kept.
+  A DAT without wires that one operator reads stands below it, in its note, unless a comment is about such texts alone. A comment is divided only if something would run backwards
+  otherwise and the parts cost less. A component alone gets no note that only repeats its name.
   Notes are Annotate components with the utility flag, so snapshots and plans do not see them. `.tdl/sessions/TARGET/layout.json` holds where everything was put last; who
   stands elsewhere was moved by a person. `tdc-cli/src/networks.rs` does the same for networks that `bridge/networks.py` reads: annotations are the groups, and docked operators stay
   beside their host. The positions in the compiled graph are only a cheap first guess of `tdc-backend`, because every compilation needs some.
