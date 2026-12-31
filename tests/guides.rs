@@ -113,6 +113,27 @@ fn every_example_of_the_guides_compiles() {
     assert!(n >= PARTS.len(), "{n}");
 }
 
+/// The texts of all programs in a directory.
+fn read_dir(dir: &std::path::Path) -> Vec<String> {
+    let files = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path());
+    files.filter(|p| p.extension().is_some_and(|e| e == "tdl")).map(|p| std::fs::read_to_string(p).unwrap()).collect()
+}
+
+/// Every project among the examples has a README with a line in the overview.
+fn example_readmes() -> Vec<String> {
+    let overview = read("examples/README.md");
+    let mut found = vec!["examples/README.md".to_string()];
+    for d in std::fs::read_dir(root().join("examples")).unwrap().map(|e| e.unwrap()) {
+        let name = d.file_name().into_string().unwrap();
+        if d.path().join("tdl.toml").is_file() {
+            assert!(overview.contains(&format!("]({name}/)")), "examples/README.md does not list {name}");
+            found.push(format!("examples/{name}/README.md"));
+        }
+    }
+    found.sort();
+    found
+}
+
 /// Every file among the examples, at both levels. One that shows only a part of a program needs a frame here.
 #[test]
 fn every_file_among_the_examples_compiles() {
@@ -146,7 +167,7 @@ fn every_file_among_the_examples_compiles() {
                     "pixel.fragment.tdl" => {
                         let (shader, use_it) = text.split_once("\n(outputs").unwrap();
                         let program = format!("(module e)\n{shader}\n(defpatch main [[image TOP] [gain (Signal F32)]] (outputs{use_it})");
-                        let (good, said) = check(&program, &[("shaders/grade.frag", &read("examples/grade.frag"))]);
+                        let (good, said) = check(&program, &[("shaders/grade.frag", &read("examples/fragments/grade.frag"))]);
                         assert!(good && said.contains("\"can_be_sent\": true"), "{name}\n{said}");
                         continue;
                     }
@@ -157,6 +178,12 @@ fn every_file_among_the_examples_compiles() {
                     [("scripts/vendor.py", "def onCook(scriptOp):\n    return\n"), ("expr/scale.pyexpr", "op('control').par.Gain * 2")];
                 let (good, said) = check(&format!("(module e)\n{}", frame.replace('@', &patch)), &files);
                 assert!(good && said.contains("\"can_be_sent\": true"), "{name}\n{said}");
+                continue;
+            }
+            // A module of a project compiles with the file that uses it.
+            if !text.contains("(defpatch ") {
+                let used = format!("(use {} ", p.file_stem().unwrap().to_str().unwrap());
+                assert!(read_dir(p.parent().unwrap()).iter().any(|t| t.contains(&used)), "nobody uses {}", path.display());
                 continue;
             }
             let home = p.ancestors().skip(1).find(|d| d.join("tdl.toml").is_file()).unwrap();
@@ -171,7 +198,7 @@ fn every_file_among_the_examples_compiles() {
         }
     }
     // It says so itself.
-    assert_eq!(blocked, [at(&["wall.tdl"])]);
+    assert_eq!(blocked, [at(&["offline", "wall.tdl"])]);
     // The search went into the projects, also to a file that is not the main one.
     assert!(seen.contains(&at(&["instances", "src", "pixels.tdl"])), "{seen:?}");
 }
@@ -344,9 +371,8 @@ fn every_command_in_the_guides_exists() {
         "docs/OPTIMIZER.md",
         "agents/AGENTS.md",
         "agents/skills/tdl/SKILL.md",
-        "examples/tox/README.md",
     ];
-    let texts = files.map(|f| (f, read(f)));
+    let texts: Vec<_> = files.map(String::from).into_iter().chain(example_readmes()).map(|f| (f.clone(), read(&f))).collect();
     let mut n = BTreeSet::new();
     for (file, text) in &texts {
         let lines = text.lines().map(str::trim).filter(|l| l.starts_with("tdl "));

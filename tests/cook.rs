@@ -627,7 +627,7 @@ fn a_scenario_with_a_mistake_is_refused() {
 
 #[test]
 fn both_levels_agree_about_authored_operators() {
-    let text = read("examples/meters.tdl");
+    let text = read("examples/offline/meters.tdl");
     let build = |level| {
         let libs = BTreeMap::new();
         let assets: BTreeMap<String, String> = BTreeMap::new();

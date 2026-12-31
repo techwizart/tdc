@@ -7,9 +7,8 @@
               height (slider 0.5 0.0 2.0)
               size (slider 0.12 0.02 0.3)
               tint (color 0.35 0.7 1.0)]
-    (let [; Clock. A Speed CHOP adds up its input; without the input it stands still.
-          one (td/constantCHOP :id "one" :const0name "step" :const0value 1.0)
-          clock (td/speedCHOP :id "clock" :inputs [one] :speed speed)
+    (let [; Clock. A Speed CHOP adds up time, so a change of the speed makes no jump.
+          clock (td/speedCHOP :id "clock" :speed speed)
 
           ; Places. 4096 samples, 64 in a row. The column repeats 64 times, the row grows once from front to back.
           column (td/patternCHOP :id "column" :channelname "tx" :length 4096 :wavetype "rampcyclic" :numcycles 64.0
@@ -29,7 +28,7 @@
                    :instancing true :instancecountmode "oplength" :instanceop (ref places)
                    :instancetx "tx" :instancety "ty" :instancetz "tz"
                    :instancer "shade" :instanceg "shade" :instanceb "shade"
-                   (td/boxSOP :id "box" :sizex size :sizey size :sizez size :flags {:render true :display true}))
+                   (td/boxPOP :id "box" :sizex size :sizey size :sizez size :flags {:render true :display true}))
           key (td/lightCOMP :id "key" :tx 6.0 :ty 9.0 :tz 6.0)
           fill (td/lightCOMP :id "fill" :tx -8.0 :ty 4.0 :tz -2.0 :dimmer 0.4)
           cam (td/cameraCOMP :id "cam" :ty 5.0 :tz 10.0 :rx -27.0)

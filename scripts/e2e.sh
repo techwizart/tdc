@@ -7,7 +7,7 @@ cargo build --quiet --locked --bin tdl
 tdl="$(realpath "${CARGO_TARGET_DIR:-target}")/debug/tdl"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-cp -r examples/project/. "$work"
+cp -r examples/offline/project/. "$work"
 cd "$work"
 
 # Runs a command, checks its exit code and prints one value of its JSON output.

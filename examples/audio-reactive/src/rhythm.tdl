@@ -1,0 +1,28 @@
+(module rhythm)
+; RHYTHM. A stand-in for music, so that the piece moves without any. Four voices from one component, each a native oscillator behind an envelope.
+; It is made for the analysis. To hear it, connect `mix` to an Audio Device Out CHOP.
+
+; One voice: a tone that is struck again and again and dies away.
+(defn voice [] component
+  (component [tone (choice "sin" ["sin" "tri" "square" "whitenoise"])
+              pitch (slider 100.0 20.0 4000.0 :help "Hertz")
+              beats (slider 2.0 0.25 16.0 :help "Strikes per second")
+              late (slider 0.0 0.0 1.0 :help "Part of a beat that it comes later")
+              decay (slider 4.0 1.0 16.0 :help "How soon it dies away")
+              level (slider 0.5 0.0 1.0)]
+    (let [; A ramp from 1 down to 0 in each beat, bent by a power.
+          fall (td/audiooscillatorCHOP :id "fall" :wavetype "ramp" :frequency beats :phase late :amp -0.5 :offset 0.5)
+          envelope (td/functionCHOP :id "envelope" :inputs [fall] :func "powe" :expval decay)
+
+          sound (td/audiooscillatorCHOP :id "sound" :wavetype tone :frequency pitch)]
+      (td/mathCHOP :id "struck" :inputs [envelope sound] :chopop "mul" :gain level))))
+
+(defn rhythm [] component
+  (component [volume (slider 0.8 0.0 1.0)]
+    (let [steps (td/lfoCHOP :id "steps" :wavetype "square" :frequency 0.25 :amp 20.0 :offset 130.0)
+          sweep (td/lfoCHOP :id "sweep" :frequency 0.11 :amp 900.0 :offset 1300.0)
+          kick (with (voice) :pitch 52.0 :beats 2.0 :decay 6.0 :level 1.0)
+          bass (with (voice) :tone "tri" :pitch (channel steps 0) :beats 4.0 :late 0.5 :decay 1.5 :level 0.45)
+          lead (with (voice) :tone "square" :pitch (channel sweep 0) :beats 3.0 :late 0.25 :decay 2.0 :level 0.12)
+          hat (with (voice) :tone "whitenoise" :beats 8.0 :late 0.5 :decay 9.0 :level 0.25)]
+      (td/mathCHOP :id "mix" :inputs [kick bass lead hat] :chopop "add" :gain volume))))

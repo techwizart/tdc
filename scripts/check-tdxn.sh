@@ -19,9 +19,9 @@ if [ $# -eq 0 ]; then
   out="$(mktemp -d)"
   trap 'rm -rf "$out"' EXIT
   cargo build --quiet --bin tdl
-  sed 's/:gain 2\.0/:gain 3.0/' examples/stage.tdl > "$out/stage_after.tdl"
+  sed 's/:gain 2\.0/:gain 3.0/' examples/offline/stage.tdl > "$out/stage_after.tdl"
   tdl="${CARGO_TARGET_DIR:-target}/debug/tdl"
-  "$tdl" build examples/stage.tdl --target stage --catalog 2025.33550-windows --adapters stage-a --emit tdxn > "$out/stage.tdxn"
+  "$tdl" build examples/offline/stage.tdl --target stage --catalog 2025.33550-windows --adapters stage-a --emit tdxn > "$out/stage.tdxn"
   "$tdl" build "$out/stage_after.tdl" --target stage --catalog 2025.33550-windows --adapters stage-a --emit tdxn > "$out/stage_after.tdxn"
   set -- "$out/stage.tdxn" "$out/stage_after.tdxn"
 fi

@@ -9,11 +9,11 @@ milliseconds.
 ## Use
 
 ```sh
-tdl cook analyze examples/stage.tdl                       # demand, reasons, boundaries, open facts, candidates
-tdl cook simulate examples/stage.tdl --frames 600
-tdl cook simulate examples/stage.tdl --scenario examples/cook/scenario.json
-tdl cook explain main/scale1 examples/stage.tdl           # why it cooks or not, with the sentences of the help
-tdl cook compare examples/meters.tdl --patch meters --opt-levels 0,1 --input meters/audio=live --input meters/floor-level=live
+tdl cook analyze examples/offline/stage.tdl                       # demand, reasons, boundaries, open facts, candidates
+tdl cook simulate examples/offline/stage.tdl --frames 600
+tdl cook simulate examples/offline/stage.tdl --scenario examples/offline/scenario.json
+tdl cook explain main/scale1 examples/offline/stage.tdl           # why it cooks or not, with the sentences of the help
+tdl cook compare examples/offline/meters.tdl --patch meters --opt-levels 0,1 --input meters/audio=live --input meters/floor-level=live
 tdl cook coverage
 ```
 
@@ -90,7 +90,7 @@ A changed value behind a Selective Null is known only if everything before it is
 
 ## Scenario
 
-JSON, see `examples/cook/scenario.json`. Fields: `frames`, `fps`, `outputs`, `roots`, `viewers`, `flags`, `cooking`, `inputs`, `assume`
+JSON, see `examples/offline/scenario.json`. Fields: `frames`, `fps`, `outputs`, `roots`, `viewers`, `flags`, `cooking`, `inputs`, `assume`
 (`"lagCHOP.timeslice": false`), `events`. Events: `set`, `touch`, `request`, `force`, `viewer`, `flags`, `cooking`, `play`, `skip`. An event
 with `"pass": 1` belongs to a second round of requests in the same frame. For operators that `flags` does not
 name, `:bypass` and `:lock` of the program count; `:allow-cooking` always does. A component passes bypass and `:allow-cooking false` on to everything in it. The
@@ -112,9 +112,9 @@ Predicted cooks in 600 frames, outputs displayed, inputs live:
 
 | Program | Operators O0 / O1 | Cooks O0 | Cooks O1 |
 |---|---|---|---|
-| `examples/meters.tdl` | 58 / 20 | 30,008 | 12,000 |
-| `examples/workloads.tdl` | 50 / 48 | 24,010 to 25,208 | 23,409 to 24,607 |
-| `examples/cube.tdl` | 9 / 9 | 5,400 | 5,400 |
+| `examples/offline/meters.tdl` | 58 / 20 | 30,008 | 12,000 |
+| `examples/offline/workloads.tdl` | 50 / 48 | 24,010 to 25,208 | 23,409 to 24,607 |
+| `examples/offline/cube.tdl` | 9 / 9 | 5,400 | 5,400 |
 | `examples/audio-visual` | 5 / 5 | 2,401 | 2,401 |
 | spider project | 293 / 293 | 161,424 | 161,424 |
 

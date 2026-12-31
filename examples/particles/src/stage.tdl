@@ -1,0 +1,41 @@
+(module stage)
+; STAGE. Draws the ring and the dust. Two materials: `stone` takes light, `light` gives it.
+
+(defn stage [[ring POP] [dust POP]] component
+  (component [:page "Camera"
+              distance (slider 8.0 3.0 16.0)
+              sway (slider 12.0 0.0 45.0 :help "Degrees to each side")
+              :page "Light"
+              rim (slider 1.8 0.0 6.0 :help "The cold lamp behind the ring")
+              veins (slider 0.35 0.0 1.0 :help "Brightness of the wire on the ring")
+              glow (slider 0.8 0.0 2.0)]
+    (let [; MATERIALS. `light` adds up and hides nothing. The dust and the wire on the ring share it, so one change there changes both.
+          stone (td/phongMAT :id "stone" :diffr 0.05 :diffg 0.06 :diffb 0.08 :specr 0.35 :specg 0.4 :specb 0.5 :shininess 24.0)
+          light (td/constantMAT :id "light" :blending true :srcblend "one" :destblend "one" :depthwriting false)
+
+          ; THINGS.
+          body (component :class geometryCOMP :initial :empty :material (ref stone)
+                 (td/nullPOP :id "solid" :inputs [ring] :flags {:render true :display true}))
+          wire (component :class geometryCOMP :initial :empty :material (ref light)
+                  (let [edges (td/convertPOP :id "edges" :inputs [ring] :convert "touniquelines")
+                        ink (td/mathmixPOP :id "ink" :inputs [edges] :flags {:render true :display true}
+                              :color [{:name "Ink" :rgbr (td-expr F32 :body (* 0.3 veins)) :rgbg (td-expr F32 :body (* 0.55 veins)) :rgbb veins}]
+                              :comb [{:result "Color" :oper "copya" :scopea "Ink"}
+                                     {:result "P" :oper "amultbaddc" :scopea "N" :scopeb "0.01" :scopec "P"}])]
+                    ink))
+          threads (component :class geometryCOMP :initial :empty :material (ref light)
+                    (td/nullPOP :id "drawn" :inputs [dust] :flags {:render true :display true}))
+
+          ; LIGHT AND CAMERA. The camera hangs on an arm that sways around the middle.
+          lamp (td/lightCOMP :id "lamp" :tx -4.0 :ty 6.0 :tz 5.0 :dimmer 1.0)
+          behind (td/lightCOMP :id "behind" :tx 5.0 :ty 2.0 :tz -5.0 :cr 0.45 :cg 0.65 :cb 1.0 :dimmer rim)
+          pace (td/lfoCHOP :id "pace" :frequency 0.03 :amp sway)
+          arm (td/nullCOMP :id "arm" :ry (channel pace 0))
+          cam (td/cameraCOMP :id "cam" :under (ref arm) :tz distance)
+
+          ; PICTURE.
+          view (td/renderTOP :id "view" :camera (ref cam) :geometry [(ref body) (ref wire) (ref threads)] :lights [(ref lamp) (ref behind)]
+                 :resolutionw 1280 :resolutionh 720 :antialias "aa4" :format "rgba16float" :bgcolorr 0.006 :bgcolorg 0.008 :bgcolorb 0.016 :bgcolora 1.0)
+          bloom (td/bloomTOP :id "bloom" :inputs [view] :bloomintensity glow :bloomthreshold 0.1)
+          picture (td/nullTOP :id "picture" :inputs [bloom])]
+      picture)))

@@ -16,7 +16,7 @@ fn fixture(name: &str) -> Value {
 }
 
 fn stage(gain: &str) -> Value {
-    let g = graph(&read("examples/stage.tdl").replace(":gain 2.0", &format!(":gain {gain}")));
+    let g = graph(&read("examples/offline/stage.tdl").replace(":gain 2.0", &format!(":gain {gain}")));
     ok(tdxn::export(&ok(tdxn::snapshot_of(&g)), "tdl-spec/0.2", target()))
 }
 
@@ -41,7 +41,7 @@ fn stage_documents_equal_the_fixtures() {
     let d = stage("2.0");
     assert_eq!(d, fixture("stage.json"));
     assert_eq!(ok(tdxn::parse(&tdxn::yaml(&d))), d);
-    assert_eq!(ok(tdxn::parse(&read("examples/stage.tdxn"))), d);
+    assert_eq!(ok(tdxn::parse(&read("examples/offline/stage.tdxn"))), d);
     let call = json!({"name": "import_network", "arguments": {"target_path": d["network_path"], "tdn": d, "clear_first": false}});
     assert_eq!(call, fixture("create.mcp.json"));
     assert_eq!(stage("3.0"), fixture("stage_after.json"));

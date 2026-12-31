@@ -1,5 +1,5 @@
 (module visual)
-; An oscillator stands in for the level of an audio input. Replace `beat` by a real input later.
+; An oscillator stands in for the level of a sound: the shortest way from a signal to a picture. `examples/audio-reactive` listens to a real one.
 (defpatch main []
   (let [beat (td/lfoCHOP :id "beat" :frequency 1.0)
         smooth (td/lagCHOP :id "smooth" :inputs [beat] :lag1 0.05 :lag2 0.3)

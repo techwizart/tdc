@@ -670,7 +670,7 @@ fn ambiguous_collections_are_rejected() {
 
 #[test]
 fn example_uses_every_workload() {
-    let src = read("examples/workloads.tdl");
+    let src = read("examples/offline/workloads.tdl");
     let l = ok(job(&src, true, |j| j.logical()));
     assert!(l.warnings.is_empty() && l.certificate.unresolved.is_empty());
     assert_eq!(l.files.len(), 3, "the example, the library and its macro module");

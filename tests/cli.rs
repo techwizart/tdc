@@ -72,7 +72,7 @@ fn schema_show_is_short_and_takes_several_classes() {
 
 fn demo() -> tempfile::TempDir {
     let d = tempfile::tempdir().unwrap();
-    copy_dir(&root().join("examples/project"), d.path());
+    copy_dir(&root().join("examples/offline/project"), d.path());
     d
 }
 
@@ -86,8 +86,8 @@ fn put(dir: &Path, name: &str, text: &str) {
 fn exit_codes_and_streams() {
     let d = tempfile::tempdir().unwrap();
     let dir = d.path();
-    put(dir, "good.tdl", &read("examples/stage.tdl"));
-    put(dir, "bad.tdl", &read("examples/stage.tdl").replace(":gain", ":gian"));
+    put(dir, "good.tdl", &read("examples/offline/stage.tdl"));
+    put(dir, "bad.tdl", &read("examples/offline/stage.tdl").replace(":gain", ":gian"));
     put(dir, "open.tdl", "(module m");
     let r = tdl(dir, &["check", "good.tdl"]);
     assert_eq!((r.code, r.json()["ok"].clone()), (0, json!(true)));
@@ -157,7 +157,7 @@ fn explain_without_a_subject_lists_the_language() {
 #[test]
 fn build_is_deterministic_and_layout_independent() {
     let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let src = read("examples/stage.tdl");
+    let src = read("examples/offline/stage.tdl");
     put(a.path(), "x.tdl", &src);
     put(b.path(), "deep/er/y.tdl", &format!("; other comment\r\n{}", src.replace('\n', "\r\n   ")));
     let one = tdl(a.path(), &["build", "x.tdl"]).json();
@@ -172,18 +172,18 @@ fn build_is_deterministic_and_layout_independent() {
 
 #[test]
 fn emitted_tdxn_matches_the_fixture() {
-    let r = tdl(workspace(), &["build", "examples/stage.tdl", "--target", "stage", "--emit", "tdxn-json"]);
+    let r = tdl(workspace(), &["build", "examples/offline/stage.tdl", "--target", "stage", "--emit", "tdxn-json"]);
     let want: Value = serde_json::from_str(&read("tests/fixtures/stage.json")).unwrap();
     assert_eq!(r.json(), want);
-    let r = tdl(workspace(), &["build", "examples/stage.tdl", "--emit", "tdxn"]);
+    let r = tdl(workspace(), &["build", "examples/offline/stage.tdl", "--emit", "tdxn"]);
     assert_eq!(serde_yaml_ng::from_str::<Value>(&r.out).unwrap(), want);
 }
 
 #[test]
 fn plan_against_a_document_is_the_fixture_edit() {
     let d = tempfile::tempdir().unwrap();
-    put(d.path(), "after.tdl", &read("examples/stage.tdl").replace(":gain 2.0", ":gain 3.0"));
-    let doc = root().join("examples/stage.tdxn");
+    put(d.path(), "after.tdl", &read("examples/offline/stage.tdl").replace(":gain 2.0", ":gain 3.0"));
+    let doc = root().join("examples/offline/stage.tdxn");
     let r = tdl(d.path(), &["plan", "after.tdl", "--against", doc.to_str().unwrap(), "--out", "c.json", "--embody"]).json();
     let want: Value = serde_json::from_str(&read("tests/fixtures/gain.plan.json")).unwrap();
     assert_eq!(r["operations"], want["operations"]);
@@ -195,12 +195,12 @@ fn plan_against_a_document_is_the_fixture_edit() {
 
 #[test]
 fn explain_works_in_both_directions() {
-    let r = tdl(workspace(), &["explain", "main/scale1", "--field", "gain", "--file", "examples/stage.tdl"]).json();
+    let r = tdl(workspace(), &["explain", "main/scale1", "--field", "gain", "--file", "examples/offline/stage.tdl"]).json();
     assert_eq!(r["origins"][0]["source"][0]["text"], "2.0");
     assert_eq!(r["origins"][0]["inverse"], "unique_literal");
     let s = &r["origins"][0]["source"][0];
-    let at = format!("examples/stage.tdl:{}:{}", s["line"], s["column"]);
-    let back = tdl(workspace(), &["explain", "--at", &at, "--file", "examples/stage.tdl"]).json();
+    let at = format!("examples/offline/stage.tdl:{}:{}", s["line"], s["column"]);
+    let back = tdl(workspace(), &["explain", "--at", &at, "--file", "examples/offline/stage.tdl"]).json();
     assert!(
         back["physical"]
             .as_array()
@@ -208,9 +208,9 @@ fn explain_works_in_both_directions() {
             .iter()
             .any(|p| p["physical"] == "main/scale1" && p["field"].as_str().unwrap_or("").ends_with("gain"))
     );
-    let r = tdl(workspace(), &["explain", "main/h/mul", "--field", "gain", "--file", "examples/cube.tdl"]).json();
+    let r = tdl(workspace(), &["explain", "main/h/mul", "--field", "gain", "--file", "examples/offline/cube.tdl"]).json();
     assert_eq!(r["origins"][0]["source"][0]["text"], "2.2");
-    assert_eq!(tdl(workspace(), &["explain", "main/nothing", "--file", "examples/stage.tdl"]).code, 1);
+    assert_eq!(tdl(workspace(), &["explain", "main/nothing", "--file", "examples/offline/stage.tdl"]).code, 1);
 }
 
 #[test]
@@ -438,7 +438,7 @@ fn partial_and_lost_results_have_their_own_exit_code() {
 #[test]
 fn import_and_reuse() {
     let d = tempfile::tempdir().unwrap();
-    let doc = root().join("examples/stage.tdxn");
+    let doc = root().join("examples/offline/stage.tdxn");
     let r = tdl(d.path(), &["import", doc.to_str().unwrap(), "--out", "imported"]);
     assert_eq!(r.code, 0, "{}{}", r.out, r.err);
     let again = tdl(d.path(), &["plan", "imported/imported.tdl", "--against", doc.to_str().unwrap()]);
@@ -450,7 +450,7 @@ fn import_and_reuse() {
 fn simulation_and_suites() {
     let d = tempfile::tempdir().unwrap();
     put(d.path(), "in.json", "[{\"audio\": 0.0}, {\"audio\": 1.0}]");
-    let cube = workspace().join("examples/cube.tdl");
+    let cube = workspace().join("examples/offline/cube.tdl");
     let r = tdl(
         d.path(),
         &["sim", cube.to_str().unwrap(), "--inputs", d.path().join("in.json").to_str().unwrap(), "--frames", "2", "--demand", "glow"],
@@ -529,7 +529,7 @@ fn repl_plans_and_applies_on_the_simulated_host() {
 #[test]
 fn cook_commands() {
     let d = tempfile::tempdir().unwrap();
-    let stage = root().join("examples/stage.tdl");
+    let stage = root().join("examples/offline/stage.tdl");
     let stage = stage.to_str().unwrap();
     let r = tdl(&root(), &["cook", "analyze", stage]);
     assert_eq!(r.code, 0, "{}", r.err);
@@ -542,7 +542,7 @@ fn cook_commands() {
     assert_eq!(near.code, 2);
     assert!(near.out.contains("did you mean main/scale1?"));
     // A scenario file, and a fixture that can be simulated again.
-    let scenario = root().join("examples/cook/scenario.json");
+    let scenario = root().join("examples/offline/scenario.json");
     let out = d.path().join("stage.json");
     let r = tdl(&root(), &["cook", "simulate", stage, "--scenario", scenario.to_str().unwrap(), "--fixture", out.to_str().unwrap()]);
     assert_eq!(r.json()["summary"]["cooks"], json!({"min": 5, "max": 5}));
@@ -552,7 +552,8 @@ fn cook_commands() {
     let (g, s) = (d.path().join("graph.json"), d.path().join("scenario.json"));
     let again = tdl(&root(), &["cook", "simulate", g.to_str().unwrap(), "--scenario", s.to_str().unwrap()]);
     assert_eq!(again.json()["summary"]["cooks"], f["predicted"]["total"]);
-    let r = tdl(&root(), &["cook", "compare", "examples/meters.tdl", "--patch", "meters", "--opt-levels", "0,1", "--frames", "10"]).json();
+    let r = tdl(&root(), &["cook", "compare", "examples/offline/meters.tdl", "--patch", "meters", "--opt-levels", "0,1", "--frames", "10"])
+        .json();
     let c = &r["comparison"];
     assert!(c["O1"]["cooks"]["max"].as_u64() < c["O0"]["cooks"]["max"].as_u64());
     assert_eq!(tdl(&root(), &["cook", "coverage"]).json()["coverage"]["properties"]["time"]["experimentally_verified"], 0);

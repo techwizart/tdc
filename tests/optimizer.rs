@@ -602,7 +602,7 @@ fn measured_reductions() {
 
 #[test]
 fn examples_keep_their_operators() {
-    for f in ["stage", "cube", "wall", "touchdesigner/src/main", "audio-visual/src/main"] {
+    for f in ["offline/stage", "offline/cube", "offline/wall", "touchdesigner/src/main", "audio-visual/src/main"] {
         let text = read(&format!("examples/{f}.tdl"));
         let libs = BTreeMap::new();
         let assets = BTreeMap::new();
@@ -613,7 +613,7 @@ fn examples_keep_their_operators() {
             let b = ok(job.native_with(&p, ROOT, &o1(&[])));
             // The first column of the wall subtracts 0/12. Everything else has nothing to gain: `1.0 + 2.2*e` rounds twice.
             let gone: Vec<&str> = report(&b).eliminated.iter().map(|e| e.id.as_str()).collect();
-            assert_eq!(gone, if f == "wall" { vec!["wall/bars/i:0/wave/sub"] } else { vec![] }, "{f}");
+            assert_eq!(gone, if f == "offline/wall" { vec!["wall/bars/i:0/wave/sub"] } else { vec![] }, "{f}");
             if gone.is_empty() {
                 assert_eq!(a.graph.nodes, b.graph.nodes, "{f}: {:?}", report(&b).applied);
                 assert_ne!(a.graph.fingerprint(), b.graph.fingerprint(), "the rules are part of the fingerprint");

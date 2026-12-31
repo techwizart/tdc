@@ -1,7 +1,7 @@
 [
-  {"name": "stage example computes 0.5", "file": "examples/stage.tdl", "trace": [{"outputs": {"value": 0.5}}]},
-  {"name": "cube with a silent input", "file": "examples/cube.tdl", "trace": [{"inputs": {"audio": 0.0}, "outputs": {"glow": 0.0}}]},
-  {"name": "cube envelope follows lag.json", "file": "examples/cube.tdl",
+  {"name": "stage example computes 0.5", "file": "examples/offline/stage.tdl", "trace": [{"outputs": {"value": 0.5}}]},
+  {"name": "cube with a silent input", "file": "examples/offline/cube.tdl", "trace": [{"inputs": {"audio": 0.0}, "outputs": {"glow": 0.0}}]},
+  {"name": "cube envelope follows lag.json", "file": "examples/offline/cube.tdl",
    "trace": [
      {"inputs": {"audio": 0.0}, "outputs": {"glow": 0.0}},
      {"inputs": {"audio": 1.0}, "outputs": {"glow": 0.3788548423845485}},
@@ -9,5 +9,5 @@
      {"inputs": {"audio": 0.0}, "outputs": {"glow": 0.583008976721168}},
      {"inputs": {"audio": 0.0}, "outputs": {"glow": 0.5534211308807111}}
    ]},
-  {"name": "an unknown patch is reported", "file": "examples/stage.tdl", "patch": "missing", "code": "E201"}
+  {"name": "an unknown patch is reported", "file": "examples/offline/stage.tdl", "patch": "missing", "code": "E201"}
 ]

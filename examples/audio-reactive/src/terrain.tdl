@@ -1,0 +1,57 @@
+(module terrain)
+; TERRAIN. Turns the spectrum into land. `memory` is an image: one row is one frame of sound, and every frame moves all rows one step back.
+; The grids read their heights from that image. The loop runs through `last`, which gives the image of the frame before.
+
+(def tones Int 128)
+(def rows Int 96)
+
+; A grid with the heights of the image: as lines for the ridges, as quads for the ground that hides what lies behind a ridge.
+(defn sheet [[memory TOP] [connect Str]] component
+  (component [height (slider 2.0 0.0 5.0)
+              sink (slider 0.0 0.0 0.2 :help "How far below the heights it lies")
+              ink (color 0.35 0.85 1.0)
+              ember (color 1.0 0.35 0.25)]
+    (let [flat (td/gridPOP :id "flat" :cols (* 2 tones) :rows rows :sizex 12.0 :sizey 15.0 :rx -90.0 :surftype connect :linex true :liney false)
+          ; Folded in the middle: the low tones stand at both sides, the high ones in the valley between them.
+          folded (td/mathmixPOP :id "folded" :inputs [flat]
+                   :comb [{:result "Tone" :oper "amultbaddc" :scopea "Tex(0)" :scopeb "2.0" :scopec "-1.0"}
+                          {:result "Tone" :oper "abs" :scopea "Tone"}
+                          {:result "Tone" :oper "asubb" :scopea "1.0" :scopeb "Tone"}])
+          ; How loud this tone was, as many frames ago as the row is far away.
+          loud (td/lookuptexturePOP :id "loud" :inputs [folded] :top (ref memory) :channelmask "1" :lookupindexattr0 "Tone" :lookupindexattr1 "Tex(1)"
+                 :inputextend0 "hold" :inputextend1 "hold" :outputattrscope "Loud" :overrideautoattr true :attrtype "float" :attrnumcomps "1")
+          ; The height is the loudness. Loud is warm, and far away everything gets darker.
+          risen (td/mathmixPOP :id "risen" :inputs [loud]
+                  :color [{:name "Ink" :rgbr (get ink :r) :rgbg (get ink :g) :rgbb (get ink :b)}
+                          {:name "Ember" :rgbr (get ember :r) :rgbg (get ember :g) :rgbb (get ember :b)}]
+                  :vec [{:name "Height" :type "float" :value0 height} {:name "Sink" :type "float" :value0 sink}]
+                  :comb [{:result "P(1)" :oper "mult" :scopea "Loud" :scopeb "Height"}
+                         {:result "P(1)" :oper "asubb" :scopea "P(1)" :scopeb "Sink"}
+                         {:result "Heat" :oper "smoothstep" :scopea "0.03" :scopeb "0.5" :scopec "Loud"}
+                         {:result "Color" :oper "mix" :scopea "Ink" :scopeb "Ember" :scopec "Heat"}
+                         {:result "Near" :oper "amultbaddc" :scopea "Tex(1)" :scopeb "-0.75" :scopec "1.0"}
+                         {:result "Color" :oper "mult" :scopea "Color" :scopeb "Near"}
+                         {:result "Color(3)" :oper "copya" :scopea "1.0"}])]
+      risen)))
+
+(defn terrain [[spectrum CHOP]] component
+  (component [height (slider 2.0 0.0 5.0)
+              ink (color 0.35 0.85 1.0)
+              ember (color 1.0 0.35 0.25)]
+    (let [; MEMORY.
+          now (td/choptoTOP :id "now" :chop (ref spectrum) :dataformat "r" :format "mono32float")
+          soft (td/blurTOP :id "soft" :inputs [now] :size 3)
+          empty (td/constantTOP :id "empty" :colorr 0.0 :colorg 0.0 :colorb 0.0 :alpha 0.0 :outputresolution "custom" :resolutionw tones :resolutionh rows :format "mono32float")
+          front (td/rectangleTOP :id "front" :sizeunit "fraction" :sizex 1.0 :sizey (/ 1.0 (f32 rows)) :centerunit "fraction" :centery (- (/ 0.5 (f32 rows)) 0.5) :antialias false
+                  :outputresolution "custom" :resolutionw tones :resolutionh rows :format "mono32float")
+          memory (rec [[last TOP] (td/feedbackTOP :id "last" :inputs [empty] :top (ref kept))
+                       [kept TOP] (let [older (td/transformTOP :id "older" :inputs [last] :tunit "pixels" :ty 1.0 :extend "zero")
+                                        row (td/compositeTOP :id "row" :inputs [front soft] :operand "multiply" :size "input1")]
+                                    (td/compositeTOP :id "kept" :inputs [row older] :operand "maximum" :size "input1"))]
+                   kept)
+
+          ; LAND. The same sheet twice.
+          ridges (with (sheet memory "lines") :height height
+                   :ink [(get ink :r) (get ink :g) (get ink :b)] :ember [(get ember :r) (get ember :g) (get ember :b)])
+          ground (with (sheet memory "quads") :height height :sink 0.03)]
+      {:ridges ridges :ground ground})))
