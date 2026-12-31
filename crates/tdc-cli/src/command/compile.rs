@@ -169,7 +169,7 @@ fn build_all(x: &Ctx, name: &str, text: &str, out: Option<PathBuf>) -> Res<Outpu
 
 #[derive(Args)]
 pub(super) struct ExplainArgs {
-    /// Logical id such as main/scale1, a code such as E410, or a word such as `component`, `slider` or `:under`
+    /// Logical id such as main/scale1, a code such as E410, or a word such as `component`, `slider` or `:under`. Without one: all words by group
     subject: Option<String>,
     #[arg(long)]
     field: Option<String>,
@@ -181,6 +181,9 @@ pub(super) struct ExplainArgs {
 }
 
 pub(super) fn explain(c: &Common, a: ExplainArgs) -> Res<Output> {
+    if a.subject.is_none() && a.at.is_none() && a.field.is_none() {
+        return Ok(Output::Json(json!({"ok": true, "words": tdl::lsp::words::list()})));
+    }
     if let Some(m) = a.subject.as_deref().and_then(|s| CODES.iter().find(|c| c.0 == s)) {
         let mut v = json!({"ok": true, "code": m.0, "meaning": m.1});
         if let Some(r) = REPAIRS.iter().find(|r| r.0 == m.0) {

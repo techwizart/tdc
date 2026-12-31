@@ -102,6 +102,36 @@ fn a_nested_component_is_configured_by_its_parent() {
     assert!(d.contains("Master"), "{d}");
 }
 
+/// The advice of E210 names two ways, and both have to work.
+#[test]
+fn a_control_for_a_function_is_answered_with_what_works() {
+    let text = |define: &str, with: &str| {
+        format!(
+            "(module t) {define} (defpatch main [] (let [a (component [size (slider 1.0 0.0 2.0) deep (toggle true)] {with})] (outputs :a a)))"
+        )
+    };
+    let compiled = |t: &str| native_with(t, Level::References, &[], BTreeMap::new());
+    let plain = "(defn ball [[r F32]] CHOP (td/constantCHOP :id \"k\" :const0value r))";
+    for (define, call) in [
+        (plain, "(ball size)"),
+        (&*plain.replace("[r F32]", "[r (Signal F32)]"), "(ball size)"),
+        (&*plain.replace("[r F32]", "[r Bool]").replace(" :const0value r", ""), "(ball deep)"),
+        (plain, "(ball (td-expr F32 :body (* 2.0 size)))"),
+    ] {
+        let d = compiled(&text(define, call)).err().unwrap_or_else(|| panic!("{define} takes {call}"));
+        assert!(d.code == "E210" && d.message.contains("(Driver"), "{d}");
+        assert!(d.fixes[0].message.contains("define-syntax") && d.fixes[0].message.contains("(with (name) :control x)"), "{d:?}");
+    }
+    let as_macro = "(define-syntax ball (syntax-rules () ((_ x) (td/constantCHOP :id \"k\" :const0value x))))";
+    let as_component = "(defn ball [] component (component [r (slider 1.0 0.0 2.0)] (td/constantCHOP :id \"k\" :const0value r)))";
+    ok(compiled(&text(as_macro, "(ball size)")));
+    let g = ok(compiled(&text(as_component, "(let [b (with (ball) :r size)] b)"))).graph;
+    assert!(driver(&g, "a/b", "R").contains("Size"), "{}", driver(&g, "a/b", "R"));
+    // Something else that does not fit gets no such advice.
+    let d = compiled(&text(plain, "(ball \"1\")")).err().unwrap();
+    assert!(d.fixes.iter().all(|f| !f.message.contains("define-syntax")), "{d:?}");
+}
+
 #[test]
 fn a_clone_has_the_controls_of_its_master_with_its_own_values() {
     let g = build(r#"(let [a (voice 1.0) b (td/baseCOMP :id "b" :clone (ref a) :gain 1.5)] (outputs :a a :b b))"#);

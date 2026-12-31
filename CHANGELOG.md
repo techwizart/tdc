@@ -4,6 +4,8 @@
 
 ### New
 
+- **`tdl explain` without a word lists the whole language** by group, one line per word: forms, functions, options of a component, controls, and what a `td-expr` takes.
+- **`tdl observe --preview` also shows large images**, scaled down into 1280x720, and says both sizes. Needs bridge 3.2.0.
 - **`tdl arrange /project1/thing -r` puts any network in TouchDesigner in order**, also one that was made by hand or by another tool. It needs no TDL source and takes nothing over: only places change, and `--restore` brings the old ones back. Without `--apply` it only tells how much better the network could be read; `--pictures DIR` shows it. Needs bridge 3.1.0.
 - **Networks are laid out by a new engine.** Data runs from left to right, chains are straight, parallel branches stand in line, and large components are no longer one tall column. The next `tdl send` that adds or removes something sorts the network anew.
 - **What you moved by hand stays.** `tdl send` leaves a network alone in which you moved an operator, and finds a free place for new ones. `tdl layout` sorts everything again.
@@ -13,6 +15,9 @@
 
 ### Fixed
 
+- **Without a picture `tdl observe --preview` fails** and says why. Before, it reported success and left an older file at that path.
+- **`tdl verify` and `observe` see exceptions in callbacks**, such as `onCook` of a Script CHOP. TouchDesigner notes them at the DAT with the code and not at the operator. Needs bridge 3.2.0; with an older one `verify` no longer reports success for a program with Python.
+- E210 for a control that is given to a function says what to do instead: a macro, or a control of the component that is set with `with`.
 - **`tdl layout` and `send` read all files of a project for the notes in the network editor.** Before, only the main file counted, and everything in a component got the title of the comment above it, such as "The music". Each network has the comments of the function, macro or component that it is written in now, and names where there are none. Empty lines are no longer needed between groups. The next sorting replaces the old notes.
 - `tdl explain` gives the place of a component itself, and no longer that of the first operator in it.
 

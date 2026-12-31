@@ -109,6 +109,29 @@ fn exit_codes_and_streams() {
 }
 
 #[test]
+fn explain_without_a_subject_lists_the_language() {
+    // No project is needed.
+    let dir = tempfile::tempdir().unwrap();
+    let r = tdl(dir.path(), &["explain"]);
+    let words = r.json()["words"].clone();
+    assert_eq!(r.code, 0);
+    let groups = [
+        ("forms", "let"),
+        ("functions", "direct"),
+        ("component_options", ":initial"),
+        ("controls", "slider"),
+        ("in_td_expr", "menu-index"),
+    ];
+    for (group, word) in groups {
+        assert!(words[group][word].as_str().is_some_and(|about| about.ends_with('.')), "{group} {word}");
+        // One line for each word, and what the list names can be explained.
+        assert_eq!(r.out.lines().filter(|l| l.trim_start().starts_with(&format!("\"{word}\": "))).count(), 1, "{word}");
+        assert_eq!(tdl(dir.path(), &["explain", word]).code, 0, "{word}");
+    }
+    assert_eq!(words.as_object().unwrap().len(), groups.len());
+}
+
+#[test]
 fn build_is_deterministic_and_layout_independent() {
     let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let src = read("examples/stage.tdl");

@@ -8,7 +8,7 @@ use clap::Args;
 use serde_json::json;
 use std::path::PathBuf;
 use tdl::client::Store;
-use tdl::diag::{Res, err};
+use tdl::diag::{Diagnostic, Res, err};
 use tdl::files::{publish, write_atomic};
 use tdl::project::read_file;
 
@@ -68,28 +68,41 @@ pub(super) struct ObserveArgs {
     /// Cook the operators first
     #[arg(long)]
     cook: bool,
-    /// Write a small JPEG of one image operator, up to 1280x720. It does not show the real resolution
+    /// Write a JPEG of one image operator. A larger one is scaled down into 1280x720; the answer has both sizes. An older file there is removed first
     #[arg(long)]
     preview: Option<PathBuf>,
 }
 
 pub(super) fn observe(c: &Common, a: ObserveArgs) -> Res<Output> {
+    if a.preview.is_some() && a.names.len() != 1 {
+        return err("E801", "--preview needs exactly one operator");
+    }
+    // Whatever fails from here on, nobody can take an older picture for the new one.
+    if let Some(e) = a.preview.as_ref().and_then(|o| std::fs::remove_file(o).err()).filter(|e| e.kind() != std::io::ErrorKind::NotFound) {
+        return err("E801", format!("the older picture cannot be replaced: {e}"));
+    }
     let x = Ctx::new(c, None)?;
     let base = Store::read_base(&x.p.session_dir())?;
     let names: Vec<String> =
         a.names.into_iter().map(|n| base.as_ref().and_then(|b| b.objects.get(&n)).map_or(n, |o| o.name.clone())).collect();
-    if a.preview.is_some() && names.len() != 1 {
-        return err("E801", "--preview needs exactly one operator");
-    }
     let mut v = x.p.connect()?.observe(&x.p.manifest.project.id, &x.p.info().root, &names, a.samples, a.cook, a.preview.is_some())?;
     if let Some(o) = &a.preview {
         let one = &mut v["operators"][0];
-        if let Some(t) = one["preview_jpeg_base64"].as_str() {
-            let data = tdl::hosts::base64(t)?;
-            write_atomic(o, &data)?;
-            one["preview"] = json!({"written": o, "bytes": data.len()});
-            one.as_object_mut().expect("an object").remove("preview_jpeg_base64");
-        }
+        let Some(t) = one["preview_jpeg_base64"].as_str() else {
+            let why = one["preview_unsupported"].as_str().unwrap_or("the bridge gave none");
+            let mut d = Diagnostic::error("E801", format!("no picture of {}: {why}", names[0]));
+            if one["script_errors"].is_null() {
+                d = d.fix(format!("{}, which makes larger images smaller", tdl::verify::NEWER), None);
+            }
+            (v["ok"], v["diagnostics"]) = (json!(false), json!([d]));
+            return Ok(Output::Failed(v, exit_code("E801")));
+        };
+        let data = tdl::hosts::base64(t)?;
+        write_atomic(o, &data)?;
+        // An older bridge sends only images that it does not have to change.
+        let size = if one["preview_size"].is_null() { &one["size"] } else { &one["preview_size"] }.clone();
+        one["preview"] = json!({"written": o, "bytes": data.len(), "size": size});
+        ["preview_jpeg_base64", "preview_size"].iter().for_each(|k| drop(one.as_object_mut().expect("an object").remove(*k)));
     }
     v["ok"] = json!(true);
     Ok(Output::Json(v))

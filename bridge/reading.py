@@ -2,6 +2,7 @@
 import base64
 import json
 import math
+import re
 
 from . import canon, shapes
 from .rules import CONTROLS, EMPTY, FLAG, INITIAL, INSIDE, KEY, LOOKS, ROOT, SWITCHES, TOX, UNDER, HostError, inward, within
@@ -12,6 +13,9 @@ VIEW = "pageindex"
 FLAGS = ("bypass", "lock", "display", "render", "allowCooking")
 # Largest table that a snapshot holds, in cells.
 CELLS = 20000
+# Largest picture that is sent, and the largest image that is made smaller for one, in pixels: TouchDesigner stands still meanwhile.
+PICTURE = (1280, 720)
+SCALED = 7680 * 4320
 
 
 def flag(o, name):
@@ -396,6 +400,7 @@ def look(host, scope, name, samples, cook, preview):
         "handle": host.handle(o),
         "errors": str(o.errors() or "")[:4000],
         "warnings": str(o.warnings() or "")[:4000],
+        "script_errors": script_errors(o),
         "cook": {"total": o.totalCooks, "frame": o.cookAbsFrame, "cpu_ms": o.cpuCookTime, "forced": bool(cook)},
     }
     made = ours(o, r.get("controls") or {}) if o.isCOMP else ()
@@ -417,18 +422,63 @@ def look(host, scope, name, samples, cook, preview):
     return v
 
 
+def script_errors(o):
+    """Errors in the Python code of an operator that `errors` does not tell. As observed in 2025.33230, an exception in a callback is noted at the DAT that
+    holds the code, and nothing at the operator that runs it. It stays there until the code changes or somebody clears it, and appears again as a warning."""
+    p = o.par["callbacks"]
+    # Nothing is evaluated here, so only a plain name counts.
+    code = o.parent().op(p.val) if p is not None and isinstance(p.val, str) and p.val and p.mode.name == "CONSTANT" else None
+    said, out = " ".join(str(o.errors() or "").split()), []
+    for x in (o, code):
+        text = str(x.scriptErrors() or "") if hasattr(x, "scriptErrors") else ""
+        for m in re.split(r"(?m)^\s*(?:Error|Warning): ", text):
+            m = m.strip()[:4000]
+            if m and m not in out and " ".join(m.split()) not in said:
+                out.append(m)
+    return out[:16]
+
+
 def _channels(q, samples):
     n = min(q.numSamples, samples)
     return [{"name": c.name, "values": [x if math.isfinite(x) else None for x in (float(c[i]) for i in range(n))]} for c in q.chans()[:32]]
+
+
+def fitting(w, h):
+    """Size of the picture of an image: the same, or as large as fits, with the same proportions."""
+    k = min(1.0, PICTURE[0] / max(w, 1), PICTURE[1] / max(h, 1))
+    return [w, h] if k == 1.0 else [max(1, round(w * k)), max(1, round(h * k))]
 
 
 def _picture(o, q):
     """A small image of an operator, or why there is none."""
     if not o.isTOP:
         return {"preview_unsupported": "only image operators have a preview"}
-    if q.width * q.height > 1280 * 720:
-        return {"preview_unsupported": "the image is larger than 1280x720; add a smaller operator and look at that"}
-    data = bytes(o.saveByteArray(".jpg", quality=0.7))
+    size, data = fitting(q.width, q.height), None
+    if size != [q.width, q.height]:
+        data = _scaled(o, size) if q.width * q.height <= SCALED else None
+        if data is None and q.width * q.height > PICTURE[0] * PICTURE[1]:
+            return {"preview_unsupported": "the image is larger than %dx%d; add a smaller operator and look at that" % PICTURE}
+    if data is None:
+        size, data = [q.width, q.height], bytes(o.saveByteArray(".jpg", quality=0.7))
     if len(data) > 1 << 20:
         return {"preview_unsupported": "the encoded image is larger than 1 MiB"}
-    return {"preview_jpeg_base64": base64.b64encode(data).decode("ascii")}
+    return {"preview_jpeg_base64": base64.b64encode(data).decode("ascii"), "preview_size": size}
+
+
+def _scaled(o, size):
+    """A smaller JPEG that looks like the one TouchDesigner writes, made with the libraries that come with it, or None without them. As observed in
+    2025.33230, the pixels are numbers with four channels for every format, the lowest row first; the JPEG ignores alpha and cuts at 0 and 1."""
+    try:
+        import cv2
+        import numpy
+    except ImportError:
+        return None
+    pixels = o.numpyArray(delayed=False)
+    if pixels is None:
+        return None
+    small = cv2.resize(pixels, tuple(size), interpolation=cv2.INTER_AREA)
+    # From top to bottom, and blue, green, red. An image with fewer channels has only gray.
+    order = [2, 1, 0] if len(small.shape) == 3 and small.shape[2] > 2 else None
+    small = small[::-1, :, order] if order else small[::-1] if len(small.shape) == 2 else small[::-1, :, 0]
+    done, data = cv2.imencode(".jpg", (numpy.clip(numpy.nan_to_num(small), 0, 1) * 255).astype("uint8"), [cv2.IMWRITE_JPEG_QUALITY, 70])
+    return data.tobytes() if done else None

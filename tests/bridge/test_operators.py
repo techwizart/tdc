@@ -183,6 +183,51 @@ void main() { c = vec4(uTint * uSpeed * uSteps, uTime); }
         self.assertEqual(v["warnings"][0]["compiler"], ["ERROR: shade.frag:2: 'nope' : undeclared identifier"])
         self.assertEqual((v["small_images"][0]["name"], v["signals"]["only_zero"], v["network_is_the_program"]), ("box/look", ["clock"], True))
 
+    SCRIPT = """  (let [code (td/textDAT :id "a_code" :content (asset "make.py"))
+        made (td/scriptCHOP :id "made" :callbacks (ref code))
+        next (td/nullCHOP :id "next" :inputs [made])]
+    (outputs :v next))"""
+
+    def scripted(self, body):
+        self.write_file("make.py", "def onCook(scriptOp):\n    %s\n" % body)
+        self.source(self.SCRIPT)
+        self.edit_file("tdl.toml", "[target.stage]", '[policy]\nlevel = "declared"\n[[policy.assets]]\npath = "make.py"\n\n[target.stage]')
+
+    def test_an_exception_in_a_callback_is_an_error(self):
+        self.scripted("raise ValueError('boom')")
+        self.sync()
+        # Nothing ran yet, so nothing is wrong yet.
+        self.assertEqual(self.ok("observe", "made")["operators"][0]["script_errors"], [])
+        v = self.fails(1, "ValueError: boom", "verify")
+        self.assertEqual([e["text"].count("boom") for e in v["errors"]], [1], "one error is told once")
+        # TouchDesigner notes it at the code. Whoever looks at the operator that runs it sees it as well, once.
+        for name in ("made", "a_code"):
+            o = self.ok("observe", name, "--cook")["operators"][0]
+            self.assertEqual((o["errors"], len(o["script_errors"])), ("", 1), name)
+            self.assertIn("ValueError: boom", o["script_errors"][0])
+        self.assertEqual(self.ok("observe", "next")["operators"][0]["script_errors"], [])
+        # What `errors` says already is not said again.
+        self.op("a_code").errors = lambda recurse=False: "Error: " + self.op("a_code").scriptErrors().split("Error: ", 1)[1].split("\nWarning")[0]
+        self.assertEqual(self.ok("observe", "a_code")["operators"][0]["script_errors"], [])
+        self.assertEqual([e["text"].count("boom") for e in self.fails(1, "boom", "verify")["errors"]], [1])
+        # Other code is another matter.
+        del self.op("a_code").errors
+        self.write_file("make.py", "def onCook(scriptOp):\n    pass\n")
+        self.approve_all()
+        self.assertEqual(self.ok("verify")["errors"], [])
+
+    def test_silence_of_an_older_bridge_is_no_success(self):
+        self.scripted("raise ValueError('boom')")
+        self.sync()
+        look = self.runtime.host.look
+        self.runtime.host.look = lambda *a: {k: v for k, v in look(*a).items() if k != "script_errors"}
+        v = self.fails(1, "3.2.0 or newer", "verify")
+        self.assertEqual((v["errors"], v["network_is_the_program"]), ([], True))
+        # Without Python there is nothing that it could have missed.
+        self.source('(outputs :v (td/constantCHOP :id "k"))')
+        self.approve_all()
+        self.assertNotIn("not_checked", self.ok("verify"))
+
     # ---- several operators in one parameter
 
     STAGE = """  (let [far (td/cameraCOMP :id "far") lamp (td/lightCOMP :id "lamp") where (td/patternCHOP :id "where" :channelname "t[xyz]" :length %s)

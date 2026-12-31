@@ -60,6 +60,8 @@ printed address also when `tdl` and TouchDesigner run on the same computer, beca
 
 **Use the bridge that comes with your `tdl`.** Both speak one version of the protocol, and another one is refused with E702. `install.install()` is also the update.
 
+An older bridge with the same protocol goes on working. What it cannot do is said where it matters: smaller pictures of large images and errors in callbacks need 3.2.0.
+
 **State of another version.** `tdl` reads only files of its own format. If it refuses `.tdl/sessions/TARGET/base.json`, delete that file. `tdl plan --adopt '*'` then lists every place where the
 network differs from the program, also what people changed by hand. Sending makes these places what the program says, so bring what should stay into the program first, then run
 `tdl send --adopt '*'` with the approvals that it names. No operator is made again. For `custom-operators.json` run `tdl schema learn` again, for `tdl.lock` run `tdl lock`.
