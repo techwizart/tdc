@@ -140,6 +140,7 @@ impl Checker<'_> {
         let (mut fields, mut more, mut inputs) = (vec![], vec![], None);
         for (k, at, v) in &f.options {
             match *k {
+                k if !crate::native::COMPONENT.contains(&k) && !matches!(k, "after" | "resource") => fields.push((k, *at, *v)),
                 "class" | "as" | "id" => {}
                 "inputs" if v.vector().is_none_or(|v| !v.is_empty()) => inputs = Some(self.inputs(v)?),
                 "inputs" => {

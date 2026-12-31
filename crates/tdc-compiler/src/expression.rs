@@ -11,6 +11,41 @@ use tdc_types::types::*;
 /// Read-only operator properties that generated expressions may use.
 pub const PROPERTIES: [&str; 5] = ["width", "height", "numChans", "numSamples", "rate"];
 
+/// How the body of a `td-expr` treats a word.
+enum How {
+    /// A part of a live value of the program.
+    Live,
+    Read,
+    MenuIndex,
+    Arithmetic,
+}
+
+/// Every word that the body takes. No other one gets any further, so this is the list for people as well.
+const TABLE: [(&str, How); 12] = [
+    ("channel", How::Read),
+    ("param", How::Read),
+    ("property", How::Read),
+    ("get", How::Live),
+    ("menu-index", How::MenuIndex),
+    ("+", How::Arithmetic),
+    ("-", How::Arithmetic),
+    ("*", How::Arithmetic),
+    ("/", How::Arithmetic),
+    ("abs", How::Arithmetic),
+    ("min", How::Arithmetic),
+    ("max", How::Arithmetic),
+];
+
+pub const WORDS: [&str; TABLE.len()] = {
+    let mut words = [""; TABLE.len()];
+    let mut i = 0;
+    while i < words.len() {
+        words[i] = TABLE[i].0;
+        i += 1;
+    }
+    words
+};
+
 pub(crate) fn check_driver(c: &mut Checker, s: &Syn, items: &[Syn]) -> Res<Expr> {
     let t = c.ty(items.get(1).ok_or_else(|| s.error("E103", "a parameter expression states its result type"))?)?;
     if !matches!(t, Ty::F32 | Ty::Int | Ty::Bool | Ty::Str) {
@@ -124,17 +159,19 @@ impl Body<'_, '_> {
                 Some((i, Ty::Driver(_))) => return self.live(s, key_of(n, i)),
                 _ => return deny(s, "unsupported value"),
             },
-            Node::List(v) if matches!(&v[..], [h, _, _] if h.sym().is_some_and(|h| h.text == "get")) => return self.live(s, s.print()),
             Node::List(v) if !v.is_empty() => v,
             _ => return deny(s, "unsupported value"),
         };
         let Some(head) = items[0].sym() else { return deny(s, "unsupported call") };
-        match head.text.as_str() {
-            op @ ("property" | "param" | "channel") => self.read(s, op, &items[1..]),
-            "menu-index" => self.menu_index(s, &items[1..]),
-            op => {
+        let Some((word, how)) = TABLE.iter().find(|w| w.0 == head.text) else { return deny(s, "function outside the allowed list") };
+        match how {
+            How::Live if items.len() == 3 => self.live(s, s.print()),
+            How::Live => deny(s, "malformed read"),
+            How::Read => self.read(s, word, &items[1..]),
+            How::MenuIndex => self.menu_index(s, &items[1..]),
+            How::Arithmetic => {
                 let v = items[1..].iter().map(|x| self.expression(x)).collect::<Res<Vec<_>>>()?;
-                arithmetic(s, op, v)
+                arithmetic(s, word, v)
             }
         }
     }

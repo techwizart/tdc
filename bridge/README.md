@@ -1,7 +1,7 @@
 # TouchDesigner bridge
 
 The Windows side of `tdl`: a small extension inside TouchDesigner that answers eleven tools (hello, snapshot, apply, status, pulse, observe, ownership, layout, classes, asset, component) over
-plain HTTP in the home network. Python standard library only, no second process. **Setup and daily use: [docs/BRIDGE.md](../docs/BRIDGE.md).**
+plain HTTP in the home network. Python standard library only, no second process; for smaller previews OpenCV and NumPy, which come with TouchDesigner, if they are there. **Setup and daily use: [docs/BRIDGE.md](../docs/BRIDGE.md).**
 
 It is tested against a stand-in for the TouchDesigner API (`tests/bridge/fake_td.py`) with the real `tdl` program. It also runs in
 TouchDesigner 2025.33230; what differed there is part of the stand-in now.

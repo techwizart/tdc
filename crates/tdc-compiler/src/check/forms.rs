@@ -177,6 +177,11 @@ impl Checker<'_> {
             return self.operator(s, c, &items[1..]);
         }
         match n.text.as_str() {
+            // A form has to stand in the list of all words before anything here takes it.
+            word if !SPECIAL.contains(&word) => match crate::builtins::find(word) {
+                Some(b) => b.check(self, s, &items[1..], hint),
+                None => Err(self.unknown(h, n)),
+            },
             "let" => self.let_form(s, items, hint),
             "rec" => self.rec_form(s, items, hint),
             "if" => self.if_form(s, items, hint),
@@ -204,10 +209,7 @@ impl Checker<'_> {
             },
             "td-expr" | "py-expr" => crate::expression::check_driver(self, s, items),
             "state" | "next" => Err(s.error("E103", format!("`{}` is not allowed here", n.text))),
-            _ => match crate::builtins::find(&n.text) {
-                Some(b) => b.check(self, s, &items[1..], hint),
-                None => Err(self.unknown(h, n)),
-            },
+            _ => Err(self.unknown(h, n)),
         }
     }
 

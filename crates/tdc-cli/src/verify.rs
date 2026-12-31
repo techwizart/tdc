@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 use tdc_backend::snapshot::Snapshot;
 use tdc_compiler::compiler::Native;
-use tdc_ir::graph::Graph;
+use tdc_ir::graph::{Graph, Node};
 use tdc_sync::client::Client;
 use tdc_syntax::diag::{Res, err};
 
@@ -15,6 +15,9 @@ const SAMPLES: u32 = 16;
 const PAUSE: Duration = Duration::from_secs(2);
 /// Sizes that image operators fall back to when nothing gives them one.
 const FALLBACK: [[u64; 2]; 2] = [[128, 128], [256, 256]];
+
+/// What to do about a bridge that does not tell enough.
+pub const NEWER: &str = "take the bridge that comes with this tdl, 3.2.0 or newer, and run install.install()";
 
 struct Look<'a> {
     client: Client,
@@ -91,12 +94,19 @@ pub fn verify(p: &Project, n: &Native, only: &[String], same: bool) -> Res<Value
     let after = images(&mut look)?;
 
     let (errors, warnings, small) = problems(&first, &i.root, &n.graph);
+    // An older bridge says nothing about exceptions in callbacks, and silence must not look like success.
+    let python = |n: &Node| {
+        n.params.contains_key("callbacks") || n.content.as_ref().and_then(|c| c.asset.as_ref()).is_some_and(|f| f.ends_with(".py"))
+    };
+    let unseen = first.iter().any(|v| v["script_errors"].is_null()) && n.graph.nodes.iter().any(python);
     let outputs: Vec<Value> = ends.iter().map(|k| image(k, &before[k], &after[k])).collect();
     // A small image is a hint only: some operators have that size by themselves.
-    Ok(
-        json!({"ok": same && errors.is_empty() && warnings.is_empty(), "operators": names.len(), "network_is_the_program": same, "not_in_the_program": others(p, &live),
-        "errors": errors, "warnings": warnings, "small_images": small, "outputs": outputs, "signals": signals(&first, &second)}),
-    )
+    let mut v = json!({"ok": same && !unseen && errors.is_empty() && warnings.is_empty(), "operators": names.len(), "network_is_the_program": same, "not_in_the_program": others(p, &live),
+        "errors": errors, "warnings": warnings, "small_images": small, "outputs": outputs, "signals": signals(&first, &second)});
+    if unseen {
+        v["not_checked"] = json!(format!("errors in Python code, which this bridge does not tell: {NEWER}"));
+    }
+    Ok(v)
 }
 
 fn name(v: &Value) -> String {
@@ -132,11 +142,24 @@ fn others(p: &Project, live: &Snapshot) -> Vec<Value> {
         .collect()
 }
 
-/// Errors, warnings, and images that have only a fallback size.
+/// Errors, warnings, and images that have only a fallback size. An error in a script is told once: the operator that runs the code and the one that
+/// holds it both know it.
 fn problems(looks: &[Value], root: &str, g: &Graph) -> (Vec<Value>, Vec<Value>, Vec<Value>) {
+    let plain = |v: &Value| v.as_str().unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut said: Vec<String> = looks.iter().map(|v| plain(&v["errors"])).collect();
+    let mut scripts: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for v in looks {
+        for m in v["script_errors"].as_array().into_iter().flatten().map(plain) {
+            if !said.iter().any(|s| s.contains(&m)) {
+                scripts.entry(name(v)).or_default().push(m.clone());
+                said.push(m);
+            }
+        }
+    }
     let messages = |key: &str| -> Vec<Value> {
         let one = |v: &Value| {
-            let text = v[key].as_str()?.split_whitespace().collect::<Vec<_>>().join(" ");
+            let script = scripts.get(&name(v)).filter(|_| key == "errors").into_iter().flatten().cloned();
+            let text = std::iter::once(plain(&v[key])).chain(script).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" ");
             if text.is_empty() {
                 return None;
             }

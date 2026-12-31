@@ -109,6 +109,52 @@ fn exit_codes_and_streams() {
 }
 
 #[test]
+fn a_project_approves_only_two_kinds_in_advance() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = |kinds: &str| {
+        let text =
+            format!("[project]\nid = \"p\"\nmain = \"x.tdl\"\n[policy]\nauto_approve = {kinds}\n[target.stage]\nroot = \"/project1/t\"\n");
+        put(dir.path(), "tdl.toml", &text);
+        put(dir.path(), "x.tdl", "(module x)\n(defpatch main [] (outputs :v (td/constantCHOP :id \"k\")))");
+        tdl(dir.path(), &["build"])
+    };
+    let plain = project("[]");
+    assert_eq!(plain.code, 0, "{}", plain.out);
+    // It says nothing about the network, so the build stays the same.
+    assert_eq!(project("[\"delete\", \"state\"]").json(), plain.json());
+    for wrong in ["load", "adopt", "reset", "optimizer", "create", "delete:main/k", "*", "Delete", ""] {
+        let r = project(&format!("[\"delete\", {wrong:?}]"));
+        let d = r.json()["diagnostics"][0].clone();
+        let m = d["message"].as_str().unwrap();
+        assert_eq!((r.code, d["code"].as_str()), (2, Some("E801")), "{wrong}: {d}");
+        assert!(m.contains(&format!("takes only \"delete\" and \"state\", not {wrong:?}")) && m.contains("--approve"), "{m}");
+    }
+}
+
+#[test]
+fn explain_without_a_subject_lists_the_language() {
+    // No project is needed.
+    let dir = tempfile::tempdir().unwrap();
+    let r = tdl(dir.path(), &["explain"]);
+    let words = r.json()["words"].clone();
+    assert_eq!(r.code, 0);
+    let groups = [
+        ("forms", "let"),
+        ("functions", "direct"),
+        ("component_options", ":initial"),
+        ("controls", "slider"),
+        ("in_td_expr", "menu-index"),
+    ];
+    for (group, word) in groups {
+        assert!(words[group][word].as_str().is_some_and(|about| about.ends_with('.')), "{group} {word}");
+        // One line for each word, and what the list names can be explained.
+        assert_eq!(r.out.lines().filter(|l| l.trim_start().starts_with(&format!("\"{word}\": "))).count(), 1, "{word}");
+        assert_eq!(tdl(dir.path(), &["explain", word]).code, 0, "{word}");
+    }
+    assert_eq!(words.as_object().unwrap().len(), groups.len());
+}
+
+#[test]
 fn build_is_deterministic_and_layout_independent() {
     let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let src = read("examples/stage.tdl");

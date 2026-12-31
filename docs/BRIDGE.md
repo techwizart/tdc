@@ -60,6 +60,8 @@ printed address also when `tdl` and TouchDesigner run on the same computer, beca
 
 **Use the bridge that comes with your `tdl`.** Both speak one version of the protocol, and another one is refused with E702. `install.install()` is also the update.
 
+An older bridge with the same protocol goes on working. What it cannot do is said where it matters: smaller pictures of large images and errors in callbacks need 3.2.0.
+
 **State of another version.** `tdl` reads only files of its own format. If it refuses `.tdl/sessions/TARGET/base.json`, delete that file. `tdl plan --adopt '*'` then lists every place where the
 network differs from the program, also what people changed by hand. Sending makes these places what the program says, so bring what should stay into the program first, then run
 `tdl send --adopt '*'` with the approvals that it names. No operator is made again. For `custom-operators.json` run `tdl schema learn` again, for `tdl.lock` run `tdl lock`.
@@ -156,7 +158,7 @@ Edits made by hand in TouchDesigner:
 | Set a parameter to its default again | Take it out of the program, then `tdl send`. What was changed by hand stays; `(reset-to-default)` sets it back in any case |
 | Move the value into the source text | `tdl sync write-back main/scale1 gain` |
 | Get back what was deleted by hand | `tdl sync resolve main/NAME source`, for a component `main/NAME/@`, then `tdl send`. Its contents and the wires to its readers come back too |
-| Remove an operator that the program no longer has | `tdl send` names the approval, then `tdl send --approve delete:main/NAME` |
+| Remove an operator that the program no longer has | `tdl send` names the approval, then `tdl send --approve delete:main/NAME`; a project can [approve that in advance](USAGE.md#synchronization) |
 | A control has the name of a parameter made by hand | `tdl send --approve adopt:ID#Name` takes it over with its value |
 | No answer after `send` or `apply` (exit 5, E720) | `tdl recover`. Never send again first |
 | `send` stopped partway (exit 5, E721) | Correct what the message names, look at `tdl plan`, then `tdl send`. It goes on with what was made |

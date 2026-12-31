@@ -225,6 +225,7 @@ class Components(Scenes):
         v = self.ok("new", at, self.url)
         self.assertEqual(v["component"], "/project1/my_first_project")
         self.assertIn("tdl.toml", v["written"])
+        self.assertNotIn(b"auto_approve", self.bytes_of(at, "tdl.toml"))
         home = os.path.join(at, ".agents", "skills", "tdl")
         ours = [".agents/skills/tdl/SKILL.md"]
         self.assertEqual([w for w in v["written"] if "skills" in w], ours)
