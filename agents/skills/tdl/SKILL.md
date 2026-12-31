@@ -11,6 +11,8 @@ Deliver reproducible sources and a live network an artist can understand, play a
 
 Read `tdl.toml`, the entry point and relevant project notes. Identify the public COMP, its real inputs and outputs, the main artistic gesture and two edits an artist should be able to make. For a small change, focus on the requested behavior and what must stay unchanged.
 
+Check the project's available custom operators and extensions before choosing an implementation. Look for existing capabilities that directly address the task, especially audio analysis, simulation, tracking and rendering. Inspect only relevant operators through the CLI. Prefer suitable existing operators over rebuilding their functionality from lower-level primitives or custom code.
+
 Use the installed CLI from the project directory. Preserve stable IDs and existing work. Keep changes inside the configured target.
 
 - Look up a form, keyword or diagnostic with `tdl explain component`, `tdl explain :under` or `tdl explain E410`. Substitute the actual term.
