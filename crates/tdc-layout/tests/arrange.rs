@@ -162,7 +162,7 @@ impl Dice {
 }
 
 fn random(seed: u64, most: usize) -> Graph {
-    let mut d = Dice(seed * 0x9E37_79B9_7F4A_7C15 + 1);
+    let mut d = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) + 1);
     let n = 1 + d.roll(most);
     let mut groups: Vec<Group> = vec![];
     for k in 0..d.roll(5) {
