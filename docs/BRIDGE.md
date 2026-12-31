@@ -137,7 +137,8 @@ tdl verify                                       # errors, warnings, lines of sh
 tdl observe result1 --samples 4
 ```
 
-`tdl send` also sorts the network when operators or wires changed. `tdl layout` sorts the operators of the project in the network editor and writes notes. Every network
+`tdl send` also sorts the network when operators or wires changed. Where you moved an operator yourself, that whole network stays as it is, and new operators find
+a free place beside what they are wired to; `tdl layout` sorts everything again. That needs bridge 3.1.0. `tdl layout` sorts the operators of the project in the network editor and writes notes. Every network
 is read where it is written, in whatever file that is. A comment above a binding begins a box, an empty line does too, and an instance or component with many
 operators, such as a leg, has a box of its own. The text comes from that comment, else from the one above the `defn` or `define-syntax`, and the first
 sentence is the title. Without a comment the names of the operators are the title. It moves only operators of this

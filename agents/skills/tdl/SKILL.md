@@ -1,90 +1,136 @@
 ---
 name: tdl
-description: Build, edit and verify artist-editable TouchDesigner networks from TDL project sources using the installed tdl CLI and bridge.
+description: Build, edit and verify artist-editable TouchDesigner networks from TDL project sources using the installed tdl CLI and bridge. Use for TDL projects with tdl.toml or .tdl files.
 ---
 
 # Build for the artist who opens the network tomorrow
 
-Work from the project directory. Read `tdl.toml`, the entry point and relevant project notes. Keep reviews read-only and offline requests offline. For builds, work through to the running result when permitted.
+Deliver reproducible sources and a live network an artist can understand, play and change. Keep reviews read-only and offline requests offline. For a build, take the work through deployment and inspection when permitted and reachable.
 
-## Decide what the artist receives
+## Start with the brief
 
-Before building, identify the public COMP, its inputs and outputs, the primary artistic gesture, and two changes an artist should be able to make inside the network. For edits, also identify what must stay unchanged.
+Read `tdl.toml`, the entry point and relevant project notes. Identify the public COMP, its real inputs and outputs, the main artistic gesture and two edits an artist should be able to make. For a small change, focus on the requested behavior and what must stay unchanged.
 
-- Deliver one copyable COMP for a reusable artwork. If the target root is a deployment wrapper, put the complete artwork in one named child. Keep installation wiring outside it.
-- Give that COMP physical connectors for replaceable signals. Connect an existing source from outside, using a local adapter in the wrapper if needed. Keep analysis and processing inside. A path parameter alone cannot accept a wire.
-- Put the main performance controls on that same COMP. Group by artistic intent, with useful defaults, ranges and units. Keep specialist tuning local. For direct interaction, receive input on the public viewer.
-- Build the shortest working path from real input to public output early. Confirm the interface before investing in detail.
+Check the project's available custom operators and extensions before choosing an implementation. Look for existing capabilities that directly address the task, especially audio analysis, simulation, tracking and rendering. Inspect only relevant operators through the CLI. Prefer suitable existing operators over rebuilding their functionality from lower-level primitives or custom code.
 
-## Make the graph worth opening
+Use the installed CLI from the project directory. Preserve stable IDs and existing work. Keep changes inside the configured target.
 
-- Compose substantial projects from focused TDL modules. Keep the entry point short and move independently editable subsystems into their own files. Keep small patches simple.
-- In TouchDesigner, group stages by what changes together. Use purposeful names, readable signal flow and inspectable intermediate results. Keep short chains together. Check the live layout separately from the source layout.
-- Choose the native data representation an artist would edit. For a 3D work, consider POPs or SOPs for shape, points, curves and attributes, and instancing for repeated forms. Keep camera, lighting and materials independently accessible where appropriate.
-- Before writing a shader or script, identify the specific operation that benefits. Keep its inputs and outputs visible. If changing the main silhouette, distribution or motion requires rewriting code, reconsider where that work belongs. A grid whose entire shape exists only in a vertex shader is a poor default for editable geometry.
-- Give each state one owner. Make timing, initialization and reset clear. Share expensive results, avoid needless transfers and let the intended output drive cooking.
+- Look up a form, keyword or diagnostic with `tdl explain component`, `tdl explain :under` or `tdl explain E410`. Substitute the actual term.
+- Discover operators with `tdl schema find WORD`. Compare with `tdl schema show CLASS CLASS` and check one parameter with `tdl schema inspect CLASS PARAMETER`.
+- Use `tdl COMMAND --help` for installed options. If a missing fact affects the design, check just that fact on the connected build when permitted.
 
-## Use TDL efficiently
+Avoid compiler sources, raw catalogs and bulk documentation dumps. Investigate unresolved facts only when they affect correctness, safety or the requested result. Stop researching once you can make and verify the next decision.
 
-Edit reproducible sources and assets. Preserve stable IDs. Use the installed CLI as the reference.
+## Establish the public interface early
 
-- Language and diagnostics — `tdl explain component`, `tdl explain :under`, `tdl explain E410`. Substitute the actual term.
-- Operators — `tdl schema find WORD`, `tdl schema show CLASS CLASS`, `tdl schema inspect CLASS PARAMETER`.
-- Options — `tdl COMMAND --help`.
+Build the shortest working path from real input to public output. Check the hardest assumption before adding detail.
 
-Look up only the missing fact. Use a targeted live query when local information is insufficient. During artwork development, stay out of TDC internals, raw catalogs and bulk help dumps. Leave toolchain and schema changes to explicit maintenance tasks. Investigate unknowns that affect this work. Avoid broad experiments to clear informational diagnostics.
+- For a reusable piece, deliver one named, copyable COMP. Keep installation wiring, players, windows and diagnostic probes in the surrounding wrapper.
+- Give replaceable signals physical inputs and expose usable output connectors on the public COMP. Check them from its parent. A logical result or an internal Null alone does not establish a physical port.
+- Put performance controls on that same COMP. Group by artistic purpose, with useful defaults, ranges and units. Keep specialist tuning near what it changes.
+- For interactive work, receive input on the public viewer or the intended presentation surface. Test it from outside the component, including coordinate mapping and release behavior where relevant.
 
-## Choose how to implement each operation
+## Make the flow visible
 
-TouchDesigner is a visual programming environment.
-The editable network is part of the deliverable.
+Group operators by what changes together. Keep simple chains together. Give independently editable subsystems clear interfaces and their own source modules. Keep the entry point short. Check both the source structure and the actual COMP hierarchy.
 
-Choose the appropriate processing domain:
+Use stable, purposeful names for stages, signals and controls. Give an `:id` where the inferred name would be unclear, and always where the `let` name has a hyphen: without it the network shows a name such as `low_pass_cfceca`. In a `for`, name each component with `:named`, `(with (creature row) :named row)`; an `:id` there still gives such a name. End a shared chain with a named result such as `bus`, `places` or `picture`.
 
-| Family | Typical responsibilities |
-|---|---|
-| CHOP | Signals, audio, timing, control and animation |
-| TOP | Images, textures, compositing and feedback |
-| POP | GPU geometry, attributes, particles and deformation |
-| SOP | CPU geometry and construction |
-| MAT | Materials and shading |
-| COMP | Scenes, instancing, interfaces and structure |
-| DAT | Tables, structured data, events and integration |
+| Intent | TDL | What the artist sees |
+|---|---|---|
+| Transform a signal or pass it between stages | `:inputs [x]`, `(channel x 0)` or `(ref x)` as appropriate | Normal routing, including connectors where needed |
+| Consult a shared source deep inside the same piece | A named Select with `(direct x)` in its operator parameter | A relative path without pass-through connectors |
+| Edit the same value from either parameter | `(bind speed)` | Two-way control |
+| Follow a value in one direction | `:amp reach` or `(td-expr F32 :body (* reach 2.0))` | A driven parameter |
 
-For each operation, follow this order and stop at the first
-approach that meets the requirements:
+Wire the main flow and all inputs a reusable part needs from outside. As a guide, wire up to one border below the source; use `direct` from two borders down, or when five or more components read the same source. So a function that makes many equal parts takes the shared source as an argument and reads it inside through one Select, `(td/selectCHOP :id "sound" :chops (direct heard))`. Bring a shared bus in once and name it locally. Use `direct` for read-only access when intermediate networks would merely relay it. Keep the source inside the boundary that must remain copyable. Never use `direct` to bypass a public input or reference an external operator. In an expression, read the local Select through `:reads {:l (ref loud)}`.
 
-1. A specialized native operator.
-2. A composition of native operators.
-3. A focused custom implementation for the remaining operation.
+Controls are in scope throughout their component body. Bind only when edits should propagate both ways. Give a function-built part local controls and set them with `with`, or use a macro for lexical access. Avoid routing simple controls through a Constant CHOP solely to pass them around.
 
-Decompose complex behavior into transformations before deciding
-that native operators cannot express it.
+## Choose an editable implementation
 
-The absence of a single dedicated operator is insufficient
-reason to introduce custom code.
+- Keep shape, distribution, motion, camera, lighting and materials independently accessible where relevant. Prefer POPs for editable geometry and use a SOP where no POP does the job. Use instancing for repeated shapes. Put hand-placed parts in a Table DAT or POPs, and generate geometry in a script only for real patterns such as trusses.
+- Prefer native operations when the artist can inspect useful intermediate results. If a long Math Mix block or expression becomes opaque, try a clearer native decomposition first. Use focused GLSL or Python when it materially improves clarity, performance or expressiveness. Keep code in source files with named inputs and outputs. Briefly explain consequential choices.
+- Give each piece of state and every position one owner. If a script needs the place of an object, feed it by a channel instead of repeating the numbers. Make timing, initialization, feedback and reset explicit. Consider Timer, Count, Trigger, Logic, Speed, Lag, Switch, Lookup and tables for simple behavior.
+- For complex decisions, separate independent responsibilities such as musical analysis, choreography and camera direction. A Script CHOP should read the signals it needs and publish named channels. Avoid writing managed parameters from callbacks. Make failures visible and define recovery for persistent state.
+- Let the intended output drive cooking. Share expensive results. Render soft or background images below output resolution. Avoid forced cooks, always-cooking sinks and GPU readbacks used only to keep a hidden picture alive. For a targeted inspection use `tdl observe NAME --cook`. For a presentation window, put a Window COMP in the wrapper and use `tdl pulse` with its declared `:winopen (pulse)` when needed.
 
-Use custom code when native composition cannot reasonably meet
-the required behavior, quality or measured performance.
+## Review the network before sending
 
-Keep surrounding signal processing, geometry, transformations,
-materials and compositing independently editable.
+For substantial builds, start with `tdl build --emit shape`. It summarizes operator and wire counts per network, sorted by wire count. Filter `tdl build --emit native` locally for the relevant networks, names and parameters. Keep large graph dumps out of the conversation.
 
-Prefer explicit dataflow over imperative coordination.
-Avoid hidden communication through shared script state.
-
-Before introducing substantial custom code, briefly identify
-the native alternative and its concrete limitation.
-
-Do not exhaustively research alternatives or build competing
-implementations when the appropriate choice is clear.
+Look for crowded networks, tiny wrappers, disconnected stages, repeated pass-through inputs, duplicated control buses and opaque names. A network above roughly 20 operators or several levels of pass-through connectors deserves a look. Treat counts as prompts for review. Change structure only when it improves readability, reuse or editing. Preserve useful boundaries and artist layout.
 
 ## Apply and verify
 
-1. Confirm the target with `tdl doctor` and inspect existing work before writes. Run `tdl check`, review relevant diagnostics and require both `ok` and `can_be_sent`.
-2. Review a fresh `tdl plan` before `tdl send`. Preserve manual edits, connections and state. Obtain explicit approval for deletion, reset, adoption or untrusted execution. Never bypass conflicts or approvals. Stop writes on partial or uncertain application and reconcile before retrying.
-3. Run `tdl verify`. Open the actual output and compare distinct moments. Exercise the primary gesture through the intended input. For music, trace a real event from the source through analysis to a visible response. Fix the earliest wrong signal and repeat the affected check.
-4. Inspect the public COMP from its parent. Confirm its ports, controls and wiring. Trace both artist edits to concrete operators. Check whether a copy could work with just its documented inputs and dependencies. Inspect the network view when available.
-5. After cleanup, verify the final deployment and check for unexpected changes or overrides. For real-time work, measure the actual output updating under normal demand without temporary probes driving it. Application FPS alone can hide a frozen image.
+1. For live work, confirm the target with `tdl doctor` and inspect the existing deployment. Run `tdl check`, review relevant diagnostics and require both `ok` and `can_be_sent` before deployment.
+2. Review a fresh `tdl plan` before `tdl send`. Preserve manual edits, connections and state. Use `--approve` only within the user's authorization. A helper script may approve `delete:` and `state:` for operators this program made; leave `load:`, `adopt:` and `reset:` to the user. Never bypass conflicts or missing approvals. After partial or uncertain application, stop writes and reconcile with `tdl status` and `tdl recover` before retrying.
+3. Run `tdl verify`. Open the actual output. Inspect representative moments and transitions. Exercise the main gesture through the intended interface. For audio, trace one audible event through analysis to visible behavior. If it fails, find the first incorrect signal and repeat the same check after fixing it.
+4. Inspect the public COMP from its parent. Verify connectors, controls and the two intended edits. Check whether a copy would depend on anything beyond documented inputs and assets.
+5. Remove temporary probes. Verify the final version and review `tdl plan` for unintended overrides. For real-time work, measure output updates under normal demand. Check startup and recovery when relevant. Application FPS alone can hide a frozen picture.
 
-Report the component path, how to use it, where to make the two edits, what you observed and any unverified behavior. Distinguish live tests from simulation and inference.
+Keep verification proportional to the change. Avoid polling a live show or repeating checks that provide no new evidence.
+
+## Common pitfalls
+
+- Confirm external paths from project notes or the target. A missing external operator can pass local checks and fail at send with E731.
+- GLSL MAT attribute type menu names can vary by build. Check accepted values such as `float3` before assuming `vec3` is valid.
+- In Math Mix POP, keep scratch attribute dimensions consistent. Use a new name when moving from a scalar to a vector.
+- Lookup CHOP takes the index on its first input and the table on its second. With one index and several table channels set `:chanmatch "onetomany"`. `tdl check` does not notice either mistake.
+- `tdl` reads a parameter that a script changed as a manual edit. Let scripts publish channels instead.
+- Read channels by name, `(channel look "r")`. An index breaks when the order changes.
+- Avoid `absTime.seconds` in scripts that run for long. Use an LFO or Timer CHOP as the clock. A Speed CHOP adds up its input and stands still without one.
+- A hidden output can stop cooking. Confirm normal presentation demand before diagnosing a frozen frame.
+
+## Report
+
+Say where the public COMP lives, how to use it, where to make the intended edits, what you observed and what remains unverified. Distinguish real interaction from simulation and inference.
+
+## Reference example
+
+This example shows a wired audio input, a shared bus, a local Select and a bound control. Adapt the routing and external path to the project.
+
+```lisp
+(module pulse)
+
+; A part from a function has controls of its own. Whoever makes it sets them with `with`.
+(defn dots [[places CHOP] [heard CHOP] [skin (Ref MAT)]] component
+  (component :class geometryCOMP :initial :empty :material skin
+    :instancing true :instanceop (ref places) :instancetx "tx" :instancety "ty"
+    [size (slider 0.1 0.01 0.5)]
+    (let [; Two borders below `heard` and only consulted: a path, with no In operators on the way.
+          loud (td/selectCHOP :id "loud" :chops (direct heard))
+          dot (td/spherePOP :id "dot" :flags {:render true :display true}
+                :radx (td-expr F32 :reads {:l (ref loud)} :body (* size (+ 1.0 (channel :l 0)))) :rady size :radz size)]
+      dot)))
+
+(defpatch main []
+  (let [; Installation wiring stays outside the piece.
+        music (td/selectCHOP :id "music" :chops (ref (external "/project1/audiofilein1" CHOP)))
+        ; The piece: one COMP to copy. Sound comes in by a wire, the controls are on it.
+        pulse (component [speed (slider 0.5 0.0 2.0) reach (slider 2.0 0.0 4.0) dot-size (slider 0.1 0.01 0.5)]
+                (let [; LISTEN. What the piece hears, as one bus.
+                      listen (component
+                               (let [level (td/analyzeCHOP :id "level" :inputs [music] :function "rmspower")
+                                     bus (td/lagCHOP :id "bus" :inputs [level] :lag1 0.02 :lag2 0.3)]
+                                 bus))
+                      ; STAGE. Side by side with `listen`, so the bus comes in by a wire and gets a name here.
+                      stage (component
+                              (let [heard (td/nullCHOP :id "heard" :inputs [listen])
+                                    clock (td/lfoCHOP :id "clock" :wavetype "ramp" :frequency (bind speed))
+                                    ; FIELD. A ring of 64 places that turns with the clock and swells with the sound.
+                                    field (component
+                                            (let [x (td/patternCHOP :id "x" :channelname "tx" :length 64 :wavetype "sin" :phase (channel clock 0) :amp reach)
+                                                  y (td/patternCHOP :id "y" :channelname "ty" :length 64 :wavetype "cos" :phase (channel clock 0)
+                                                      :amp (td-expr F32 :reads {:h (ref heard)} :body (* reach (+ 1.0 (channel :h 0)))))
+                                                  places (td/mergeCHOP :id "places" :inputs [x y])
+                                                  skin (td/constantMAT :id "skin")
+                                                  crowd (with (dots places heard (ref skin)) :size (bind dot-size))]
+                                              {:crowd (ref crowd)}))
+                                    cam (td/cameraCOMP :id "cam" :tz 10.0)
+                                    view (td/renderTOP :id "view" :camera (ref cam) :geometry (get field :crowd) :resolutionw 1280 :resolutionh 720)]
+                                view))]
+                  stage))
+        out (td/nullTOP :id "out1" :inputs [pulse])]
+    (outputs :image out)))
+```

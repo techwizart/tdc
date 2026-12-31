@@ -186,6 +186,22 @@ fn a_parameter_without_effect_is_reported_once() {
 }
 
 #[test]
+fn channels_of_a_direct_source_have_to_exist_as_well() {
+    let said = |how: &str, name: &str| {
+        let on = ":instancing true :instancecountmode \"oplength\"";
+        let all = match field(&format!("{on} :instanceop ({how} p) :instancetx {name:?}")) {
+            Ok(n) => [n.logical.warnings, n.logical.notes].concat(),
+            Err(d) => vec![*d],
+        };
+        all.into_iter().map(|d| (d.code, d.message, d.contract, d.fixes)).collect::<Vec<_>>()
+    };
+    for (name, code) in [("tw", Some("E313")), ("t[vw]", Some("W322")), ("tx", None)] {
+        assert_eq!(said("ref", name).first().map(|d| d.0.as_str()), code, "{name}");
+        assert_eq!(said("direct", name), said("ref", name), "{name}");
+    }
+}
+
+#[test]
 fn channels_of_instances_have_to_exist() {
     let on = ":instancing true :instancecountmode \"oplength\"";
     let good = |params: &str| {

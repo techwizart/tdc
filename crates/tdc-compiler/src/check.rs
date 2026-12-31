@@ -8,6 +8,7 @@ use tdc_types::types::*;
 
 pub(crate) mod component;
 mod fit;
+pub(crate) use fit::BARE;
 mod forms;
 
 #[derive(Clone)]

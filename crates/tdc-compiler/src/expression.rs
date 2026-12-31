@@ -262,6 +262,7 @@ impl Elab<'_> {
             match self.arg(i, x, env)? {
                 V::Param(o, p) => out.push((o, p)),
                 V::Ref(o) => out.push((o, String::new())),
+                v @ V::Direct(_) => out.push((self.op_of(&v, x)?, String::new())),
                 _ => return self.fail("E610", "a declared read is `(param (ref op) :Name)` or `(ref op)`", &x.origin),
             }
         }

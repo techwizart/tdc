@@ -17,7 +17,7 @@ sends only the difference. What you change by hand in TouchDesigner stays; if bo
 ```
 
 **Status: early preview (0.3).** Tested live with one setup only: `tdl` on Linux, TouchDesigner 2025.33230 on Windows, both in one
-home network. The largest network so far has 827 operators. `tdl.exe` builds but has not been tried on Windows. macOS has not been tried.
+home network. The largest network so far has 827 operators. `tdl.exe` builds but has not been tried on Windows. The macOS programs are built on Linux and have not been tried on a Mac.
 Expect changes in the language and the files.
 
 **Security.** The bridge has no password unless you set one, and whoever reaches its port can run code on that computer. Use it only in a
@@ -34,8 +34,8 @@ cargo build --release --locked
 
 Then put `target/release` on your `PATH`, in this shell with `export PATH="$PWD/target/release:$PATH"`.
 
-**As a package** for Linux or Windows from the [releases](https://github.com/techwizart/tdc/releases). Unpack it, keep `schemas` beside `tdl`, and put the folder on
-your `PATH`. A package can be older than this page; the README inside it describes that version.
+**As a package** for Linux, Windows or macOS from the [releases](https://github.com/techwizart/tdc/releases). Unpack it, keep `schemas` beside `tdl`, and put the folder on
+your `PATH`. A package can be older than this page; the README inside it describes that version. The one for macOS has an installer: `sh install.sh`, see its `INSTALL.txt`.
 
 Try it without TouchDesigner, in the folder of the source or of the package:
 

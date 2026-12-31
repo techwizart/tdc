@@ -35,7 +35,11 @@ struct Borders<'a> {
     readers: BTreeMap<String, String>,
     /// Components of the program by the names that they will have, for operators of others in them.
     folders: BTreeMap<String, String>,
+    direct: &'a Direct,
 }
+
+/// References that no border leads: operator, parameter and place in its list.
+type Direct = BTreeSet<(String, String, usize)>;
 
 /// The name that a component of the program gets, with those around it.
 fn called(g: &Graph, id: &str) -> String {
@@ -64,7 +68,7 @@ fn lead_data(expr: &mut String, from: &str, to: &str) -> BTreeSet<String> {
 }
 
 impl<'a> Borders<'a> {
-    fn new(g: &Graph, t: &'a Target, homes: &BTreeMap<String, usize>) -> Borders<'a> {
+    fn new(g: &Graph, t: &'a Target, homes: &BTreeMap<String, usize>, direct: &'a Direct) -> Borders<'a> {
         let file = |class: &String| t.tox(class).map(|_| class.clone());
         let own = |n: &Node| (n.id.clone(), Known { family: n.family.clone(), name: n.name.clone(), file: file(&n.class) });
         let external = |(n, f): (&String, &String)| (format!("{EXTERNAL}{n}"), Known { family: f.clone(), name: n.clone(), file: None });
@@ -73,7 +77,7 @@ impl<'a> Borders<'a> {
         let ids = |c: &Connectors| c.nodes.iter().map(|i| g.nodes[*i].id.clone()).collect();
         let own = g.connectors(t).into_iter().map(|((home, side), c)| ((home.to_string(), side), (ids(&c), c))).collect();
         let (given, sides, made, readers) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
-        Borders { t, known, own, given, sides, made, readers, folders }
+        Borders { t, known, own, given, sides, made, readers, folders, direct }
     }
 
     /// The component in which an operator stands. One of others says that with its name.
@@ -176,12 +180,15 @@ impl<'a> Borders<'a> {
         Ok(Some((name, id.clone())))
     }
 
-    /// Leads what a parameter of the operator `reader`, named `at`, reads.
-    fn lead_driver(&mut self, d: &mut Driver, reader: &str, at: &str) -> Res<()> {
+    /// Leads what the parameter `param` of the operator `reader`, named `at`, reads.
+    fn lead_driver(&mut self, param: &str, d: &mut Driver, reader: &str, at: &str) -> Res<()> {
+        let direct = |i: usize| self.direct.contains(&(reader.into(), param.into(), i));
         match d {
+            Driver::Reference { .. } if direct(0) => {}
             Driver::Reference { target } => drop(self.lead_named(target, reader)?),
             Driver::References { targets } => {
-                for t in targets {
+                let led: Vec<&mut String> = targets.iter_mut().enumerate().filter(|x| !direct(x.0)).map(|x| x.1).collect();
+                for t in led {
                     self.lead_named(t, reader)?;
                 }
             }
@@ -244,8 +251,8 @@ impl<'a> Borders<'a> {
                     *w = self.lead_input(w, dest, id)?;
                 }
             }
-            for (_, d) in params.iter_mut().filter(|p| !self.t.delays(class, p.0)) {
-                self.lead_driver(d, id, name)?;
+            for (p, d) in params.iter_mut().filter(|p| !self.t.delays(class, p.0)) {
+                self.lead_driver(p, d, id, name)?;
             }
         }
         Ok(())
@@ -335,8 +342,8 @@ fn homes(g: &Graph) -> BTreeMap<String, usize> {
 
 /// Makes the components that ids ask for. A wire cannot cross the border of a component, so it goes through an operator on each side,
 /// which gives the component a connector. The same holds for operators that a parameter reads, as far as a wire can carry them, so
-/// that the network shows what flows where. Runs last: no optimization needs to know about it.
-pub fn components(g: &mut Graph, m: &mut OriginMap, t: &Target) -> Res<()> {
+/// that the network shows what flows where, unless the program names them in `direct`. Runs last: no optimization needs to know about it.
+pub fn components(g: &mut Graph, m: &mut OriginMap, t: &Target, direct: &Direct) -> Res<()> {
     let homes = homes(g);
     if homes.is_empty() || !g.blockers.is_empty() {
         return Ok(());
@@ -347,7 +354,7 @@ pub fn components(g: &mut Graph, m: &mut OriginMap, t: &Target) -> Res<()> {
         made.insert(id.clone(), new_node(t, id, &rule(t, "component", id)?.class));
         copy_origin(m, &g.nodes[*i].id, id, "lower.component");
     }
-    let mut b = Borders::new(g, t, &homes);
+    let mut b = Borders::new(g, t, &homes, direct);
     b.lead_all(g)?;
     // Those of the program are taken only now, because their references were led through borders as well.
     let mut first: Vec<Node> = homes.keys().map(|id| made.remove(id).or_else(|| g.node(id).cloned()).expect("one of both")).collect();

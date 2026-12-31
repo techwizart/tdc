@@ -42,6 +42,35 @@ class Components(Scenes):
         self.ok("sync", "adopt", "--confirm-session", self.runtime.host.session)
         self.settled()
 
+    def test_a_direct_reference_needs_no_operators_on_the_way(self):
+        body = """  (let [score (component {:bus (td/constantCHOP :id "bus" :const0value 2.0)})
+        stage (component (component :id "deep" (let [pick (td/selectCHOP :id "pick" :chops (%s (get score :bus)))
+                                                     end (td/nullCHOP :id "end" :inputs [pick])] end)))]
+    (outputs :v stage))"""
+        inside = lambda: sorted(o.name for o in self.op("stage/deep").children)
+        self.source(body % "ref")
+        self.sync()
+        self.assertEqual(self.op("stage/deep/pick").par.chops.val, "in_score_bus")
+        self.assertIn("in_score_bus", inside())
+        self.op("stage/deep/end").nodeX = 777
+        pick = self.op("stage/deep/pick").id
+        self.source(body % "direct")
+        self.approve_all()
+        self.assertEqual(self.op("stage/deep/pick").par.chops.val, "../../score/bus")
+        self.assertEqual((self.op("stage/deep/pick").id, self.op("stage/deep/end").nodeX), (pick, 777))
+        self.assertNotIn("in_score_bus", inside())
+        self.assertEqual(sorted(o.name for o in self.op("score").children), ["bus"])
+        self.settled()
+        # A person renames the source, and TouchDesigner writes the new name into the parameter. That is no edit of the parameter.
+        self.op("score/bus").name = "tempo"
+        self.op("stage/deep/pick").par.chops.val = "../../score/tempo"
+        self.settled()
+        self.ok("sync", "pull")
+        self.ok("sync", "release", "main/score/@/bus", "name")
+        self.assertEqual([o["kind"] for o in self.sync()], ["RenameNode"])
+        self.assertEqual(self.op("stage/deep/pick").par.chops.val, "../../score/bus")
+        self.settled()
+
     def test_connectors_may_change_their_order(self):
         body = """  (let [a (td/constantCHOP :id "a" :const0value 1.0) b (td/constantCHOP :id "b" :const0value 2.0) c (td/constantCHOP :id "c" :const0value 4.0)
         box (component (let [x (td/nullCHOP :id "x" :inputs [%s]) y (td/nullCHOP :id "y" :inputs [%s])] {:x x :y y}))

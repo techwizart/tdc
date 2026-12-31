@@ -127,7 +127,7 @@ impl Elab<'_> {
         let (home, i) = match v {
             V::List(all) => return all.iter().try_for_each(|v| self.told_apart(class, param, v, x)),
             V::Comp(home, inner) => match inner.peel() {
-                V::Ref(i) => (home, i),
+                V::Ref(i) | V::Direct(i) => (home, i),
                 _ => return Ok(()),
             },
             _ => return Ok(()),

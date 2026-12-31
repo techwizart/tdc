@@ -8,7 +8,7 @@ import sys
 import threading
 import time
 
-from . import PROTOCOL, VERSION, apply, introspect, journal, protocol, rules, server, settings, snapshot
+from . import PROTOCOL, VERSION, apply, introspect, journal, networks, protocol, rules, server, settings, snapshot
 from .dispatcher import Dispatcher
 
 # Survives a reload of the modules, so that a second start finds and stops the first.
@@ -68,6 +68,8 @@ class Runtime:
             "tdl_observe": self._observe,
             "tdl_ownership": self._ownership,
             "tdl_layout": self._layout,
+            "tdl_networks": self._networks,
+            "tdl_move": self._move,
         }
         try:
             self.listener = server.Listener(values, token, protocol.Service(calls), self.log)
@@ -292,6 +294,35 @@ class Runtime:
                 raise protocol.ToolError("%s %s" % (s.root, problem or "does not exist"))
             v = self.host.arrange(s, a["positions"], a["notes"])
             self.log("sorted %d operators, %d notes" % (v["moved"], v["notes"]))
+            return v
+
+        return self._on_main(work)
+
+    def _networks(self, a):
+        if a["session"] != self.host.session:
+            raise protocol.ToolError("the session has ended")
+        if not a["paths"] or not all(isinstance(p, str) and p.startswith("/") for p in a["paths"]):
+            raise protocol.ToolError("`paths` names components, such as /project1")
+
+        def work():
+            try:
+                return networks.read(self.host, a["paths"], self.settings.limits["networks_ms"])
+            except introspect.HostError as e:
+                raise protocol.ToolError(str(e)) from None
+
+        return self._on_main(work)
+
+    def _move(self, a):
+        if a["session"] != self.host.session:
+            raise protocol.ToolError("the session has ended")
+        box = lambda v: isinstance(v, list) and len(v) == 4 and all(type(x) is int and abs(x) < 10**6 for x in v)  # noqa: E731
+        rows = lambda v: isinstance(v, dict) and all(isinstance(r, list) and len(r) == 2 and box(r[0]) and box(r[1]) for r in v.values())  # noqa: E731
+        if not all(p.startswith("/") and rows(v) for p, v in a["moves"].items()):
+            raise protocol.ToolError("malformed moves")
+
+        def work():
+            v = networks.move(self.host, a["moves"])
+            self.log("moved %d operators in %d networks" % (v["moved"], len(a["moves"])))
             return v
 
         return self._on_main(work)

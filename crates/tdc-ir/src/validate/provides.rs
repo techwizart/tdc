@@ -23,7 +23,7 @@ pub(super) fn name_of(p: &Program, t: &Target, n: &Native, k: &str, want: &str, 
     let source = s.names_from.iter().find_map(|f| match input(f) {
         // Another output than the first has other channels.
         Some(i) => n.inputs.get(i)?.as_ref().map(|w| Some(w.node).filter(|_| w.out == 0)),
-        None => n.params.iter().find(|q| q.0 == own(f)).map(|q| if let PVal::Ref(v) = q.1 { Some(v) } else { None }),
+        None => n.params.iter().find(|q| q.0 == own(f)).map(|q| q.1.named()),
     });
     let name = |f: &String| if input(f).is_some() { "a wire".into() } else { format!("`:{}`", own(f)) };
     let from = s.names_from.iter().map(name).collect::<Vec<_>>().join(" or ");

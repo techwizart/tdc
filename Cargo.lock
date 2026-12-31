@@ -986,6 +986,7 @@ dependencies = [
  "tdc-compiler",
  "tdc-cook",
  "tdc-ir",
+ "tdc-layout",
  "tdc-optimizer",
  "tdc-schema",
  "tdc-simulator",
@@ -1031,6 +1032,13 @@ dependencies = [
  "tdc-syntax",
  "tdc-types",
  "vstd",
+]
+
+[[package]]
+name = "tdc-layout"
+version = "0.3.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

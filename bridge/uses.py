@@ -50,11 +50,11 @@ def consumers(host, scope, kids, owned, limit):
         if me in owned or o.dock is not None and reading.local(root, o.dock) in owned:
             continue
         constants, texts = said(host, o)
-        code = _code(host, o)
+        written = code(host, o)
         if listed:
-            for n in controls_read(texts, code):
+            for n in controls_read(texts, written):
                 named.setdefault(n, set()).add(o.path)
-        for n in mentions(o, root, wires, last, constants, texts, code):
+        for n in mentions(o, root, wires, last, constants, texts, written):
             if me is None or not (me + "/").startswith(n + "/"):
                 refs[n].add(o.path)
         if me in wires:
@@ -72,7 +72,7 @@ def sealed(host, o):
     return bool((host.record(o) or {}).get("tox"))
 
 
-def _code(host, o):
+def code(host, o):
     return host.td.passive(o).text if o.isDAT and CODE.search(o.OPType) else ""
 
 

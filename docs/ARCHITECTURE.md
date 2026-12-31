@@ -9,6 +9,7 @@ only in `tdc-sync` and `tdc-cli`, clocks also in the report of the optimizer. In
 | `tdc-syntax` | `syntax` lossless tree and spans, `expand` modules and hygienic macros, `diag` diagnostics |
 | `tdc-schema` | `schema` catalogs and adapter contracts, `canon` canonical JSON and hashes |
 | `tdc-types` | `types` typed program, `scalar` arithmetic |
+| `tdc-layout` | Layout of graphs, its measure and pictures. Depends on no other crate here, so other programs can use it |
 | `tdc-ir` | `ir` A-normal form, `graph` native graph and origins, `flow` dependencies and cycles, `validate` language rules and effects, `contracts` printed expressions, `kernel` verified decisions |
 | `tdc-backend` | `lower` native lowering and policy, `snapshot` observed network |
 | `tdc-optimizer` | passes of level O1 and their report ([OPTIMIZER.md](OPTIMIZER.md)) |
@@ -262,6 +263,7 @@ before wires, and connects components at the very end, because a change of the c
 unchanged kernel ranks them. `Driver::Expression` keeps in `values` of which operators it reads only parameters; a missing entry means the whole operator. `validate::dependencies` stays the coarse view per
 operator: the optimizer, the order of effects and demand use it, and a loop that only this view has is reported as unconfirmed. The cook model has no places for parameters; it reports such operators as a cycle about which nothing is certain. The bridge sees
 only wires, and its `DELAYS` are the `wires` rows of the contracts. At the border of a component only data is led through; a parameter is read where it is, because an In operator does not have it.
+A `(direct x)` is not led either: the mark stays in the program, `Program::named_directly`, and `lower::components` asks for it. The finished graph holds an ordinary reference, so nothing after that knows the difference.
 
 The component above another one is the field `@under`, a reference whose default is no wire. So the merge, plans, receipts and the check for circles need nothing new; only `merge` takes it back
 like a wire when the program does not name it any more. So an import always names it, as a reference or as `(keep-observed)`, and `plan/removal.rs` counts a kept value as one of a person. What a component gives at a connector is not known from its class: `Target::outlet` answers only for components from files, and
@@ -331,10 +333,16 @@ queue; the main thread takes it from there, once per frame and from a wall-clock
 - **No permission lists.** The bridge has no policy of its own and accepts every operator class, expression and text that the policy named in the plan allows. Access is limited by the network, the optional token
   and `mutations` in `tdl.toml`. A project can still restrict itself with `[policy]`.
 - **Created on demand.** A missing component reads as an empty one with the handle `new`; the first plan creates it with all parents.
-- **Layout.** `tdc-cli/src/layout.rs` places blocks from left to right by their dependencies, and operators inside a block the same way. What a
-  block is follows from `OriginMap`: the calls, macro uses and spans of the operators of a network share a beginning, and the first place where they differ is
-  the definition or component that the network is written in. `lsp/tree.rs` reads the comments there, in the texts that `Logical::texts` kept. Notes
-  are Annotate components with the utility flag, so snapshots and plans do not see them.
+- **Layout.** `tdc-layout` arranges boxes, wires and groups, and knows nothing of TDL or TouchDesigner. It is the layered method of Sugiyama: loops are opened by
+  the order of Eades, Lin and Smyth, in which a wire weighs as much as eight references; columns follow the longest path, and one that would be too high is filled up to
+  a limit, whole branches at a time, as Coffman and Graham do it box by box; barycenters and swaps of neighbours lower the crossings; blocks as with Brandes and Köpf keep
+  chains level. Several limits are tried, and `Measure::cost` picks one. A reference holds boxes together only where no wire carries the result. Groups are arranged from the
+  inside to the outside, with boxes without a size for what is wired to them from elsewhere.
+- **Who uses it.** `tdc-cli/src/layout.rs` finds the groups of a program: the calls, macro uses and spans in `OriginMap` of the operators of a network share a beginning, and
+  the first place where they differ is the definition or component that the network is written in. `lsp/tree.rs` reads the comments there, in the texts that `Logical::texts` kept.
+  Notes are Annotate components with the utility flag, so snapshots and plans do not see them. `.tdl/sessions/TARGET/layout.json` holds where everything was put last; who
+  stands elsewhere was moved by a person. `tdc-cli/src/networks.rs` does the same for networks that `bridge/networks.py` reads: annotations are the groups, and docked operators stay
+  beside their host. The positions in the compiled graph are only a cheap first guess of `tdc-backend`, because every compilation needs some.
 - **Numbered parameters.** The catalog lists the first block of a sequence; `Params::block` in `tdc-schema/src/schema.rs` derives the others. TouchDesigner
   changes the number of blocks only through `numBlocks`, so the bridge adds blocks when a plan sets one and takes away those that it added itself.
 - **Inputs and outputs of an operator.** Only TouchDesigner decides how many wires an operator takes and gives. The catalog has the numbers (`Class::inputs`, `Observed::outputs`), `Target::takes` and `Target::outputs`

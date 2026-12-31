@@ -263,11 +263,11 @@ impl<'a> Operator<'a> {
         let mut sizes: Vec<(&Setting, &str, u64, VId, &Span)> = vec![];
         let mut dark: Vec<(&Setting, &str, VId, &Span)> = vec![];
         for (k, v, at) in self.n.params.iter().filter(|q| !off.contains(q.0.as_str())) {
-            let PVal::Ref(v) = v else { continue };
+            let Some(v) = v.named() else { continue };
             let Some(s) = self.t.settings(&self.n.class, k).find(|s| s.same_length && self.in_mode(s)) else { continue };
-            match length(self.p, self.t, *v, 0) {
-                Some(size) => sizes.push((s, k, size, *v, &at.span)),
-                None => dark.push((s, k, *v, &at.span)),
+            match length(self.p, self.t, v, 0) {
+                Some(size) => sizes.push((s, k, size, v, &at.span)),
+                None => dark.push((s, k, v, &at.span)),
             }
         }
         // One operator that stands in two parameters is as long as itself.

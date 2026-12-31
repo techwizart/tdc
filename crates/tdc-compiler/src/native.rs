@@ -196,7 +196,8 @@ impl Checker<'_> {
                     ));
                 }
                 if let Ty::Ref(_) = e.ty {
-                    return Err(x.locate(Diagnostic::error("E210", "an operator reference is not a wire").types("operator output", &e.ty)));
+                    let d = Diagnostic::error("E210", "an operator reference is not a wire").types("operator output", &e.ty);
+                    return Err(x.locate(d.fix(crate::check::BARE, None)));
                 }
                 out.push(self.coerce(e, &any, x)?);
             }
@@ -226,7 +227,7 @@ impl Elab<'_> {
         let inputs = a.inputs.as_ref().map_or(Ok(vec![]), |x| self.wires(x, env))?;
         let mut params = self.params(class, &a.params, env)?;
         // TouchDesigner gives a clone the definitions of its master. Said here, they belong to the program there too, and not to a person.
-        if let Some(PVal::Ref(master)) = params.iter().find(|p| p.0 == tdc_ir::graph::CLONE).map(|p| p.1.clone())
+        if let Some(master) = params.iter().find(|p| p.0 == tdc_ir::graph::CLONE).and_then(|p| p.1.named())
             && let Some(list) = self.controls_of(master)
         {
             params.insert(0, (tdc_ir::graph::CONTROLS.into(), list, at.clone()));

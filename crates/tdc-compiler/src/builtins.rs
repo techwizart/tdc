@@ -99,6 +99,7 @@ const TABLE: &[Builtin] = &[
     row("magnitude", 1, 1, &[], units::magnitude, units::eval_magnitude),
     row("port", 2, 2, &[], operators::port, operators::eval_port),
     Builtin { lazy: true, ..row("ref", 1, 1, &[], operators::reference, operators::eval_reference) },
+    Builtin { lazy: true, ..row("direct", 1, 1, &[], operators::direct, operators::eval_direct) },
     row("param", 2, 2, &[], operators::param, operators::eval_param),
     Builtin { lazy: true, ..row("with", 1, 1, ANY, operators::with, operators::eval_with) },
     row("channel", 2, 2, &[], signals::channel, signals::eval_channel),

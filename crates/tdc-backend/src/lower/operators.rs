@@ -109,8 +109,8 @@ impl<'a> Lower<'a> {
 
     /// Whether a value names an operator of the program that holds a file and nothing else. The policy looks at the file itself.
     fn listed(&self, v: &PVal) -> bool {
-        let PVal::Ref(v) = v else { return false };
-        let Rhs::Native(x) = &self.p.bindings[*v].rhs else { return false };
+        let Some(v) = v.named() else { return false };
+        let Rhs::Native(x) = &self.p.bindings[v].rhs else { return false };
         matches!(x.content, Some(ir::Content::Asset(_))) && x.params.is_empty() && x.inputs.is_empty()
     }
 
@@ -252,6 +252,9 @@ impl<'a> Lower<'a> {
             PVal::Set(Atom::Val(v)) => return self.signal(b, n, k, *v, at),
             PVal::Ref(v) => Driver::Reference { target: self.wire(*v).src },
             PVal::Refs(v) => Driver::References { targets: v.iter().map(|v| self.wire(*v).src).collect() },
+            // `components` asks the program which of them are direct.
+            PVal::Direct(v) if v.len() == 1 => Driver::Reference { target: self.wire(v[0].0).src },
+            PVal::Direct(v) => Driver::References { targets: v.iter().map(|v| self.wire(v.0).src).collect() },
             PVal::KeepObserved => Driver::KeepObserved,
             PVal::ResetToDefault => Driver::ResetToDefault,
             PVal::TdExpr { reads, body } => {

@@ -14,6 +14,7 @@ TouchDesigner 2025.33230; what differed there is part of the stand-in now.
 | `introspect.py` | `Host`: identity, ownership and the managed root. Binds the functions of the next seven modules, which take it as first argument; its first lines say who calls what | yes |
 | `shapes.py` | What operators of a class look like, learned from throw-away ones | yes |
 | `reading.py` | How a snapshot lists operators, digests of their state, observation | yes |
+| `networks.py` | Networks of anybody as they look in the editor, and moving operators in them | yes |
 | `uses.py` | Who uses an operator or a control | yes |
 | `toxfile.py`, `upgrade.py` | Components from files: keep, load, describe; put another version in place | yes |
 | `panel.py` | The controls of a component | yes |

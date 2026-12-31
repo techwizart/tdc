@@ -11,6 +11,8 @@
     "observe": "tdl_observe",
     "ownership": "tdl_ownership",
     "layout": "tdl_layout",
+    "networks": "tdl_networks",
+    "move": "tdl_move",
     "classes": "tdl_classes",
     "asset": "tdl_asset",
     "component": "tdl_component"
