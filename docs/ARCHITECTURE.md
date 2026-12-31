@@ -188,6 +188,8 @@ before every merge and plan, `Merged::author` is the program with these places. 
   or stays unknown, and the base does not move.
 - Apply, recovery and settlement observe the host through one function, which first compares the catalog and adapters of the plan, the host's
   build and its platform. A mismatch leaves the journal untouched.
+- The journal drops the plan and program of a request only in `confirmed` and `not_applied`. No event leads out of these phases, and only `confirm`, `resolve` (acknowledged, unknown) and `Store::resumed` (partial)
+  read them. `Journal::open` replaces the whole file at once and keeps all other lines byte for byte. The lock is a file of its own, because a lock on the journal would stay with the replaced file.
 - An operator with our tag that the program does not contain never enters the base.
 - The object that a create operation made is first seen at read-back. If the reply was lost and someone replaced that object before
   recovery, the client cannot notice, because no earlier identity exists.
