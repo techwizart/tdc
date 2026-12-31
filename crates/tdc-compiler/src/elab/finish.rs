@@ -1,5 +1,5 @@
 //! The end of elaboration: follows forward names, gives every value its final path and dense number, and builds the program.
-use super::{Elab, Label, V};
+use super::{Elab, Label, MISPLACED, V};
 use serde_json::json;
 use std::collections::HashMap;
 use tdc_ir::ir::*;
@@ -30,6 +30,7 @@ impl Elab<'_> {
             V::Kw(k) => Out::Data(json!(k)),
             V::Qty(d, x) => Out::Data(json!({"unit": d.name(), "value": Lit::F32(*x).json()})),
             V::Ref(i) => Out::Port(PortRef { node: *i, out: 0 }),
+            V::Direct(_) => return Err(Diagnostic::error("E210", MISPLACED.0).fix(MISPLACED.1, None)),
             _ => return Err(Diagnostic::error("E210", "this value cannot be a patch output")),
         })
     }

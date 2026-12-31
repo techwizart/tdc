@@ -64,7 +64,10 @@ pub(super) fn reference(c: &mut Checker, x: &Call) -> Res<Expr> {
             _ => return Ok(c.component_of(e, x.form)),
         },
         Ty::Ref(_) => return Ok(e),
-        t => return Err(x.pos[0].locate(Diagnostic::error("E210", "`ref` takes an operator").types("operator", t))),
+        t => {
+            let word = x.form.head().map_or(x.name, |n| &n.text);
+            return Err(x.pos[0].locate(Diagnostic::error("E210", format!("`{word}` takes an operator")).types("operator", t)));
+        }
     };
     x.done(c, vec![e], t)
 }
@@ -77,10 +80,32 @@ pub(super) fn eval_reference(e: &mut Elab, x: Use, env: &mut Vec<V>) -> Res<V> {
     })
 }
 
+/// `(direct x)` is `(ref x)` with a mark for `lower::components`: no border leads it.
+pub(super) fn direct(c: &mut Checker, x: &Call) -> Res<Expr> {
+    let e = reference(c, &Call { form: x.form, name: "ref", pos: x.pos.clone(), kw: vec![], hint: None })?;
+    let t = e.ty.clone();
+    x.done(c, vec![e], t)
+}
+
+pub(super) fn eval_direct(e: &mut Elab, x: Use, env: &mut Vec<V>) -> Res<V> {
+    // Without a place of its own, so that `ref` and `direct` give what is in them the same name.
+    let v = e.eval(&x.args[0], env)?;
+    let id = if let V::Direct(i) = v.peel() { *i } else { e.op_of(&v, &x.args[0])? };
+    if e.bindings.iter().any(|b| b.id == id && matches!(b.rhs, Rhs::External(_))) {
+        let m = "`direct` takes an operator of the program, and this one stands outside of it";
+        let fix = "write `(ref (external ...))`";
+        return e.fail("E210", m, &x.form.origin).map_err(|d: Box<Diagnostic>| d.fix(fix, None));
+    }
+    Ok(match v {
+        V::Comp(home, _) => V::Comp(home, Box::new(V::Direct(id))),
+        _ => V::Direct(id),
+    })
+}
+
 /// References to components instead of what they give. The checker makes this call, a program cannot write it.
 pub(crate) fn component(e: &mut Elab, arg: &Expr, form: &Expr, env: &mut Vec<V>) -> Res<V> {
     let one = |e: &mut Elab, v: V| match v {
-        V::Comp(home, _) => Ok(V::Ref(e.home(&home)?)),
+        V::Comp(home, v) => e.home(&home).map(if let V::Direct(_) = *v { V::Direct } else { V::Ref }),
         _ => e.fail("E210", "this value does not come from a component", &form.origin),
     };
     match e.raw_arg(0, arg, env)? {
@@ -96,6 +121,7 @@ pub(crate) fn own_of(e: &Expr) -> Own {
             Ty::Comp { own, .. } => own.clone(),
             _ => Own::default(),
         },
+        Kind::Builtin("direct", v, _) => own_of(&v[0]),
         _ => Own::default(),
     }
 }

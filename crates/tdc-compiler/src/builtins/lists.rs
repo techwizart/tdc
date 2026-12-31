@@ -29,7 +29,7 @@ fn item_key(e: &mut Elab, v: &V, i: usize, at: &Rc<Origin>) -> String {
     let text = match v.peel() {
         V::Lit(l) => Some(l.to_string()),
         V::Kw(k) => Some(k.clone()),
-        V::Dyn(d) | V::Port(d, _) | V::Ref(d) => match &e.labels[d] {
+        V::Dyn(d) | V::Port(d, _) | V::Ref(d) | V::Direct(d) => match &e.labels[d] {
             Label::Exact(p) => Some(p.rsplit('/').next().unwrap_or(p).to_string()),
             Label::Role { base, role, pos, .. } => Some(format!("{base}/{role}@{pos}")),
         },

@@ -8,6 +8,7 @@
 - **Networks are laid out by a new engine.** Data runs from left to right, chains are straight, parallel branches stand in line, and large components are no longer one tall column. The next `tdl send` that adds or removes something sorts the network anew.
 - **What you moved by hand stays.** `tdl send` leaves a network alone in which you moved an operator, and finds a free place for new ones. `tdl layout` sorts everything again.
 - The DATs that TouchDesigner docks at a shader move with it.
+- **`(direct x)` names an operator in another component without In and Out operators on the way.** It is `(ref x)` for what a component only consults, such as a shared bus: `:chops (direct score_bus)` gives one Select with a path such as `../../score/bus`. It stands only in parameters of operators.
 - **A package for macOS** 11 and later, Apple Silicon and Intel. `sh install.sh` puts `tdl` into your home folder and the skill for coding agents where they find it, and updates both. Built on Linux and not yet tried on a Mac.
 
 ### Fixed

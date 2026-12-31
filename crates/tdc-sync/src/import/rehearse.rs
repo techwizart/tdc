@@ -35,7 +35,7 @@ impl<'a> Importer<'a> {
             return true;
         }
         let mut g = self.program();
-        if let Err(e) = tdc_backend::lower::components(&mut g, &mut Default::default(), self.target) {
+        if let Err(e) = tdc_backend::lower::components(&mut g, &mut Default::default(), self.target, &Default::default()) {
             self.close_refused(&e);
             return false;
         }

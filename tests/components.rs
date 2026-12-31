@@ -762,3 +762,153 @@ fn an_import_keeps_flags_that_change_a_result() {
         }
     }
 }
+
+/// A shared bus that an operator two components deep reads, next to one at the top. `BUS` says how.
+const BUS: &str = r#"(module t)
+(defpatch main []
+  (let [top (td/constantCHOP :id "top" :const0value 1.0)
+        score (component {:bus (td/constantCHOP :id "bus" :const0value 2.0)})
+        stage (component
+                (let [deep (component (let [pick (td/selectCHOP :id "pick" :chops BUS)] pick))]
+                  deep))]
+    (outputs :v stage)))"#;
+
+fn bus(how: &str) -> Graph {
+    build(&BUS.replace("BUS", how))
+}
+
+/// The names that the parameter holds in TouchDesigner, and the operators that only lead something into a component.
+fn picks(g: &Graph) -> (Vec<String>, Vec<&str>) {
+    let ids = named(g, "stage/deep/pick").params["chops"].sources();
+    let mut entries: Vec<&str> = g.nodes.iter().map(|n| n.name.as_str()).filter(|n| n.contains("/in_")).collect();
+    entries.sort();
+    (ids.iter().map(|id| relative("stage/deep/pick", &g.name_of(id))).collect(), entries)
+}
+
+#[test]
+fn a_direct_reference_names_the_operator_itself() {
+    assert_eq!(picks(&bus("(direct top)")), (vec!["../../top".into()], vec![]));
+    let g = bus("(direct (get score :bus))");
+    assert_eq!(picks(&g), (vec!["../../score/bus".into()], vec![]));
+    // Nothing leaves the component of the source either.
+    assert!(named(&g, "stage").inputs.is_empty() && g.nodes.iter().all(|n| !n.name.starts_with("score/out_")));
+    // The same source both ways, apart and in one list: the mark belongs to one of them.
+    assert_eq!(picks(&bus("(ref top)")), (vec!["in_top".into()], vec!["stage/deep/in_top", "stage/in_top"]));
+    let both = |how: &str, want: [&str; 2]| {
+        let g = bus(how);
+        let (names, entries) = picks(&g);
+        assert_eq!((names, entries.len()), (want.map(String::from).to_vec(), 2), "{how}");
+    };
+    both("[(direct top) (ref top)]", ["../../top", "in_top"]);
+    both("[(ref (get score :bus)) (direct top)]", ["in_score_bus", "../../top"]);
+    let g = bus("(for [x [(get score :bus) top] :key (op-id x)] (direct x))");
+    assert_eq!(picks(&g), (vec!["../../score/bus".into(), "../../top".into()], vec![]));
+}
+
+#[test]
+fn without_a_border_direct_is_ref() {
+    let near = |how: &str| {
+        let text = r#"(module t)
+(defpatch main []
+  (let [a (td/constantCHOP :id "a") box (component {:x a}) s (td/selectCHOP :id "s" :chops (HOW a))
+        m (td/geometryCOMP :id "m") c (td/geometryCOMP :id "c" :clone (HOW m) :instanceop (HOW (td/nullCHOP :inputs [a])))]
+    (outputs :s s :c c)))"#;
+        let g = build(&text.replace("HOW", how));
+        (g.fingerprint(), g)
+    };
+    assert_eq!(near("direct"), near("ref"));
+    // No border leads a component, so nothing changes there.
+    let joint = |how: &str| {
+        build(&format!(
+            r#"(module t)
+(defpatch main [] (let [b (td/nullCOMP :id "b") l (component (td/nullCOMP :id "j" :parentxformsrc "specify" :parentobject ({how} b)))] (outputs :l l)))"#
+        ))
+    };
+    assert_eq!(joint("direct"), joint("ref"));
+}
+
+#[test]
+fn both_levels_keep_a_direct_reference() {
+    let at = |level| {
+        let o = tdl::optimizer::Options { level, ..Default::default() };
+        ok(native_at(&BUS.replace("BUS", "[(direct top) (ref (get score :bus))]"), Level::References, &o)).graph
+    };
+    assert_eq!(network(&at(tdl::optimizer::OptLevel::O0)), network(&at(tdl::optimizer::OptLevel::O1)));
+}
+
+#[test]
+fn a_direct_reference_stands_only_in_a_parameter() {
+    let first = |body: &str| {
+        let text = format!(
+            "(module t)\n(defpatch main []\n (let [a (td/constantCHOP :id \"a\") far (external \"far\" CHOP) box (component {{:x a}}) one (component (td/nullCHOP :id \"o\"))]\n (outputs :v {body})))"
+        );
+        native_with(&text, Level::Open, &[], BTreeMap::new()).err().unwrap_or_else(|| panic!("{body} is taken"))
+    };
+    let null = |x: &str| format!("(td/nullCHOP :id \"n\" {x})");
+    let constant = |x: &str| format!("(td/constantCHOP :id \"n\" :const0value {x})");
+    for (body, fix) in [
+        (constant("(td-expr F32 :reads {:s (direct a)} :body (channel :s 0))"), "(ref x)"),
+        (constant("(td-expr F32 :reads {:s (direct box)} :body (param :s :Gain))"), "(ref x)"),
+        (constant("(opaque :expression \"{s}[0]\" :reads {:s (direct a)})"), "(ref x)"),
+        (constant("(bind (param (direct a) :const0value))"), "(ref x)"),
+        (constant("(bind (direct a))"), "(param (ref x) :Name)"),
+        (constant("(channel (direct a) 0)"), "without `ref` or `direct`"),
+        (constant("(export (direct a))"), "(export (channel op"),
+        (constant("(export (channel (direct a) 0))"), "without `ref` or `direct`"),
+        (null(":inputs [(direct a)]"), "without `ref` or `direct`"),
+        ("(direct a)".into(), "(ref x)"),
+        ("(td/selectCHOP :id \"n\" :chops (direct far))".into(), "(ref (external ...))"),
+        ("(td/selectCHOP :id \"n\" :chops (direct (external \"other\" CHOP)))".into(), "(ref (external ...))"),
+    ] {
+        let d = first(&body);
+        assert_eq!(d.code, "E210", "{body}: {d}");
+        assert!(d.fixes.iter().any(|f| f.message.contains(fix)), "{body}: {d:?}");
+    }
+    assert!(first("(td/selectCHOP :id \"n\" :chops (direct 1.0))").message.contains("`direct` takes an operator"));
+    assert_eq!(first("(with (direct one) :tx 1.0)").code, "E211");
+}
+
+#[test]
+fn a_direct_reference_follows_the_new_name_of_its_source() {
+    let g = bus("[(direct (get score :bus)) (direct top)]");
+    let mut w = World::new(&g);
+    assert!(ok(w.sync(&g, &Decisions::new())).operations.is_empty());
+    let named = |w: &mut World| w.object("main/stage/@/deep/@/pick").params["chops"].clone();
+    let before = named(&mut w);
+    w.object("main/score/@/bus").name = "score/tempo".into();
+    w.object("main/top").name = "first".into();
+    // The logical value holds identities, so nothing is left to do and nothing is an edit of the parameter.
+    assert!(ok(w.sync(&g, &Decisions::new())).operations.is_empty());
+    assert_eq!(named(&mut w), before);
+    // The program gives it another name.
+    let mut w = World::new(&g);
+    let text = BUS.replace("BUS", "[(direct (get score :bus)) (direct top)]").replace(":id \"bus\"", ":id \"bus\" :named \"tempo\"");
+    let g = build(&text);
+    assert_eq!(picks(&g).0, ["../../score/tempo", "../../top"]);
+    ok(w.sync(&g, &Decisions::new()));
+    assert_eq!(w.object("main/score/@/bus").name, "score/tempo");
+    assert_eq!(named(&mut w)["value"], "score/tempo top");
+}
+
+#[test]
+fn a_program_may_change_from_ref_to_direct() {
+    let mut w = World::new(&bus("(ref top)"));
+    w.edit("main/top", "const0value", 7.0);
+    let p = ok(w.sync(&bus("(direct top)"), &Decisions::new()));
+    let deleted =
+        p.operations.iter().filter_map(|o| if let tdl::plan::Operation::DeleteNode { id, .. } = o { Some(id.as_str()) } else { None });
+    assert_eq!(deleted.collect::<std::collections::BTreeSet<_>>(), ["main/stage/@/deep/@/in/top", "main/stage/@/in/top"].into());
+    assert_eq!(w.value("main/top", "const0value"), 7.0);
+    // And back again.
+    let p = ok(w.sync(&bus("(ref top)"), &Decisions::new()));
+    assert_eq!((p.changes()["delete"], p.created().len()), (0, 2));
+    // What a person hung on an In operator is not taken away with it.
+    w.live.objects.push(tdl::snapshot::Object {
+        name: "stage/deep/mine".into(),
+        class: "nullCHOP".into(),
+        handle: Some("u1".into()),
+        inputs: vec![serde_json::json!({"src": "stage/deep/in_top", "out": 0})],
+        ..Default::default()
+    });
+    assert_eq!(code(w.sync(&bus("(direct top)"), &Decisions::new())), "E731");
+}

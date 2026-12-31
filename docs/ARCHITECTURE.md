@@ -263,6 +263,7 @@ before wires, and connects components at the very end, because a change of the c
 unchanged kernel ranks them. `Driver::Expression` keeps in `values` of which operators it reads only parameters; a missing entry means the whole operator. `validate::dependencies` stays the coarse view per
 operator: the optimizer, the order of effects and demand use it, and a loop that only this view has is reported as unconfirmed. The cook model has no places for parameters; it reports such operators as a cycle about which nothing is certain. The bridge sees
 only wires, and its `DELAYS` are the `wires` rows of the contracts. At the border of a component only data is led through; a parameter is read where it is, because an In operator does not have it.
+A `(direct x)` is not led either: the mark stays in the program, `Program::named_directly`, and `lower::components` asks for it. The finished graph holds an ordinary reference, so nothing after that knows the difference.
 
 The component above another one is the field `@under`, a reference whose default is no wire. So the merge, plans, receipts and the check for circles need nothing new; only `merge` takes it back
 like a wire when the program does not name it any more. So an import always names it, as a reference or as `(keep-observed)`, and `plan/removal.rs` counts a kept value as one of a person. What a component gives at a connector is not known from its class: `Target::outlet` answers only for components from files, and

@@ -280,7 +280,7 @@ impl Checker<'_> {
             };
             return Err(item.locate(d));
         };
-        if matches!(e.kind, Kind::Local(_) | Kind::Global(_) | Kind::Get(..) | Kind::Builtin("at" | "ref", ..)) {
+        if matches!(e.kind, Kind::Local(_) | Kind::Global(_) | Kind::Get(..) | Kind::Builtin("at" | "ref" | "direct", ..)) {
             let m = "this component exists already, and `with` would change it for everybody who uses it";
             let fix = "configure it where it is made: `[name (with (component ...) :control value)]`";
             return Err(item.error("E211", m).fix(fix, None));

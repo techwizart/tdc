@@ -5,6 +5,9 @@ use tdc_syntax::diag::{Diagnostic, Res};
 use tdc_syntax::syntax::Syn;
 use tdc_types::types::*;
 
+/// Advice where an operator is meant and a reference stands.
+pub(crate) const BARE: &str = "write the operator itself, without `ref` or `direct` around it";
+
 impl Checker<'_> {
     /// Checks `s` against an expected type.
     pub(crate) fn want(&mut self, s: &Syn, t: &Ty) -> Res<Expr> {
@@ -62,6 +65,11 @@ impl Checker<'_> {
         if matches!((&e.ty, t), (Ty::Op(_) | Ty::Fam(_), Ty::Ref(_))) {
             d = d.fix("an output and an operator reference are different values", Some(format!("(ref {})", s.print())));
         }
+        d = match (&e.ty, t) {
+            (Ty::Ref(_), Ty::Op(_) | Ty::Fam(_)) => d.fix(BARE, None),
+            (Ty::Ref(_), Ty::Opaque(p)) if p == "param" => d.fix("name one parameter of it: `(param (ref x) :Name)`", None),
+            _ => d,
+        };
         Err(s.locate(d))
     }
 

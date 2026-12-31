@@ -29,6 +29,8 @@ pub enum PVal {
     Ref(VId),
     /// Several operators in one parameter, in order.
     Refs(Vec<VId>),
+    /// The same, one or several, where at least one is `(direct x)`: the parameter names that operator itself, past the borders of components.
+    Direct(Vec<(VId, bool)>),
     KeepObserved,
     ResetToDefault,
     TdExpr {
@@ -192,12 +194,22 @@ impl Slot<'_> {
 pub type Visitor<'a> = dyn FnMut(UseKind, Slot<'_>) + 'a;
 
 impl PVal {
+    /// The operator of a parameter that names a single one.
+    pub fn named(&self) -> Option<VId> {
+        match self {
+            PVal::Ref(v) => Some(*v),
+            PVal::Direct(all) if all.len() == 1 => Some(all[0].0),
+            _ => None,
+        }
+    }
+
     pub fn visit(&mut self, f: &mut Visitor) {
         use UseKind::*;
         match self {
             PVal::Set(a) => f(Driver, Slot::Atom(a)),
             PVal::Ref(v) | PVal::Bind { target: v, .. } | PVal::Export(v) => f(Operator, Slot::Id(v)),
             PVal::Refs(v) => v.iter_mut().for_each(|v| f(Operator, Slot::Id(v))),
+            PVal::Direct(v) => v.iter_mut().for_each(|v| f(Operator, Slot::Id(&mut v.0))),
             PVal::TdExpr { reads, .. } | PVal::Opaque { reads, .. } => reads.iter_mut().for_each(|r| f(Operator, Slot::Id(&mut r.1))),
             PVal::PyExpr { reads, .. } => reads.iter_mut().for_each(|r| f(Operator, Slot::Id(&mut r.0))),
             PVal::KeepObserved | PVal::ResetToDefault | PVal::Pulse => {}
@@ -247,6 +259,19 @@ fn atom(p: &Program, a: &Atom) -> Value {
 }
 
 impl Program {
+    /// Every `(direct x)`: the path of the operator that says it, the parameter, and the place in its list.
+    pub fn named_directly(&self) -> BTreeSet<(String, String, usize)> {
+        let mut all = BTreeSet::new();
+        for b in &self.bindings {
+            let Rhs::Native(n) = &b.rhs else { continue };
+            for (k, v, _) in &n.params {
+                let PVal::Direct(v) = v else { continue };
+                all.extend(v.iter().enumerate().filter(|x| x.1.1).map(|(i, _)| (b.path.clone(), k.clone(), i)));
+            }
+        }
+        all
+    }
+
     /// Visits every use of a value in bindings, state cells and outputs.
     pub fn visit(&mut self, f: &mut Visitor) {
         self.bindings.iter_mut().for_each(|b| b.rhs.visit(f));
@@ -372,6 +397,9 @@ impl Program {
             PVal::Set(a) => json!({"set": atom(self, a)}),
             PVal::Ref(v) => json!({"op": self.path(*v)}),
             PVal::Refs(v) => json!({"ops": v.iter().map(|v| self.path(*v)).collect::<Vec<_>>()}),
+            PVal::Direct(v) => {
+                json!({"ops": v.iter().map(|v| self.path(v.0)).collect::<Vec<_>>(), "direct": v.iter().map(|v| v.1).collect::<Vec<_>>()})
+            }
             PVal::KeepObserved => json!("keep-observed"),
             PVal::ResetToDefault => json!("reset-to-default"),
             PVal::TdExpr { reads, body } => {

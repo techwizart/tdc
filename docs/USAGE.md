@@ -314,6 +314,7 @@ Some of them in more detail:
 | `(iterate [x init ...] :max N :while c body)` | Bounded loop inside one tick. Simulated; no native lowering (E451) |
 | `(external "name" td/CLASS [:reads :none])` | Existing operator outside the program. Never written. `:reads :none` declares that it reads nothing from this program; without it strict mode refuses, because a cycle cannot be excluded |
 | `(ref op)`, `(port op i)`, `(none)` | Reference, output connector (the first is 0), empty input slot |
+| `(direct op)` | Like `(ref op)`, only in a parameter of an operator: names the operator itself, also in another component, and no In or Out operators lead there |
 | `(param (ref op) :Name)`, `(channel chop i)`, `(channel chop "tx")` | Typed parameter and channel references. A parameter takes any channel; a calculation and a wire only the first |
 | `(bind (param (ref op) :Name))`, `(bind speed)` | Binds a parameter to another one, or to a control: moving one moves both |
 | `(opaque :expression "text" [:reads {:src (ref op)}])`, `(opaque :bind "text")` | A driver as TouchDesigner writes it, with the operators that it reads, see Python expressions below |
@@ -385,6 +386,11 @@ one per source, and connects the boxes. A CHOP, TOP, SOP, POP, DAT or MAT that i
 enters a component in the same way, so that the network shows what it depends on. Not shown as wires: references to components such as a joint
 or a parent, references that lead out of a component, `bind`, and the loop of a feedback. In and Out operators cook like others, so many small
 values cost more than one operator with many channels.
+
+What a component only consults, such as a shared bus needed deep inside, would leave In operators at every level that just pass it on. `(direct x)` in a parameter
+names the operator itself instead: `bus (td/selectCHOP :id "bus" :chops (direct score_bus))` gives one Select with a path such as `../../score/bus`. It is checked,
+follows a new name and counts for loops like `(ref x)`; in a list each reference has its own word, `[(direct a) (ref b)]`. The network shows no wire for it, and a copy of the component
+alone does not find the source. Elsewhere, and for `(external ...)`, it is an error (E210).
 
 Components may contain components. A connector keeps its place when the program changes: what is new comes after what is there, so the wires
 of others stay. To choose the order yourself, write it: `(component :inputs [clock beat] ...)`. Everything named there gets a connector, even if only

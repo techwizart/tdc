@@ -391,14 +391,20 @@ impl Elab<'_> {
     pub(crate) fn pval(&mut self, v: &V, x: &Expr) -> Res<PVal> {
         Ok(match v.peel() {
             V::Ref(i) => PVal::Ref(*i),
+            V::Direct(i) => PVal::Direct(vec![(*i, true)]),
             V::List(all) => {
-                let one = |v: &V| if let V::Ref(i) = v.peel() { Some(*i) } else { None };
+                let one = |v: &V| match v.peel() {
+                    V::Ref(i) => Some((*i, false)),
+                    V::Direct(i) => Some((*i, true)),
+                    _ => None,
+                };
                 match all.iter().map(one).collect::<Option<Vec<_>>>() {
                     Some(v) if v.is_empty() => {
                         return self.fail("E210", "the list names no operator; leave the parameter out instead", &x.origin);
                     }
-                    Some(v) if v.len() == 1 => PVal::Ref(v[0]),
-                    Some(v) => PVal::Refs(v),
+                    Some(v) if v.iter().any(|v| v.1) => PVal::Direct(v),
+                    Some(v) if v.len() == 1 => PVal::Ref(v[0].0),
+                    Some(v) => PVal::Refs(v.into_iter().map(|v| v.0).collect()),
                     None => return self.fail("E210", "a list in a parameter holds only references, `(ref x)`", &x.origin),
                 }
             }

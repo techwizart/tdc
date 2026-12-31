@@ -165,6 +165,11 @@ pub const WORDS: &[Word] = &[
     w("port", &["operator index"], "Another output of an operator."),
     w("ref", &["operator"], "Names an operator for a parameter or an expression, without a wire."),
     w(
+        "direct",
+        &["operator"],
+        "Like `ref` in a parameter of an operator, but the parameter names the operator itself, also in another component: no In or Out operators lead there. For what a component only consults, such as a shared bus.",
+    ),
+    w(
         "with",
         &["component :CONTROL value ... :flags {} :under (ref other) :named \"name\" :pars {}"],
         "Gives one instance of a component its own values and drivers: `[b (with (voice source) :gain 0.5)]`. A control that is not named stays free for the person.",

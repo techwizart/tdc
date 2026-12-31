@@ -23,6 +23,7 @@ Before building, identify the public COMP, its inputs and outputs, the primary a
 - Choose the native data representation an artist would edit. For a 3D work, consider POPs or SOPs for shape, points, curves and attributes, and instancing for repeated forms. Keep camera, lighting and materials independently accessible where appropriate.
 - Before writing a shader or script, identify the specific operation that benefits. Keep its inputs and outputs visible. If changing the main silhouette, distribution or motion requires rewriting code, reconsider where that work belongs. A grid whose entire shape exists only in a vertex shader is a poor default for editable geometry.
 - Give each state one owner. Make timing, initialization and reset clear. Share expensive results, avoid needless transfers and let the intended output drive cooking.
+- Wire what a component transforms: its main signal, anything between neighbours, and every input of a component that will be copied or reused. Use `(direct x)` in a Select for what it only consults, such as a shared bus, controls or a table that would otherwise pass through levels that do not use it. Keep one named Select per source at the start of the network. Never use `direct` to reach outside the public COMP: a copy would break.
 
 ## Use TDL efficiently
 

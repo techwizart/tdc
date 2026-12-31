@@ -252,6 +252,28 @@ fn real_circles_stay_errors() {
 }
 
 #[test]
+fn a_direct_reference_closes_a_circle_like_any_other() {
+    let circle = |how: &str| {
+        let body = format!(
+            r#"(let [a (rec [[a CHOP] (td/nullCHOP :id "a" :inputs [(component (td/selectCHOP :id "pick" :chops ({how} a)))])] a)] (outputs :v a))"#
+        );
+        code(at(&body, OptLevel::O0))
+    };
+    assert_eq!((circle("direct"), circle("ref")), ("E410".into(), "E410".into()));
+}
+
+#[test]
+fn an_import_keeps_a_direct_reference_and_says_so() {
+    let body = r#"(let [top (td/constantCHOP :id "top") score (component {:bus (td/constantCHOP :id "bus")})
+        stage (component (td/selectCHOP :id "pick" :chops [(direct (get score :bus)) (direct top)]))] (outputs :v stage))"#;
+    let w = World::new(&ok(at(body, OptLevel::O0)));
+    let i = imported(&w.live);
+    assert!(i.source.contains(":chops (keep-observed)"), "{}", i.source);
+    assert!(i.report.iter().any(|r| r.contains("stage/pick.chops") && r.contains("overlay")), "{:?}", i.report);
+    assert_eq!(ok(restored(&i.overlay)).objects, w.live.objects);
+}
+
+#[test]
 fn a_name_in_rec_may_have_a_class() {
     let two = |a: &str| {
         at(

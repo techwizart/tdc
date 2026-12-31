@@ -455,12 +455,12 @@ impl<'a> Sim<'a> {
                                 }
                                 v => bad = Some(unsupported(v)),
                             },
-                            PVal::Ref(_) if delay_source(self.model(&n.class)) == Some(k) => {}
+                            v if v.named().is_some() && delay_source(self.model(&n.class)) == Some(k) => {}
                             _ => bad = Some(Val::Unsupported(format!("{}.{k} is not a modeled value", n.class))),
                         }
                     }
                     if let Some(k) = delay_source(self.model(&n.class))
-                        && !n.params.iter().any(|x| x.0 == k && matches!(x.1, PVal::Ref(_)))
+                        && !n.params.iter().any(|x| x.0 == k && x.1.named().is_some())
                     {
                         bad = Some(Val::Unsupported(format!("{}.{k} names no operator", n.class)));
                     }
@@ -493,9 +493,9 @@ impl<'a> Sim<'a> {
         }
         for i in &live {
             if let Rhs::Native(n) = &self.p.bindings[*i].rhs
-                && let Some((_, PVal::Ref(t), _)) = n.params.iter().find(|x| delay_source(self.model(&n.class)) == Some(&x.0))
+                && let Some(t) = n.params.iter().find(|x| delay_source(self.model(&n.class)) == Some(&x.0)).and_then(|x| x.1.named())
             {
-                self.last.insert(*i, env.get(t).cloned().unwrap_or_else(|| Val::Unsupported("value was not demanded".into())));
+                self.last.insert(*i, env.get(&t).cloned().unwrap_or_else(|| Val::Unsupported("value was not demanded".into())));
             }
         }
         self.tick += 1;

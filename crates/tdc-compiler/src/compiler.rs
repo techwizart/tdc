@@ -198,7 +198,7 @@ impl Job<'_> {
             }
             finish(&logical.program, &mut graph, &mut origins, self.target, o, r)?;
         }
-        components(&mut graph, &mut origins, self.target)?;
+        components(&mut graph, &mut origins, self.target, &logical.program.named_directly())?;
         // The backend knows a component only by its contents.
         for o in origins.entries.iter_mut().filter(|o| o.field.is_none()) {
             if let Some((at, calls)) = logical.program.components.get(&o.physical) {

@@ -30,6 +30,8 @@ pub(crate) enum V {
     Dyn(VId),
     Port(VId, u32),
     Ref(VId),
+    /// `(direct x)`. Only a parameter of an operator takes it.
+    Direct(VId),
     Param(VId, String),
     Driver(PVal),
     Empty,
@@ -40,6 +42,9 @@ pub(crate) enum V {
     /// What the body of a component gives, with the component.
     Comp(Rc<Home>, Box<V>),
 }
+
+/// What is wrong with `(direct x)` elsewhere, and the way out.
+const MISPLACED: (&str, &str) = ("`direct` stands only in a parameter of an operator", "name the operator with `(ref x)` here");
 
 impl V {
     /// The value without the component that it comes from.
@@ -364,6 +369,7 @@ impl Elab<'_> {
     pub(crate) fn op_of(&self, v: &V, e: &Expr) -> Res<VId> {
         match v.peel() {
             V::Dyn(i) | V::Port(i, _) | V::Ref(i) => Ok(*i),
+            V::Direct(_) => self.fail("E210", MISPLACED.0, &e.origin).map_err(|d: Box<Diagnostic>| d.fix(MISPLACED.1, None)),
             _ => self.fail("E210", "expected an operator", &e.origin),
         }
     }
