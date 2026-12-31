@@ -64,6 +64,7 @@ Paths leave out `crates/` and `src/`. Where a module has a directory of the same
 | A project: building; `tdl.toml`; where declarations come from; `tdl.lock`; host and token | `tdc-cli/project.rs`; `project/manifest.rs`; `project/declarations.rs`; `project/lock.rs`; `project/host.rs` |
 | Editor | `tdc-cli/lsp/requests.rs`; suggestions in `lsp/suggest.rs`, help and definitions in `lsp/navigate.rs`, messages of the compiler in `lsp/messages.rs` |
 | Bridge: checks before a write; the checked plan; the write; operators | `bridge/feasible.py`; `PreparedPlan` in `bridge/form.py`; `bridge/execute.py`; `bridge/reading.py`, `bridge/writing.py` |
+| Several looks, `tdl observe --frames` and `--rate` | `tdc-cli/src/command/series.rs`, which waits; `count` in `bridge/reading.py` |
 | Other values of controls for one look, `tdl observe --with` | `tdc-cli/src/command/trial.rs`; `bridge/trial.py`, which owns them and gives the earlier ones back |
 | A decision that is proved | `tdc-ir/kernel/`, with `verification/`; `kernel/own.rs` has a twin in `bridge/rules.py` |
 

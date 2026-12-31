@@ -4,6 +4,7 @@ use super::args::Common;
 use super::context::Ctx;
 use super::output::{Output, exit_code, pretty, write_or};
 use super::plan::{PlanArgs, Planned, plan_in};
+use super::series::{self, Series};
 use super::trial::Trial;
 use clap::Args;
 use serde_json::{Value, json};
@@ -72,6 +73,15 @@ pub(super) struct ObserveArgs {
     /// Write a JPEG of one image operator. A larger one is scaled down into 1280x720; the answer has both sizes. An older file there is removed first
     #[arg(long)]
     preview: Option<PathBuf>,
+    /// Write so many pictures one after the other, at most 32: look-001.jpg, look-002.jpg and so on for `--preview look.jpg`. The answer has the frame of each
+    #[arg(long, requires = "preview")]
+    frames: Option<u32>,
+    /// Seconds from one picture to the next, 0 to 60. Default: 1
+    #[arg(long, requires = "frames")]
+    every: Option<f64>,
+    /// Count for so many seconds, 1 to 60, how often the operators update by themselves. Cooks nothing and takes no pictures, because both would change the result
+    #[arg(long, conflicts_with_all = ["cook", "frames", "preview"])]
+    rate: Option<f64>,
     /// Look while a control of a component holds another value: OPERATOR#Name=VALUE, such as main/stage#Shot=face. Repeat for more. The earlier values come back
     /// afterwards; what built up meanwhile, such as feedback and counters, does not
     #[arg(long)]
@@ -85,9 +95,14 @@ pub(super) fn observe(c: &Common, a: ObserveArgs) -> Res<Output> {
     if a.preview.is_some() && a.names.len() != 1 {
         return err("E801", "--preview needs exactly one operator");
     }
-    let trial = Trial::read(&a.with, a.settle)?;
+    let series = Series::read(a.frames, a.every, a.rate)?;
+    let trial = Trial::read(&a.with, a.settle, series.map_or(0.0, Series::lasts))?;
+    let files = match (&a.preview, series) {
+        (Some(o), Some(s)) => s.files(o),
+        (o, _) => o.iter().cloned().collect(),
+    };
     // Whatever fails from here on, nobody can take an older picture for the new one.
-    if let Some(e) = a.preview.as_ref().and_then(|o| std::fs::remove_file(o).err()).filter(|e| e.kind() != std::io::ErrorKind::NotFound) {
+    if let Some(e) = files.iter().filter_map(|o| std::fs::remove_file(o).err()).find(|e| e.kind() != std::io::ErrorKind::NotFound) {
         return err("E801", format!("the older picture cannot be replaced: {e}"));
     }
     let x = Ctx::new(c, None)?;
@@ -95,20 +110,35 @@ pub(super) fn observe(c: &Common, a: ObserveArgs) -> Res<Output> {
     let names: Vec<String> =
         a.names.into_iter().map(|n| base.as_ref().and_then(|b| b.objects.get(&n)).map_or(n, |o| o.name.clone())).collect();
     let mut client = x.p.connect()?;
-    let look =
-        |client: &mut Client| client.observe(&x.p.manifest.project.id, &x.p.info().root, &names, a.samples, a.cook, a.preview.is_some());
-    let Some(trial) = trial else {
-        let mut v = look(&mut client)?;
-        let wrong = a.preview.as_ref().map(|o| picture(&mut v["operators"][0], o, &names[0])).transpose()?.flatten();
-        return Ok(seen(v, wrong.into_iter().map(|d| *d).collect()));
+    let look = |client: &mut Client, trial: Option<&str>| {
+        let mut once = || client.observe(&x.p.manifest.project.id, &x.p.info().root, &names, a.samples, a.cook, a.preview.is_some());
+        match series {
+            None => Ok((once()?, vec![])),
+            Some(Series::Frames(_, every)) => Ok(series::frames(&files, every, &names[0], trial, once)),
+            Some(Series::Rate(seconds)) => Ok((series::rate(seconds, trial, once)?, vec![])),
+        }
     };
-    let l = trial.look(&x, base.as_ref(), &mut client, look)?;
+    let single = files.first().filter(|_| series.is_none());
+    let Some(trial) = trial else {
+        let (mut v, mut wrong) = look(&mut client, None)?;
+        if let Some(o) = single {
+            wrong.extend(picture(&mut v["operators"][0], o, &names[0])?.map(|d| *d));
+        }
+        return Ok(seen(v, wrong));
+    };
+    let l = trial.look(&x, base.as_ref(), &mut client, |client, id| look(client, Some(id)))?;
     let mut wrong: Vec<Diagnostic> = l.problem.into_iter().map(|d| *d).collect();
-    let mut v = l.seen.unwrap_or_else(|d| {
-        wrong.push(*d);
-        json!({})
-    });
-    if let Some(o) = a.preview.as_ref().filter(|_| v["operators"].is_array()) {
+    let mut v = match l.seen {
+        Ok((v, more)) => {
+            wrong.extend(more);
+            v
+        }
+        Err(d) => {
+            wrong.push(*d);
+            json!({})
+        }
+    };
+    if let Some(o) = single.filter(|_| v["operators"].is_array()) {
         let one = &mut v["operators"][0];
         if l.whole {
             wrong.extend(picture(one, o, &names[0])?.map(|d| *d));
@@ -123,6 +153,13 @@ pub(super) fn observe(c: &Common, a: ObserveArgs) -> Res<Output> {
 /// A complete answer, or one that says what is wrong with it. The first problem decides about the exit code.
 fn seen(mut v: Value, wrong: Vec<Diagnostic>) -> Output {
     v["ok"] = json!(wrong.is_empty());
+    // Only good for comparing two answers.
+    v.get_mut("operators")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object_mut)
+        .for_each(|o| drop(o.remove("clock")));
     let Some(first) = wrong.first() else { return Output::Json(v) };
     let code = exit_code(&first.code);
     v["diagnostics"] = json!(wrong);
@@ -130,7 +167,7 @@ fn seen(mut v: Value, wrong: Vec<Diagnostic>) -> Output {
 }
 
 /// Writes the picture in the answer for one operator to a file and says so there instead. Returns why there is none.
-fn picture(one: &mut Value, to: &Path, name: &str) -> Res<Option<Box<Diagnostic>>> {
+pub(super) fn picture(one: &mut Value, to: &Path, name: &str) -> Res<Option<Box<Diagnostic>>> {
     let Some(t) = one["preview_jpeg_base64"].as_str() else {
         let why = one["preview_unsupported"].as_str().unwrap_or("the bridge gave none");
         let mut d = Diagnostic::error("E801", format!("no picture of {name}: {why}"));

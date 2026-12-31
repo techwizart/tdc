@@ -8,7 +8,7 @@ import sys
 import threading
 import time
 
-from . import PROTOCOL, VERSION, apply, introspect, journal, networks, protocol, rules, server, settings, snapshot, trial
+from . import PROTOCOL, VERSION, apply, introspect, journal, networks, protocol, reading, rules, server, settings, snapshot, trial
 from .dispatcher import Dispatcher
 
 # Survives a reload of the modules, so that a second start finds and stops the first.
@@ -189,16 +189,28 @@ class Runtime:
         if not 1 <= len(names) <= 16 or not all(isinstance(n, str) and (n == introspect.ROOT or settings.valid_path(n)) for n in names) or not 0 <= samples <= 64:
             raise protocol.ToolError("name 1 to 16 operators and at most 64 samples")
 
+        def counts():
+            root = self.host.root(s)
+            found = [root if n == introspect.ROOT or root is None else root.op(n) for n in names]
+            return [o and reading.count(self.host, o) for o in found]
+
         def work():
+            # What the bridge does itself may take a frame or more. Whoever compares two answers leaves it out by the counts before and after it.
+            before = counts()
             view = snapshot.build(self.host, s, self.settings.limits)
             for n in names:
                 if n not in view.objects:
                     raise protocol.ToolError("no operator %s in %s" % (n, s.root))
                 if a.get("cook") and view.objects[n]["logical_id"] is None:
                     raise protocol.ToolError("%s is not managed by this project, so it is not cooked on request" % n)
-            return [self.host.look(s, n, samples, bool(a.get("cook")), bool(a.get("preview"))) for n in names]
+            rows = [self.host.look(s, n, samples, bool(a.get("cook")), bool(a.get("preview"))) for n in names]
+            for row, first, last in zip(rows, before, counts()):
+                row["clock"] = {"before": first, "after": last}
+            # Whether the controls hold values of a moment right now, and whose.
+            tried = [t.key for t in self.trials.active.values() if t.root == s.root]
+            return dict({"operators": rows}, **({"trial_id": tried[0]} if tried else {}))
 
-        return {"session": self.host.session, "root": s.root, "operators": self._on_main(work)}
+        return dict({"session": self.host.session, "root": s.root}, **self._on_main(work))
 
     def _trial(self, a):
         s, lease = self._scope(a), a["lease_ms"]

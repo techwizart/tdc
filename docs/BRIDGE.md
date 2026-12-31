@@ -60,7 +60,7 @@ printed address also when `tdl` and TouchDesigner run on the same computer, beca
 
 **Use the bridge that comes with your `tdl`.** Both speak one version of the protocol, and another one is refused with E702. `install.install()` is also the update.
 
-An older bridge with the same protocol goes on working. What it cannot do is said where it matters: smaller pictures of large images and errors in callbacks need 3.2.0, `tdl observe --with` needs 3.3.0.
+An older bridge with the same protocol goes on working. What it cannot do is said where it matters: smaller pictures of large images and errors in callbacks need 3.2.0, `tdl observe --with` needs 3.3.0, `--frames` and `--rate` need 3.4.0.
 
 **State of another version.** `tdl` reads only files of its own format. If it refuses `.tdl/sessions/TARGET/base.json`, delete that file. `tdl plan --adopt '*'` then lists every place where the
 network differs from the program, also what people changed by hand. Sending makes these places what the program says, so bring what should stay into the program first, then run
@@ -210,7 +210,7 @@ The log is `%LOCALAPPDATA%\tdl-bridge\bridge.log`, the request record is `journa
   wires of such a component; what is inside is never read or changed. Deleting it, or replacing it by
   another version, also loses what somebody changed inside; the plan says so. A path in `externaltox` is loaded unchecked and needs its own approval.
 - **Values for a moment.** `tdl observe --with` gives controls of the program other values and the bridge owns them: it gives the earlier ones back when `tdl` says so, before any request that writes to this root or reads
-  it for a plan, when the bridge stops, restarts or is deleted, before the project is saved, and at the latest after settling time and one minute, if `tdl` is gone. That clock runs in the callback that TouchDesigner calls once per frame, so
+  it for a plan, when the bridge stops, restarts or is deleted, before the project is saved, and at the latest one minute after the last look was due, if `tdl` is gone. That clock runs in the callback that TouchDesigner calls once per frame, so
   while a dialog blocks TouchDesigner it waits too. A control that somebody changed meanwhile is left alone. One trial at a time for each root. If TouchDesigner crashes, the file holds the values of the last save, which are the earlier ones.
 - **No rollback.** When TouchDesigner refuses an operation in the middle, the bridge stops and reports `partial` with the operations
   that took effect. The confirmed base on Linux stays as it was. Run `tdl send` again: within the same session the next plan goes on with the operators
