@@ -39,6 +39,17 @@ TOOLS = {
         },
         ["session", "project", "root", "names"],
     ),
+    "tdl_trial": (
+        "Gives controls of the project other values for a moment, all of them or none. The bridge gives the earlier ones back: with tdl_end_trial, before "
+        "any other request that reads or writes this network, or after lease_ms.",
+        {"session": TEXT, "project": TEXT, "root": TEXT, "trial": TEXT, "lease_ms": {"type": "integer"}, "values": {"type": "array", "items": OBJECT, "maxItems": 32}},
+        ["session", "project", "root", "trial", "lease_ms", "values"],
+    ),
+    "tdl_end_trial": (
+        "Gives the earlier values back and says what became of each control. May be repeated.",
+        {"session": TEXT, "project": TEXT, "root": TEXT, "trial": TEXT},
+        ["session", "project", "root", "trial"],
+    ),
     "tdl_classes": (
         "Operator classes of this TouchDesigner. With names: parameters, menus and inputs of at most 16 of them, learned from throw-away operators. "
         "Each needs `create:CLASS` in approvals, because making some of them opens devices, uses the network or runs code. With detail: "

@@ -75,6 +75,7 @@ TouchDesigner on another computer: [BRIDGE.md](BRIDGE.md) explains the setup, `t
 | `tdl doctor` | Read-only report about connection, root and permissions; every check names its repair |
 | `tdl observe NAME... [--cook] [--samples N]` | Values, errors and cook time of up to 16 operators. `--cook` cooks them first. `tdl observe .` or a box shows where its controls stand now |
 | `tdl observe NAME --cook --preview look.jpg` | Picture of one image operator. A larger one is scaled down into 1280x720; `size` is the real size, `preview.size` that of the picture. Without a picture the command fails, and no older file stays at that path |
+| `tdl observe NAME --with main/stage#Shot=face [--settle S]` | Look while controls hold other values, see [Checking the result](#checking-the-result). The earlier values come back afterwards |
 | `tdl layout [--dry-run]` | Sort the network and write notes from the comments; `send` does it when operators or wires changed, but not in a network in which a person moved something |
 | `tdl arrange PATH [-r] [--pictures DIR] [--apply]` | Arrange any network in TouchDesigner, also one made by hand, see [Arrange any network](#arrange-any-network). `tdl arrange --restore FILE` puts it back |
 | `tdl status`, `tdl recover [--dismiss ID --reason TEXT]` | Requests and unknown outcomes. Neither sends writes |
@@ -1077,6 +1078,12 @@ mistakes and is no security boundary: whoever can edit files, a coding agent for
   TouchDesigner keeps it at that DAT until the code changes or somebody clears it there, also if it came only once. That needs bridge 3.2.0; with an older one `verify` fails with `not_checked` as soon as the program holds Python.
 - `tdl observe NAME --cook --samples 4` follows a signal from its source to the output. A short event can fall between two samples; look at what it caused.
 - `tdl observe NAME --cook --preview look.jpg` shows at most 1280x720; larger images are scaled down. The size of the operator stands in the same answer.
+- `tdl observe main/out --with main/stage#Shot=face --with main/stage#Chapter=2 --settle 1.0 --cook --preview look.jpg` looks at another camera or section without a change of the program.
+  `--with` takes `OPERATOR#Name=VALUE`: the id or name of a component of this program, and its control as `tdl observe` shows it. It sets sliders, toggles (`true`, `false`), menus and texts that hold a plain value; not
+  buttons, files, operators, code or a control that something drives. One wrong value refuses all. `tdl` waits `--settle` seconds (0.5, at most 30), looks, and the earlier values come back, also after an error.
+  - Under `trial` stands what was set, `restored`, `changed_by_hand` and `not_restored`. What somebody changes meanwhile stays. If a value could not be restored, the command fails with E721 even if the look worked.
+  - What built up meanwhile does not come back: feedback, counters, timers. It needs `mutations = true` and bridge 3.3.0. No plan, base or journal knows of it.
+  - Any `plan`, `send`, `verify` or `layout` for the same root ends it at once, and then the look fails without a picture; run it again.
 - Setting a value by hand tests what comes after it. Whether a click or a device reaches it, only the click or the device shows.
 - Frames per second need normal playback at the real resolution with an open viewer or output. Cooks that `--cook` forces, and the times of single operators, do not tell them.
 - Afterwards take back what you changed for a test: `tdl plan` should have no operations and no overrides that you do not know.

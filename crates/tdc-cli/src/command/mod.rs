@@ -16,6 +16,7 @@ mod schema;
 mod send;
 mod simulate;
 mod sync;
+mod trial;
 mod upgrade;
 
 use args::{Cli, Cmd};
