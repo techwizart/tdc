@@ -97,11 +97,45 @@ pub struct PolicyInfo {
     pub level: Level,
     pub strict: bool,
     pub assets: Vec<AssetRule>,
+    /// Kinds of approvals that the project gives in advance. It prevents mistakes and is no boundary for whoever can edit this file.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub auto_approve: Vec<InAdvance>,
+}
+
+/// What a project may approve before anybody asks. Everything else needs a yes for the one case.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", try_from = "String")]
+pub enum InAdvance {
+    Delete,
+    State,
+}
+
+impl TryFrom<String> for InAdvance {
+    type Error = String;
+    fn try_from(s: String) -> Result<Self, String> {
+        match s.as_str() {
+            "delete" => Ok(InAdvance::Delete),
+            "state" => Ok(InAdvance::State),
+            _ => Err(format!(
+                "`auto_approve` takes only \"delete\" and \"state\", not {s:?}; every other approval is given for one case, with `--approve`"
+            )),
+        }
+    }
+}
+
+impl InAdvance {
+    /// Whether this covers an approval that a plan needs, such as `delete:main/old`.
+    pub fn covers(self, approval: &str) -> bool {
+        approval.starts_with(match self {
+            InAdvance::Delete => "delete:",
+            InAdvance::State => "state:",
+        })
+    }
 }
 
 impl Default for PolicyInfo {
     fn default() -> Self {
-        PolicyInfo { level: Level::Open, strict: false, assets: vec![] }
+        PolicyInfo { level: Level::Open, strict: false, assets: vec![], auto_approve: vec![] }
     }
 }
 

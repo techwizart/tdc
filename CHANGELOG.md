@@ -4,6 +4,7 @@
 
 ### New
 
+- **A project can approve removals and restarts in advance**: `auto_approve = ["delete", "state"]` under `[policy]` in `tdl.toml`. `plan` and `send` list them under `approved_by_project`. Everything else is asked for as before, above all `load:`, which runs code. Off by default; it prevents mistakes and is no security boundary.
 - **`tdl explain` without a word lists the whole language** by group, one line per word: forms, functions, options of a component, controls, and what a `td-expr` takes.
 - **`tdl observe --preview` also shows large images**, scaled down into 1280x720, and says both sizes. Needs bridge 3.2.0.
 - **`tdl arrange /project1/thing -r` puts any network in TouchDesigner in order**, also one that was made by hand or by another tool. It needs no TDL source and takes nothing over: only places change, and `--restore` brings the old ones back. Without `--apply` it only tells how much better the network could be read; `--pictures DIR` shows it. Needs bridge 3.1.0.

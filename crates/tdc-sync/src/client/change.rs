@@ -54,6 +54,14 @@ impl Change {
         self.plan.approvals_required.extend(approvals);
         self.plan_hash = self.plan.hash();
     }
+
+    /// Gives the missing approvals for which `yes` says so, and returns them. Asked last, when everything that needs one is known.
+    pub fn approve(&mut self, yes: impl Fn(&str) -> bool) -> Vec<String> {
+        let given: Vec<String> = self.plan.missing_approvals().into_iter().filter(|a| yes(a)).cloned().collect();
+        self.plan.approvals.extend(given.iter().cloned());
+        self.plan_hash = self.plan.hash();
+        given
+    }
 }
 
 pub struct Planned {

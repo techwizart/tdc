@@ -8,7 +8,7 @@ mod manifest;
 pub use declarations::{CUSTOM, SCHEMAS_ENV, registry};
 pub use host::connect_to;
 pub use lock::{ABI, Lock};
-pub use manifest::{BudgetInfo, HostInfo, Manifest, OptimizationInfo, PolicyInfo, ProjectInfo, TargetInfo};
+pub use manifest::{BudgetInfo, HostInfo, InAdvance, Manifest, OptimizationInfo, PolicyInfo, ProjectInfo, TargetInfo};
 
 use crate::canon::{digest, sha256_hex};
 use crate::client::Store;

@@ -199,6 +199,10 @@ class Rig(unittest.TestCase):
         self.sync(*approving(p["approvals_missing"]))
         return p
 
+    def approve_in_advance(self, *kinds):
+        """What the project approves before anybody asks."""
+        self.edit_file("tdl.toml", "[target.stage]", "[policy]\nauto_approve = %s\n\n[target.stage]" % json.dumps(kinds))
+
     def settled(self):
         self.assertEqual(self.plan()["operations"], [])
 

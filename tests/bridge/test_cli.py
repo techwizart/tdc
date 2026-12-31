@@ -189,6 +189,34 @@ class Everyday(Rig):
                 self.assertEqual((self.op("cam").id, self.op("r").par.camera.val), (cam, "cam"))
                 self.settled()
 
+    def test_a_project_may_approve_removals_in_advance(self):
+        two = '(let [a (td/constantCHOP :id "a") b (td/nullCHOP :id "b" :inputs [a])] (outputs :a a%s))'
+        self.source(two % " :b b")
+        self.sync()
+        self.source('(outputs :a (td/constantCHOP :id "a"))')
+        v = self.fails(3, "delete:main/b", "send")
+        self.assertEqual((v["approvals_missing"], v["approved_by_project"]), (["delete:main/b"], []))
+        # The other kind is no yes to this one.
+        self.approve_in_advance("state")
+        self.assertEqual(self.fails(3, "delete:main/b", "send")["approved_by_project"], [])
+        self.edit_file("tdl.toml", '["state"]', '["state", "delete"]')
+        for command in (("plan",), ("send", "--dry-run")):
+            v = self.ok(*command)
+            self.assertEqual((v["approved_by_project"], v.get("approvals_missing", [])), (["delete:main/b"], []), command)
+        self.assertIsNotNone(self.op("b"))
+        # What somebody approved by hand is not said to come from the project.
+        self.assertEqual(self.ok("send", "--dry-run", "--approve", "delete:main/b")["approved_by_project"], [])
+        v = self.ok("send")
+        self.assertEqual((v["approved_by_project"], v["sent"], self.op("b")), (["delete:main/b"], True, None))
+        # Ownership is another question: nothing of a person goes, whatever is approved.
+        self.source(two % " :b b")
+        self.ok("send")
+        self.op().create("nullCHOP", "mine").inputConnectors[0].connect(self.op("b").outputConnectors[0])
+        self.source('(outputs :a (td/constantCHOP :id "a"))')
+        writes = self.writes()
+        self.fails(3, "E731", "send")
+        self.assertEqual((self.writes(), self.op("b") is not None), (writes, True))
+
     def test_observation_is_bounded(self):
         self.sync()
         v = self.ok("observe", "main/result1", "--samples", "4")["operators"][0]

@@ -70,7 +70,7 @@ TouchDesigner on another computer: [BRIDGE.md](BRIDGE.md) explains the setup, `t
 | `tdl import live.json --out imported/ [--replace]` | Low-level source and overlay from a snapshot or TDXN, see [Import](#import). Existing files stay unless `--replace` is given |
 | `tdl plan [FILE] [--against SNAPSHOT] --out change.json` | Difference as operations with preconditions |
 | `tdl apply change.json --expect-revision R [--request-id ID]` | Send at most once, read back, confirm |
-| `tdl send [--dry-run] [--approve A]...` | `plan`, `apply` and `layout` in one step. If an approval or a decision is missing it sends nothing and names the command to go on |
+| `tdl send [--dry-run] [--approve A]...` | `plan`, `apply` and `layout` in one step. If an approval or a decision is missing it sends nothing and names the command to go on. What `auto_approve` covered stands under `approved_by_project` |
 | `tdl verify [OUTPUT...]` | Ask TouchDesigner about every operator: errors, also those in callbacks, warnings, lines of shaders that do not compile, images without a source, what moves and what stands still. An error that is gone at the second call came from the very first cook |
 | `tdl doctor` | Read-only report about connection, root and permissions; every check names its repair |
 | `tdl observe NAME... [--cook] [--samples N]` | Values, errors and cook time of up to 16 operators. `--cook` cooks them first. `tdl observe .` or a box shows where its controls stand now |
@@ -254,6 +254,7 @@ timeout_ms = 10000
 [policy]
 level = "native"                               # native | references | declared | open
 strict = false                                 # unknown contracts become errors
+auto_approve = []                              # may name "delete" and "state", see Synchronization
 [[policy.assets]]
 path = "assets/shaders/grade.frag"
 
@@ -1044,6 +1045,11 @@ Restoring the program value removes an override. `sync pin` keeps a value throug
 release` returns the field to the program. `sync write-back` edits the source literal when exactly one literal
 produced the field, and recompiles to prove that nothing else changes. Changes that can reset state, delete or
 replace operators need `--approve` with the token that `send` or `plan` prints.
+
+**Approvals in advance.** `auto_approve = ["delete", "state"]` under `[policy]` gives the approvals `delete:...` and `state:...` without asking: what the program no longer has goes, controls included
+that somebody moved or others read, and operators may start again. `plan` and `send`, also with `--dry-run`, list them under `approved_by_project`. Everything else is still asked for, one case at a time, and stops
+the whole `send`: above all `load:`, which runs code. Ownership, conflicts and revisions are checked as before. The setting is there so that nobody writes a script that approves whatever is asked. It prevents
+mistakes and is no security boundary: whoever can edit files, a coding agent for example, can edit `tdl.toml`. `tdl new` does not turn it on.
 
 **What you delete by hand stays deleted.** `plan` and `send` name it each time, and `tdl verify` lists it under `deleted_by_hand` and fails, because the network is not the program then.
 `tdl sync resolve ID source` and the next `send` make it again:

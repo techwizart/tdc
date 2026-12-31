@@ -58,6 +58,19 @@ class Files(Rig):
         self.settled()
         return v
 
+    def test_code_is_never_approved_in_advance(self):
+        self.approve_in_advance("delete", "state")
+        self.sent()
+        _, token = self.learn(pulse(gain=3.0))
+        td.loaded.clear()
+        writes, state = self.writes(), ["state:main/fast", "state:main/slow"]
+        v = self.fails(3, token, "send")
+        self.assertEqual((v["approvals_missing"], v["approved_by_project"], v["sent"]), ([token], state, False))
+        self.assertNotIn("state:main", v["next"].split("tdl send", 1)[1])
+        self.assertEqual((self.writes(), td.loaded), (writes, []), "nothing was sent")
+        self.assertEqual(self.ok("send", "--approve", token)["approved_by_project"], state)
+        self.settled()
+
     # ---- learning
 
     def test_a_file_is_learned_once_and_then_needs_no_touchdesigner(self):

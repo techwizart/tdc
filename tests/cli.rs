@@ -109,6 +109,29 @@ fn exit_codes_and_streams() {
 }
 
 #[test]
+fn a_project_approves_only_two_kinds_in_advance() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = |kinds: &str| {
+        let text =
+            format!("[project]\nid = \"p\"\nmain = \"x.tdl\"\n[policy]\nauto_approve = {kinds}\n[target.stage]\nroot = \"/project1/t\"\n");
+        put(dir.path(), "tdl.toml", &text);
+        put(dir.path(), "x.tdl", "(module x)\n(defpatch main [] (outputs :v (td/constantCHOP :id \"k\")))");
+        tdl(dir.path(), &["build"])
+    };
+    let plain = project("[]");
+    assert_eq!(plain.code, 0, "{}", plain.out);
+    // It says nothing about the network, so the build stays the same.
+    assert_eq!(project("[\"delete\", \"state\"]").json(), plain.json());
+    for wrong in ["load", "adopt", "reset", "optimizer", "create", "delete:main/k", "*", "Delete", ""] {
+        let r = project(&format!("[\"delete\", {wrong:?}]"));
+        let d = r.json()["diagnostics"][0].clone();
+        let m = d["message"].as_str().unwrap();
+        assert_eq!((r.code, d["code"].as_str()), (2, Some("E801")), "{wrong}: {d}");
+        assert!(m.contains(&format!("takes only \"delete\" and \"state\", not {wrong:?}")) && m.contains("--approve"), "{m}");
+    }
+}
+
+#[test]
 fn explain_without_a_subject_lists_the_language() {
     // No project is needed.
     let dir = tempfile::tempdir().unwrap();
