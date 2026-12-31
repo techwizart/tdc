@@ -194,13 +194,19 @@ impl Slot<'_> {
 pub type Visitor<'a> = dyn FnMut(UseKind, Slot<'_>) + 'a;
 
 impl PVal {
+    /// The operators that a parameter names, by `ref` or `direct`, in order.
+    pub fn references(&self) -> Vec<VId> {
+        match self {
+            PVal::Ref(v) => vec![*v],
+            PVal::Refs(all) => all.clone(),
+            PVal::Direct(all) => all.iter().map(|v| v.0).collect(),
+            _ => vec![],
+        }
+    }
+
     /// The operator of a parameter that names a single one.
     pub fn named(&self) -> Option<VId> {
-        match self {
-            PVal::Ref(v) => Some(*v),
-            PVal::Direct(all) if all.len() == 1 => Some(all[0].0),
-            _ => None,
-        }
+        if let [one] = self.references()[..] { Some(one) } else { None }
     }
 
     pub fn visit(&mut self, f: &mut Visitor) {

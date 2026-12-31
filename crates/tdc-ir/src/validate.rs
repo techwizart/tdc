@@ -52,13 +52,12 @@ fn atoms(out: &mut Vec<Dep>, to: usize, a: &[Atom]) {
 fn drives(add: &mut impl FnMut(VId, bool), v: &PVal, late: bool) {
     match v {
         PVal::Set(Atom::Val(v)) => add(*v, false),
-        PVal::Ref(v) => add(*v, late),
-        PVal::Refs(v) => v.iter().for_each(|v| add(*v, late)),
+        PVal::Ref(_) | PVal::Refs(_) | PVal::Direct(_) => v.references().into_iter().for_each(|v| add(v, late)),
         PVal::Bind { target, .. } => add(*target, false),
         PVal::Export(v) => add(*v, false),
         PVal::TdExpr { reads, .. } | PVal::Opaque { reads, .. } => reads.iter().for_each(|r| add(r.1, false)),
         PVal::PyExpr { reads, .. } => reads.iter().for_each(|r| add(r.0, false)),
-        _ => {}
+        PVal::Set(Atom::Lit(..)) | PVal::KeepObserved | PVal::ResetToDefault | PVal::Pulse => {}
     }
 }
 
@@ -101,8 +100,7 @@ fn needs(v: &PVal, late: bool) -> Vec<Need<'_>> {
     let data = |from: &VId| Need::Data { from: *from, late: false };
     match v {
         PVal::Set(Atom::Val(v)) | PVal::Export(v) => vec![data(v)],
-        PVal::Ref(v) => vec![Need::Named { it: *v, late }],
-        PVal::Refs(v) => v.iter().map(|v| Need::Named { it: *v, late }).collect(),
+        PVal::Ref(_) | PVal::Refs(_) | PVal::Direct(_) => v.references().into_iter().map(|it| Need::Named { it, late }).collect(),
         PVal::Bind { target, param } => vec![Need::Value { of: *target, param }],
         PVal::TdExpr { reads, body } => {
             let one = |(k, of): &(String, VId)| {
@@ -116,7 +114,7 @@ fn needs(v: &PVal, late: bool) -> Vec<Need<'_>> {
         // Nobody knows what a file reads of the operators that it declares.
         PVal::PyExpr { reads, .. } => reads.iter().map(|r| data(&r.0)).collect(),
         PVal::Opaque { reads, .. } => reads.iter().map(|r| data(&r.1)).collect(),
-        _ => vec![],
+        PVal::Set(Atom::Lit(..)) | PVal::KeepObserved | PVal::ResetToDefault | PVal::Pulse => vec![],
     }
 }
 
@@ -382,12 +380,7 @@ pub fn drawn(p: &Program, t: &Target) -> Vec<Diagnostic> {
         let Some(k) = t.contents(&home.class).filter(|k| !k.draws.is_empty()) else { continue };
         let names = |x: &Binding| {
             let Rhs::Native(n) = &x.rhs else { return false };
-            let holds = |v: &PVal| match v {
-                PVal::Ref(v) => *v == b.id,
-                PVal::Refs(v) => v.contains(&b.id),
-                _ => false,
-            };
-            let chosen = |q: &(String, PVal, _)| holds(&q.1) && k.drawn_by.contains(&format!("{}.{}", n.class, q.0));
+            let chosen = |q: &(String, PVal, _)| q.1.references().contains(&b.id) && k.drawn_by.contains(&format!("{}.{}", n.class, q.0));
             n.params.iter().any(chosen)
         };
         if !p.bindings.iter().any(names) {
@@ -425,7 +418,7 @@ pub fn replaced(p: &Program) -> Vec<Diagnostic> {
     let mut out = vec![];
     for b in p.bindings.iter().filter(|b| is_component(&b.path)) {
         let Rhs::Native(home) = &b.rhs else { continue };
-        let of_another = home.params.iter().any(|q| q.0 == CLONE && !matches!(&q.1, PVal::Ref(v) if *v == b.id));
+        let of_another = home.params.iter().any(|q| q.0 == CLONE && q.1.named() != Some(b.id));
         // Whoever says something about cloning itself, such as that it is off, knows.
         let told = home.params.iter().any(|q| q.0 == "enablecloning");
         if of_another && !told && p.bindings.iter().any(|x| container(&x.path) == Some(b.path.as_str())) {

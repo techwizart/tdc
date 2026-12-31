@@ -123,6 +123,7 @@ fn a_clone_with_contents_of_its_own_is_a_warning() {
         told(":clone (ref a)"),
         ["`main/b` is a clone, so TouchDesigner replaces what the program makes in it by copies from its master"]
     );
+    assert_eq!(told(":clone (direct a)"), told(":clone (ref a)"));
     assert!(told(":clone (ref a) :enablecloning false").is_empty());
     assert!(told("").is_empty());
 }

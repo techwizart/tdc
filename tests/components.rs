@@ -688,6 +688,27 @@ fn an_object_of_which_nothing_or_too_much_is_drawn_is_reported() {
 }
 
 #[test]
+fn a_direct_reference_draws_a_component_as_well() {
+    let hidden = DRAWN.replace(" :flags {:render true :display true}", "").replace(
+        "view (td",
+        "other (component :class geometryCOMP :initial :empty :flags {:render true} (td/boxSOP :id \"x\" :flags {:render true}))\n   view (td",
+    );
+    let draws = |what: &str| told(&hidden.replace(":geometry (ref ball)", &format!(":geometry {what}")));
+    let want = draws("(ref ball)");
+    assert_eq!(want.len(), 1);
+    for what in [
+        "(direct ball)",
+        "[(ref ball) (ref other)]",
+        "[(direct ball) (ref other)]",
+        "[(direct other) (ref ball)]",
+        "[(ref other) (direct ball)]",
+    ] {
+        assert_eq!(draws(what), want, "{what}");
+    }
+    assert!(draws("(direct other)").is_empty());
+}
+
+#[test]
 fn flags_mean_the_same_at_both_levels() {
     use tdl::optimizer::{OptLevel, Options};
     // Two operators in a row and two equal ones, which the optimizer would join if the compiler had made them.

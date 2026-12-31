@@ -262,6 +262,45 @@ fn a_direct_reference_closes_a_circle_like_any_other() {
     assert_eq!((circle("direct"), circle("ref")), ("E410".into(), "E410".into()));
 }
 
+/// `one` with every choice of `ref` and `direct` for its two references `HOW`, only `ref` first.
+fn both_ways(one: &str) -> Vec<String> {
+    let ways = [["ref", "ref"], ["ref", "direct"], ["direct", "ref"], ["direct", "direct"]];
+    ways.iter().map(|w| w.iter().fold(one.to_string(), |s, how| s.replacen("HOW", how, 1))).collect()
+}
+
+/// The finished graph is checked again and would hide a gap here, so nothing is lowered.
+#[test]
+fn the_logical_program_depends_on_a_direct_reference_like_on_any_other() {
+    let logical = |body: &str| compile(&format!("(module t)\n(defpatch main []\n  {body})"));
+    let facts = |body: &str| {
+        let p = ok(logical(body));
+        let deps: Vec<_> = tdl::validate::dependencies(&p, target()).iter().map(|d| (d.from, d.to, d.delayed)).collect();
+        let loops: Vec<String> = tdl::validate::unconfirmed_loops(&p, target()).into_iter().map(|d| d.message).collect();
+        let c = ok(tdl::validate::validate(&p, target(), false));
+        (deps, loops, c.ranks, c.unresolved)
+    };
+    // Loops that wait a frame, and those that nobody confirmed.
+    for body in [PARTICLES, SOLVED, SHOWS, PHYSICS] {
+        assert_eq!(facts(&body.replace("(ref ", "(direct ")), facts(body), "{body}");
+    }
+    assert!(facts(&PARTICLES.replace("(ref ", "(direct ")).0.iter().any(|d| d.2), "one of them waits");
+    let list = r#"(let [a (td/constantCHOP :id "a") b (td/constantCHOP :id "b") s (td/selectCHOP :id "s" :chops [(HOW a) (HOW b)])] (outputs :s s))"#;
+    let circle = r#"(let [k (td/constantCHOP :id "k")
+        a (rec [[a CHOP] (td/nullCHOP :id "a" :inputs [s]) [s CHOP] (td/selectCHOP :id "s" :chops LIST)] a)] (outputs :a a))"#;
+    let [first, more @ ..] = &both_ways(list)[..] else { unreachable!() };
+    assert_eq!(facts(first).0.len(), 2);
+    more.iter().for_each(|x| assert_eq!(facts(x), facts(first), "{x}"));
+    let said = |body: &str| logical(body).err().map(|d| (d.code, d.message));
+    for list in ["(HOW a)", "[(HOW a) (HOW k)]", "[(HOW k) (HOW a)]"] {
+        let [first, more @ ..] = &both_ways(&circle.replace("LIST", list))[..] else { unreachable!() };
+        assert_eq!(said(first).map(|d| d.0), Some("E410".into()));
+        more.iter().for_each(|x| assert_eq!(said(x), said(first), "{x}"));
+    }
+    // A component as its own master.
+    let own = |how: &str| said(&format!("(let [b (component :as me :clone ({how} me) (td/constantCHOP :id \"k\"))] (outputs :b b))"));
+    assert_eq!((own("ref").map(|d| d.0), own("direct")), (Some("E410".into()), own("ref")));
+}
+
 #[test]
 fn an_import_keeps_a_direct_reference_and_says_so() {
     let body = r#"(let [top (td/constantCHOP :id "top") score (component {:bus (td/constantCHOP :id "bus")})
