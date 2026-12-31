@@ -3,6 +3,7 @@ import base64
 import json
 import math
 import re
+import time
 
 from . import canon, shapes
 from .rules import CONTROLS, EMPTY, FLAG, INITIAL, INSIDE, KEY, LOOKS, ROOT, SWITCHES, TOX, UNDER, HostError, inward, within
@@ -420,6 +421,11 @@ def look(host, scope, name, samples, cook, preview):
     if preview:
         v.update(_picture(o, q))
     return v
+
+
+def count(host, o):
+    """How often an operator cooked until now, and when now is. The frame is that of the timeline, which also counts frames that were skipped under load."""
+    return {"seconds": time.monotonic(), "frame": host.td.absTime.frame, "cooks": o.totalCooks}
 
 
 def script_errors(o):

@@ -35,7 +35,11 @@ def start(td, comp):
 
 def _tick(td, comp, r):
     """A second clock next to the frame callback: wall time, from a component that a paused timeline does not stop."""
-    if runtime.running() is not r or not comp.valid:
+    if runtime.running() is not r:
+        return
+    if not comp.valid:
+        # Somebody deleted the bridge. Nobody asks again, so what is there only for a moment goes now.
+        r.trials.end_all("stop")
         return
     r.pump()
     td.run(_tick, td, comp, r, delayMilliSeconds=50, wallTime=True, delayRef=getattr(td.op, "TDResources", None))

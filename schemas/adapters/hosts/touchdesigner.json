@@ -9,6 +9,8 @@
     "status": "tdl_status",
     "pulse": "tdl_pulse",
     "observe": "tdl_observe",
+    "trial": "tdl_trial",
+    "end_trial": "tdl_end_trial",
     "ownership": "tdl_ownership",
     "layout": "tdl_layout",
     "networks": "tdl_networks",

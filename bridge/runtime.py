@@ -8,7 +8,7 @@ import sys
 import threading
 import time
 
-from . import PROTOCOL, VERSION, apply, introspect, journal, networks, protocol, rules, server, settings, snapshot
+from . import PROTOCOL, VERSION, apply, introspect, journal, networks, protocol, reading, rules, server, settings, snapshot, trial
 from .dispatcher import Dispatcher
 
 # Survives a reload of the modules, so that a second start finds and stops the first.
@@ -55,6 +55,7 @@ class Runtime:
         self.journal = journal.Journal(os.path.join(self.state, "journal.sqlite"))
         self.dispatcher = Dispatcher(values.limits["queue"], td.isMainThread)
         self.applier = apply.Applier(self.host, values, self.journal)
+        self.trials = trial.Trials(self.host, self.log)
         self.started = time.time()
         calls = {
             "tdl_hello": self._hello,
@@ -66,6 +67,8 @@ class Runtime:
             "tdl_asset": self._asset,
             "tdl_component": self._component,
             "tdl_observe": self._observe,
+            "tdl_trial": self._trial,
+            "tdl_end_trial": self._end_trial,
             "tdl_ownership": self._ownership,
             "tdl_layout": self._layout,
             "tdl_networks": self._networks,
@@ -95,6 +98,7 @@ class Runtime:
 
     def pump(self):
         """Called by the callback of the bridge component, once per frame, on the main thread."""
+        self.trials.expire()
         return self.dispatcher.pump()
 
     def _on_main(self, work):
@@ -137,6 +141,8 @@ class Runtime:
             s = dataclasses.replace(s, opened=tuple(a["opened"]))
 
         def work():
+            # A plan must never take a value of a moment for one of a person.
+            self.trials.end_at(s.root, "request")
             problem = self.host.root_problem(s)
             if problem:
                 raise protocol.ToolError("%s %s" % (s.root, problem))
@@ -146,6 +152,7 @@ class Runtime:
 
     def _apply(self, a):
         def work():
+            self.trials.end_at(a["root"], "request")
             r = self.applier.run(a)
             self.log("request %s: %s, %d operations" % (a["request_id"][:128], r["outcome"], len(r["results"])))
             return r
@@ -159,6 +166,7 @@ class Runtime:
         s = self._scope(a)
 
         def work():
+            self.trials.end_at(s.root, "request")
             r = self.applier.pulse(s, a)
             self.log("request %s: pulse %s.%s%s" % (a["request_id"], a["name"], a["param"], ", known already" if r.get("repeated") else ""))
             return r
@@ -181,16 +189,47 @@ class Runtime:
         if not 1 <= len(names) <= 16 or not all(isinstance(n, str) and (n == introspect.ROOT or settings.valid_path(n)) for n in names) or not 0 <= samples <= 64:
             raise protocol.ToolError("name 1 to 16 operators and at most 64 samples")
 
+        def counts():
+            root = self.host.root(s)
+            found = [root if n == introspect.ROOT or root is None else root.op(n) for n in names]
+            return [o and reading.count(self.host, o) for o in found]
+
         def work():
+            # What the bridge does itself may take a frame or more. Whoever compares two answers leaves it out by the counts before and after it.
+            before = counts()
             view = snapshot.build(self.host, s, self.settings.limits)
             for n in names:
                 if n not in view.objects:
                     raise protocol.ToolError("no operator %s in %s" % (n, s.root))
                 if a.get("cook") and view.objects[n]["logical_id"] is None:
                     raise protocol.ToolError("%s is not managed by this project, so it is not cooked on request" % n)
-            return [self.host.look(s, n, samples, bool(a.get("cook")), bool(a.get("preview"))) for n in names]
+            rows = [self.host.look(s, n, samples, bool(a.get("cook")), bool(a.get("preview"))) for n in names]
+            for row, first, last in zip(rows, before, counts()):
+                row["clock"] = {"before": first, "after": last}
+            # Whether the controls hold values of a moment right now, and whose.
+            tried = [t.key for t in self.trials.active.values() if t.root == s.root]
+            return dict({"operators": rows}, **({"trial_id": tried[0]} if tried else {}))
 
-        return {"session": self.host.session, "root": s.root, "operators": self._on_main(work)}
+        return dict({"session": self.host.session, "root": s.root}, **self._on_main(work))
+
+    def _trial(self, a):
+        s, lease = self._scope(a), a["lease_ms"]
+        fine = lambda v: isinstance(v, dict) and set(v) == {"name", "param", "value"} and all(isinstance(x, str) for x in v.values())  # noqa: E731
+        if not protocol.session_name(a["trial"]) or not 0 < lease <= trial.LEASE_MS or not 0 < len(a["values"]) <= trial.MOST or not all(map(fine, a["values"])):
+            raise protocol.ToolError("a trial needs an id, at most %d seconds, and 1 to %d values" % (trial.LEASE_MS // 1000, trial.MOST))
+
+        def work():
+            try:
+                view = snapshot.build(self.host, s, self.settings.limits)
+                return self.trials.start(s, view, a["trial"], [(v["name"], v["param"], v["value"]) for v in a["values"]], lease)
+            except introspect.HostError as e:
+                raise protocol.ToolError(str(e)) from None
+
+        return self._on_main(work)
+
+    def _end_trial(self, a):
+        self._scope(a)
+        return self._on_main(lambda: self.trials.end(a["trial"]))
 
     def _classes(self, a):
         if a["session"] != self.host.session:
@@ -265,6 +304,7 @@ class Runtime:
         s = self._scope(a)
 
         def work():
+            self.trials.end_at(s.root, "request")
             view, out = snapshot.build(self.host, s, self.settings.limits), {}
             names = view.names()
             for i, text in a["controls"].items():
@@ -289,6 +329,7 @@ class Runtime:
             raise protocol.ToolError("malformed positions or notes")
 
         def work():
+            self.trials.end_at(s.root, "request")
             problem = self.host.root_problem(s)
             if problem or self.host.root(s) is None:
                 raise protocol.ToolError("%s %s" % (s.root, problem or "does not exist"))
@@ -321,6 +362,8 @@ class Runtime:
             raise protocol.ToolError("malformed moves")
 
         def work():
+            for p in a["moves"]:
+                self.trials.end_at(p, "request")
             v = networks.move(self.host, a["moves"])
             self.log("moved %d operators in %d networks" % (v["moved"], len(a["moves"])))
             return v
@@ -340,6 +383,7 @@ class Runtime:
         }  # fmt: skip
 
     def close(self):
+        self.trials.end_all("stop")
         self.dispatcher.close()
         self.listener.close()
         self.journal.close()

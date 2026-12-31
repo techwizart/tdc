@@ -35,6 +35,9 @@ pub struct Tools {
     pub pulse: Option<String>,
     /// Read-only look at a few operators.
     pub observe: Option<String>,
+    /// Gives controls of the project other values until `end_trial`, or until a deadline.
+    pub trial: Option<String>,
+    pub end_trial: Option<String>,
     /// Moves operators of the project in the network editor and keeps its notes.
     pub layout: Option<String>,
     /// Reads any network with places and wires, whoever made it.

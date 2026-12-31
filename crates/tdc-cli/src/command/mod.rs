@@ -14,8 +14,10 @@ mod plan;
 mod repl;
 mod schema;
 mod send;
+mod series;
 mod simulate;
 mod sync;
+mod trial;
 mod upgrade;
 
 use args::{Cli, Cmd};

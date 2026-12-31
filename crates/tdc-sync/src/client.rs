@@ -42,6 +42,8 @@ pub enum Status {
 
 const OLD: &str = "this bridge cannot arrange networks of others; it needs version 3.1.0: copy the bridge that comes with this tdl and run install.install()";
 
+const NO_TRIAL: &str = "this bridge cannot give controls other values for a moment; it needs version 3.3.0: copy the bridge that comes with this tdl and run install.install()";
+
 enum Sent {
     All(Value),
     Partial(Value),
@@ -201,6 +203,21 @@ impl Client {
         let tool = self.offered(&self.profile.tools.observe, "this host cannot be observed")?;
         let args = json!({"session": self.info.session, "project": project, "root": root, "names": names, "samples": samples, "cook": cook, "preview": preview});
         answer(self.mcp.read(&tool, args))
+    }
+
+    /// Gives controls other values for a moment, all or none. The host gives the earlier ones back by itself after `lease_ms` at the latest, so a lost answer
+    /// leaves nothing behind. `id` is chosen here: whoever does not get the answer can still end the trial.
+    pub fn trial(&mut self, project: &str, root: &str, id: &str, values: &Value, lease_ms: u64) -> Res<Value> {
+        let tool = self.offered(&self.profile.tools.trial, NO_TRIAL)?;
+        let args =
+            json!({"session": self.info.session, "project": project, "root": root, "trial": id, "lease_ms": lease_ms, "values": values});
+        answer(self.mcp.call(&tool, args))
+    }
+
+    /// Gives the earlier values back and says what became of each. Harmless when repeated.
+    pub fn end_trial(&mut self, project: &str, root: &str, id: &str) -> Res<Value> {
+        let tool = self.offered(&self.profile.tools.end_trial, NO_TRIAL)?;
+        answer(self.mcp.read(&tool, json!({"session": self.info.session, "project": project, "root": root, "trial": id})))
     }
 
     /// Presses one pulse parameter. Asked once and never repeated; the host refuses to press again for the same `request_id`.

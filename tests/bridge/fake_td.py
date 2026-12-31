@@ -907,6 +907,7 @@ class TD(types.ModuleType):
         self.app = types.SimpleNamespace(build="2025.33550", version="2025", osName="Windows", product="FakeTouchDesigner")
         self.project = types.SimpleNamespace(folder=".", name="fake.toe")
         self._runs, self.paused = [], False
+        self.absTime = types.SimpleNamespace(frame=1000)
         # Every component file that was loaded: (where, name). Its code would have run then.
         self.loaded = []
         for n, c in CLASSES.items():
@@ -967,6 +968,7 @@ class TD(types.ModuleType):
         return n
 
     def frame(self):
+        self.absTime.frame += 1
         runs, self._runs = self._runs, []
         for f, args in runs:
             f(*args)
