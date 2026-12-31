@@ -1,25 +1,92 @@
 ---
 name: tdl
-description: Builds, edits and verifies TouchDesigner networks from TDL sources with the tdl CLI. Use in a project that has a tdl.toml or .tdl files, or when asked to make or change a TouchDesigner network, visual, shader setup or audio-reactive piece through tdl.
+description: Build, edit and verify artist-editable TouchDesigner networks from TDL project sources using the installed tdl CLI and bridge. Use for TDL projects with tdl.toml or .tdl files.
 ---
 
 # Build for the artist who opens the network tomorrow
 
-You deliver two things: the source, and the network that a person opens in TouchDesigner. `tdl check` judges only the first. Most of this skill is about the second: a program that compiles can still give a network that nobody can read.
+Deliver reproducible sources and a live network an artist can understand, play and change. Keep reviews read-only and offline requests offline. For a build, take the work through deployment and inspection when permitted and reachable.
 
-## Start
+## Start with the brief
 
-Work from the project directory. Read `tdl.toml`, the entry point and the project notes. Keep reviews read-only and offline requests offline. For a build, work through to the running result when the host can be reached.
+Read `tdl.toml`, the entry point and relevant project notes. Identify the public COMP, its real inputs and outputs, the main artistic gesture and two edits an artist should be able to make. For a small change, focus on the requested behavior and what must stay unchanged.
 
-TDL is a small typed Lisp that you have not seen before, and operator parameters differ between TouchDesigner builds. Look up instead of guessing:
+Use the installed CLI from the project directory. Preserve stable IDs and existing work. Keep changes inside the configured target.
 
-- `tdl explain component` explains a word of the language, a code such as `E410`, or an option such as `:under`.
-- `tdl schema find WORD`, `tdl schema show CLASS CLASS` and `tdl schema inspect CLASS PARAMETER` answer for operators, parameters and menus.
-- `tdl COMMAND --help` lists options.
+- Look up a form, keyword or diagnostic with `tdl explain component`, `tdl explain :under` or `tdl explain E410`. Substitute the actual term.
+- Discover operators with `tdl schema find WORD`. Compare with `tdl schema show CLASS CLASS` and check one parameter with `tdl schema inspect CLASS PARAMETER`.
+- Use `tdl COMMAND --help` for installed options. If a missing fact affects the design, check just that fact on the connected build when permitted.
 
-Look up the missing fact only. Stay out of compiler internals, raw catalogs and bulk help dumps.
+Avoid compiler sources, raw catalogs and bulk documentation dumps. Investigate unresolved facts only when they affect correctness, safety or the requested result. Stop researching once you can make and verify the next decision.
 
-## A small complete piece
+## Establish the public interface early
+
+Build the shortest working path from real input to public output. Check the hardest assumption before adding detail.
+
+- For a reusable piece, deliver one named, copyable COMP. Keep installation wiring, players, windows and diagnostic probes in the surrounding wrapper.
+- Give replaceable signals physical inputs and expose usable output connectors on the public COMP. Check them from its parent. A logical result or an internal Null alone does not establish a physical port.
+- Put performance controls on that same COMP. Group by artistic purpose, with useful defaults, ranges and units. Keep specialist tuning near what it changes.
+- For interactive work, receive input on the public viewer or the intended presentation surface. Test it from outside the component, including coordinate mapping and release behavior where relevant.
+
+## Make the flow visible
+
+Group operators by what changes together. Keep simple chains together. Give independently editable subsystems clear interfaces and their own source modules. Keep the entry point short. Check both the source structure and the actual COMP hierarchy.
+
+Use stable, purposeful names for stages, signals and controls. Give an `:id` where the inferred name would be unclear, and always where the `let` name has a hyphen: without it the network shows a name such as `low_pass_cfceca`. In a `for`, name each component with `:named`, `(with (creature row) :named row)`; an `:id` there still gives such a name. End a shared chain with a named result such as `bus`, `places` or `picture`.
+
+| Intent | TDL | What the artist sees |
+|---|---|---|
+| Transform a signal or pass it between stages | `:inputs [x]`, `(channel x 0)` or `(ref x)` as appropriate | Normal routing, including connectors where needed |
+| Consult a shared source deep inside the same piece | A named Select with `(direct x)` in its operator parameter | A relative path without pass-through connectors |
+| Edit the same value from either parameter | `(bind speed)` | Two-way control |
+| Follow a value in one direction | `:amp reach` or `(td-expr F32 :body (* reach 2.0))` | A driven parameter |
+
+Wire the main flow and all inputs a reusable part needs from outside. As a guide, wire up to one border below the source; use `direct` from two borders down, or when five or more components read the same source. So a function that makes many equal parts takes the shared source as an argument and reads it inside through one Select, `(td/selectCHOP :id "sound" :chops (direct heard))`. Bring a shared bus in once and name it locally. Use `direct` for read-only access when intermediate networks would merely relay it. Keep the source inside the boundary that must remain copyable. Never use `direct` to bypass a public input or reference an external operator. In an expression, read the local Select through `:reads {:l (ref loud)}`.
+
+Controls are in scope throughout their component body. Bind only when edits should propagate both ways. Give a function-built part local controls and set them with `with`, or use a macro for lexical access. Avoid routing simple controls through a Constant CHOP solely to pass them around.
+
+## Choose an editable implementation
+
+- Keep shape, distribution, motion, camera, lighting and materials independently accessible where relevant. Prefer POPs for editable geometry and use a SOP where no POP does the job. Use instancing for repeated shapes.
+- Prefer native operations when the artist can inspect useful intermediate results. If a long Math Mix block or expression becomes opaque, try a clearer native decomposition first. Use focused GLSL or Python when it materially improves clarity, performance or expressiveness. Keep code in source files with named inputs and outputs. Briefly explain consequential choices.
+- Give each piece of state one owner. Make timing, initialization, feedback and reset explicit. Consider Timer, Count, Trigger, Logic, Speed, Lag, Switch, Lookup and tables for simple behavior.
+- For complex decisions, separate independent responsibilities such as musical analysis, choreography and camera direction. A Script CHOP should read the signals it needs and publish named channels. Avoid writing managed parameters from callbacks. Make failures visible and define recovery for persistent state.
+- Let the intended output drive cooking. Share expensive results. Render soft or background images below output resolution. Avoid forced cooks, always-cooking sinks and GPU readbacks used only to keep a hidden picture alive. For a targeted inspection use `tdl observe NAME --cook`. For a presentation window, put a Window COMP in the wrapper and use `tdl pulse` with its declared `:winopen (pulse)` when needed.
+
+## Review the network before sending
+
+For substantial builds, start with `tdl build --emit shape`. It summarizes operator and wire counts per network, sorted by wire count. Filter `tdl build --emit native` locally for the relevant networks, names and parameters. Keep large graph dumps out of the conversation.
+
+Look for crowded networks, tiny wrappers, disconnected stages, repeated pass-through inputs, duplicated control buses and opaque names. A network above roughly 20 operators or several levels of pass-through connectors deserves a look. Treat counts as prompts for review. Change structure only when it improves readability, reuse or editing. Preserve useful boundaries and artist layout.
+
+## Apply and verify
+
+1. For live work, confirm the target with `tdl doctor` and inspect the existing deployment. Run `tdl check`, review relevant diagnostics and require both `ok` and `can_be_sent` before deployment.
+2. Review a fresh `tdl plan` before `tdl send`. Preserve manual edits, connections and state. Use `--approve` only within the user's authorization. Never bypass conflicts or missing approvals. After partial or uncertain application, stop writes and reconcile with `tdl status` and `tdl recover` before retrying.
+3. Run `tdl verify`. Open the actual output. Inspect representative moments and transitions. Exercise the main gesture through the intended interface. For audio, trace one audible event through analysis to visible behavior. If it fails, find the first incorrect signal and repeat the same check after fixing it.
+4. Inspect the public COMP from its parent. Verify connectors, controls and the two intended edits. Check whether a copy would depend on anything beyond documented inputs and assets.
+5. Remove temporary probes. Verify the final version and review `tdl plan` for unintended overrides. For real-time work, measure output updates under normal demand. Check startup and recovery when relevant. Application FPS alone can hide a frozen picture.
+
+Keep verification proportional to the change. Avoid polling a live show or repeating checks that provide no new evidence.
+
+## Common pitfalls
+
+- Confirm external paths from project notes or the target. A missing external operator can pass local checks and fail at send with E731.
+- GLSL MAT attribute type menu names can vary by build. Check accepted values such as `float3` before assuming `vec3` is valid.
+- In Math Mix POP, keep scratch attribute dimensions consistent. Use a new name when moving from a scalar to a vector.
+- Lookup CHOP takes the index on its first input and the table on its second. With one index and several table channels set `:chanmatch "onetomany"`. `tdl check` does not notice either mistake.
+- `tdl` reads a parameter that a script changed as a manual edit. Let scripts publish channels instead.
+- Read channels by name, `(channel look "r")`. An index breaks when the order changes.
+- Avoid `absTime.seconds` in scripts that run for long. Use an LFO or Timer CHOP as the clock. A Speed CHOP adds up its input and stands still without one.
+- A hidden output can stop cooking. Confirm normal presentation demand before diagnosing a frozen frame.
+
+## Report
+
+Say where the public COMP lives, how to use it, where to make the intended edits, what you observed and what remains unverified. Distinguish real interaction from simulation and inference.
+
+## Reference example
+
+This example shows a wired audio input, a shared bus, a local Select and a bound control. Adapt the routing and external path to the project.
 
 ```lisp
 (module pulse)
@@ -65,77 +132,3 @@ Look up the missing fact only. Stay out of compiler internals, raw catalogs and 
         out (td/nullTOP :id "out1" :inputs [pulse])]
     (outputs :image out)))
 ```
-
-This makes 27 operators, and every network shows its flow. `listen` and `stage` stand side by side, so the bus goes from one to the other by a wire, and `stage` names it `heard`. `field` is one border below and takes `heard` and `clock` by wire, which gives it two In operators. `loud` is two borders below and only consults the bus, so it reads `heard` with `(direct heard)`: one Select with the path `../../heard`. `reach` stands on parameters at any depth, `speed` and `dot-size` are bound.
-
-## Decide what the artist receives
-
-Before building, name the public COMP, its inputs and outputs, the main artistic gesture, and two changes an artist should be able to make inside the network. For an edit, also name what has to stay as it is.
-
-- Deliver one COMP that can be copied. If the target root is the wrapper of an installation, the whole piece is one named child of it, and the installation wiring (the player, a window, meters) stays outside.
-- Signals that somebody may replace come in by a wire, so the COMP has a connector for them. A path in a parameter cannot take a wire.
-- The controls for performing are on that COMP, grouped by intent, with sensible starts, ranges and units.
-- Build the shortest path from the real input to the public output first, and confirm the interface before adding detail.
-
-## Shape the network
-
-A person reads a network by its boxes, names and wires. These rules keep that reading possible.
-
-**Components.** Put what changes together into one component and name it for its job: `listen`, `field`, `stage`. A network should be readable without scrolling, which means about 10 to 40 operators. Split a larger one. Fold a component with one or two operators back into its parent, except a Geometry COMP, which needs its shape inside. Use one file per subsystem that can be edited alone, and keep the entry point short.
-
-**Names.** Give every operator and component that a person will look for an `:id` that says what it is or carries. Without one it takes its `let` name, and a `let` name with a hyphen gives a name such as `low_pass_cfceca`. End a stage with a Null or a last operator named for the signal (`bus`, `places`, `picture`), and let others read that one.
-
-**How a signal gets into a component.** Wires are what a person reads, so a wire is the rule and `direct` the exception.
-
-| Where the reader stands | Write | In TouchDesigner |
-|---|---|---|
-| in a component side by side with the source, or one border below it | a wire: `:inputs [x]`, `(channel x 0)`, `(ref x)` | In and Out operators at the border, and a wire that shows the flow |
-| two or more borders below, and it only consults the signal; or the same bus or table is read in five or more components | `(direct x)` in a Select at the start of the network | one path such as `../../heard`, nothing on the way |
-| anywhere, and a parameter repeats a control | `(bind speed)` | a bound parameter: moving either one moves both |
-
-Bring a shared signal into a component once, by a wire, and give it a name there with a Null (`heard`). Parts deep inside consult that Null with `direct`, so nothing reaches out of the component and a copy still works. The main parts of a piece (`listen`, `story`, `stage`) are joined by wires: a network of boxes without wires tells nothing. `direct` stands only in a parameter of an operator; an expression reads the Select, `:reads {:l (ref loud)}`.
-
-**Controls.** A control is live in the whole body of its component, at any depth. Where a parameter simply repeats the control, write `(bind speed)`: an artist who moves the inner parameter then moves the control too. Inside a calculation use its name, `(td-expr F32 :body (* reach 2.0))`; a bare name on a parameter, `:amp reach`, is the same one-way expression. A function cannot take a control as an argument: give the part that it makes controls of its own and set them where the part is made, `(with (dots places heard skin) :size (bind dot-size))`, or write the part as a macro. Do not collect controls in a Constant CHOP to carry them around. Readers would then hold expressions on channel names, which a person cannot trace back to a parameter.
-
-**Repeated shapes.** Draw many copies with one Geometry COMP and instancing, and give positions as a CHOP, a table or points. Keep camera, lights and materials as operators of their own.
-
-**Native operators and code.** Prefer native operators while a person can follow the result step by step, because an artist edits a network by moving a parameter, not by reading code. That stops being true when the logic hides inside one operator. More than about eight steps in a Math Mix POP, a long list of attribute operations written as text, or a chain of expressions that computes one thing is code in a worse editor. Write that part as a GLSL operator or a script in a file, with named uniforms or channels going in and out, and keep what surrounds it native. Before you add custom code, say in one line which native way you considered and where it falls short.
-
-**State and time.** A scene counter, a timer, a crossfade, a hold or a lookup of values per state has native operators (Timer, Count, Trigger, Logic, Speed, Lag, Switch, Lookup, a Table DAT for the values), and a person can watch them work. Use a script for a decision that weighs many signals. Then make it one Script CHOP that reads wires and gives named channels, feed it the few channels it decides on after the native analysis so that it stays cheap, and let it set no parameters: `tdl` reads a parameter that changed in TouchDesigner as the edit of a person. Give it a channel that says when it failed, and keep its last good values.
-
-**Cooking.** Let the output drive cooking. Do not force operators to cook, with `:cooktype "always"` or a TOP to CHOP that reads a picture back, to keep a picture alive while no window shows it: that cost stays in the show. To look at an operator from here, use `tdl observe NAME --cook`. To show the picture, give the wrapper a Window COMP with `:winopen (pulse)` and open it with `tdl pulse`.
-
-## Look at the shape before you send
-
-`tdl build --emit shape` lists every network with its operators and wires, the busiest first. `tdl build --emit native` holds every operator with its name, inputs and parameters. Read them as the artist would see the result, and repair the source:
-
-1. A network with more than about 40 operators: split it by job.
-2. Many networks with one or two operators that are no Geometry COMPs: fold them.
-3. A network that has components and almost no wires: its parts talk by paths only. Wire the main flow.
-4. The same source under names with `in_` at three or more levels, or in five or more components: it is consulted, so name it once and read it with `direct`.
-5. Expressions that read channels of a Constant CHOP which only repeats controls: use the controls themselves.
-6. Names that say nothing, or end in six random characters: give an `:id`.
-
-Repeat until the list shows what you would draw by hand.
-
-## Apply and verify
-
-1. Run `tdl doctor` and look at what is there before a write. Run `tdl check`, read its diagnostics, and go on only with `ok` and `can_be_sent`.
-2. Read a fresh `tdl plan`, then `tdl send`. Manual edits, wires and state of people stay. `send` names the approvals it lacks (`delete:`, `state:`, `reset:`, `adopt:`, `load:`). Pass `--approve` only for what the user allowed and ask about the rest. Do not work around a conflict or an approval. After a partial or unknown result, stop writing and settle it (`tdl status`, `tdl recover`) before the next send.
-3. Run `tdl verify`. Open the real output and compare different moments. Work the main gesture through its real input; for music, follow one event from the source through the analysis to something visible. Repair the earliest wrong signal, then check again from there.
-4. Look at the public COMP from its parent: connectors, controls, wires. Trace both artist edits to operators. Ask whether a copy would work with only its documented inputs.
-5. After cleaning up, verify the final state and look for changes and overrides that you did not intend. For real-time work, measure the real output under normal demand and without probes of your own. The frame rate of the application can hide a picture that stands still.
-
-## Gotchas
-
-- `:attr0type` and its siblings of a GLSL MAT take `"float"`, `"float3"` or `"float4"`. The catalog also lists `vec3` and `vec4`, and TouchDesigner refuses them at send.
-- An operator named with `(external "/path" CHOP)` has to exist. A wrong path passes `check` and is refused at send (E731). Confirm the path with the user or the project notes.
-- A picture cooks only while something shows it. Without a window, `verify` can report an image that stands still although the network is right.
-- Every `tdl observe` or `tdl verify` holds TouchDesigner for a moment. Do not poll in a loop while a show runs.
-- In a Math Mix POP a scratch attribute keeps the size it was first written with. Do not write a vector into a name that held a number.
-- A source that is read with `(ref x)` deep inside leaves an In operator at every level on the way. That is right for a signal that flows there and wrong for one that is only consulted.
-- An example is a pattern for one situation. Wire a new piece by the table above, not by copying the wiring of the example.
-
-## Report
-
-Say where the public COMP is and how to use it, where the two edits are made, what you observed and what you did not verify. Keep live tests, simulation and inference apart.
