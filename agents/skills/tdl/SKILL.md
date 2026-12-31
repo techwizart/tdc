@@ -9,7 +9,7 @@ Deliver reproducible sources and a live network an artist can understand, play a
 
 ## Start with the brief
 
-Read `tdl.toml`, the entry point and relevant project notes. Identify the public COMP, its real inputs and outputs, the main artistic gesture and two edits an artist should be able to make. For a small change, focus on the requested behavior and what must stay unchanged.
+Read `tdl.toml`, the entry point and relevant project notes. Identify the public COMP, its real inputs and outputs, the main artistic gesture and two edits an artist should be able to make. Design for those edits: they must work in the network without touching implementation code. For a small change, focus on the requested behavior and what must stay unchanged.
 
 Check the project's available custom operators and extensions before choosing an implementation. Look for existing capabilities that directly address the task, especially audio analysis, simulation, tracking and rendering. Inspect only relevant operators through the CLI. Prefer suitable existing operators over rebuilding their functionality from lower-level primitives or custom code.
 
@@ -27,14 +27,16 @@ Build the shortest working path from real input to public output. Check the hard
 
 - For a reusable piece, deliver one named, copyable COMP. Keep installation wiring, players, windows and diagnostic probes in the surrounding wrapper.
 - Give replaceable signals physical inputs and expose usable output connectors on the public COMP. Check them from its parent. A logical result or an internal Null alone does not establish a physical port.
-- Put performance controls on that same COMP. Group by artistic purpose, with useful defaults, ranges and units. Keep specialist tuning near what it changes.
+- Keep performance controls on the public COMP, grouped by artistic purpose, with useful defaults, ranges and units. Give an independent subsystem its own controls where someone would tune it alone. Do not turn the root into a flat list of every internal setting.
 - For interactive work, receive input on the public viewer or the intended presentation surface. Test it from outside the component, including coordinate mapping and release behavior where relevant.
 
 ## Make the flow visible
 
-Group operators by what changes together. Keep simple chains together. Give independently editable subsystems clear interfaces and their own source modules. Keep the entry point short. Check both the source structure and the actual COMP hierarchy.
+Group operators by what changes together. Keep simple chains together. Keep hierarchy proportional to the problem: add a component for a transformation, an interface, reuse or navigation, not merely to wrap other operators. Give independently editable subsystems clear interfaces and their own source modules. Keep the entry point short. Check both the source structure and the actual COMP hierarchy.
 
 Use stable, purposeful names for stages, signals and controls. Give an `:id` where the inferred name would be unclear, and always where the `let` name has a hyphen: without it the network shows a name such as `low_pass_cfceca`. In a `for`, name each component with `:named`, `(with (creature row) :named row)`; an `:id` there still gives such a name. End a shared chain with a named result such as `bus`, `places` or `picture`.
+
+Comments in TDL become notes in the network. Use them for intent and relationships that the wiring cannot show, not to repeat operator names.
 
 | Intent | TDL | What the artist sees |
 |---|---|---|
@@ -51,7 +53,7 @@ Controls are in scope throughout their component body. Bind only when edits shou
 
 - Keep shape, distribution, motion, camera, lighting and materials independently accessible where relevant. Prefer POPs for editable geometry and use a SOP where no POP does the job. Use instancing for repeated shapes. Put hand-placed parts in a Table DAT or POPs, and generate geometry in a script only for real patterns such as trusses.
 - Prefer native operations when the artist can inspect useful intermediate results. If a long Math Mix block or expression becomes opaque, try a clearer native decomposition first. Use focused GLSL or Python when it materially improves clarity, performance or expressiveness. Keep code in source files with named inputs and outputs. Briefly explain consequential choices.
-- Give each piece of state and every position one owner. If a script needs the place of an object, feed it by a channel instead of repeating the numbers. Make timing, initialization, feedback and reset explicit. Consider Timer, Count, Trigger, Logic, Speed, Lag, Switch, Lookup and tables for simple behavior.
+- Give each piece of state, every position and all shared code or data one owner, and refer to it instead of copying it. If a script needs the place of an object, feed it by a channel instead of repeating the numbers. Make timing, initialization, feedback and reset explicit. Consider Timer, Count, Trigger, Logic, Speed, Lag, Switch, Lookup and tables for simple behavior.
 - For complex decisions, separate independent responsibilities such as musical analysis, choreography and camera direction. A Script CHOP should read the signals it needs and publish named channels. Avoid writing managed parameters from callbacks. Make failures visible and define recovery for persistent state.
 - Let the intended output drive cooking. Share expensive results. Render soft or background images below output resolution. Avoid forced cooks, always-cooking sinks and GPU readbacks used only to keep a hidden picture alive. For a targeted inspection use `tdl observe NAME --cook`. For a presentation window, put a Window COMP in the wrapper and use `tdl pulse` with its declared `:winopen (pulse)` when needed.
 
