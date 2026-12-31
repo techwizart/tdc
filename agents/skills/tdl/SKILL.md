@@ -32,11 +32,13 @@ Build the shortest working path from real input to public output. Check the hard
 
 ## Make the flow visible
 
-Group operators by what changes together. Keep simple chains together. Keep hierarchy proportional to the problem: add a component for a transformation, an interface, reuse or navigation, not merely to wrap other operators. Give independently editable subsystems clear interfaces and their own source modules. Keep the entry point short. Check both the source structure and the actual COMP hierarchy.
+Before wiring a substantial piece, sketch the main path in operator names. Decide which signals travel along it and which controls several stages only consult. Build that path first. An artist opening the public COMP should see where the input goes, what transforms it and where the result leaves.
+
+Group what changes together. Keep simple chains together. Give independently editable stages clear interfaces and their own source modules. Keep callbacks, tables, state and helper operators inside the stage that owns them. Put shared data at the nearest common owner. Keep the entry point short. Check the live hierarchy as well as the files.
 
 Use stable, purposeful names for stages, signals and controls. Give an `:id` where the inferred name would be unclear, and always where the `let` name has a hyphen: without it the network shows a name such as `low_pass_cfceca`. In a `for`, name each component with `:named`, `(with (creature row) :named row)`; an `:id` there still gives such a name. End a shared chain with a named result such as `bus`, `places` or `picture`.
 
-Comments in TDL become notes in the network. Use them for intent and relationships that the wiring cannot show, not to repeat operator names.
+Comments in TDL become notes in the network. Explain decisions or relationships the wires cannot show. Skip captions that repeat a COMP name.
 
 | Intent | TDL | What the artist sees |
 |---|---|---|
@@ -45,7 +47,9 @@ Comments in TDL become notes in the network. Use them for intent and relationshi
 | Edit the same value from either parameter | `(bind speed)` | Two-way control |
 | Follow a value in one direction | `:amp reach` or `(td-expr F32 :body (* reach 2.0))` | A driven parameter |
 
-Wire the main flow and all inputs a reusable part needs from outside. As a guide, wire up to one border below the source; use `direct` from two borders down, or when five or more components read the same source. So a function that makes many equal parts takes the shared source as an argument and reads it inside through one Select, `(td/selectCHOP :id "sound" :chops (direct heard))`. Bring a shared bus in once and name it locally. Use `direct` for read-only access when intermediate networks would merely relay it. Keep the source inside the boundary that must remain copyable. Never use `direct` to bypass a public input or reference an external operator. In an expression, read the local Select through `:reads {:l (ref loud)}`.
+Wire the main flow, including parallel branches, and every replaceable input a reusable part needs from outside. Keep ordinary one-border connections wired. For a shared read-only signal, prefer a local Select when readers are two or more COMP boundaries below the source or five or more components consult it. Count consumers before wiring. A signal can feed the next stage by wire while other stages consult it locally.
+
+Pass the source to the consuming function. Select the channels it needs once per network, e.g. `(td/selectCHOP :id "rhythm" :chops (direct score) :channames "kick pulse")`. Read that Select through `:reads {:r (ref rhythm)}`. Keep the source inside the smallest unit that must remain copyable. Never use `direct` to bypass public inputs, hide the main flow or reach outside the piece.
 
 Controls are in scope throughout their component body. Bind only when edits should propagate both ways. Give a function-built part local controls and set them with `with`, or use a macro for lexical access. Avoid routing simple controls through a Constant CHOP solely to pass them around.
 
@@ -61,15 +65,17 @@ Controls are in scope throughout their component body. Bind only when edits shou
 
 For substantial builds, start with `tdl build --emit shape`. It summarizes operator and wire counts per network, sorted by wire count. Filter `tdl build --emit native` locally for the relevant networks, names and parameters. Keep large graph dumps out of the conversation.
 
-Look for crowded networks, tiny wrappers, disconnected stages, repeated pass-through inputs, duplicated control buses and opaque names. A network above roughly 20 operators or several levels of pass-through connectors deserves a look. Treat counts as prompts for review. Change structure only when it improves readability, reuse or editing. Preserve useful boundaries and artist layout.
+Trace the main path through the public COMP and the busiest subnet. Check which sources feed many stages and what enters the busiest component. If the same controls cross several stages, review the wiring rule above. If callbacks and tables crowd the main path, move them to their owner. Keep meaningful parallel inputs. A high wire count alone is no reason to split a network.
+
+Check for misleading names, redundant wrappers and wires that run backwards or through unrelated stages. Fix structural causes in the source. Preserve artist layout and report placement limits instead of adding relay nodes to steer the layout.
 
 ## Apply and verify
 
 1. For live work, confirm the target with `tdl doctor` and inspect the existing deployment. Run `tdl check`, review relevant diagnostics and require both `ok` and `can_be_sent` before deployment.
 2. Review a fresh `tdl plan` before `tdl send`. Preserve manual edits, connections and state. Use `--approve` only within the user's authorization. A helper script may approve `delete:` and `state:` for operators this program made; leave `load:`, `adopt:` and `reset:` to the user. Leave `auto_approve` in `tdl.toml` to the user too, and never write a script that approves every requested token. Never bypass conflicts or missing approvals. After partial or uncertain application, stop writes and reconcile with `tdl status` and `tdl recover` before retrying.
 3. Run `tdl verify`. Open the actual output. Inspect representative moments and transitions. To look at another camera or section, use `tdl observe main/out --with main/stage#Shot=face --settle 1 --cook --preview look.jpg` instead of editing the program and sending it; built-up state such as feedback does not return. For motion add `--frames 8 --every 0.5`, and for the real update rate use `tdl observe NAME --rate 5` with the output open, instead of scripts of your own. Exercise the main gesture through the intended interface. For audio, trace one audible event through analysis to visible behavior. If it fails, find the first incorrect signal and repeat the same check after fixing it.
-4. Inspect the public COMP from its parent. Verify connectors, controls and the two intended edits. Check whether a copy would depend on anything beyond documented inputs and assets.
-5. Remove temporary probes. Verify the final version and review `tdl plan` for unintended overrides. For real-time work, measure output updates under normal demand. Check startup and recovery when relevant. Application FPS alone can hide a frozen picture.
+4. Inspect the public COMP from its parent. Verify connectors, controls, the two intended edits and copyability. For substantial builds, look inside the public COMP and the busiest subnet using the editor or available positions and wires. Check that the main path reads clearly and shared signals are easy to locate. If only topology is available, say so. Skip building custom inspection tools.
+5. Remove temporary probes and always-cooking sinks used for inspection. Verify the final version and review `tdl plan` for unintended overrides. Measure real-time output updates under normal presentation demand with editor viewers closed where possible. Check startup and recovery when relevant. Application FPS alone can hide a frozen picture.
 
 Keep verification proportional to the change. Avoid polling a live show or repeating checks that provide no new evidence.
 
