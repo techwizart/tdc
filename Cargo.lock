@@ -963,7 +963,7 @@ dependencies = [
 
 [[package]]
 name = "tdc-backend"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -975,7 +975,7 @@ dependencies = [
 
 [[package]]
 name = "tdc-cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "clap",
  "proptest",
@@ -999,7 +999,7 @@ dependencies = [
 
 [[package]]
 name = "tdc-compiler"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde_json",
  "tdc-backend",
@@ -1012,7 +1012,7 @@ dependencies = [
 
 [[package]]
 name = "tdc-cook"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1024,7 +1024,7 @@ dependencies = [
 
 [[package]]
 name = "tdc-ir"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1036,14 +1036,14 @@ dependencies = [
 
 [[package]]
 name = "tdc-layout"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "tdc-optimizer"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1055,7 +1055,7 @@ dependencies = [
 
 [[package]]
 name = "tdc-schema"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "proptest",
  "serde",
@@ -1067,7 +1067,7 @@ dependencies = [
 
 [[package]]
 name = "tdc-simulator"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde_json",
  "tdc-ir",
@@ -1078,7 +1078,7 @@ dependencies = [
 
 [[package]]
 name = "tdc-sync"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "jsonschema",
  "serde",
@@ -1095,7 +1095,7 @@ dependencies = [
 
 [[package]]
 name = "tdc-syntax"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1103,7 +1103,7 @@ dependencies = [
 
 [[package]]
 name = "tdc-types"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde_json",
  "tdc-schema",

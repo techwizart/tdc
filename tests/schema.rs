@@ -621,11 +621,23 @@ fn examples_stay_the_same_and_inspection_says_what_the_catalog_has() {
             assert_eq!(code, 0, "{args:?} {key}: {out}");
             serde_json::from_str::<Value>(&out).unwrap()
         };
-        let projects = ["audio-visual", "instances", "mixer", "paint", "project", "rings", "touchdesigner", "tox/part"];
+        let projects = [
+            "audio-reactive",
+            "audio-visual",
+            "instances",
+            "mixer",
+            "offline/project",
+            "paint",
+            "particles",
+            "rings",
+            "sync",
+            "touchdesigner",
+            "tox/part",
+        ];
         let files = [("stage", "main"), ("cube", "main"), ("wall", "wall"), ("meters", "meters"), ("workloads", "main")];
         let (examples, level) = (root().join("examples"), tdl::optimizer::OptLevel::O0);
         let mut nodes = projects.map(|d| json!(compiled(&examples.join(d), None, None, Some(key), level).graph.nodes)).to_vec();
-        let file = |f: &str| examples.join(format!("{f}.tdl"));
+        let file = |f: &str| examples.join(format!("offline/{f}.tdl"));
         nodes.extend(files.map(|(f, p)| json!(compiled(&root(), Some(&file(f)), Some(p), Some(key), level).graph.nodes)));
         let params = [
             ("mathCHOP", "gain"),
@@ -657,7 +669,7 @@ fn examples_stay_the_same_and_inspection_says_what_the_catalog_has() {
     std::thread::scope(|s| {
         let all: Vec<_> = keys.iter().map(|key| (key, s.spawn(move || one(key)))).collect();
         for (key, run) in all {
-            assert_eq!(run.join().unwrap(), (354, "0e013b5de740".to_string()), "{key}");
+            assert_eq!(run.join().unwrap(), (551, "e64af479eff8".to_string()), "{key}");
         }
     });
 }

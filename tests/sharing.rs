@@ -800,11 +800,11 @@ fn workloads() -> Vec<(&'static str, String, &'static str)> {
     (outputs :rows (separate-ports rows))))";
     let example = |f: &str| read(&format!("examples/{f}.tdl"));
     vec![
-        ("stage", example("stage"), "main"),
-        ("cube", example("cube"), "main"),
-        ("wall", example("wall"), "wall"),
+        ("stage", example("offline/stage"), "main"),
+        ("cube", example("offline/cube"), "main"),
+        ("wall", example("offline/wall"), "wall"),
         ("audio-visual", example("audio-visual/src/main"), "main"),
-        ("meters", example("meters"), "meters"),
+        ("meters", example("offline/meters"), "meters"),
         ("bank of 16", bank.into(), "main"),
     ]
 }

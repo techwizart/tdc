@@ -548,7 +548,7 @@ fn seed() -> [u8; 32] {
 }
 
 fn campaign(cases: u32) {
-    let like = graph(&read("examples/stage.tdl"));
+    let like = graph(&read("examples/offline/stage.tdl"));
     let tally = std::cell::RefCell::new(Tally::default());
     let config = Config { cases, max_shrink_iters: 3_000, failure_persistence: None, ..Config::default() };
     let mut r = TestRunner::new_with_rng(config, TestRng::from_seed(RngAlgorithm::ChaCha, &seed()));
@@ -588,7 +588,7 @@ fn extended_histories() {
 /// Minimized failures of earlier versions.
 #[test]
 fn saved_histories_stay_fixed() {
-    let like = graph(&read("examples/stage.tdl"));
+    let like = graph(&read("examples/offline/stage.tdl"));
     let mut n = 0;
     for f in std::fs::read_dir(root().join("tests/fixtures/histories")).unwrap() {
         let path = f.unwrap().path();

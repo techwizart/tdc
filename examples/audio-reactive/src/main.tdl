@@ -1,0 +1,31 @@
+(module audio_reactive)
+; RIDGES. Every moment of sound becomes a ridge that travels away from you, and the bass lifts the sun behind them.
+; Connect any CHOP with sound to `sound_in` of this component. With nothing connected it plays a rhythm of its own.
+(use rhythm :as r)
+(use listen :as l)
+(use terrain :as t)
+(use stage :as s)
+
+(defpatch main []
+  (let [; SOURCE. An In operator passes its own wire on as long as nothing is connected from outside.
+        rhythm (r/rhythm)
+        sound (td/inCHOP :id "sound_in" :inputs [rhythm] :label "Sound")
+
+        ; THE PIECE. One component to copy: sound in, picture out.
+        ridges (component [:page "Ridges"
+                           gain (slider 1.0 0.0 4.0 :help "How strongly it reacts")
+                           height (slider 3.2 0.0 6.0 :help "Height of the ridges")
+                           pulse (slider 0.35 0.0 1.0 :help "How far the bass lifts the sun")
+                           :page "Color"
+                           ink (color 0.35 0.85 1.0 :help "Quiet ridges")
+                           ember (color 1.0 0.35 0.25 :help "Loud ridges and the sun")
+                           glow (slider 0.9 0.0 2.0)]
+                 (let [heard (with (l/listen sound) :gain gain)
+                       land (with (t/terrain (get heard :spectrum)) :height height
+                              :ink [(get ink :r) (get ink :g) (get ink :b)] :ember [(get ember :r) (get ember :g) (get ember :b)])
+                       picture (with (s/stage (get land :ridges) (get land :ground) (get heard :bus)) :pulse pulse :glow glow
+                                 :sun [(get ember :r) (get ember :g) (get ember :b)])]
+                   {:picture picture :bus (get heard :bus)}))
+        out (td/nullTOP :id "out1" :inputs [(get ridges :picture)])
+        image-out (td/outTOP :id "image_out" :inputs [out])]
+    (outputs :image out)))

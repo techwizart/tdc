@@ -140,7 +140,7 @@ fn r01_an_unexpected_operator_with_our_tag_never_enters_the_base() {
 #[test]
 fn r02_import_never_overwrites_user_files() {
     let d = tempfile::tempdir().unwrap();
-    let doc = root().join("examples/stage.tdxn");
+    let doc = root().join("examples/offline/stage.tdxn");
     let args = |extra: &'static [&'static str]| [&["import", doc.to_str().unwrap(), "--out", "out"][..], extra].concat();
     for (name, text) in [("overlay.json", "mine"), ("imported.tdl", "; mine")] {
         let out = d.path().join("out");
@@ -162,7 +162,7 @@ fn r02_import_never_overwrites_user_files() {
 #[test]
 fn r02_an_interrupted_import_is_completed_and_a_race_is_lost_cleanly() {
     let d = tempfile::tempdir().unwrap();
-    let doc = root().join("examples/stage.tdxn");
+    let doc = root().join("examples/offline/stage.tdxn");
     let args = ["import", doc.to_str().unwrap(), "--out", "out"];
     assert_eq!(tdl(d.path(), &args).code, 0);
     let whole = files(&d.path().join("out"));
@@ -485,12 +485,13 @@ fn r07_only_a_full_plan_on_a_host_can_be_safe_and_it_says_modeled() {
     let d = tempfile::tempdir().unwrap();
     std::fs::create_dir(d.path().join("src")).unwrap();
     for f in ["tdl.toml", "src/main.tdl"] {
-        std::fs::copy(root().join("examples/project").join(f), d.path().join(f)).unwrap();
+        std::fs::copy(root().join("examples/offline/project").join(f), d.path().join(f)).unwrap();
     }
     assert_eq!(tdl(d.path(), &["mock", "init"]).code, 0);
     let r = tdl(d.path(), &["plan"]).json()["readiness"].clone();
     assert_eq!((&r["safe_to_apply"], &r["live_conformance"]), (&json!(true), &json!("modeled")), "{r}");
-    let file = tdl(d.path(), &["plan", "--against", root().join("examples/stage.tdxn").to_str().unwrap()]).json()["readiness"].clone();
+    let file =
+        tdl(d.path(), &["plan", "--against", root().join("examples/offline/stage.tdxn").to_str().unwrap()]).json()["readiness"].clone();
     assert_eq!(file["safe_to_apply"], false);
     let toml = std::fs::read_to_string(d.path().join("tdl.toml")).unwrap().replace("mutations = true", "mutations = false");
     std::fs::write(d.path().join("tdl.toml"), toml).unwrap();

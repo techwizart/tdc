@@ -1,0 +1,40 @@
+(module particles)
+; MURMUR. Dust leaves a slowly turning ring, drifts in a curling wind and gathers where you press the mouse.
+; Open the viewer of `murmur` (right click, View...) and press. Its controls are the ones to play with; each part inside has finer ones.
+(use ring :as r)
+(use swarm :as s)
+(use stage :as st)
+
+(defpatch main []
+  (let [; THE PIECE. One component to copy: it needs nothing from outside and gives a picture.
+        murmur (component :class containerCOMP :w 1280 :h 720 :sizefromwindow false :flags {:active-viewer true}
+                 [:page "Murmur"
+                  amount (slider 0.3 0.0 1.0 :help "How much dust is in the air")
+                  wind (slider 1.6 0.0 4.0 :help "Strength of the curling wind")
+                  grip (slider 0.7 -1.0 1.0 :help "Pressed mouse: above 0 it pulls, below 0 it pushes")
+                  :page "Color"
+                  cold (color 0.10 0.32 0.85 :help "Dust at rest")
+                  warm (color 1.00 0.42 0.12 :help "Fast dust")
+                  glow (slider 0.8 0.0 2.0)]
+                 (let [; HAND. A transparent panel above the picture takes the mouse. Pressed, it says where; released, the hand rests.
+                       glass (td/containerCOMP :id "glass" :hmode "fill" :vmode "fill" :layer 1.0 :bgalpha 0.0
+                               :uvbuttonsleft true :uvbuttonsmiddle true :uvbuttonsright true)
+                       touch (td/panelCHOP :id "touch" :component (ref glass) :select "u v select")
+                       ; From the panel into the scene: about 6.6 x 3.7 units fit into the view where the ring hangs.
+                       hand (td/constantCHOP :id "hand"
+                              :const0name "x" :const0value (td-expr F32 :reads {:t (ref touch)} :body (* 6.6 (- (channel :t "u") 0.5)))
+                              :const1name "y" :const1value (td-expr F32 :reads {:t (ref touch)} :body (* 3.7 (- (channel :t "v") 0.5)))
+                              :const2name "grip" :const2value (td-expr F32 :reads {:t (ref touch)} :body (* grip (channel :t "select"))))
+
+                       ; MATTER. The ring sheds the dust, and both go on the stage.
+                       ring (r/ring)
+                       dust (with (s/swarm ring hand) :amount amount :wind wind
+                              :cold [(get cold :r) (get cold :g) (get cold :b)] :warm [(get warm :r) (get warm :g) (get warm :b)])
+
+                       ; PICTURE. The panel shows it, and it leaves the piece at a connector.
+                       picture (with (st/stage ring dust) :glow glow)
+                       surface (td/containerCOMP :id "surface" :hmode "fill" :vmode "fill" :layer 0.0 :top (ref picture) :topfill "best")]
+                   {:picture picture :surface (ref surface)}))
+        out (td/nullTOP :id "out1" :inputs [(get murmur :picture)])
+        image-out (td/outTOP :id "image_out" :inputs [out])]
+    (outputs :image out)))

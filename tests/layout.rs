@@ -206,7 +206,7 @@ fn a_reference_across_networks_does_not_disturb_the_layout() {
 /// Real programs with components, clones, panels, instances and loops. `sorted` holds the rules.
 #[test]
 fn examples_are_sorted_without_overlaps() {
-    for name in ["audio-visual", "instances", "mixer", "paint", "rings"] {
+    for name in ["audio-reactive", "audio-visual", "instances", "mixer", "paint", "particles", "rings", "sync"] {
         for level in [OptLevel::O0, OptLevel::O1] {
             sorted(&compiled(&root().join("examples").join(name), None, None, None, level));
         }

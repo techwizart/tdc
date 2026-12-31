@@ -1,6 +1,15 @@
 # Changelog
 
-## Not released yet
+## 0.4.0, early preview (2026-12-31)
+
+Networks in TouchDesigner are much easier to read, also those that nobody wrote in TDL. `tdl observe` shows other cameras, motion and the real update rate without a change of the program. Compared with 0.3.0.
+
+### After the update
+
+1. **Bridge 3.4.0** is needed for `tdl arrange`, for exceptions in callbacks and for the new options of `tdl observe`. An older one from 3.0.2 on goes on working otherwise, and `tdl` says what it lacks. Save, start TouchDesigner again, then `install.install()`. If you drag in the `.tox`, delete the old `/tdl_bridge` first.
+2. **There is no way back to 0.3.0 for a project without a copy.** The first command that opens the request journal makes it smaller, and 0.3.0 refuses it as damaged. If you may want to go back, copy `.tdl/sessions` before. Do not use both versions in one project.
+3. **The next `tdl send` that adds or removes something sorts the network anew**, except where you moved an operator by hand.
+4. **`tdl new .`** brings the skill for coding agents up to date.
 
 ### New
 
@@ -14,6 +23,7 @@
 - **What you moved by hand stays.** `tdl send` leaves a network alone in which you moved an operator, and finds a free place for new ones. `tdl layout` sorts everything again.
 - The DATs that TouchDesigner docks at a shader move with it.
 - **`(direct x)` names an operator in another component without In and Out operators on the way.** It is `(ref x)` for what a component only consults, such as a shared bus: `:chops (direct score_bus)` gives one Select with a path such as `../../score/bus`. It stands only in parameters of operators.
+- **New examples** with a README, pictures and a recommended order in `examples/`: a particle system that you can touch, a landscape made of sound, and a walk through edits by hand, updates and conflicts. Programs without TouchDesigner are in `examples/offline`, pieces to copy in `examples/fragments`.
 - **A package for macOS** 11 and later, Apple Silicon and Intel. `sh install.sh` puts `tdl` into your home folder and the skill for coding agents where they find it, and updates both. Built on Linux and not yet tried on a Mac.
 
 ### Fixed
@@ -24,6 +34,26 @@
 - E210 for a control that is given to a function says what to do instead: a macro, or a control of the component that is set with `with`.
 - **`tdl layout` and `send` read all files of a project for the notes in the network editor.** Before, only the main file counted, and everything in a component got the title of the comment above it, such as "The music". Each network has the comments of the function, macro or component that it is written in now, and names where there are none. Empty lines are no longer needed between groups. The next sorting replaces the old notes.
 - `tdl explain` gives the place of a component itself, and no longer that of the first operator in it.
+
+### Please know
+
+- Tried live with one setup: `tdl` on Linux, TouchDesigner 2025.33230 on Windows. **`tdl.exe` and the programs for macOS are built, but were never started there.** They are not signed for these systems by a known developer, so Windows and macOS may warn.
+- **Whoever reaches the port of the bridge can run code on that computer**, and there is no password by default. Use it only in a network that you trust, see `docs/BRIDGE.md`.
+- The language and the files may still change.
+
+### Files
+
+| File | For |
+|---|---|
+| `tdl-0.4.0-linux-x86_64.tar.gz` | any 64-bit Linux |
+| `tdl-0.4.0-windows-x86_64.zip` | 64-bit Windows |
+| `tdl-0.4.0-macos.tar.gz` | macOS 11 and later, Apple Silicon and Intel; begin with `INSTALL.txt` |
+| `tdl-bridge-3.4.0.tox` | the bridge, to drag into TouchDesigner |
+| `tdl-bridge-3.4.0.zip` | the same as Python files, for `install.install()`; also in the packages |
+| `tdl-0.4.0-schemas.zip` | the declarations of TouchDesigner alone; also in the packages |
+| `SHA256SUMS` | checksums |
+
+Unpack a package, keep `schemas` beside `tdl`, and put the folder on your `PATH`. Then follow "Use it with TouchDesigner" in the README.
 
 ## 0.3.0, early preview (2026-12-29)
 

@@ -1,0 +1,54 @@
+(module swarm)
+; SWARM. Every particle is born on the ring, lives for a few seconds and draws a thread of light behind it. The forces stand between `born` and
+; `moved`, in the order in which they act: hand, drag, wind. `moved` leads back to `born`, one frame later. Add a force of your own anywhere in that chain.
+
+(def most Int 12000)
+
+(defn swarm [[body POP] [hand CHOP]] component
+  (component [:page "Swarm"
+              amount (slider 0.5 0.0 1.0)
+              life (slider 4.0 1.0 12.0 :help "Seconds")
+              wind (slider 1.6 0.0 4.0)
+              drag (slider 1.5 0.0 4.0 :help "How soon the air stops the dust")
+              reach (slider 2.6 0.5 6.0 :help "How far the hand reaches")
+              :page "Look"
+              tail (slider 1.2 0.1 2.0 :help "Length of a thread in seconds")
+              shine (slider 0.5 0.0 2.0)
+              cold (color 0.10 0.32 0.85)
+              warm (color 1.00 0.42 0.12)]
+    (let [; FORCES.
+          gust (td/lfoCHOP :id "gust" :wavetype "ramp" :frequency 0.02 :amp 10.0)
+          moving (rec [[born POP] (td/particlePOP :id "born" :inputs [body] :targetpop (ref moved) :maxparticles most :pointidreuse "none"
+                                    :birthrate (td-expr F32 :body (/ (* 12000.0 amount) life)) :life life :lifevariance 0.4 :jitterbirthtime true :createpointprim false)
+                       [moved POP] (let [pull (td/forceradialPOP :id "pull" :inputs [born] :globforcemult 0.0 :falloffradius reach
+                                                :posx (channel hand "x") :posy (channel hand "y")
+                                                :radialstrength (td-expr F32 :reads {:h (ref hand)} :body (* -9.0 (channel :h "grip")))
+                                                :spiral true :spiralstrength (td-expr F32 :reads {:h (ref hand)} :body (* 4.0 (channel :h "grip"))))
+                                         slowed (td/mathmixPOP :id "slowed" :inputs [pull] :vec [{:name "Drag" :type "float" :value0 drag}]
+                                                  :comb [{:result "Brake" :oper "mult" :scopea "PartVel" :scopeb "Drag"}
+                                                         {:result "PartForce" :oper "asubb" :scopea "PartForce" :scopeb "Brake"}])
+                                         blown (td/noisePOP :id "blown" :inputs [slowed] :combineentity "curl3d" :curl3d true :combineop "add" :combineattrscope "PartForce"
+                                                 :period 2.0 :harmon 0 :t4d (channel gust 0) :amp0 wind)]
+                                     (td/nullPOP :id "moved" :inputs [blown]))]
+                   moved)
+
+          ; THREADS. The places of the last moments, joined to one line for each particle. Its number keeps the line together when others die.
+          threads (td/trailPOP :id "threads" :inputs [moving] :length tail :lengthunit "seconds" :inc 2.0 :incunit "frames" :ageattr "seconds"
+                    :attrmatch true :attrname "PartId" :maxls most :surftype "rows")
+
+          ; LOOK. The faster a particle was at a place, the warmer the thread is there. It fades with the age of the place, and at birth and death.
+          dust (td/mathmixPOP :id "dust" :inputs [threads] :angleunit "cycle"
+                 :color [{:name "Cold" :rgbr (get cold :r) :rgbg (get cold :g) :rgbb (get cold :b)}
+                         {:name "Warm" :rgbr (get warm :r) :rgbg (get warm :g) :rgbb (get warm :b)}]
+                 :vec [{:name "Tail" :type "float" :value0 tail} {:name "Shine" :type "float" :value0 shine}]
+                 :comb [{:result "Fade" :oper "adivb" :scopea "Age" :scopeb "Tail"}
+                        {:result "Fade" :oper "asubb" :scopea "1.0" :scopeb "Fade"}
+                        {:result "Life" :oper "adivb" :scopea "PartAge" :scopeb "PartLifeSpan"}
+                        {:result "Life" :oper "mult" :scopea "Life" :scopeb "0.5"}
+                        {:result "Life" :oper "sin" :scopea "Life"}
+                        {:result "Fade" :oper "amultbmultc" :scopea "Fade" :scopeb "Life" :scopec "Shine"}
+                        {:result "Speed" :oper "length" :scopea "PartVel"}
+                        {:result "Heat" :oper "smoothstep" :scopea "1.0" :scopeb "2.6" :scopec "Speed"}
+                        {:result "Color" :oper "mix" :scopea "Cold" :scopeb "Warm" :scopec "Heat"}
+                        {:result "Color" :oper "mult" :scopea "Color" :scopeb "Fade"}])]
+      dust)))

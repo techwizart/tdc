@@ -22,9 +22,9 @@
   (syntax-rules ()
     ((_ clock size start red green blue)
      (component [radius (slider size 0.02 0.48) strength (slider 1.0 0.0 1.0)]
-       (let [; Pulse. Clock plus start, back to 0 when it reaches 1. A quick rise, then a slow fall; the ring rests for the last 40 %.
-             cycle (value "cycle" {:c (ref clock)}
-                     (- (+ (channel :c 0) start) (min 1.0 (max 0.0 (* 1000000.0 (- (+ (channel :c 0) start) 0.999999))))))
+       (let [; Pulse. The clock, moved by `start` and back to 0 when it reaches 1. A quick rise, then a slow fall; the ring rests for the last 40 %.
+             shifted (td/mathCHOP :id "shifted" :inputs [clock] :postoff start)
+             cycle (td/limitCHOP :id "cycle" :inputs [shifted] :type "loop" :min 0.0 :max 1.0)
              envelope (value "envelope" {:p (ref cycle)}
                         (max 0.0 (min (/ (channel :p 0) 0.08) (/ (- 0.6 (channel :p 0)) 0.52))))
              pulse (value "pulse" {:e (ref envelope)} (* strength (channel :e 0) (channel :e 0)))

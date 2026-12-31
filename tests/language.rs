@@ -9,14 +9,14 @@ fn ex(n: &str) -> String {
 
 #[test]
 fn stage_compiles_in_source_order() {
-    let p = ok(compile(&ex("stage.tdl")));
+    let p = ok(compile(&ex("offline/stage.tdl")));
     let ids: Vec<_> = p.bindings.iter().map(|b| b.path.as_str()).collect();
     assert_eq!(ids, ["main/source1", "main/scale1", "main/result1"]);
 }
 
 #[test]
 fn cube_shares_one_envelope_and_computes_sizes() {
-    let p = ok(compile(&ex("cube.tdl")));
+    let p = ok(compile(&ex("offline/cube.tdl")));
     assert_eq!(lags(&p), 1);
     assert_eq!(p.states[0].id, "main/e/env");
     let t = target();
@@ -31,7 +31,7 @@ fn cube_shares_one_envelope_and_computes_sizes() {
 
 #[test]
 fn wall_has_twelve_stable_columns() {
-    let p = ok(compile_with(&ex("wall.tdl"), &BTreeMap::new(), "wall")).0;
+    let p = ok(compile_with(&ex("offline/wall.tdl"), &BTreeMap::new(), "wall")).0;
     let boxes: Vec<_> = p.bindings.iter().filter(|b| b.path.ends_with("/mesh")).map(|b| b.path.clone()).collect();
     assert_eq!(boxes.len(), 12);
     assert_eq!(boxes[3], "wall/bars/i:3/mesh");
@@ -98,7 +98,7 @@ fn echo_commits_simultaneously_and_cross_state_swap_is_simultaneous() {
     let mut s = ok(Sim::new(&p, target()));
     let f = ok(s.step(&BTreeMap::new(), None, 1.0 / 60.0));
     assert_eq!((f.output("a").unwrap().f32(), f.output("b").unwrap().f32()), (Some(0.0), Some(0.5)));
-    let text = format!("(module e)\n{}", ex("echo.fragment.tdl"));
+    let text = format!("(module e)\n{}", ex("fragments/echo.fragment.tdl"));
     let p = ok(compile_with(&text, &BTreeMap::new(), "echo")).0;
     assert_eq!(p.states[0].id, "echo/echo");
 }
@@ -120,7 +120,7 @@ fn named_calls_have_distinct_stable_states() {
 
 #[test]
 fn twice_shares_the_argument_without_capture() {
-    let mac = ex("twice.fragment.tdl");
+    let mac = ex("fragments/twice.fragment.tdl");
     let p = ok(compile(&format!(
         "(module t) {mac} (defpatch main [[shared (Signal F32)]] (outputs :v (twice (+ shared (lag shared :key \"k\" :attack (seconds 0.1) :release (seconds 0.1))))))"
     )));

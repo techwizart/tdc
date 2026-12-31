@@ -387,7 +387,7 @@ fn diagnostics_show_the_call_site_and_the_template() {
 #[test]
 fn expansion_is_deterministic() {
     let l = libs(&[("tdl.forms", &read("stdlib/tdl/forms.tdl")), ("tdl.workloads", &read("stdlib/tdl/workloads.tdl"))]);
-    let src = read("examples/workloads.tdl");
+    let src = read("examples/offline/workloads.tdl");
     let once = || {
         let m = ok(load("test.tdl", &src, &l, &Budget::default()));
         let forms: Vec<String> = m.order.iter().flat_map(|n| m.map[n].forms.iter().map(|f| f.print())).collect();

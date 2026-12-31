@@ -1,0 +1,12 @@
+(module sync)
+; A dot that breathes on colored paper: small enough to know every value in it. README.md changes values here and by hand, and shows who wins.
+(defpatch main []
+  (let [breath (td/lfoCHOP :id "breath" :frequency 0.5 :amp 0.05 :offset 0.25)
+        dot (td/circleTOP :id "dot" :radiusunit "fractionaspect" :radiusx (channel breath 0) :radiusy (channel breath 0)
+              :fillcolorr 1.0 :fillcolorg 0.4 :fillcolorb 0.1 :bgalpha 0.0
+              :outputresolution "custom" :resolutionw 720 :resolutionh 720)
+        paper (td/constantTOP :id "paper" :colorr 0.1 :colorg 0.1 :colorb 0.2
+                :outputresolution "custom" :resolutionw 720 :resolutionh 720)
+        picture (td/compositeTOP :id "picture" :inputs [dot paper] :operand "over")
+        out (td/nullTOP :id "out1" :inputs [picture])]
+    (outputs :image out)))

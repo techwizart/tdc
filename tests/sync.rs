@@ -24,7 +24,7 @@ fn decide(at: &str, c: Choice) -> Decisions {
 
 #[test]
 fn cube_coefficient_changes_one_field() {
-    let src = read("examples/cube.tdl");
+    let src = read("examples/offline/cube.tdl");
     let mut w = World::new(&graph(&src));
     let before = w.live.clone();
     let p = ok(w.sync(&graph(&src.replace("2.2", "2.4")), &Decisions::new()));
@@ -447,7 +447,7 @@ fn shader(text: &str) -> tdl::graph::Graph {
 
 #[test]
 fn external_text_conflicts_and_unknown_consumers_block() {
-    let text = read("examples/grade.frag");
+    let text = read("examples/fragments/grade.frag");
     let g = shader(&text);
     let mut w = World::new(&g);
     let dat = g.nodes.iter().find(|n| n.content.is_some()).unwrap().id.clone();

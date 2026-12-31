@@ -532,7 +532,9 @@ fn a_real_installation_goes_the_same_way() {
     assert!(r["notes"].to_string().contains("but the folder says 2025.33550"));
     let d = run(&["--schemas", schemas, "schema", "diff", "2025.33550-windows", "2099.1-windows"]);
     assert_eq!((&d["diff"]["changes"], &d["diff"]["target_changed"]), (&json!([]), &json!(true)));
-    for (file, patch) in [("examples/stage.tdl", "main"), ("examples/cube.tdl", "main"), ("examples/wall.tdl", "wall")] {
+    for (file, patch) in
+        [("examples/offline/stage.tdl", "main"), ("examples/offline/cube.tdl", "main"), ("examples/offline/wall.tdl", "wall")]
+    {
         let nodes = |key: &str| {
             run(&["--schemas", schemas, "build", file, "--patch", patch, "--emit", "native", "--catalog", key])["nodes"].clone()
         };
