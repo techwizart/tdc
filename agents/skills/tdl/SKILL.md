@@ -49,9 +49,9 @@ Controls are in scope throughout their component body. Bind only when edits shou
 
 ## Choose an editable implementation
 
-- Keep shape, distribution, motion, camera, lighting and materials independently accessible where relevant. Prefer POPs for editable geometry and use a SOP where no POP does the job. Use instancing for repeated shapes.
+- Keep shape, distribution, motion, camera, lighting and materials independently accessible where relevant. Prefer POPs for editable geometry and use a SOP where no POP does the job. Use instancing for repeated shapes. Put hand-placed parts in a Table DAT or POPs, and generate geometry in a script only for real patterns such as trusses.
 - Prefer native operations when the artist can inspect useful intermediate results. If a long Math Mix block or expression becomes opaque, try a clearer native decomposition first. Use focused GLSL or Python when it materially improves clarity, performance or expressiveness. Keep code in source files with named inputs and outputs. Briefly explain consequential choices.
-- Give each piece of state one owner. Make timing, initialization, feedback and reset explicit. Consider Timer, Count, Trigger, Logic, Speed, Lag, Switch, Lookup and tables for simple behavior.
+- Give each piece of state and every position one owner. If a script needs the place of an object, feed it by a channel instead of repeating the numbers. Make timing, initialization, feedback and reset explicit. Consider Timer, Count, Trigger, Logic, Speed, Lag, Switch, Lookup and tables for simple behavior.
 - For complex decisions, separate independent responsibilities such as musical analysis, choreography and camera direction. A Script CHOP should read the signals it needs and publish named channels. Avoid writing managed parameters from callbacks. Make failures visible and define recovery for persistent state.
 - Let the intended output drive cooking. Share expensive results. Render soft or background images below output resolution. Avoid forced cooks, always-cooking sinks and GPU readbacks used only to keep a hidden picture alive. For a targeted inspection use `tdl observe NAME --cook`. For a presentation window, put a Window COMP in the wrapper and use `tdl pulse` with its declared `:winopen (pulse)` when needed.
 
@@ -64,7 +64,7 @@ Look for crowded networks, tiny wrappers, disconnected stages, repeated pass-thr
 ## Apply and verify
 
 1. For live work, confirm the target with `tdl doctor` and inspect the existing deployment. Run `tdl check`, review relevant diagnostics and require both `ok` and `can_be_sent` before deployment.
-2. Review a fresh `tdl plan` before `tdl send`. Preserve manual edits, connections and state. Use `--approve` only within the user's authorization. Never bypass conflicts or missing approvals. After partial or uncertain application, stop writes and reconcile with `tdl status` and `tdl recover` before retrying.
+2. Review a fresh `tdl plan` before `tdl send`. Preserve manual edits, connections and state. Use `--approve` only within the user's authorization. A helper script may approve `delete:` and `state:` for operators this program made; leave `load:`, `adopt:` and `reset:` to the user. Never bypass conflicts or missing approvals. After partial or uncertain application, stop writes and reconcile with `tdl status` and `tdl recover` before retrying.
 3. Run `tdl verify`. Open the actual output. Inspect representative moments and transitions. Exercise the main gesture through the intended interface. For audio, trace one audible event through analysis to visible behavior. If it fails, find the first incorrect signal and repeat the same check after fixing it.
 4. Inspect the public COMP from its parent. Verify connectors, controls and the two intended edits. Check whether a copy would depend on anything beyond documented inputs and assets.
 5. Remove temporary probes. Verify the final version and review `tdl plan` for unintended overrides. For real-time work, measure output updates under normal demand. Check startup and recovery when relevant. Application FPS alone can hide a frozen picture.
