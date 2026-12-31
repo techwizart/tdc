@@ -18,6 +18,7 @@
 
 ### Fixed
 
+- **The request journal no longer grows without end.** It kept the complete plan and program of every request; 284 MB became 1 MB in one project, and commands that read it start seconds earlier. Old journals become smaller by themselves; an older `tdl` cannot read them afterwards.
 - **Without a picture `tdl observe --preview` fails** and says why. Before, it reported success and left an older file at that path.
 - **`tdl verify` and `observe` see exceptions in callbacks**, such as `onCook` of a Script CHOP. TouchDesigner notes them at the DAT with the code and not at the operator. Needs bridge 3.2.0; with an older one `verify` no longer reports success for a program with Python.
 - E210 for a control that is given to a function says what to do instead: a macro, or a control of the component that is set with `with`.
