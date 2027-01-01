@@ -1,7 +1,7 @@
 //! Columns for connected boxes, and the order in each column.
 use crate::{COLUMN, Link, ROW, measure, rows};
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BinaryHeap};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
 /// A wire counts as much as this many references.
 const STRONG: i64 = 8;
@@ -14,6 +14,8 @@ const FEW: i64 = 8;
 /// Boxes from which on fewer layouts are tried, and links at one box that make it a busy one.
 const LARGE: usize = 1500;
 const BUSY: usize = 5;
+/// So many boxes with the same neighbours stay in one column, however high it gets.
+const ALIKE: usize = 10;
 /// Height that a long link keeps free in the columns on its way.
 const LANE: i64 = 24;
 
@@ -190,6 +192,33 @@ fn levels(n: usize, links: &[Link], order: &[usize]) -> Vec<usize> {
     level
 }
 
+/// For each box the first one with the same neighbours on both sides, and how many of them there are.
+fn alike(before: &Near, after: &Near) -> Vec<(usize, usize)> {
+    let key = |i: usize| [&before[i], &after[i]].map(|v| v.iter().map(|x| x.0).collect::<BTreeSet<_>>());
+    let mut same: BTreeMap<_, Vec<usize>> = BTreeMap::new();
+    (0..before.len()).for_each(|i| same.entry(key(i)).or_default().push(i));
+    let mut out = vec![(0, 1); before.len()];
+    for ([a, b], v) in same {
+        // What has no neighbours at all is not parallel to anything.
+        let count = if a.is_empty() && b.is_empty() { 1 } else { v.len() };
+        v.iter().for_each(|i| out[*i] = (if count == 1 { *i } else { v[0] }, count));
+    }
+    out
+}
+
+/// What feeds a box is next, once all its readers have a place. The first one is taken first.
+fn release(i: usize, before: &Near, open: &mut [usize], stack: &mut Vec<usize>) {
+    let mut ready: Vec<usize> = vec![];
+    for (j, _) in &before[i] {
+        open[*j] -= 1;
+        if open[*j] == 0 {
+            ready.push(*j);
+        }
+    }
+    ready.sort_by_key(|j| Reverse(*j));
+    stack.extend(ready);
+}
+
 /// Columns that are not higher than `limit`, filled from the right. A box comes with everything that leads only to it, so a branch that finds no
 /// room in the last columns stands as a whole further left. Coffman and Graham do the same, one box at a time.
 fn limited(sizes: &[[i64; 2]], links: &[Link], order: &[usize], level: &[usize], limit: i64, row: i64) -> Vec<usize> {
@@ -200,12 +229,23 @@ fn limited(sizes: &[[i64; 2]], links: &[Link], order: &[usize], level: &[usize],
     let (mut from_right, mut load) = (vec![0usize; n], vec![0i64; last + 1]);
     let mut starts: Vec<usize> = (0..n).filter(|i| open[*i] == 0).collect();
     starts.sort_by_key(|i| (Reverse(level[*i]), *i));
+    // Parallel branches read as one thing, so the first of them looks for room for all, and the others follow it.
+    let alike = alike(&before, &after);
+    let mut column: BTreeMap<usize, usize> = BTreeMap::new();
     for s in starts {
         let mut stack = vec![s];
         while let Some(i) = stack.pop() {
             let next = after[i].iter().map(|(j, _)| from_right[*j] + 1).max();
             let mut at = next.unwrap_or(last - level[i]);
-            let high = sizes[i][1] + row;
+            let team = alike[i].1.min(ALIKE + 1);
+            let high = (sizes[i][1] + row) * if team <= ALIKE { team as i64 } else { 1 };
+            if team <= ALIKE
+                && let Some(k) = column.get(&alike[i].0)
+            {
+                from_right[i] = *k;
+                release(i, &before, &mut open, &mut stack);
+                continue;
+            }
             while load.get(at).is_some_and(|l| *l > 0 && l + high > limit) {
                 at += 1;
             }
@@ -214,16 +254,8 @@ fn limited(sizes: &[[i64; 2]], links: &[Link], order: &[usize], level: &[usize],
             }
             load[at] += high;
             from_right[i] = at;
-            let mut ready: Vec<usize> = vec![];
-            for (j, _) in &before[i] {
-                open[*j] -= 1;
-                if open[*j] == 0 {
-                    ready.push(*j);
-                }
-            }
-            // The first one is taken first.
-            ready.sort_by_key(|j| Reverse(*j));
-            stack.extend(ready);
+            column.insert(alike[i].0, at);
+            release(i, &before, &mut open, &mut stack);
         }
     }
     let most = from_right.iter().copied().max().unwrap_or(0);

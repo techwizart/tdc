@@ -5,16 +5,18 @@
 //! a block of its own. Where no comment stands, the one before the definition speaks, and then the names.
 use crate::compiler::Native;
 use crate::diag::Span;
-use crate::graph::{Node, UNDER, border, container, is_root};
+use crate::graph::{Node, UNDER, border, container, is_root, leaf};
 use crate::lsp::tree::{self, Item, Shape};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
-use tdc_layout::{Edge, Graph, Group, Header, Kind, Node as Box, PAD, arrange, insert};
+use tdc_layout::{Edge, Graph, Group, Header, Kind, Measure, Node as Box, PAD, arrange, insert, measure};
 
 /// Room for a title, and the least width of a note. A letter takes about 11 units and a line 26, at the font size that the host sets.
 const TITLE: i64 = 60;
 const WIDTH: i64 = 420;
 const LETTER: i64 = 11 * 26;
+/// Space between an operator and a text that supports it.
+const SUPPORT: i64 = 20;
 /// An instance with at least this many operators is a block of its own.
 const LARGE: usize = 8;
 const COLORS: [[f64; 3]; 8] = [
@@ -67,6 +69,8 @@ struct Block {
     /// Blocks with the same kind have the same color.
     kind: String,
     nodes: Vec<usize>,
+    /// A comment speaks here, and not only names.
+    said: bool,
 }
 
 /// First sentence and the rest. A first sentence that is too long for a title stays in the text.
@@ -214,6 +218,27 @@ fn units<'a>(source: &Source<'a>, members: &Members<'a>, home: Option<&Node>) ->
     (out, loose)
 }
 
+/// Texts and tables that only one operator reads, such as the code of a shader or a callback, with that operator. They have no wires, so nothing but their
+/// reader says where they belong. `text` tells which operators hold one.
+fn supports(n: usize, edges: &[Edge], text: impl Fn(usize) -> bool) -> BTreeMap<usize, usize> {
+    let (mut wired, mut readers) = (vec![false; n], vec![BTreeSet::new(); n]);
+    for e in edges {
+        if e.kind == Kind::Reference {
+            readers[e.from].insert(e.to);
+        } else {
+            (wired[e.from], wired[e.to]) = (true, true);
+        }
+    }
+    let one = |i: usize| Some((i, *readers[i].first().filter(|_| readers[i].len() == 1 && !wired[i] && text(i))?));
+    // Not in a chain, where nobody could say which one leads.
+    (0..n).filter_map(one).filter(|(_, r)| !text(*r)).collect()
+}
+
+/// Where such a text stands, seen from the corner of its reader: below it. Several stand one below the other.
+fn below(reader: [i64; 2]) -> [i64; 2] {
+    [0, reader[1] + SUPPORT]
+}
+
 /// The names of units, as many as fit into a title.
 fn names(units: &[&Unit]) -> String {
     let mut out = units[0].name.to_string();
@@ -255,7 +280,14 @@ fn steps<'u, 'a>(units: Vec<&'u Unit<'a>>, uses: &[BTreeSet<usize>]) -> Vec<Vec<
 }
 
 /// Blocks of one network: the root, or the inside of the component `home`.
-fn blocks<'a>(source: &Source<'a>, uses: &[BTreeSet<usize>], members: &Members<'a>, home: Option<&Node>) -> Vec<Block> {
+fn blocks<'a>(
+    source: &Source<'a>,
+    uses: &[BTreeSet<usize>],
+    divided: bool,
+    texts: &BTreeMap<usize, usize>,
+    members: &Members<'a>,
+    home: Option<&Node>,
+) -> Vec<Block> {
     let (units, loose) = units(source, members, home);
     let mut out: Vec<Block> = vec![];
     // The definition around a block that no comment is about yet.
@@ -265,13 +297,16 @@ fn blocks<'a>(source: &Source<'a>, uses: &[BTreeSet<usize>], members: &Members<'
         // Components under one comment stay together. Otherwise what is large has a block of its own.
         let together = !place.comment.is_empty() && section.iter().all(|u| u.large && u.nodes.len() == 1);
         let (large, rest): (Vec<&Unit>, Vec<&Unit>) = section.iter().partition(|u| u.large && !together);
-        for rest in if place.comment.is_empty() { steps(rest, uses) } else { vec![rest] }.into_iter().filter(|r| !r.is_empty()) {
+        // What a comment is about stays together, unless `divided`. The first part keeps the comment.
+        let parts = if divided || place.comment.is_empty() { steps(rest, uses) } else { vec![rest] };
+        for (k, rest) in parts.into_iter().filter(|r| !r.is_empty()).enumerate() {
             if place.comment.is_empty() {
                 silent.push((out.len(), place));
             }
-            let (title, text) = split(&place.comment, &names(&rest));
+            let comment = if k == 0 { place.comment.as_str() } else { "" };
+            let (title, text) = split(comment, &names(&rest));
             let nodes = rest.iter().flat_map(|u| u.nodes.iter().copied()).collect();
-            out.push(Block { key: format!("part:{}", rest[0].name), title, text, nodes, ..Block::default() });
+            out.push(Block { key: format!("part:{}", rest[0].name), title, text, nodes, said: !comment.is_empty(), ..Block::default() });
         }
         for u in large {
             let (title, text) = match &u.made {
@@ -288,15 +323,30 @@ fn blocks<'a>(source: &Source<'a>, uses: &[BTreeSet<usize>], members: &Members<'
                 }
             };
             let kind = u.made.as_ref().map_or(String::new(), |m| format!("{} {}", m.scope.0, m.name));
-            out.push(Block { key: u.name.into(), title, text, kind, nodes: u.nodes.clone() });
+            let said = section.len() == 1 && !place.comment.is_empty() || u.made.as_ref().is_some_and(|m| !m.doc.is_empty());
+            out.push(Block { key: u.name.into(), title, text, kind, nodes: u.nodes.clone(), said });
         }
     }
     let label = home.map(|h| h.name.rsplit('/').next().unwrap_or(&h.name));
-    // A definition speaks for one block. Where several say nothing, it is about all of them, and their names tell them apart.
-    if let [(k, place)] = silent[..] {
+    // A definition speaks for one block, the first. Where several say nothing, it is about all of them, and their names tell them apart.
+    if let [(k, place)] = silent[..]
+        && k == 0
+    {
         let name = label.filter(|_| out.len() == 1).unwrap_or(&out[k].title).to_string();
         (out[k].title, out[k].text) = split(if place.own { &place.doc } else { "" }, &name);
+        out[k].said = place.own && !place.doc.is_empty();
     }
+    // A text goes where its reader is, unless a comment is about texts alone: then they stay with it.
+    let kept: BTreeSet<usize> =
+        out.iter().filter(|b| b.said && b.nodes.iter().all(|i| texts.contains_key(i))).flat_map(|b| b.nodes.iter().copied()).collect();
+    for (i, r) in texts.iter().filter(|(i, _)| !kept.contains(i)) {
+        let [Some(from), Some(to)] = [i, r].map(|x| out.iter().position(|b| b.nodes.contains(x))) else { continue };
+        if from != to {
+            out[from].nodes.retain(|x| x != i);
+            out[to].nodes.push(*i);
+        }
+    }
+    out.retain(|b| !b.nodes.is_empty());
     // An operator of the compiler stands beside the one that it is for.
     for i in loose {
         let near = |b: &Block| b.nodes.iter().any(|j| uses[*j].contains(&i) || uses[i].contains(j));
@@ -328,12 +378,25 @@ pub fn layout(n: &Native, docked: &Docked) -> Layout {
     for e in &edges {
         uses[e.to].insert(e.from);
     }
-    let all = blocks(&source, &uses, &top, None);
-    let plain = homes.is_empty() && all.len() == 1 && all[0].text.is_empty();
-    let mut out = network(nodes, &edges, docked, all, "", !plain);
-    for (h, members) in homes {
-        let home = index.get(h).map(|i| &nodes[*i]);
-        let more = network(nodes, &edges, docked, blocks(&source, &uses, &members, home), home.map_or("", |h| h.name.as_str()), true);
+    let texts = supports(nodes.len(), &edges, |i| nodes[i].family == "DAT");
+    let best = |members: &Members, home: Option<&Node>| {
+        let place = |divided| {
+            let all = blocks(&source, &uses, divided, &texts, members, home);
+            let plain = homes.is_empty() && all.len() == 1 && all[0].text.is_empty();
+            network(nodes, &edges, docked, all, home.map_or("", |h| h.name.as_str()), !plain)
+        };
+        let back = |m: &Measure| m.backward + m.backward_references;
+        let (whole, out) = place(false);
+        if back(&whole) == 0 {
+            return out;
+        }
+        // A comment holds together what data leaves and comes back to. Its parts stand apart if that looks better.
+        let (parts, apart) = place(true);
+        if back(&parts) < back(&whole) && parts.cost() < whole.cost() { apart } else { out }
+    };
+    let mut out = best(&top, None);
+    for (h, members) in &homes {
+        let more = best(members, index.get(h).map(|i| &nodes[*i]));
         out.positions.extend(more.positions);
         out.notes.extend(more.notes);
     }
@@ -387,23 +450,33 @@ fn edges(nodes: &[Node]) -> Vec<Edge> {
     out
 }
 
-/// One network with its blocks in place, with or without notes around them. `label` is the name of its component, empty for the root.
-fn network(nodes: &[Node], edges: &[Edge], docked: &Docked, all: Vec<Block>, label: &str, notes: bool) -> Layout {
+/// One network with its blocks in place, and how it looks, with or without notes around them. `label` is the name of its component, empty for the root.
+fn network(nodes: &[Node], edges: &[Edge], docked: &Docked, all: Vec<Block>, label: &str, notes: bool) -> (Measure, Layout) {
+    // A note around one component that only repeats its name says nothing.
+    let shown: Vec<bool> = all.iter().map(|b| notes && !repeats(nodes, b)).collect();
+    let groups: Vec<usize> = (0..all.len()).filter(|k| shown[*k]).collect();
+    let group = |k: usize| groups.binary_search(&k).ok();
     let mut members: Vec<(usize, usize)> = all.iter().enumerate().flat_map(|(k, b)| b.nodes.iter().map(move |i| (*i, k))).collect();
     members.sort_unstable();
     let own: BTreeMap<usize, usize> = members.iter().enumerate().map(|(k, m)| (m.0, k)).collect();
     let inner = edges.iter().filter_map(|e| Some(Edge { from: *own.get(&e.from)?, to: *own.get(&e.to)?, ..*e }));
-    let mut boxes: Vec<Box> =
-        members.iter().map(|(i, k)| Box { size: size(&nodes[*i]), group: notes.then_some(*k), beside: None }).collect();
+    let mut boxes: Vec<Box> = members.iter().map(|(i, k)| Box { size: size(&nodes[*i]), group: group(*k), beside: None }).collect();
+    for (i, r) in supports(nodes.len(), edges, |i| nodes[i].family == "DAT") {
+        if let (Some(a), Some(b)) = (own.get(&i), own.get(&r)) {
+            boxes[*a].beside = Some((*b, below(size(&nodes[r]))));
+        }
+    }
     for (at, (i, k)) in members.iter().enumerate() {
         let near = docked.get(&nodes[*i].id).into_iter().flatten();
-        boxes.extend(near.map(|b| Box { size: [b[2], b[3]], group: notes.then_some(*k), beside: Some((at, [b[0], b[1]])) }));
+        boxes.extend(near.map(|b| Box { size: [b[2], b[3]], group: group(*k), beside: Some((at, [b[0], b[1]])) }));
     }
-    let placed = arrange(&Graph {
+    let graph = Graph {
         nodes: boxes,
         edges: inner.collect(),
-        groups: all.iter().filter(|_| notes).map(|b| Group { parent: None, header: header(&b.text) }).collect(),
-    });
+        groups: groups.iter().map(|k| Group { parent: None, header: header(&all[*k].text) }).collect(),
+    };
+    let placed = arrange(&graph);
+    let looks = measure(&tdc_layout::boxes(&graph, &placed), &graph.edges);
     let mut out = Layout::default();
     // The engine counts downwards, network coordinates go upwards. Notes hang below 0, where the operators of people appear. Without them the first row
     // stands there.
@@ -412,7 +485,7 @@ fn network(nodes: &[Node], edges: &[Edge], docked: &Docked, all: Vec<Block>, lab
         out.positions.insert(nodes[*i].id.clone(), [at[0], rise - at[1] - size(&nodes[*i])[1]]);
     }
     let mut colors: BTreeMap<String, usize> = BTreeMap::new();
-    for (b, [left, top, wide, high]) in all.iter().zip(placed.groups) {
+    for (b, [left, top, wide, high]) in groups.iter().map(|k| &all[*k]).zip(placed.groups) {
         let kind = if b.kind.is_empty() { b.key.clone() } else { b.kind.clone() };
         let next = colors.len();
         out.notes.push(Note {
@@ -425,7 +498,15 @@ fn network(nodes: &[Node], edges: &[Edge], docked: &Docked, all: Vec<Block>, lab
             members: b.nodes.iter().map(|i| nodes[*i].id.clone()).collect(),
         });
     }
-    out
+    (looks, out)
+}
+
+/// Whether a note would hold one component and say nothing but its name.
+fn repeats(nodes: &[Node], b: &Block) -> bool {
+    let [i] = b.nodes[..] else { return false };
+    let own = |c: char| c.is_alphanumeric();
+    let plain = |t: &str| t.chars().filter(|c| own(*c)).flat_map(char::to_lowercase).collect::<String>();
+    nodes[i].family == "COMP" && !b.said && plain(&b.title) == plain(leaf(&nodes[i].name))
 }
 
 fn header(text: &str) -> Header {

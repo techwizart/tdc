@@ -13,7 +13,7 @@ mod rows;
 pub use draw::svg;
 pub use measure::{Measure, measure};
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Space between two boxes in a column, between columns, and between things that nothing connects.
 pub const ROW: i64 = 40;
@@ -21,7 +21,7 @@ pub const COLUMN: i64 = 70;
 pub const APART: i64 = 90;
 /// Space between the border of a group and what is in it.
 pub const PAD: i64 = 45;
-/// More references than this at one box say nothing about its place.
+/// A box with more readers than this stands near none of them.
 const HUB: usize = 5;
 /// Width to height that a network should have, about that of the editor.
 const ASPECT: f64 = 1.8;
@@ -321,27 +321,36 @@ fn split(n: usize, links: &[Link]) -> Vec<(Vec<usize>, Vec<Link>)> {
     out.into_values().collect()
 }
 
-/// Places for boxes. References hold boxes together like wires, or only pull at them, whichever looks better.
+/// Places for boxes. References hold boxes together like wires, or only pull at them, and what only references join stands in front of its readers or
+/// apart from them, whichever looks better.
 fn flat(sizes: &[[i64; 2]], links: &[Link], row: i64) -> Vec<[i64; 2]> {
-    let tight = joined(sizes, links, row, true);
+    let first = joined(sizes, links, row, true, false);
     if links.iter().all(|l| l.strong) {
-        return tight;
+        return first;
     }
-    let loose = joined(sizes, links, row, false);
-    if measure::cost(sizes, links, &loose) < measure::cost(sizes, links, &tight) { loose } else { tight }
+    let mut best = (measure::cost(sizes, links, &first), first);
+    for (bind, front) in [(false, false), (true, true), (false, true)] {
+        let at = joined(sizes, links, row, bind, front);
+        let cost = measure::cost(sizes, links, &at);
+        if cost < best.0 {
+            best = (cost, at);
+        }
+    }
+    best.1
 }
 
 /// What links connect in layers, those pieces in layers by who names whom, and all of that side by side.
-fn joined(sizes: &[[i64; 2]], links: &[Link], row: i64, bind: bool) -> Vec<[i64; 2]> {
+fn joined(sizes: &[[i64; 2]], links: &[Link], row: i64, bind: bool, front: bool) -> Vec<[i64; 2]> {
     let n = sizes.len();
-    let (mut gives, mut takes, mut named) = (vec![false; n], vec![false; n], vec![0; n]);
+    let (mut gives, mut takes, mut readers) = (vec![false; n], vec![false; n], vec![BTreeSet::new(); n]);
     for l in links {
         if l.strong {
             (gives[l.from], takes[l.to]) = (true, true);
         } else {
-            named[l.from] += 1;
+            readers[l.from].insert(l.to);
         }
     }
+    let named: Vec<usize> = readers.iter().map(BTreeSet::len).collect();
     // Data flows through a reference where no wire carries it: out of a box without another reader, or into one without an input. One that half of
     // the network names stands near nobody.
     let near = |l: &&Link| !l.strong && named[l.from] <= HUB;
@@ -381,6 +390,9 @@ fn joined(sizes: &[[i64; 2]], links: &[Link], row: i64, bind: bool) -> Vec<[i64;
         }
         together.push(members.iter().zip(at).flat_map(|(k, at)| shift(std::mem::take(&mut blocks[*k]), at)).collect::<Vec<_>>());
     }
+    // One that many read, such as a clock or the controls, comes before all of them.
+    let lead: Vec<usize> = rest.iter().copied().filter(|i| front && named[*i] > 0).collect();
+    rest.retain(|i| !lead.contains(i));
     // What nothing connects stands together, in the order in which it came.
     if !rest.is_empty() {
         let own: Vec<[i64; 2]> = rest.iter().map(|i| sizes[*i]).collect();
@@ -390,7 +402,26 @@ fn joined(sizes: &[[i64; 2]], links: &[Link], row: i64, bind: bool) -> Vec<[i64;
     for (b, at) in together.into_iter().zip(shelves(&own, APART, true)) {
         shift(b, at).for_each(|(i, p)| out[i] = p);
     }
+    before(sizes, links, row, &lead, &mut out);
     out
+}
+
+/// A column in front of all others for boxes that only references join, each as near to the height of its readers as the others let it.
+fn before(sizes: &[[i64; 2]], links: &[Link], row: i64, lead: &[usize], out: &mut [[i64; 2]]) {
+    let height = |i: &usize| {
+        let read: Vec<i64> = links.iter().filter(|l| l.from == *i && !lead.contains(&l.to)).map(|l| out[l.to][1] + l.line[1]).collect();
+        read.iter().sum::<i64>() / read.len().max(1) as i64 - sizes[*i][1] / 2
+    };
+    let mut order: Vec<(i64, usize)> = lead.iter().map(|i| (height(i), *i)).collect();
+    order.sort_unstable();
+    let total: i64 = order.iter().map(|(_, i)| sizes[*i][1] + row).sum();
+    let mean = order.iter().map(|(y, _)| y).sum::<i64>() / order.len().max(1) as i64;
+    let mut y = (mean - total / 2 + row).max(0);
+    let left = -COLUMN - lead.iter().map(|i| sizes[*i][0]).max().unwrap_or(0);
+    for (_, i) in order {
+        out[i] = [left, y];
+        y += sizes[i][1] + row;
+    }
 }
 
 /// Boxes in rows, so that the whole has a good shape. With `sorted` the highest come first, which wastes less.

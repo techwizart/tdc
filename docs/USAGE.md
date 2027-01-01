@@ -78,7 +78,7 @@ TouchDesigner on another computer: [BRIDGE.md](BRIDGE.md) explains the setup, `t
 | `tdl observe NAME --cook --preview look.jpg --frames 8 --every 0.5` | Up to 32 pictures one after the other, `look-001.jpg` and so on. `pictures` has the file, the frame and the seconds since the first one |
 | `tdl observe NAME... --rate 5` | How often the operators update by themselves, counted for 1 to 60 seconds, under `updates` |
 | `tdl observe NAME --with main/stage#Shot=face [--settle S]` | Look while controls hold other values, see [Checking the result](#checking-the-result). The earlier values come back afterwards |
-| `tdl layout [--dry-run]` | Sort the network and write notes from the comments; `send` does it when operators or wires changed, but not in a network in which a person moved something |
+| `tdl layout [--dry-run]` | Sort the network and write notes from the comments. A DAT that one operator reads stands below it, and a component gets no note that only repeats its name. `send` does it when operators or wires changed, but not in a network in which a person moved something |
 | `tdl arrange PATH [-r] [--pictures DIR] [--apply]` | Arrange any network in TouchDesigner, also one made by hand, see [Arrange any network](#arrange-any-network). `tdl arrange --restore FILE` puts it back |
 | `tdl status`, `tdl recover [--dismiss ID --reason TEXT]` | Requests and unknown outcomes. Neither sends writes |
 | `tdl plan --adopt NAME`, `tdl send --adopt NAME` | Take over an operator or a component that people made, see [People in the same network](#people-in-the-same-network) |

@@ -67,6 +67,33 @@ fn many_parallel_branches_make_no_tower() {
     assert!((2..9).all(|i| p.nodes[i][0] == p.nodes[1][0]));
 }
 
+/// Nine that feed two switches were one more than a column takes, and the ninth stood alone in front of the others.
+#[test]
+fn parallel_operators_stay_in_one_column() {
+    let two = |n: usize| (0..n).flat_map(move |i| [(i, n), (i, n + 1)]);
+    for n in [2, 9, 10] {
+        let (p, m) = placed(&wires(n + 2, &two(n).collect::<Vec<_>>()));
+        assert!((1..n).all(|i| p.nodes[i][0] == p.nodes[0][0] && p.nodes[i][1] > p.nodes[i - 1][1]), "{n}: {:?}", p.nodes);
+        assert!(p.nodes[n][0] == p.nodes[n + 1][0] && p.nodes[n][0] > p.nodes[0][0]);
+        assert_eq!((m.backward, m.covered), (0, 0));
+    }
+    // What feeds all of them stands level with the middle one, and not with the first.
+    let (p, m) = placed(&wires(12, &two(9).chain((0..9).map(|i| (11, i))).collect::<Vec<_>>()));
+    assert!((1..9).all(|i| p.nodes[i][0] == p.nodes[0][0]) && p.nodes[11][0] < p.nodes[0][0]);
+    assert_eq!((p.nodes[11][1], m.backward), (p.nodes[4][1], 0));
+}
+
+/// A clock or a panel of controls that many operators name has no wire that says where it belongs.
+#[test]
+fn a_control_source_stands_in_front_of_its_readers() {
+    let mut g = wires(18, &(0..8).flat_map(|i| [(2 * i, 2 * i + 1), (2 * i + 1, 17)]).collect::<Vec<_>>());
+    g.edges.extend((0..8).map(|i| edge(16, 2 * i + 1, Kind::Reference)));
+    let (p, m) = placed(&g);
+    assert!((0..8).all(|i| p.nodes[16][0] < p.nodes[2 * i + 1][0]), "{:?}", p.nodes);
+    assert!(p.nodes[1][1] < p.nodes[16][1] && p.nodes[16][1] < p.nodes[15][1]);
+    assert_eq!((m.backward, m.backward_references, m.crossings), (0, 0, 0));
+}
+
 #[test]
 fn a_loop_has_one_wire_back_and_a_reference_goes_first() {
     let (_, m) = placed(&wires(4, &[(0, 1), (1, 2), (2, 3), (3, 1)]));

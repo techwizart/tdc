@@ -38,6 +38,19 @@ fn blocks(c: &Columns, right: bool, down: bool) -> Blocks {
         let ([a, b], [ya, yb]) = (s.ends, s.line);
         if right { near[a].push((b, yb - ya, s.weight)) } else { near[b].push((a, ya - yb, s.weight)) }
     }
+    // One with several branches stands level with the middle one, not with the first that comes.
+    let mut fan: Vec<Vec<(usize, usize)>> = vec![vec![]; n];
+    for (i, v) in near.iter().enumerate() {
+        v.iter().for_each(|x| fan[x.0].push((at[i], i)));
+    }
+    fan.iter_mut().for_each(|v| {
+        v.sort_unstable();
+        v.dedup();
+    });
+    let central = |j: usize, i: usize| {
+        let v = &fan[j];
+        v.len() < 3 || v.iter().position(|x| x.1 == i).is_some_and(|p| (2 * p + 1).abs_diff(v.len()) <= 1)
+    };
     let mut lead: Vec<usize> = (0..n).collect();
     let mut shift = vec![0i64; n];
     let mut taken = vec![false; n];
@@ -68,7 +81,7 @@ fn blocks(c: &Columns, right: bool, down: bool) -> Blocks {
             for p in tries.into_iter().take(3) {
                 let (j, by, _) = v[p];
                 let free = limit.is_none_or(|l| if down { at[j] < l } else { at[j] > l });
-                if free && !taken[j] && (pass(i) || !crosses(at[j], at[i])) {
+                if free && !taken[j] && central(j, i) && (pass(i) || !crosses(at[j], at[i])) {
                     lead[i] = lead[j];
                     shift[i] = shift[j] + by;
                     taken[j] = true;
