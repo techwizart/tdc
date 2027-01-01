@@ -55,8 +55,12 @@ Controls are in scope throughout their component body. Bind only when edits shou
 
 ## Choose an editable implementation
 
-- Keep shape, distribution, motion, camera, lighting and materials independently accessible where relevant. Prefer POPs for editable geometry and use a SOP where no POP does the job. Use instancing for repeated shapes. Put hand-placed parts in a Table DAT or POPs, and generate geometry in a script only for real patterns such as trusses.
-- Prefer native operations when the artist can inspect useful intermediate results. If a long Math Mix block or expression becomes opaque, try a clearer native decomposition first. Use focused GLSL or Python when it materially improves clarity, performance or expressiveness. Keep code in source files with named inputs and outputs. Briefly explain consequential choices.
+Treat the TouchDesigner network as the primary place where the artist shapes the work. Use custom code for individual algorithms within it.
+
+- Keep shape, distribution, motion, camera, lighting and materials independently accessible where relevant. Prefer POPs for editable geometry and use a SOP where no POP does the job. Use instancing for repeated shapes. Put hand-placed parts in a Table DAT or POPs.
+- Prefer native operators for geometry generation, attribute manipulation, deformation, routing and composition. Use TDL functions and macros for repeated structures and mathematical patterns that should remain editable as nodes. If a long Math Mix block or expression becomes opaque, try a clearer native decomposition first.
+- Use GLSL or Python for a specific algorithm when a native network would be hard to understand or too expensive to run. Count GLSL POPs as custom code in this decision. Keep code in source files with named inputs and outputs. Briefly explain consequential choices.
+- Before writing code, consider what the artist would lose the ability to inspect, replace or modify visually. Keep independent stages, routing and artistic choices in the network. For example, if an artist should be able to replace one of several forms, expose each form as a branch and select or blend them in the graph. A shared simulation can still use a shader.
 - Give each piece of state, every position and all shared code or data one owner, and refer to it instead of copying it. If a script needs the place of an object, feed it by a channel instead of repeating the numbers. Make timing, initialization, feedback and reset explicit. Consider Timer, Count, Trigger, Logic, Speed, Lag, Switch, Lookup and tables for simple behavior.
 - For complex decisions, separate independent responsibilities such as musical analysis, choreography and camera direction. A Script CHOP should read the signals it needs and publish named channels. Avoid writing managed parameters from callbacks. Make failures visible and define recovery for persistent state.
 - Let the intended output drive cooking. Share expensive results. Render soft or background images below output resolution. Avoid forced cooks, always-cooking sinks and GPU readbacks used only to keep a hidden picture alive. For a targeted inspection use `tdl observe NAME --cook`. For a presentation window, put a Window COMP in the wrapper and use `tdl pulse` with its declared `:winopen (pulse)` when needed.
@@ -68,6 +72,8 @@ For substantial builds, start with `tdl build --emit shape`. It summarizes opera
 Trace the main path through the public COMP and the busiest subnet. Check which sources feed many stages and what enters the busiest component. If the same controls cross several stages, review the wiring rule above. If callbacks and tables crowd the main path, move them to their owner. Keep meaningful parallel inputs. A high wire count alone is no reason to split a network.
 
 Check for misleading names, redundant wrappers and wires that run backwards or through unrelated stages. Fix structural causes in the source. Preserve artist layout and report placement limits instead of adding relay nodes to steer the layout.
+
+Review custom code against the two intended edits. Check that an artist can replace a major element or insert an operation between meaningful stages without rewriting a shader or script. Move any logic that blocks those edits into the network.
 
 ## Apply and verify
 
